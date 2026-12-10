@@ -111,7 +111,9 @@ class Risk(_Model):
     def _check(self) -> Risk:
         if self.stop_loss_pct is not None and self.atr_stop_multiple is not None:
             raise ValueError("use either stop_loss_pct or atr_stop_multiple, not both")
-        if self.trailing_stop_pct is not None and (self.stop_loss_pct is not None or self.atr_stop_multiple is not None):
+        if self.trailing_stop_pct is not None and (
+            self.stop_loss_pct is not None or self.atr_stop_multiple is not None
+        ):
             raise ValueError("a trailing stop replaces the fixed stop; configure only one of them")
         return self
 

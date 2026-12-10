@@ -1,0 +1,227 @@
+"""The market data facade: the only interface other packages use to read market data.
+
+The implementation (``app.marketdata.service.MarketDataService``) owns provider adapters, pacing,
+circuit breakers, the bar cache in the database, the in-memory quote cache and the background poller.
+Consumers depend on the protocols below, which makes them easy to fake in tests.
+
+Rules every implementation follows:
+
+* **Users never fan out to upstream sources.** Reads are served from the cache; a cache miss triggers at
+  most one shared upstream request per key (single flight), paced per host.
+* **Daily bars are split-adjusted and not dividend-adjusted.** ``end`` is an inclusive session date. The
+  current, still-forming session is never returned by :meth:`MarketData.bars`.
+* **No look-ahead helpers.** Callers that work "as of" a virtual time pass ``end`` (bars), ``before``
+  (news) explicitly; nothing here reads the wall clock on their behalf.
+* **Synthetic data is labelled.** Instruments of asset class ``synthetic`` and everything served while
+  ``mode == "synthetic"`` come from the deterministic generator and carry ``source == "synthetic"``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from datetime import date, datetime
+from typing import Any, Protocol, runtime_checkable
+from zoneinfo import ZoneInfo
+
+from app.marketdata.types import (
+    ActionData,
+    BarData,
+    InstrumentRef,
+    NewsData,
+    ProviderStatus,
+    QuoteData,
+    SearchHit,
+    SessionInfo,
+)
+
+QuoteListener = Callable[[Sequence[QuoteData]], Awaitable[None] | None]
+
+
+@runtime_checkable
+class TradingCalendar(Protocol):
+    """Sessions of one market. Dates are exchange-local session dates, instants are UTC."""
+
+    name: str
+    tz: ZoneInfo
+
+    def is_session(self, day: date) -> bool: ...
+
+    def session(self, day: date) -> SessionInfo | None:
+        """Open and close instants of ``day``; ``None`` when the market is closed that day."""
+        ...
+
+    def sessions_between(self, start: date, end: date) -> list[date]:
+        """Session dates in ``[start, end]``, ascending."""
+        ...
+
+    def next_session(self, day: date) -> date:
+        """First session strictly after ``day``."""
+        ...
+
+    def previous_session(self, day: date) -> date:
+        """Last session strictly before ``day``."""
+        ...
+
+    def session_on_or_after(self, day: date) -> date: ...
+
+    def session_on_or_before(self, day: date) -> date: ...
+
+    def add_sessions(self, day: date, n: int) -> date:
+        """The session ``n`` sessions after (``n > 0``) or before (``n < 0``) ``day``; ``day`` itself is
+        first snapped forward to a session."""
+        ...
+
+    def is_open(self, at: datetime) -> bool:
+        """True while the regular session is open at ``at``."""
+        ...
+
+    def market_state(self, at: datetime) -> str:
+        """``pre`` | ``regular`` | ``post`` | ``closed`` (24×7 calendars are always ``regular``)."""
+        ...
+
+    def session_at(self, at: datetime) -> SessionInfo | None:
+        """The session whose regular hours contain ``at``."""
+        ...
+
+    def next_open(self, at: datetime) -> datetime:
+        """The first session open strictly after ``at``."""
+        ...
+
+    def last_completed_session(self, at: datetime) -> date | None:
+        """The latest session whose close is at or before ``at``."""
+        ...
+
+
+@runtime_checkable
+class MarketData(Protocol):
+    # ------------------------------------------------------------------ lifecycle and status
+
+    @property
+    def mode(self) -> str:
+        """Effective mode: ``live`` | ``hybrid`` | ``synthetic``."""
+        ...
+
+    async def start(self) -> None:
+        """Starts background work (quote poller, refresh jobs, self-test). Idempotent."""
+        ...
+
+    async def stop(self) -> None: ...
+
+    async def status(self) -> list[ProviderStatus]: ...
+
+    # ------------------------------------------------------------------ calendars
+
+    def calendar(self, name: str = "XNYS") -> TradingCalendar: ...
+
+    def calendar_for(self, instrument: InstrumentRef) -> TradingCalendar: ...
+
+    # ------------------------------------------------------------------ instruments
+
+    async def search(self, query: str, *, limit: int = 12) -> list[SearchHit]: ...
+
+    async def resolve(self, symbol: str) -> InstrumentRef:
+        """Returns the instrument for a symbol, creating the reference row on first use.
+
+        Accepts common spellings (``brk-b``, ``BRK/B`` → ``BRK.B``; ``^GSPC`` → ``^SPX``). Raises
+        ``NotFound(code="unknown_symbol")`` when no enabled source knows the symbol.
+        """
+        ...
+
+    async def resolve_many(self, symbols: Sequence[str]) -> dict[str, InstrumentRef]:
+        """Like :meth:`resolve` for several symbols, keyed by the symbol **as given** (upper-cased).
+        Unknown symbols are omitted."""
+        ...
+
+    async def instruments_by_id(self, ids: Iterable[int]) -> dict[int, InstrumentRef]: ...
+
+    # ------------------------------------------------------------------ bars
+
+    async def bars(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = "1d",
+        limit: int | None = None,
+        allow_fetch: bool = True,
+    ) -> BarData:
+        """Completed bars keyed in ``[start, end]`` (inclusive); with ``limit``, the last ``limit`` of them.
+
+        Downloads and caches missing history on first use (``allow_fetch=False`` serves the cache only).
+        Returns an empty series when nothing is available; raises ``NotFound`` only for unknown symbols.
+        """
+        ...
+
+    async def bars_many(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = "1d",
+        allow_fetch: bool = True,
+    ) -> dict[str, BarData]:
+        """Bars for several symbols keyed by canonical symbol. Unknown symbols are omitted."""
+        ...
+
+    async def intraday(self, symbol: str, *, day: date | None = None) -> BarData:
+        """Best-effort intraday bars (1- or 5-minute) of one session for charts; may be empty."""
+        ...
+
+    async def avg_daily_volume(self, symbol: str, *, end: date | None = None, window: int = 20) -> float | None: ...
+
+    # ------------------------------------------------------------------ quotes
+
+    async def quotes(self, symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
+        """Latest quotes keyed by canonical symbol.
+
+        Served from memory when younger than ``max_age`` seconds (default: the configured quote TTL),
+        otherwise refreshed in batches. Symbols without any usable price are omitted. Also registers
+        interest in the symbols (see :meth:`watch`).
+        """
+        ...
+
+    def cached_quote(self, symbol: str) -> QuoteData | None:
+        """The quote in memory, however old. Never performs I/O."""
+        ...
+
+    def watch(self, symbols: Iterable[str], *, tier: str = "hot", ttl: float = 180.0) -> None:
+        """Asks the poller to keep these symbols fresh for ``ttl`` seconds (``hot`` ≈ every tick,
+        ``warm`` ≈ every minute). The simulator re-registers symbols with working orders or positions."""
+        ...
+
+    def add_quote_listener(self, listener: QuoteListener) -> None:
+        """Calls ``listener`` with every batch of refreshed quotes (after the cache was updated)."""
+        ...
+
+    # ------------------------------------------------------------------ corporate actions, reference data
+
+    async def actions(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        kinds: Sequence[str] = ("split", "dividend"),
+    ) -> list[ActionData]:
+        """Corporate actions with ex-date in ``[start, end]``, ascending."""
+        ...
+
+    async def news(
+        self, symbol: str | None = None, *, limit: int = 20, before: datetime | None = None
+    ) -> list[NewsData]:
+        """Recent headlines, newest first; with ``before``, only items published earlier."""
+        ...
+
+    async def profile(self, symbol: str) -> dict[str, Any]:
+        """Company or fund profile (name, sector, industry, description, market cap …); ``{}`` if unknown."""
+        ...
+
+    async def financials(self, symbol: str) -> dict[str, Any]:
+        """Key financial statement figures by period; ``{}`` when unavailable."""
+        ...
+
+    async def risk_free_rate(self, on: date | None = None) -> float:
+        """Annualized short-term risk-free rate as a fraction (3-month Treasury bill), ``0.0`` if unknown."""
+        ...

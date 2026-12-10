@@ -63,22 +63,41 @@ class Settings(BaseSettings):
     max_open_orders_per_account: int = 200
     default_starting_cash: str = "100000"
 
+    # --- outbound HTTP ------------------------------------------------------------------------
+    #: Proxy URL for every outbound request (market data and LLM endpoints). Empty = market data
+    #: honours the standard proxy environment variables, LLM endpoints are reached directly.
+    outbound_proxy: str = ""
+    #: PEM bundle with extra trusted certificate authorities. Empty = the system trust store.
+    ca_bundle: str = ""
+
     # --- market data ---------------------------------------------------------------------------
-    #: ``auto`` = public sources with a synthetic universe next to them; ``synthetic`` = no network.
-    market_data_mode: Literal["auto", "synthetic"] = "auto"
+    #: ``auto``: probe the public sources at start-up and use them when they answer, otherwise fall
+    #: back to ``synthetic``. ``live``: public sources only. ``hybrid``: public sources with labelled
+    #: synthetic data as the last resort. ``synthetic``: deterministic generated data, no network.
+    market_data_mode: Literal["auto", "live", "hybrid", "synthetic"] = "auto"
+    #: Browser-like User-Agent some public endpoints require. Must not identify a person.
     http_user_agent: str = (
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     )
-    #: Contact string some public APIs ask automated clients to send (for example SEC EDGAR).
+    #: Contact string that some public APIs require automated clients to declare (SEC EDGAR). Set by
+    #: the operator; sources that need it stay disabled while it is empty.
     http_contact: str = ""
+    #: Provider ids to switch off, for example ``sina,tencent``.
     market_providers_disabled: CsvList = Field(default_factory=list)
     alphavantage_api_key: SecretStr | None = None
     finnhub_api_key: SecretStr | None = None
     tiingo_api_key: SecretStr | None = None
     twelvedata_api_key: SecretStr | None = None
     fred_api_key: SecretStr | None = None
+    #: Seconds between live simulator ticks (quote refresh and order matching).
     live_tick_seconds: float = 15.0
     quote_ttl_seconds: float = 15.0
+    #: Background quote polling and data refresh jobs (switched off in tests).
+    market_poller_enabled: bool = True
+    market_backfill_years: int = 20
+    market_max_hot_symbols: int = 100
+    #: Seed of the synthetic market generator.
+    synthetic_seed: int = 1
     benchmark_symbol: str = "SPY"
 
     # --- LLM -----------------------------------------------------------------------------------

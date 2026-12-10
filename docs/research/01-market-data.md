@@ -804,6 +804,9 @@ text — copyright). LLM features should receive headlines/summaries with their 
 | `alpha-vantage` 3.0.0 (2024), `fredapi` 0.5.2 (2024), `tiingo` 0.16.1, `finnhub-python` 2.4.30, `yahooquery` 2.4.1 (2025), `tushare` 1.4.29 (token), `baostock` 0.9.4 | — | — | Not needed; thin HTTP calls are sufficient and several of these are unmaintained. |
 | `pandas` 3.1.2 / `numpy` 2.5.5 | — | BSD-3 | Present anyway for analytics; keep provider adapters free of them (plain dataclasses in, DataFrames only at the analytics boundary). |
 
+Licence column: `yfinance` and `akshare` were read from today's PyPI metadata; the other licences are quoted from memory of
+the projects and must be re-checked before a dependency is added.
+
 ## 4. Trading calendars and session times
 
 **Library check (installed today in a Python 3.13 venv)** [V]
@@ -836,4 +839,790 @@ Rules for the platform:
 6. Historical replay uses the same service, so that replay clocks skip nights, weekends and holidays and honour early
    closes exactly as live mode does.
 
-<!-- APPEND-MARKER -->
+## 5. Price adjustment semantics and corporate actions
+
+### 5.1 Three price bases
+
+| Basis | Definition | Needed for |
+|---|---|---|
+| `raw` | prices and volumes exactly as traded on that day | replaying history "as it was" (order prices, lot sizes), matching news, exact dividend cash |
+| `split` | raw price divided by the cumulative split factor of all later splits; volume multiplied by it | charts, technical indicators, price-return backtests; **equal to live quote basis** until the next split |
+| `total` | `split` price multiplied by the dividend factors of all later ex-dates | total-return performance, benchmark comparison |
+
+### 5.2 What each source returns
+
+| Source | OHLC basis | Volume basis | Evidence |
+|---|---|---|---|
+| Nasdaq `chart` / `historical` | `split` (spin-offs included as a factor) | split-adjusted | AAPL 2020-08-28 close `124.8075`, volume `187,629,920` [V] |
+| Sina `getDailyK` | `raw` | raw | AAPL 2020-08-28 close `499.23`, volume `46,907,479` [V] |
+| Tencent `usfqkline …,qfq` | `total` (forward-adjusted for splits and dividends) | appears raw [I] | 2012-11-07 close `16.82` vs Nasdaq split-basis `19.9286` [V] |
+| Alpha Vantage `TIME_SERIES_DAILY` | `raw` | raw | [V demo] |
+| Alpha Vantage `…_DAILY_ADJUSTED` | raw OHLC + `5. adjusted close` (`total`) + `7. dividend amount` + `8. split coefficient` | raw | [V demo] |
+| EODHD `eod` | raw OHLC + `adjusted_close` | raw | [V demo: field names; basis D] |
+| Yahoo `chart` | `split` OHLC + `adjclose` (`total`) | split-adjusted | [D], not re-verified |
+| Twelve Data `time_series` | split-adjusted by default per documentation | — | [D], not verified |
+
+### 5.3 Recipe: derive splits and all three bases from keyless data
+
+1. Download `raw` bars from Sina and `split` bars from Nasdaq for the same symbol.
+2. For every common date compute `k(t) = raw_close(t) / split_close(t)`. `k` is piecewise constant. Snap it to the
+   cumulative factor `K(t)` (median of `k` between change points; round to a small rational for true splits, keep 4
+   decimals for spin-off factors).
+3. A corporate action exists on each date `d` where `K` changes: `ratio(d) = K(d-1) / K(d)`.
+   Worked example (AAPL): `k = 499.23 / 124.8075 = 4.0000` on 2020-08-28 and `1.0000` from 2020-08-31 → 4-for-1 split
+   effective 2020-08-31; `k = 28` before 2014-06-09 and `4` after → 7-for-1.
+4. Persist `raw` bars and a `splits(symbol, ex_date, ratio)` table. Then
+   `split_price(t) = raw_price(t) / K(t)`, `split_volume(t) = raw_volume(t) × K(t)`, with `K(t) = Π ratio(d)` over
+   splits with `d > t`.
+5. Dividends `D(e)` per ex-date `e` (same share basis as the close used) come from Nasdaq `/quote/{sym}/dividends`
+   (Nasdaq-listed only), the Tencent kline annotation (`cqr` + `FHcontent`, all US listings), Nasdaq
+   `/calendar/dividends?date=` going forward (all listings), or a keyed vendor. Dividend factor
+   `f(e) = 1 - D(e) / C(e-1)` where `C(e-1)` is the previous session's close;
+   `total_price(t) = split_price(t) × Π f(e)` over ex-dates `e > t`.
+6. Where Sina history is truncated (ticker changes: META, AVGO; or 2001 for XOM/SPY/QQQ) only the `split` basis is
+   available keyless for earlier dates; splits inside that range cannot be recovered from the ratio, but they are
+   already applied in the Nasdaq series, which is all the `split` and `total` bases need.
+
+**Worked example — dividend factor (AAPL, from today's captures).** Nasdaq lists ex-date `11/12/2026`, cash amount
+`$0.27`; the split-basis close of the previous session (2026-11-11) is `355.63` →
+`f = 1 − 0.27 / 355.63 = 0.999241`. The `total`-basis close for 2026-11-11 is `355.63 × 0.999241 = 355.36`, and every
+earlier bar is multiplied by this factor too (and by the factors of all later ex-dates).
+
+Nasdaq dividend amounts are **as paid, not split-adjusted**: AAPL shows `$0.82` for 08/07/2020 (before the 4-for-1
+split) and `$0.205` for 11/06/2020; `$3.29` for 05/08/2014 and `$0.47` for 08/07/2014. Divide each amount by `K(e)`
+(the cumulative split factor in force on its ex-date) before combining it with split-basis closes.
+
+Cross-check against Tencent's forward-adjusted (`qfq`) series [V]: on 2023-10-03 Tencent's close is `169.95` and
+Nasdaq's split-basis close `172.40` (ratio 0.98579); the product of the 13 dividend factors after that date computed
+with this recipe is 0.98591 — 0.012 % apart. On 2012-11-07 the ratio is 0.84401 versus 0.84985 from the recipe (55
+dividends, 0.7 % apart): Tencent evidently uses a slightly different method, one more reason to compute factors
+in-house. Tencent's ex-date annotation (`cqr 2026-11-12`, "0.27 USD per share") matches Nasdaq's record.
+
+### 5.4 Cross-validation between Nasdaq and Sina (20 symbols, done today) [V]
+
+| Symbol | Step in `k = Sina raw / Nasdaq` | Interpretation |
+|---|---|---|
+| AAPL | 28 → 4 on 2014-06-09; 4 → 1 on 2020-08-31 | 7-for-1, 4-for-1 |
+| AMZN | 20 → 1 on 2022-06-06 | 20-for-1 |
+| GOOGL | 20 → 1 on 2022-07-18 | 20-for-1 |
+| TSLA | 15 → 3 on 2020-08-31; 3 → 1 on 2022-08-25 | 5-for-1, 3-for-1 |
+| AVGO | 10 → 1 on 2024-07-15 | 10-for-1 |
+| V | 4 → 1 on 2015-03-19 | 4-for-1 |
+| IBM | 1.0332 → 1 on 2021-11-04 | Kyndryl spin-off folded into the price history (Alpha Vantage reports the same event as `split_factor 1.0460` — vendors disagree on spin-off factors) |
+
+* Last 250 sessions: maximum relative close difference <= 0.002 % for most symbols; isolated outliers NVDA 0.106 %,
+  SPY 0.2 %, IWM 0.062 % (one day each); median volume difference 0.
+* Older Sina data has isolated bad segments (NVDA 2009–2011, MSFT 2014-07-15/16, JPM and V 2011-12-29). The automatic
+  split detector must therefore require a ratio change that **persists for at least 5 sessions** and is close to a
+  plausible ratio; isolated deviations are data errors → keep the Nasdaq value, flag the bar.
+
+### 5.5 Operational rules
+
+* **MVP:** store and serve the Nasdaq `split` basis as the default for charts, indicators, replay and backtests; live
+  quotes are on the same basis. Store Sina `raw` bars in parallel where available (cheap) so that `raw` and `total`
+  can be offered as API options (`adjust=raw|split|total`).
+* A new split silently rewrites the whole Nasdaq history. Detect it by (a) Nasdaq `/calendar/splits?date=today`
+  (upcoming and recent ~6 months) and (b) an **overlap check** on every incremental refresh: re-fetch the last 10
+  sessions; if stored closes differ from fresh ones by a common ratio, mark the symbol dirty, re-download its full
+  history, and let the simulator apply the split to positions (`qty × ratio`, `avg_cost / ratio`), open orders
+  (limit/stop prices ÷ ratio, qty × ratio) and alerts.
+* Paper-trading dividends: on the ex-date credit `shares_held_at_previous_close × D` to cash (debit for shorts);
+  record as a ledger entry with the source. If dividend data for a symbol is unavailable, say so in the UI instead of
+  silently ignoring it.
+* Never mix bases in one series; every bar carries its `adjustment` tag and the cache key includes it.
+
+## 6. Symbology mapping
+
+Canonical form recommended for the platform: upper-case ticker in the **Nasdaq / CQS "dot" style** (`BRK.B`), plus an
+`asset_class` (`stock`, `etf`, `index`, `crypto`) and the listing exchange; indices and crypto get reserved prefixes
+(`^SPX`, `BTC-USD`). Each provider adapter owns a pure function `to_provider_symbol(instrument) -> str | None`
+(`None` = not supported → the chain skips that provider).
+
+| Canonical | Nasdaq API | Sina daily / minute | Sina `hq` | Tencent `qt` | Tencent kline / minute | Yahoo [D] | SEC |
+|---|---|---|---|---|---|---|---|
+| `AAPL` (stock) | `AAPL` + `assetclass=stocks` | `aapl` | `gb_aapl` | `usAAPL` | `usAAPL.OQ` | `AAPL` | ticker `AAPL` → CIK `0000320193` |
+| `BRK.B` | `BRK.B` (`historical` echoes `BRK/B`; `BRK-B` and `BRK%2FB` fail) | `brk.b` | **not supported**: `gb_brk.b` returns an empty string [V] | `usBRK.B` | `usBRK.B.N` | `BRK-B` | `BRK-B` in `company_tickers.json`, `brk-b` in `ticker.txt` |
+| `SPY` (ETF) | `SPY` + `assetclass=etf` | `spy` | `gb_spy` | `usSPY` | `usSPY.AM` | `SPY` | — (no operating-company fundamentals) |
+| `^SPX` S&P 500 | not available | `.inx` | `gb_$inx` | `us.INX` | — | `^GSPC` | — |
+| `^DJI` Dow Jones | not available | `.dji` | `gb_$dji` | `us.DJI` | — | `^DJI` | — |
+| `^IXIC` Nasdaq Composite | `COMP` + `assetclass=index` | `.ixic` | `gb_$ixic` | `us.IXIC` | — | `^IXIC` | — |
+| `^NDX` Nasdaq-100 | `NDX` + `assetclass=index` | not probed | not probed | not probed | — | `^NDX` | — |
+| `^VIX` | not available (FRED `VIXCLS` daily) | — | — | — | — | `^VIX` | — |
+| `0700.HK` Tencent | — | — | `hk00700` | `hk00700` | `hk00700` | `0700.HK` | — |
+| `600519.SS` Moutai | — | `sh600519` (CN kline API) | `sh600519` | `sh600519` | `sh600519` | `600519.SS` | — |
+| `BTC-USD` | `BTC` + `assetclass=crypto` | — | — | — | — | `BTC-USD` | — |
+
+Crypto venue symbols for `BTC-USD`: Coinbase `BTC-USD`, Kraken request `XBTUSD` (result key `XXBTZUSD`), Bitstamp
+`btcusd`, Gemini `btcusd`, Bitfinex `tBTCUSD`, Binance `BTCUSDT`, OKX `BTC-USDT`, KuCoin `BTC-USDT` (the last three
+quote in USDT, not USD).
+
+Rules and pitfalls:
+
+* The Tencent exchange suffix (`.OQ` Nasdaq, `.N` NYSE, `.AM` NYSE Arca) is not derivable with certainty for every
+  venue: resolve it once by calling `qt.gtimg.cn/q=us<TICKER>` and reading field 2, then persist it in
+  `provider_symbols`.
+* Nasdaq Trader lists three dialects per security (`ABR$D` / `ABRpD` / `ABR-D`); only common and class shares map
+  cleanly across providers. Keep preferreds, warrants, units and rights out of the tradable universe by default.
+* Sina truncates history at ticker changes, and SEC `company_tickers.json` carries only current tickers. Persist the
+  CIK (and optionally the FIGI) with every instrument so that renames can be followed.
+* URL-encode `|` as `%7c` in Nasdaq `watchlist`/`basic` parameters and `$` as `%24` in Sina index codes if the HTTP
+  client does not do it.
+
+## 7. Recommended provider architecture
+
+### 7.1 Principles
+
+1. **Thin async adapters, one per source**, built on `httpx.AsyncClient` (one client per host group so that headers,
+   timeouts and HTTP/2 settings are isolated). No scraping library dependencies.
+2. **Capability-based chains**: each data type has an ordered provider list; the first healthy provider that supports
+   the instrument answers; failures fall through.
+3. **Users never trigger upstream requests.** Browsers read the platform's cache/DB; background jobs and one shared
+   poller per source talk to the outside. Upstream load depends on the number of *distinct symbols*, not users.
+4. **Provenance on every datum**: `source`, `as_of`, `received_at`, `delay_class`, `adjustment`, `stale`.
+5. **Deterministic synthetic provider** implements the same interface: last resort in `hybrid` mode, the only
+   provider in `synthetic` mode, and the test double for CI.
+6. **Blocked means blocked**: 403/451/challenge pages open the circuit and alert the operator. No header rotation, no
+   fingerprint tricks, no proxy pools.
+
+### 7.2 Canonical DTOs
+
+```python
+Interval   = Literal["1m", "5m", "15m", "30m", "1h", "1d"]
+Adjustment = Literal["raw", "split", "total"]
+DelayClass = Literal["realtime", "delayed", "eod", "stale", "synthetic", "unknown"]
+
+@dataclass(frozen=True, slots=True)
+class Bar:
+    symbol: str                 # canonical
+    interval: Interval
+    ts: datetime                # bar START, tz-aware UTC (daily: 00:00 UTC of the session date)
+    session_date: date          # exchange-local trading date
+    open: Decimal; high: Decimal; low: Decimal; close: Decimal
+    volume: int | None          # None when the source has no volume (indices, Nasdaq minute line)
+    adjustment: Adjustment
+    source: str
+    fetched_at: datetime
+
+@dataclass(frozen=True, slots=True)
+class Quote:
+    symbol: str
+    price: Decimal              # last trade (extended-hours trade outside the regular session if available)
+    bid: Decimal | None; ask: Decimal | None
+    prev_close: Decimal | None  # filled from OUR daily bars when the source is unreliable (Nasdaq pre-market)
+    day_open: Decimal | None; day_high: Decimal | None; day_low: Decimal | None
+    volume: int | None
+    as_of: datetime             # provider timestamp converted to UTC (or received_at if the source has none)
+    received_at: datetime
+    session: Literal["pre", "regular", "post", "closed"]   # from CalendarService, not from the provider
+    delay_class: DelayClass
+    source: str
+
+@dataclass(frozen=True, slots=True)
+class Split:    symbol: str; ex_date: date; numerator: Decimal; denominator: Decimal; source: str
+@dataclass(frozen=True, slots=True)
+class Dividend: symbol: str; ex_date: date; amount: Decimal; currency: str; pay_date: date | None; record_date: date | None; source: str
+```
+
+Prices are `Decimal` in DTOs and scaled integers (1e-4 or 1e-6) or `NUMERIC` in storage; never binary floats in the
+ledger path.
+
+### 7.3 Provider interface and errors
+
+```python
+class Capability(StrEnum):
+    QUOTES = "quotes"; DAILY_BARS = "daily_bars"; INTRADAY_BARS = "intraday_bars"; INTRADAY_LINE = "intraday_line"
+    SYMBOLS = "symbols"; SEARCH = "search"; SPLITS = "splits"; DIVIDENDS = "dividends"
+    FUNDAMENTALS = "fundamentals"; PROFILE = "profile"; NEWS = "news"; EVENTS = "events"
+    RATES = "rates"; FX = "fx"; MARKET_STATUS = "market_status"
+
+class MarketDataProvider(Protocol):
+    id: str                                  # "nasdaq", "sina", "tencent", "sec", "treasury", "fred", "coinbase", "synthetic", ...
+    host_groups: tuple[str, ...]             # rate-limit / circuit-breaker keys
+    capabilities: frozenset[Capability]
+    asset_classes: frozenset[str]
+    max_quote_batch: int                     # nasdaq 20, sina 50, tencent 50 (20 verified for each)
+    def to_provider_symbol(self, inst: Instrument) -> str | None: ...
+    async def quotes(self, insts: Sequence[Instrument]) -> dict[str, Quote]: ...
+    async def daily_bars(self, inst: Instrument, start: date, end: date, adjustment: Adjustment) -> list[Bar]: ...
+    async def intraday_bars(self, inst: Instrument, interval: Interval, start: datetime, end: datetime) -> list[Bar]: ...
+    # ... one coroutine per capability; unsupported ones raise NotSupported
+
+class ProviderError(Exception): ...
+class RateLimited(ProviderError):      retry_after: float | None
+class Blocked(ProviderError): ...        # 403 / 451 / challenge page
+class Unavailable(ProviderError): ...    # timeout, reset, 5xx, vendor error for all symbols
+class SymbolNotSupported(ProviderError): ...
+class NoData(ProviderError): ...         # valid symbol, empty answer for this request
+class SchemaChanged(ProviderError): ...  # parse failure → circuit opens, operator alert, body sample logged
+```
+
+Resolution algorithm for one request `(capability, instrument, params)`:
+
+```
+for p in chain[capability]:
+    if not p.enabled or instrument.asset_class not in p.asset_classes: continue
+    if p.to_provider_symbol(instrument) is None:                       continue
+    if circuit[p.host_group].is_open():                                continue
+    if not limiter.try_reserve(p.host_group, priority):                continue   # backfill never starves quotes
+    try:    data = await p.call(...); validate(data); cache.put(...); return data
+    except SymbolNotSupported: negative_cache(p, instrument, 24h); continue
+    except NoData:             negative_cache(p, request, 5min);   continue
+    except RateLimited as e:   circuit.open(p.host_group, e.retry_after or 60s, backoff=True); continue
+    except Blocked:            circuit.open(p.host_group, 6h); alert(); continue
+    except (Unavailable, SchemaChanged): circuit.record_failure(...); continue
+if cache.has_stale(request): return stale copy flagged stale=True
+if mode == "hybrid":         return synthetic provider result flagged delay_class="synthetic"
+raise MarketDataUnavailable
+```
+
+### 7.4 Default chains
+
+The chain table is in section 1.1. Additional rules:
+
+* **Quotes:** primary and secondary are polled **alternately**, not redundantly (e.g. Nasdaq at t = 0 s, Sina at
+  t = 7.5 s for a 15 s cycle) once both are healthy; this halves per-host load and gives a continuous cross-check. A
+  quote replaces the cached one only if its `as_of` is newer or the cached one is older than two poll periods.
+* **Daily bars:** Nasdaq `chart` (`split` basis, 1990+) is primary; Nasdaq `historical` is the automatic fallback for
+  class shares (`BRK.B`, `BF.B`; 10 years); Sina `getDailyK` supplies the `raw` basis and is the fallback for `split`
+  through our own factors; Tencent `usfqkline` (800 rows per request) is the third option and is tagged `total`.
+* **Indices:** `^IXIC`/`^NDX` from Nasdaq; `^SPX`/`^DJI` quotes from Sina/Tencent and daily history from Sina `.inx`
+  (2004+) with FRED `SP500` (10 years) as a cross-check. Use `SPY`/`QQQ`/`DIA` ETFs as the default benchmarks: they
+  have full keyless OHLCV history and identical handling to stocks.
+* **Fundamentals:** SEC `companyfacts` (requires the operator's declared User-Agent) → Nasdaq `financials` (4 periods,
+  no configuration needed) → keyed vendor.
+
+### 7.5 Caching and refresh policy
+
+| Data type | Store | Refresh / TTL | Serve stale on error |
+|---|---|---|---|
+| Quotes, regular session, "hot" symbols (open positions/orders, visible charts) | memory (+ last value in DB) | poll every **15 s** (configurable 10–60 s) | up to 5 min, flagged `stale`; after that the symbol shows "no live data" and market orders are rejected or queued (product decision) |
+| Quotes, "warm" symbols (watchlists) | memory | 60 s | 10 min |
+| Quotes, pre/post-market | memory | 60 s | 15 min |
+| Quotes, market closed | DB snapshot | one fetch 20 min after the close, then none until 04:00 ET | until next session |
+| Intraday minute line / bars (today) | memory + DB | 60 s while a client watches the chart; final fetch after the close, then immutable | yes |
+| Daily bars before today | DB | immutable; incremental job once per session after the close (first try 16:30 ET, retry every 30 min until the new bar appears), 10-session overlap check | indefinitely |
+| Today's daily bar | derived | from the live quote (`day_open/high/low`, `price`, `volume`) | — |
+| Splits / dividends / earnings calendars | DB | daily 06:00 ET for today ± 14 days; per-symbol dividend history weekly for held or watched symbols | 30 days |
+| Symbol universe (Nasdaq Trader + screener + SEC tickers) | DB | daily 07:00 ET, conditional GET | 30 days |
+| Company profile | DB | 30 days | 180 days |
+| Fundamentals (`companyfacts`) | DB (gzip JSON + extracted metric rows) | 24 h, or when `submissions` shows a new 10-K/10-Q | 90 days |
+| News per symbol | DB | on demand, at most every 10 min per symbol; 30 min background for held symbols | 24 h |
+| Treasury yields, FRED series, SOFR/EFFR | DB | once per day (18:30 ET, retry 08:30 ET) | 30 days |
+| FX reference rates | DB | daily 17:00 CET | 7 days |
+| Crypto quotes | memory | 5–10 s | 2 min |
+| Crypto candles | DB | closed candles immutable; current candle every 60 s | yes |
+| Market status | memory | computed locally from the calendar every second; Nasdaq `/market-info` cross-check every 5 min | — |
+| Symbol search | local `instruments` table (prefix + trigram); Nasdaq autocomplete as fallback | 5 min LRU | — |
+
+Cross-cutting: **single-flight** (concurrent identical requests share one upstream call); negative caching (unknown
+symbol 24 h, vendor error 5 min); cache keys include provider-independent parameters plus `adjustment`; all TTLs are
+settings.
+
+**Scaling the poller.** With batch size 20 and a 15 s cycle, 20 hot symbols cost 4 requests/min per source; 200 hot
+symbols would cost 40 requests/min (0.67 req/s) on one host — above the conservative budget below. Therefore: tiers
+(hot 15 s / warm 60 s / cold on demand), alternate sources, and a configurable cap on simultaneously "hot" symbols
+(default 100) with the UI showing the actual refresh age per symbol.
+
+**Own bar recorder.** No keyless source offers deep 1-minute history (section 9.2). The poller should therefore
+aggregate its quote samples into 1-minute bars (OHLC from samples, volume from differences of cumulative day volume),
+and an end-of-day job should replace/complete them with Sina `getMinK` bars. The platform thereby accumulates its own
+intraday history for replay from the day it is installed.
+
+### 7.6 Pacing: token buckets per host group
+
+| Host group | Sustained rate | Burst | Concurrency | Timeouts (connect / read) | Basis |
+|---|---|---|---|---|---|
+| `api.nasdaq.com`, `www.nasdaq.com` | 1 request / 2 s | 2 | 1 | 5 s / 10 s (30 s for multi-year `chart`) | verified without any 429 at 1 per 3.5 s (bulk) and 4 per minute (polling); faster is untested |
+| `hq.sinajs.cn` | 1 / 3 s | 2 | 1 | 5 s / 5 s | verified at 4 per minute |
+| `stock.finance.sina.com.cn` | 1 / 3 s | 1 | 1 | 5 s / 30 s | verified at 1 per 3.5 s; one 17 s response seen |
+| `qt.gtimg.cn` | 1 / 3 s | 2 | 1 | 5 s / 5 s | verified at 4 per minute |
+| `web.ifzq.gtimg.cn` | 1 / 3 s | 1 | 1 | 5 s / 15 s | one WAF 501 in 12 calls |
+| `www.sec.gov`, `data.sec.gov` | 2 / s | 5 | 2 | 5 s / 20 s | documented cap 10 / s |
+| `fred.stlouisfed.org` | 1 / 2 s | 2 | 1 | 5 s / 20 s | — |
+| `home.treasury.gov` | 1 / 5 s | 1 | 1 | 5 s / 30 s | 632 KB full-history file |
+| `markets.newyorkfed.org`, `api.frankfurter.dev`, ECB | 1 / 2 s | 2 | 1 | 5 s / 10 s | a few calls per day |
+| `www.nasdaqtrader.com` | 1 / 10 s | 1 | 1 | 5 s / 30 s | 3 files per day |
+| `api.exchange.coinbase.com` | 3 / s | 6 | 2 | 3 s / 5 s | documented 10 / s, burst 15 |
+| `api.kraken.com`, `www.bitstamp.net` | 1 / s | 2 | 1 | 3 s / 5 s | conservative |
+| Yahoo hosts (optional provider) | 1 / 2 s | 1 | 1 | 5 s / 10 s | circuit opens for >= 30 min on the first 429 |
+| Keyed vendors | plan limits as two buckets (per minute and per day): Alpha Vantage 25/day; Twelve Data 8/min + 800/day; Tiingo 50/h + 1,000/day | — | 1 | — | documented |
+
+Implementation notes: asynchronous token bucket keyed by host group; three priorities (`interactive` > `polling` >
+`backfill`) — backfill may only take a token when the bucket is at least half full; ±10 % jitter on every periodic
+job; a global cap on concurrent outbound requests (default 8); the `Retry-After` header always overrides the bucket.
+
+### 7.7 Failure handling
+
+| Signal | Classification | Action |
+|---|---|---|
+| HTTP 429 | `RateLimited` | honour `Retry-After`, else 60 s; open the circuit for the host group; double the pause on each consecutive 429 up to 30 min (Yahoo: start at 30 min — the block observed today lasted longer than the whole test) |
+| HTTP 403 / 451, Cloudflare or WAF challenge HTML, proxy policy denial | `Blocked` | open circuit for 6 h, operator alert, **no evasion** |
+| timeout, connection reset, HTTP 5xx | `Unavailable` | one retry after 2–5 s (jittered), then fail over; circuit opens after 5 consecutive failures or > 50 % of the last 20 calls; half-open probe after 60 s, doubling to 15 min |
+| HTTP 200 with error envelope (Nasdaq `rCode != 200` or `data == null`; Alpha Vantage `Information` / `Note`; Tencent `code != 0`; HTML where JSON was expected) | per content | "symbol not exists" → `SymbolNotSupported` (no circuit penalty); vendor error → `NoData` for that request; counts toward the circuit only if it hits several symbols in a row |
+| JSON/CSV shape differs from the adapter's expectations | `SchemaChanged` | open circuit until a scheduled probe (every 30 min) parses again; log a truncated body sample; alert |
+
+Validation before data is accepted: `price > 0`; after zero → missing substitution `high >= max(open, close)` and
+`low <= min(open, close)`; timestamps not in the future (beyond 2 min clock skew); daily change beyond ±50 % without a
+known corporate action → quarantine and cross-check with the next provider; quotes whose `as_of` does not advance for
+more than 3 poll periods during the regular session are labelled `stale`; a primary/secondary disagreement above 1 %
+on a liquid symbol marks both `suspect` and prefers the newer `as_of`.
+
+### 7.8 Operator-configurable settings
+
+| Setting (suggested name) | Default | Purpose |
+|---|---|---|
+| `MARKET_DATA_MODE` | `auto` | `live` (real sources only), `synthetic` (generator only: demos, CI, air-gapped installs), `hybrid` (live with labelled synthetic fallback), `auto` (run the start-up self-test; choose `live` if at least one quote and one history provider pass, else `synthetic` with a banner) |
+| `MD_CHAIN_<DATATYPE>` | section 1.1 | ordered provider ids per data type, e.g. `MD_CHAIN_QUOTES=nasdaq,sina,tencent` |
+| `MD_PROVIDER_<ID>_ENABLED` | Nasdaq, Sina, Tencent, Treasury, FRED, NY Fed, Coinbase, Kraken, Bitstamp on; SEC on only when a declared UA is set; Yahoo and keyed vendors off | per-provider switch (some operators will not want traffic to mainland-China hosts) |
+| `MD_BROWSER_USER_AGENT` | a current desktop Chrome string | required by `api.nasdaq.com` |
+| `MD_DECLARED_USER_AGENT` | unset | `AppName/1.x (contact e-mail)` for SEC (mandatory there) and FRED |
+| `HTTPS_PROXY`, `SSL_CERT_FILE` / `MD_CA_BUNDLE` | environment | outbound proxy and trust store (TLS verification is never disabled) |
+| `ALPHAVANTAGE_API_KEY`, `TWELVEDATA_API_KEY`, `TIINGO_API_TOKEN`, `FRED_API_KEY`, `MASSIVE_API_KEY`, `FINNHUB_API_KEY`, `ALPACA_API_KEY_ID` / `ALPACA_API_SECRET_KEY` | unset | optional keyed providers; stored encrypted, never sent to browsers |
+| `MD_QUOTE_POLL_SECONDS` / `_WARM_SECONDS` / `_EXTENDED_SECONDS` | 15 / 60 / 60 | poll cadence per tier |
+| `MD_MAX_HOT_SYMBOLS` | 100 | cap on symbols polled at the hot cadence |
+| `MD_RATE_<HOSTGROUP>` | section 7.6 | `rate/burst/concurrency` overrides |
+| `MD_BACKFILL_YEARS` | 20 | history requested on first use of a symbol |
+| `MD_UNIVERSE_FILTER` | US common stocks and ETFs, no test issues | which listings become tradable instruments |
+| `MD_SYNTH_SEED`, `MD_SYNTH_UNIVERSE` | `1`, built-in list | synthetic generator configuration (section 8) |
+| `MD_DISCLAIMER_TEXT` | built-in | shown wherever quotes are displayed |
+
+### 7.9 Storage sketch (SQLite default, PostgreSQL optional)
+
+```
+instruments(id, symbol, name, asset_class, exchange, currency, round_lot, is_etf, sector, industry, country,
+            ipo_year, cik, figi, status, updated_at)
+provider_symbols(instrument_id, provider, provider_symbol, verified_at)
+bars_daily(instrument_id, adjustment, session_date, open, high, low, close, volume, source, fetched_at,
+           PRIMARY KEY (instrument_id, adjustment, session_date))
+bars_intraday(instrument_id, interval, ts, open, high, low, close, volume, source,
+              PRIMARY KEY (instrument_id, interval, ts))            -- retention policy per interval
+quotes_last(instrument_id PRIMARY KEY, price, bid, ask, prev_close, day_open, day_high, day_low, volume,
+            as_of, received_at, delay_class, source)
+splits(instrument_id, ex_date, numerator, denominator, source)      dividends(instrument_id, ex_date, amount, currency, pay_date, record_date, source)
+fundamentals_facts(cik, taxonomy, tag, unit, period_start, period_end, value, form, fy, fp, filed, accession)
+news_items(id, instrument_id, published_at, title, url, source, summary, fetched_at, UNIQUE(url))
+rates(series, obs_date, value, source, PRIMARY KEY (series, obs_date))
+provider_health(host_group PRIMARY KEY, state, opened_until, consecutive_failures, last_ok_at, last_error)
+http_cache(url_hash PRIMARY KEY, etag, last_modified, fetched_at, body BLOB)
+```
+
+Sizing: 20 years of daily bars = ~5,030 rows per symbol; 500 actively used symbols ≈ 2.5 M rows — fine for SQLite.
+Backfill **on first use of a symbol**, not for the whole 13,000-symbol universe (that would be ~65 M rows and ~11 h
+of paced downloads at 1 request per 3 s).
+
+### 7.10 Attribution and terms
+
+* Label every screen that shows prices: data may be delayed or inaccurate, simulation/education only, not investment
+  advice; show `source` and `as_of` in tooltips.
+* Nasdaq, Sina, Tencent and Yahoo endpoints are **unofficial website back-ends** without redistribution rights. A
+  self-hosted, virtual-money simulator that fetches on behalf of its own users at low frequency is the least
+  problematic use, but the platform must not expose bulk export or public API endpoints for third-party data, and
+  operators with commercial intent should configure a licensed (keyed) provider.
+* SEC and Treasury data are US-government public information. FRED requires the notice quoted in 3.11.1 when its API
+  is used and owner permission for third-party copyrighted series (S&P 500, DJIA). Seeking Alpha's feed is
+  personal/non-commercial only — leave it disabled by default.
+
+### 7.11 Health and self-test
+
+At start-up (and from an admin button) run one paced probe per enabled provider — batch quote for `AAPL,MSFT,SPY`, five
+daily bars, one rates file — and expose `GET /api/admin/market-data/health` with per-host-group circuit state, last
+success, rolling error rate, latency percentiles and remaining token budgets. The same probe decides `auto` mode.
+
+## 8. Deterministic synthetic market data generator
+
+A stdlib-only reference prototype (~280 lines, `synth.py` in the research scratch area, not committed) was written and
+measured today. This section is its specification; the production module should be a clean re-implementation with the
+golden tests of 8.5.
+
+### 8.1 Requirements
+
+| # | Requirement | How it is met |
+|---|---|---|
+| R1 | Bit-exact output on every OS, CPU, Python version and process | integer arithmetic only; randomness = BLAKE2b of a text key; no `random`, no floats in the path, no `hash()`, no libm |
+| R2 | Random access: a bar is a pure function of `(seed, symbol, session index)` — independent of request order, caching, or which other symbols exist | counter-based hashing; price path always integrated outward from a fixed anchor session |
+| R3 | Hierarchical consistency: minute bars aggregate **exactly** to the daily bar (O, H, L, C, V), quotes lie inside the minute bar | top-down construction (daily first, then a bridge through O → H/L → C) with exact integer volume allocation |
+| R4 | Plausible stylised facts so that charts, indicators and risk numbers look sane | market factor + beta, volatility regimes, fat-tail shocks, overnight gaps, volume coupled to absolute return, U-shaped intraday volume |
+| R5 | Same provider interface as live sources | `SyntheticProvider` implements `quotes`, `daily_bars`, `intraday_bars`, `symbols`, … |
+| R6 | Works for unknown symbols | parameters derived from the hash of `(seed, symbol)`; an optional table pins well-known tickers to realistic levels |
+
+### 8.2 Algorithm
+
+**Units.** Prices are integers in 1e-4 USD (`PIP = 10_000` per dollar); returns are integers in ppm
+(`PPM = 1_000_000`); published bar prices are rounded to cents (`(x + 50) // 100 * 100`), the internal path is not, so
+rounding never accumulates.
+
+**Hash primitives.**
+
+```python
+def u64(*parts) -> int:                       # 64-bit uniform
+    return int.from_bytes(hashlib.blake2b("|".join(map(str, parts)).encode(), digest_size=8).digest(), "big")
+
+def uniform_int(n, *parts) -> int:            # integer in [0, n)
+    return u64(*parts) % n
+
+def gauss_milli(*parts) -> int:               # ~N(0,1) in units of 1e-3, Irwin-Hall with 12 uniform 16-bit terms
+    h = hashlib.blake2b("|".join(map(str, parts)).encode(), digest_size=24).digest()
+    s = sum(int.from_bytes(h[i:i+2], "big") for i in range(0, 24, 2))
+    return (s - 6 * 65535) * 1000 // 65536
+```
+
+Key strings are `"|"`-joined decimal/str representations, e.g. `"synth-v1|AAPL|idio|1742"`. Python's floor division
+semantics for negative integers are part of the contract (a port to another language must replicate them).
+
+**Session index.** `k = number of sessions between REF_DATE (2020-01-02) and the date`, `k = 0` at the anchor,
+negative before it. The prototype counts weekdays; production must use `CalendarService` sessions (8.4).
+
+**Per-symbol parameters** (`params(seed, symbol)`): reference price at the anchor (`ref_price`: table value or
+`5 + uniform_int(495)` dollars), market beta in 1e-3 (`400 + uniform_int(1400)`), total annual volatility 15–59 %
+converted to daily ppm with `× 63 / 1000` (≈ 1/√252), idiosyncratic sigma `sqrt(total² − (beta × 10_000 ppm)²)` via
+`math.isqrt`, drift `150 + uniform_int(300)` ppm per session (≈ 3.8–11 % p.a.) plus `sigma²/2` volatility-drag
+compensation, base volume `(1 + uniform_int(60)) × 500_000` shares, quoted spread 1–8 bps.
+
+**Daily return** for session `k`:
+
+```
+reg   = regime_milli(seed, k)                 # value-noise: knots every 40 sessions, 0.6 … 2.2, normalised by RMS 1.230
+m     = gauss_milli(seed, "MKT", k)           # one market shock per session, shared by ALL symbols
+e     = gauss_milli(seed, symbol, "idio", k)
+if uniform_int(100, seed, symbol, "jump", k) < 2:  e *= 3          # 2 % of days: 3-sigma-scale shock (fat tails)
+total = mu + beta*MARKET_SIGMA_PPM//1000 * m//1000 * reg//1000
+           + sigma_idio * e // 1077 * reg // 1000                  # 1077 = 1000*sqrt(0.98 + 0.02*9)
+total = clamp(total, -350_000, +350_000)                           # ±35 % hard limit
+share = 15 + uniform_int(35, seed, symbol, "gapshare", k)          # 15–49 % of the move happens overnight
+overnight = total * share // 100 ;  intraday = total - overnight
+```
+
+with `MARKET_SIGMA_PPM = 10_000` (1 % per day ≈ 16 % annualised).
+
+**Price path.** Forward from the anchor: `open_k = close_{k-1} + close_{k-1} × overnight // PPM`,
+`close_k = max(100, open_k + open_k × intraday // PPM)`. Backward (dates before the anchor): the inverse recurrences
+with integer division. Paths are computed in buckets of 2,048 sessions starting at the anchor and memoised, so the
+value at `k` is independent of the query pattern.
+
+**Daily bar.** `wick = max(sigma_idio, beta × sigma_mkt) × reg`; `high = max(O, C) × (1 + |g_hi| × wick / 2000)`,
+`low = min(O, C) × (1 − |g_lo| × wick / 2000)`; volume
+`= base × (1 + 3 × |total| / (sigma_idio + beta × sigma_mkt)) × U(0.6, 1.5) × reg`; finally round O/H/L/C to cents
+and enforce `H >= max(O, C)`, `L <= min(O, C)`.
+
+**Minute bars (top-down).** For `n = 390` regular minutes: draw `t_hi`, `t_lo` uniformly; anchors on minute closes
+`{-1: O, t_hi: H (only if H > max(O, C)), t_lo: L (only if L < min(O, C)), n-1: C}`; between consecutive anchors
+interpolate linearly and add a **bridge noise** (`gauss_milli` per minute minus the linear interpolation of the two end
+noises, i.e. zero at both anchors) scaled by `(H − L) / 12_000` per milli-sigma; round to cents and clip to `[L, H]`.
+Minute `i` has `open = close_{i-1}` (minute 0 opens at `O`), `high/low = max/min(open, close)`. Volume weights
+`(1000 + 6000 × (2i − n)² / n²) × U(700, 1300)` (U-shape: first and last minutes ≈ 7× the midday level), allocated by
+integer division with the remainder added to the last minute → `Σ volume_i == V` exactly.
+
+**Quote at second `s` of the session.** Linear interpolation from the minute's open to its close, rounded to cents;
+`bid/ask = last ∓ max($0.005, last × spread_bps / 20_000)`.
+
+### 8.3 Measured behaviour of the prototype (Python 3.13, this container)
+
+| Check | Result |
+|---|---|
+| Speed | 5,462 daily bars for one symbol in 0.24–0.4 s (cold); 10 symbols × 21 years = 54,620 bars in 3.85 s; 390 minute bars in 2–4 ms |
+| Aggregation | 126 symbol-days tested: 0 mismatches between `agg(1-minute)` and the daily bar in O, H, L, C and V |
+| Determinism | identical output across separate interpreter processes and different `PYTHONHASHSEED` values; golden values `u64("synth-v1","x",1) = 15120648244417037020`, `gauss_milli("synth-v1","MKT",5) = 1606` |
+| Stylised facts (20 years) | AAPL annualised vol 0.276 (target 0.28), excess-kurtosis-type statistic 5.17 (fat tails), lag-1 autocorrelation of absolute returns 0.108 (volatility clustering); SPY vol 0.161; correlation AAPL–MSFT 0.456, AAPL–SPY 0.686 |
+
+### 8.4 Production extensions (design)
+
+1. **Real calendar.** Session index from `CalendarService` (XNYS); early-close days use `n = 210` minutes. The
+   generator version string must include the calendar data version, or the session list must be frozen into the
+   seed's metadata, so that a calendar update cannot shift historic synthetic prices.
+2. **Random access cost.** Persist (or lazily cache) path checkpoints every 256 sessions per `(seed, symbol)` so a
+   cold request integrates at most 256 steps.
+3. **Live clock.** In `synthetic` mode "now" maps to `(current session, second of session)`; outside sessions the
+   quote is the last close. A replay clock (historical date, speed factor) uses the same functions — nothing is
+   stored, everything is recomputed on demand.
+4. **Extended hours** (optional): reserve part of the overnight return for pre-market (04:00–09:30) and after-hours
+   (16:00–20:00) bridges with 1/20 of the regular volume.
+5. **Corporate actions.** Deterministic synthetic dividends (quarterly, yield 0–4 % from the symbol hash) and rare
+   splits (when the raw price exceeds a hash-chosen threshold) to exercise the ledger logic; exposed through the same
+   `splits`/`dividends` capabilities; the path above is then defined as the `split` basis.
+6. **Other asset classes.** Crypto: `24/7` calendar, 1,440 minutes per UTC day, no overnight gap, higher sigma;
+   indices and ETFs: beta 1 (or sector betas) and zero idiosyncratic sigma, exactly like `SPY` in the prototype.
+7. **Universe and metadata.** A built-in list of ~50 fictional or well-known tickers with sector, name and
+   `ref_price`; unknown tickers are accepted and parameterised by hash (R6).
+8. **Versioning.** `SYNTH_VERSION` is part of every hash key in production (`"v1|seed|…"`); any change to formulas
+   bumps it. Stored orders/trades reference `(mode, seed, version)`.
+
+### 8.5 Tests to ship with it
+
+* **Golden vectors**: the two hash values above plus a table of ~20 `(symbol, date) → (O, H, L, C, V)` and
+  `(symbol, date, minute) → bar` tuples checked into the repository; the test runs under two different
+  `PYTHONHASHSEED` values and (in CI) on Linux and macOS/Windows runners.
+* **Properties** (Hypothesis or plain loops): aggregation exactness for random `(symbol, date)`; `L <= O, C <= H`;
+  prices >= $0.01; volumes >= 0; `quote` inside `[low, high]` of its minute; independence from call order
+  (shuffle requests, compare).
+* **Statistical acceptance bands** on a fixed seed: annualised vol within ±15 % of the target, kurtosis above 4,
+  autocorrelation of |r| above 0.05, pairwise correlation increasing with beta.
+
+### 8.6 Synthetic intraday inside real daily bars (hybrid replay)
+
+No keyless source provides multi-year intraday history (section 9.2), but 20+ years of real daily bars are available.
+The minute-bar stage of the generator takes `(O, H, L, C, V)` as *input*, so it can be driven by a **real** daily bar:
+
+```
+real = daily_bars_real(symbol, date)                     # Nasdaq split basis, cleaned (zero → missing, cents)
+mins = synth_minute_bars(seed, symbol, date, O=real.open, H=real.high, L=real.low, C=real.close, V=real.volume)
+assert aggregate(mins) == real                           # exact by construction
+```
+
+Properties: every simulated day opens, peaks, bottoms and closes at the real prices and trades the real volume; the
+path in between is deterministic fiction keyed by `(seed, symbol, date)`; overnight gaps are the real gaps. This gives
+historical replay at minute (or second) resolution for any date with a daily bar, at zero storage cost.
+
+Rules: tag such bars `source = "synthetic-intraday/<daily source>"` and `delay_class = "synthetic"`; state in the UI
+that intraday paths in replay are simulated; do not present them as historical intraday data nor use them to evaluate
+intraday strategies; when real minute bars exist (own recorder, Sina `getMinK` for recent sessions), prefer them.
+Input hygiene: convert provider floats to integer pips with rounding; if `H < max(O, C)` or `L > min(O, C)` after
+cleaning (bad vendor rows), widen H/L to include O and C before generating.
+
+## 9. Feasibility from this container (keyless sources only)
+
+Environment: Linux sandbox, Python 3.13.18, `httpx` 0.29.0 and curl 8.5.0, all HTTPS through a TLS-re-terminating
+egress proxy on a shared US datacenter address. Pacing: >= 3 s between requests to one host for bulk work, one
+batched request per host per poll cycle for quotes. Test universe (20 symbols): AAPL, MSFT, NVDA, AMZN, GOOGL, META,
+TSLA, AVGO, JPM, V, WMT, XOM, UNH, KO, DIS, IBM, BRK.B, SPY, QQQ, IWM.
+
+### 9.1 (i) 10+ years of daily bars for ~20 symbols — **feasible** [V]
+
+Run at 13:53 UTC, requested range 2006-12-10 → 2026-12-10 (20 years), 3.5 s spacing per host, the two sources in
+parallel:
+
+| Source | Request per symbol | Symbols OK | Wall time | Latency median / max | Payload per symbol | Result |
+|---|---|---|---|---|---|---|
+| Nasdaq `chart` | `GET https://api.nasdaq.com/api/quote/{SYM}/chart?assetclass={stocks\|etf}&fromdate=2006-12-10&todate=2026-12-10` | **19 / 20** | 75.8 s | 2.8 s / 4.66 s | 0.8–1.0 MB JSON | 5,030 rows for every symbol listed over the whole period (shorter for META, TSLA, AVGO, V); `split` basis. `BRK.B` failed twice with the vendor error. |
+| Sina `getDailyK` | `GET https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20x=/US_MinKService.getDailyK?symbol={sym}&___qn=3` | **20 / 20** | 81.4 s | 1.04 s / 17.28 s | 0.1–0.9 MB | full listing history on the `raw` basis (AAPL 10,092 rows from 1984); truncated at ticker changes (META 2022-06-09, AVGO 2016-02-01) and at 2001-01-02 for XOM, SPY, QQQ |
+
+* No HTTP 429, no `Retry-After`, no blocked responses on either host. Symbol-level failure rate: Nasdaq 5 % (one
+  deterministic class-share case), Sina 0 %.
+* `BRK.B` is covered by Nasdaq `historical` (trailing 10 years, 2,512 rows, one request), by Sina (`brk.b`, raw, full
+  history) and by Tencent (`usBRK.B.N`, 800 rows per request).
+* Every one of the 20 symbols therefore has >= 10 years (or its full life since IPO) from at least two independent
+  keyless sources, except where Sina truncates (META, AVGO) — there Nasdaq alone carries the older part.
+* Cost model: initial backfill ≈ 4 s per symbol per source at polite pacing (20 symbols ≈ 80 s; 500 symbols ≈ 30 min);
+  daily maintenance needs **no** per-symbol request if today's bar is built from the polled quotes, or one small
+  request per symbol after the close for an authoritative bar.
+* Third source: Tencent `usfqkline` (800 rows per call → 7 calls per symbol for 20 years; `total` basis) — verified
+  for single symbols, not bulk-run.
+
+### 9.2 (ii) Quotes every ~15–60 s for ~20 symbols — **feasible** [V]
+
+Method: `httpx` script, one thread per source, **one batched request per source per cycle** for all 20 symbols
+(Kraken: 3 pairs, Coinbase: 1 product), recording status, latency, `Retry-After`, number of symbols returned and how
+many prices changed since the previous poll.
+
+Pre-market run, 13:56–13:58 UTC (08:56–08:58 ET), 8 polls at 15 s:
+
+| Source | Polls OK | Symbols | Latency median / p95 / max | Symbols with a changed price per poll |
+|---|---|---|---|---|
+| Nasdaq `quote/watchlist` | 8 / 8 | 20 / 20 | 3.18 s / 3.27 s / 3.38 s | 14.6 of 20 (extended-hours trades) |
+| Tencent `qt.gtimg.cn` | 8 / 8 | 20 / 20 | 1.0 s / — / 1.18 s | 0 of 20 (frozen at the previous close before 09:30 ET) |
+| Kraken `Ticker` | 8 / 8 | 3 / 3 | 0.32 s | — |
+| Coinbase `ticker` | 8 / 8 | 1 / 1 | 0.31 s | — |
+
+Regular-session run, starting 1 minute after the opening bell (14:31 UTC = 09:31 ET):
+
+<!-- R-TABLE-START -->
+| Source | Cadence | Polls OK | Symbols | Latency median / p95 / max | Changed prices per poll | Quote age at receipt |
+|---|---|---|---|---|---|---|
+| Nasdaq `quote/watchlist` | 15 s | 33 / 33 (interim) | 20 / 20 | 2.52 s / 3.55 s / 3.69 s | 19.5 of 20 | server as-of stamp (no trade time) |
+| Sina `hq.sinajs.cn` | 15 s | 33 / 33 (interim) | 19 / 20 (`BRK.B` unsupported) | 1.42 s / 1.90 s / 2.09 s | 18.4 of 19 | median 5 s, max 10 s |
+| Tencent `qt.gtimg.cn` | 15 s | 33 / 33 (interim) | 20 / 20 | 1.01 s / 1.33 s / 1.41 s | 15.9 of 20 | median 17 s, max 26 s |
+| Kraken `Ticker` | 15 s | 33 / 33 (interim) | 3 / 3 | 0.32 s / 0.43 s / 0.51 s | 2.9 of 3 | — |
+| Coinbase `ticker` | 15 s | 33 / 33 (interim) | 1 / 1 | 0.32 s / 0.45 s / 0.66 s | 1 of 1 | — |
+<!-- R-TABLE-END -->
+
+* **Failure rate 0 %** on every source in both runs; no 429, no `Retry-After` header, no challenge pages.
+  Request volume: 4 requests/minute per host at the 15 s cadence, 1 per minute at 60 s.
+* **Three independent equity quote sources agree**: absolute price difference at the same poll (first ten minutes
+  after the open, the most volatile part of the day) — Nasdaq vs Sina median 2.5 bps (p95 15 bps), Nasdaq vs Tencent
+  median 5.1 bps (p95 26 bps), Sina vs Tencent median 3.8 bps (p95 21 bps); maxima 47–75 bps. The differences are
+  consistent with the measured age differences (Sina ≈ 5 s, Tencent ≈ 17 s behind), i.e. these are separate feeds.
+  Cumulative volumes at 09:34:57 ET for AAPL: Nasdaq 1,782,756, Sina 1,777,975, Tencent 1,766,205.
+* A 15 s cadence is as fast as is useful: the slowest source needs 2.5–3.7 s per batch, and Tencent's data is itself
+  ~17 s old.
+
+**Regular-session semantics observed in the same run** (captures taken 09:31–09:32 ET):
+
+| Source | Observation |
+|---|---|
+| Nasdaq `info` | `marketStatus: "U.S. Trading Session"`, `primaryData.isRealTime: true`, live bid/ask with sizes (`$349.04` × 45 / `$349.16` × 40), `lastTradeTimestamp: "Dec 10, 2026 9:31 AM ET"`, `volume: "1,322,135.174806"` (fractional text), `secondaryData: null` |
+| Nasdaq `watchlist` | `marketStatus: "Market Open"`; `previousClosePrice` is now correct (`352.27`), but **`openingPrice` is still wrong** (AAPL `341.99` vs a real open of 348.20; MSFT `544.11` vs 453.41; SPY `763.06` vs 717.95) → ignore that field entirely |
+| Nasdaq index quotes | `COMP` still showed the previous close one minute after the open (`24,063.38`, stamp "Dec 9, 2026 5:16 PM ET" in `watchlist`, `isRealTime: false` and empty change fields in `info`) while Sina's `gb_$ixic` already showed 23,974.19 — see the follow-up note at the end of this section |
+| Nasdaq 1-minute `chart` | 703 points from 9:00 PM ET of the previous evening to 9:30 AM ET in one array (`timeAsOf: "Dec 10, 2026 9:30 AM ET"`); minutes without trades are omitted (47–58 points per overnight hour, 60 per hour from 4 AM) → forward-fill when resampling |
+| Nasdaq `realtime-trades` | `totalRecords: 0`, empty `rows` at 09:31 ET (only the `topTable` summary was filled); not re-probed later in the session |
+| Nasdaq `historical` | window `2024-01-02…2024-03-01` → `totalRecords: 0` (same as the 2020 window earlier); window `2026-11-01…2026-12-10` → 27 rows. The endpoint only serves ranges that end at (or near) the current date [I] — use `chart` for arbitrary past windows |
+| `/market-info` | `marketIndicator: "Market Open"`, `uiMarketIndicator: "Open"`, `marketCountDown: "Market Closes in 6H 28M"`; also lists the overnight session halves (`preMidOpeningTime` 9:00 PM ET … `postMidClosingTime` 4:00 AM ET) |
+| Tencent `qt` | timestamps advance (`2026-12-10 09:31:20`), but **bid/ask fields are 0 during the session**; `UsMinute` updates every minute (`"0932 349.35 1398546"` at 09:32) |
+| Sina `hq` | last price, Beijing timestamp and `Dec 10 09:31AM EST` update in near real time; previous close at index 26; extended-hours fields zeroed during the session; **`gb_brk.b` returns an empty string** (class shares not addressable in this form); `gb_$inx` and `gb_$dji` return 30 fields, `gb_$ixic` 38, with the same indices for last (1), time (3), open/high/low (5–7) and previous close (26) |
+| Sina `getMinK` | every bar size is capped at **1,023 rows**: `type=1` → 2026-12-07 12:00 … now (≈ 2.6 sessions, 390 bars per full session, first bar stamped 09:31, the forming bar included); `type=5` → ≈ 13 sessions; `type=60` → 2026-05-12 … now (≈ 148 sessions, bars stamped 10:30 … 15:30 and 16:00). Types 15 and 30 were not probed |
+
+<!-- R-NOTE -->
+
+### 9.3 Yahoo Finance from this container — **not feasible** [V]
+
+<!-- YAHOO-NOTE -->Every request to `query1`/`query2.finance.yahoo.com` between 13:39 UTC and the end of the test returned HTTP 429
+(one request every 5 minutes, browser User-Agent, no cookies). Nothing about Yahoo's schemas could be verified live.
+
+### 9.4 Feasibility summary (keyless, this container)
+
+| Capability | Verdict | Sources that worked |
+|---|---|---|
+| Daily OHLCV, 20+ years, US stocks/ETFs | yes | Nasdaq `chart` (split basis), Sina (raw), Tencent (total-return basis, 800 rows per call) |
+| Batch quotes at 15–60 s | yes | Nasdaq `watchlist`, Sina `hq`, Tencent `qt` |
+| Bid/ask | partly | Nasdaq `info` (one symbol per call); not in the batch endpoints |
+| Pre-/post-market prices | yes (pre-market observed) | Nasdaq `watchlist`/`info`, Sina `hq` fields 21–24; Tencent only via kline `pandata` |
+| Intraday bars, recent | yes, shallow | Sina `getMinK` (1,023 bars per size), Nasdaq 1-minute price line (today), Tencent `UsMinute` (today) |
+| Intraday bars, deep history | **no** | — (own recorder, or synthetic intraday inside real daily bars, section 8.6) |
+| Index levels (S&P 500, Dow, Nasdaq Composite) | yes | Sina/Tencent quotes; Sina `.inx` daily (2004+); FRED closes (10 years for S&P/Dow) |
+| Splits | yes (derived) | Sina-raw / Nasdaq-split ratio; Nasdaq `calendar/splits` (rolling window) |
+| Dividends | partly | Nasdaq `dividends` (Nasdaq-listed only), Tencent kline annotations, Nasdaq `calendar/dividends` |
+| Fundamentals | yes | SEC `companyfacts` (declared UA needed), Nasdaq `financials` |
+| Symbol universe | yes | Nasdaq Trader files, Nasdaq screener, SEC ticker files |
+| Rates / macro | yes | Treasury CSV, FRED graph CSV, NY Fed |
+| News | yes | Nasdaq RSS/API, Google News RSS, Bing News RSS |
+| Crypto | yes | Coinbase Exchange, Kraken, Bitstamp (and others) |
+| Yahoo, Stooq, Cboe, Eastmoney, CoinGecko, GDELT, Bybit, binance.com | **no** from here | blocked, throttled or unreachable |
+
+## 10. Saved samples
+
+Directory: `docs/research/samples/` — small, trimmed, faithful captures taken today (2026-12-10). `manifest.json`
+in the same directory lists, for every file, the exact request, the byte size and what was trimmed. Trimming rules:
+arrays cut to their first/last elements, very wide dictionaries reduced to a few entries; **keys, strings and number
+lexemes are never renamed or rewritten**; JSON was re-indented; text bodies in GBK/GB18030 are stored byte-for-byte.
+No file exceeds 30 KB. No Yahoo sample exists (every request was rejected). The Nasdaq requests used the browser
+User-Agent of section 3.1, SEC requests a declared User-Agent with an `example.com` contact, FRED the default
+`curl`/`httpx` agent, Sina `hq` the `Referer` header of section 3.5.3.
+
+<!-- SAMPLES-TABLE -->
+
+## 11. Risks
+
+1. **Unofficial endpoints drift.** Nasdaq, Sina, Tencent (and Yahoo) are website back-ends without contract; field
+   names, required headers or access rules can change overnight. Mitigation: per-provider fixtures from section 10 as
+   contract tests, `SchemaChanged` circuit, two fallbacks per critical data type, synthetic mode.
+2. **Network-dependent reachability.** Results here reflect one shared datacenter egress: Yahoo (429), Cboe (403),
+   CoinGecko (429), GDELT (429), Bybit (403), binance.com (451), Stooq (TLS reset), Eastmoney (502/empty) failed for
+   reasons tied to the address or region. A production deployment may see a different set. Mitigation: start-up
+   self-test and `auto` mode; never hard-code assumptions about which provider works.
+3. **Licensing.** None of the keyless equity sources grants redistribution rights. Risk grows with public or
+   commercial deployments. Mitigation: low-frequency server-side caching, no bulk export, clear disclaimers, optional
+   licensed providers.
+4. **Data quality.** Zeros and float noise in old Nasdaq rows; isolated bad segments in Sina history; wrong
+   `openingPrice` and stale pre-market `previousClosePrice` in Nasdaq `watchlist`; negative prices in Tencent's
+   adjusted A-share series; vendors disagree on spin-off factors. Mitigation: validation rules of section 7.7,
+   cross-source checks, deriving change/open from our own bars.
+5. **Corporate actions.** The Nasdaq series is rewritten retroactively at each split; dividend history for
+   NYSE-listed symbols is not available from Nasdaq's per-symbol endpoint. Mitigation: overlap check, ratio-based
+   split detection, Tencent annotations and forward calendars, optional keyed vendor.
+6. **Dependence on mainland-China hosts for fallbacks** (latency, GBK encodings, Referer rule, possible operator
+   policy objections, availability from other regions unknown).
+7. **Undocumented rate limits.** The tested pace (<= 4 requests/minute/host for quotes, 1 request per 3.5 s for
+   history) is safe today; anything faster is unverified. This caps simultaneously "hot" symbols at roughly 100–200.
+8. **No deep intraday history** without a key: replay at minute resolution relies on synthetic paths inside real
+   daily bars (must be labelled) or on the platform's own recordings.
+9. **Survivorship bias.** Universe files list only current listings; delisted symbols have no keyless price history,
+   so long backtests are optimistic.
+10. **Time-semantics traps.** "Fake-UTC" New York wall-clock epochs (Nasdaq intraday), Beijing-time and ET strings
+    (Sina/Tencent), server-time "trade" stamps (Nasdaq watchlist), DST transitions, early closes.
+11. **Calendar data ageing.** Holiday tables must be refreshed yearly (`XSHG` already ends in 2026).
+12. **Operator configuration burden.** SEC needs a declared contact User-Agent; proxies and private CAs must be
+    configurable; Nasdaq needs a browser-like agent while FRED rejects fake browser agents.
+
+## 12. Sources
+
+All live requests were made today, 2026-12-10, between 13:39 and 15:00 UTC from the research sandbox.
+
+**A. Endpoints probed live (what each was used for)**
+
+| URL (pattern) | Used for |
+|---|---|
+| `https://api.nasdaq.com/api/quote/{sym}/{info,chart,historical,dividends,summary,eps,extended-trading,realtime-trades}`, `/quote/{watchlist,basic,indices}`, `/quote/list-type/nasdaq100`, `/market-info`, `/calendar/{earnings,dividends,splits}`, `/company/{sym}/{financials,company-profile,sec-filings}`, `/analyst/{sym}/earnings-date`, `/screener/{stocks,etf}`, `/marketmovers`, `/autocomplete/slookup/10` | sections 3.1, 5, 9: schemas, depth, adjustment, timestamps, error model, bulk and polling runs |
+| `https://www.nasdaq.com/api/news/topic/articlebysymbol`, `https://www.nasdaq.com/feed/rssoutbound?symbol=AAPL` | news (3.13) |
+| `https://charting.nasdaq.com/data/charting/{intraday,historical}` | found blocked (403) |
+| `https://www.nasdaqtrader.com/dynamic/SymDir/{nasdaqlisted,otherlisted,nasdaqtraded}.txt` | symbol universe (3.2) |
+| `https://www.sec.gov/files/company_tickers.json`, `company_tickers_exchange.json`, `company_tickers_mf.json`, `https://www.sec.gov/include/ticker.txt`, `https://www.sec.gov/cgi-bin/browse-edgar?...output=atom` | ticker ↔ CIK maps, User-Agent policy test (3.3) |
+| `https://data.sec.gov/submissions/CIK0000320193.json`, `https://data.sec.gov/api/xbrl/{companyfacts,companyconcept,frames}/...` | fundamentals schema (3.3) |
+| `https://query1.finance.yahoo.com/v8/finance/chart/AAPL`, `https://query2.finance.yahoo.com/v8/finance/chart/AAPL` | Yahoo reachability (429) (3.4, 9.3) |
+| `https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20x=/US_MinKService.{getDailyK,getMinK}`, `https://hq.sinajs.cn/list=...`, `https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData`, `https://quotes.sina.cn/cn/api/jsonp_v2.php/...`, `https://suggest3.sinajs.cn/suggest/type=&key=apple`, `https://finance.sina.com.cn/stock/hkstock/00700/klc_kl.js` | Sina bars and quotes (3.5), feasibility runs (9) |
+| `https://qt.gtimg.cn/q=...`, `https://web.ifzq.gtimg.cn/appstock/app/{usfqkline,fqkline}/get`, `.../UsMinute/query`, `.../minute/query`, `https://ifzq.gtimg.cn/appstock/app/kline/mkline`, `https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get`, `https://smartbox.gtimg.cn/s3/` | Tencent quotes and bars (3.6), feasibility runs (9) |
+| `https://push2.eastmoney.com/api/qt/{stock/get,ulist.np/get,clist/get}`, `https://push2his.eastmoney.com/api/qt/stock/kline/get`, `https://searchapi.eastmoney.com/api/suggest/get`, `https://datacenter-web.eastmoney.com/api/data/v1/get` | Eastmoney reachability (3.7) |
+| `https://www.alphavantage.co/query?function=...&apikey=demo` | Alpha Vantage payloads with the public demo key (3.8) |
+| `https://stooq.com/q/d/l/?s=aapl.us&i=d`, `https://stooq.com/q/l/?s=aapl.us,msft.us&f=sd2t2ohlcv&h&e=csv`, `https://stooq.pl/q/d/l/?s=aapl.us&i=d` | Stooq reachability (failed) (3.9) |
+| `https://api.twelvedata.com/{time_series,quote,stocks}`, `https://eodhd.com/api/{eod,real-time}/AAPL.US?api_token=demo`, `https://financialmodelingprep.com/...apikey=demo` (401), `https://api.tiingo.com/tiingo/daily/aapl/prices` (403), `https://finnhub.io/api/v1/quote` (401), `https://api.polygon.io/v2/aggs/ticker/AAPL/prev` (401), `https://api.massive.com/v2/aggs/ticker/AAPL/prev` (401), `https://api.marketstack.com/v2/eod` (401), `https://data.alpaca.markets/v2/stocks/AAPL/bars/latest` (401), `https://cloud.iexapis.com/stable/stock/aapl/quote` (no connection) | keyed vendors: demo payloads and "key required" confirmation (3.10) |
+| `https://fred.stlouisfed.org/graph/fredgraph.csv?id=...`, `https://api.stlouisfed.org/fred/series/observations` (400 without key) | FRED CSV behaviour (3.11.1) |
+| `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/...`, `.../interest-rates/pages/xml?data=...`, `https://api.fiscaldata.treasury.gov/services/api/fiscal_service/{v2/accounting/od/avg_interest_rates,v1/accounting/od/auctions_query}` | Treasury rates (3.11.2, 3.11.4) |
+| `https://markets.newyorkfed.org/api/rates/{secured/sofr,unsecured/effr}/last/5.json`, `/rates/all/latest.json`, `/rates/secured/sofr/search.json` | SOFR/EFFR (3.11.3) |
+| `https://api.frankfurter.dev/v1/latest?base=USD`, `https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml` | FX reference rates (3.11.4) |
+| `https://api.exchange.coinbase.com/products[...]`, `https://api.coinbase.com/v2/prices/BTC-USD/spot`, `https://api.coinbase.com/api/v3/brokerage/market/products`, `https://api.kraken.com/0/public/{OHLC,Ticker,AssetPairs,Time}`, `https://www.bitstamp.net/api/v2/{ohlc,ticker}/btcusd/`, `https://api.binance.com/api/v3/klines` (451), `https://data-api.binance.vision/api/v3/{klines,ticker/price}`, `https://api.binance.us/api/v3/klines`, `https://www.okx.com/api/v5/market/{candles,ticker}`, `https://api.bybit.com/v5/market/kline` (403), `https://api.gemini.com/v2/candles/btcusd/1hr`, `https://api-pub.bitfinex.com/v2/candles/trade:1h:tBTCUSD/hist`, `https://api.kucoin.com/api/v1/market/candles`, `https://api.coingecko.com/api/v3/ping` (429), `https://api.coinpaprika.com/v1/tickers/btc-bitcoin`, `https://min-api.cryptocompare.com/data/v2/histoday` (401) | crypto (3.12) |
+| `https://news.google.com/rss/search?q=AAPL+stock&hl=en-US&gl=US&ceid=US:en`, `https://www.bing.com/news/search?q=AAPL+stock&format=rss`, `https://seekingalpha.com/api/sa/combined/AAPL.xml`, `https://feeds.content.dowjones.io/public/rss/mw_topstories`, `https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114` (403), `https://api.gdeltproject.org/api/v2/doc/doc` (429) | news (3.13) |
+| `https://cdn.cboe.com/api/global/delayed_quotes/...` → `https://cdn-api.cboe.com/...` (403), `https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv`, `https://cdn-api.cboe.com/api/us/equities/market-statistics/cboe-listed-symbols/bzx/cboe-listed-symbols.csv`, `https://api.openfigi.com/v3/search` | Cboe reachability, OpenFIGI (3.14) |
+
+**B. Documentation and terms pages**
+
+| URL | Used for |
+|---|---|
+| `https://www.sec.gov/os/accessing-edgar-data`, `https://www.sec.gov/about/developer-resources` | SEC fair-access policy (declared User-Agent format, 10 requests/s), API descriptions, bulk files |
+| `https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs` | symbol directory field definitions |
+| `https://fred.stlouisfed.org/docs/api/terms_of_use.html` | FRED API terms and required notice |
+| `https://docs.cdp.coinbase.com/exchange/rest-api/rate-limits`, `https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles` | Coinbase Exchange public limits, candle granularities, 300-row cap |
+| `https://docs.kraken.com/api/docs/rest-api/get-ohlc-data`, `https://docs.kraken.com/api/docs/guides/spot-rest-ratelimits` | Kraken OHLC 720-row limit, intervals |
+| `https://docs.coingecko.com/reference/common-errors-rate-limit` | CoinGecko keyless throttling |
+| `https://www.alphavantage.co/support/#api-key` (and the Alpha Vantage documentation/premium pages) | free-key limit, premium functions |
+| `https://twelvedata.com/pricing`, `https://www.tiingo.com/about/pricing`, `https://eodhd.com/pricing`, `https://marketstack.com/pricing` | free-tier limits and licence notes (3.10) |
+| `https://massive.com/pricing`, `https://site.financialmodelingprep.com/developer/docs/pricing`, `https://finnhub.io/docs/api/rate-limit` | attempted; content not retrievable (JS-rendered or 403) → limits marked unverified |
+| `https://help.yahoo.com/kb/finance` | Yahoo terms context |
+
+**C. Registries and source code**
+
+| URL | Used for |
+|---|---|
+| `https://pypi.org/pypi/<package>/json` (yfinance, akshare, pandas-datareader, exchange-calendars, pandas-market-calendars, curl-cffi, httpx, requests, pandas, numpy, ccxt, edgartools, massive, polygon-api-client, alpha-vantage, fredapi, tiingo, finnhub-python, yahooquery, tushare, baostock) | latest versions, release dates, dependencies |
+| `https://github.com/ranaroussi/yfinance` (source of 1.8.0 installed from PyPI; issues #2128, #2297, #2404, #2422, #2456, #2480; discussion #2431; `CHANGELOG.rst`) | Yahoo endpoint inventory, cookie/crumb flow, 429 behaviour, rate-limit reports |
+| `https://github.com/akfamily/akshare` (1.20.76 installed from PyPI) | function inventory and back-end hosts |
+| `https://github.com/lexiforest/curl_cffi`, `https://pandas-datareader.readthedocs.io/en/latest/` | background on impersonation and reader back-ends |
+| `exchange_calendars` 4.13.4 and `pandas_market_calendars` 5.7.1 installed in a scratch virtual environment | calendar coverage checks (section 4) |
+
+**D. Third-party pages (only for claims marked [I])**
+
+`https://apicostcalc.com/blog/polygon-massive-rebrand-api-pricing.html`, `https://apis.io/plans/polygon/polygon-plans-pricing/`,
+`https://apis.io/rate-limits/polygon/polygon-rate-limits/`, `https://qveris.ai/guides/polygon-pricing-optimized/` —
+Polygon.io → Massive rename and free-tier limits.
+
+## 13. Unverified / open questions
+
+1. **Yahoo Finance**: nothing could be verified live (HTTP 429 throughout). The endpoint inventory, response shape,
+   adjustment semantics and intraday look-back windows come from the `yfinance` 1.8.0 source. Whether Yahoo works
+   from the eventual production egress is unknown.
+2. **Nasdaq API limits**: no documented rate limit; the real threshold, the maximum number of symbols per
+   `watchlist` call (20 verified) and behaviour under sustained multi-hour polling are unknown.
+3. **Nasdaq quirks not fully characterised**: the exact rule behind `historical` returning zero rows for past
+   windows; whether the long-range `chart` failure for `BRK.B`/`BF.B` is permanent; content of `realtime-trades`
+   later in the session; behaviour on early-close days and holidays; the time at which today's daily bar appears in
+   `chart`/`historical` after the close (the test ended in the first half hour of the session).
+4. **After-hours behaviour (16:00–20:00 ET)** of all three quote sources was not observed; only the pre-market and
+   the start of the regular session were.
+5. **Sina/Tencent**: batch-size limits beyond 20 symbols; the Sina `hq` code for class shares (`gb_brk.b` is empty);
+   `getMinK` types 15 and 30; Nasdaq-100 index codes; the volume basis of Tencent `qfq` bars; reachability and
+   latency from non-US regions; long-term stability of the `Referer` rule.
+6. **Dividends for NYSE-listed symbols**: Tencent kline annotations were checked only for AAPL (which matched
+   Nasdaq); completeness and accuracy across the universe are unverified.
+7. **Stooq**: unreachable (TLS reset), so its depth, adjustment and current download rules are unknown.
+8. **Cboe**: blocked from this address; reachability from other networks unknown. No keyless intraday VIX/SPX source
+   was found other than Sina/Tencent index quotes.
+9. **Keyed vendors**: no real keys were used. Free-tier numbers for Massive are from third-party pages; Finnhub,
+   Financial Modeling Prep and Alpaca free-tier limits are unverified; Alpha Vantage `outputsize=full` and the
+   adjusted-daily function on free keys are unverified.
+10. **FRED graph CSV**: an undocumented download endpoint — acceptable automated-use frequency and long-term
+    stability are unknown; the exact years in which Treasury added the 2-month, 4-month and 1.5-month columns are
+    from memory.
+11. **Library licences** other than `yfinance` and `akshare` were not re-read from package metadata today.
+12. **Tencent adjusted series**: the precise adjustment formula is unknown (0.7 % deviation from the multiplicative
+    recipe over 14 years; negative prices for an A-share).
+13. **OpenFIGI** mapping-endpoint limits and **Twelve Data** default adjustment were not verified.
+14. **Regional licensing**: no legal review was performed; the statements on terms of use summarise what the pages
+    and feeds themselves say.
+15. **Synthetic generator**: the prototype uses a weekday calendar and no corporate actions; the statistical figures
+    come from one seed.

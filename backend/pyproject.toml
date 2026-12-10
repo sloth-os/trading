@@ -11,7 +11,7 @@ dependencies = [
     "argon2-cffi>=25.1.0",
     "cryptography>=51.0.1",
     "fastapi>=0.166.0",
-    "httpx>=0.29.0",
+    "httpx2>=2.18.1",
     "numpy>=2.5.5",
     "openai>=3.66.0",
     "pydantic>=2",
@@ -34,7 +34,6 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
-    "respx>=0.23.1",
     "ruff>=0.17.6",
     "time-machine>=3.6.0",
 ]
