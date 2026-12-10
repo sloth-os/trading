@@ -1,0 +1,323 @@
+# Stock Market Simulator
+
+The simulator lets every user run any number of **paper accounts**. An account holds virtual cash and positions,
+accepts orders, and is marked to market from public data. This document is the normative specification of its
+rules; the implementation lives in `app.engine` (pure rules, no I/O) and `app.sim` (persistence, clocks,
+scheduling).
+
+Design principles:
+
+* **One set of rules.** Order validation, matching, accounting and margin are pure functions in `app.engine`.
+  The backtester, replay worlds and the live world all call them; only the source of prices differs.
+* **Conservative by default.** Where a bar or a delayed quote cannot tell us what really happened, the rule that
+  is worse for the trader applies, and the rule is written down here.
+* **No look-ahead.** An order can only be filled by market data that the platform observed *after* the order
+  was accepted.
+* **Exact books.** Cash, quantities, fills and cost basis are `Decimal`; every cash movement is a ledger row.
+
+## 1. Worlds and clocks
+
+Every account lives in exactly one **world**. The world owns the clock and the price source.
+
+| | Live world | Replay world |
+|---|---|---|
+| Count | one (id 1), shared by all users | many; owned by a user (or by a competition) |
+| Clock | wall clock | virtual clock = close of the last completed bar (`cursor_ts`) |
+| Prices | latest quotes from the market-data service | historical or synthetic **daily bars**, one bar per step |
+| Advances | continuously | on demand: *step*, *step N*, *play/pause* at a chosen speed, *run to date* |
+| Orders fill | on quotes, during the instrument’s session | on the next bar |
+| Typical use | day-to-day paper trading, live leaderboards, scheduled agents | practising on history (“time machine”), fast agent and bot evaluation, accelerated competitions, offline use |
+
+A replay world is created from a start date, an optional end date, a data mode (`market` = real history,
+`synthetic` = generated market, see `02-market-data.md`) and a calendar. Preset scenarios (for example
+*2008 financial crisis*, *2020 pandemic crash*, *2022 bear market*) are just named date ranges.
+
+Everything a replay account, bot or agent can read is filtered by `as_of = world.now`. The market-data service
+enforces this at the query level, so a chart, a screen, an indicator or an agent tool can never return a bar
+after the world clock.
+
+### World step (replay)
+
+`step(world)` advances the cursor from session *d* to the next session *d+1* under the world lock:
+
+1. Load the *d+1* bars of every instrument that any account in the world holds or has a working order for.
+2. For each account, inside its account guard and one write transaction:
+   1. apply corporate actions with ex-date *d+1* (§6);
+   2. match working orders against the *d+1* bars (§3.2), sells before buys;
+   3. accrue financing for the day (§5.3);
+   4. evaluate margin (§5.2) — forced liquidations become market orders for *d+2*;
+   5. expire `day` orders; write the end-of-day equity snapshot marked at the *d+1* closes.
+3. Move `cursor_ts` to *d+1* and publish `world.advanced`.
+4. Run automations at the *d+1* close: strategy bots synchronously; LLM agents asynchronously (the world is
+   `settling` until they finish or time out). Their orders queue for *d+2*.
+
+A step is therefore “the next day happens”: yesterday’s decisions execute at today’s open, and today’s close
+becomes the new present. Auto-play repeats steps at the world’s speed and waits for settling.
+
+### Live cycle
+
+A scheduler loop (`live_tick`, default every 15 s, adaptive to provider pacing) does the following:
+
+1. Build the set of *hot* symbols: instruments with working orders, then instruments with open positions, then
+   instruments subscribed by connected clients.
+2. Fetch quotes (batched and paced, `02-market-data.md`) and publish `quote` events.
+3. For each account with working orders on symbols whose quote changed: match (§3.1) inside the account guard.
+4. On session boundaries per calendar: at the open, fill queued market orders at the official open; at the
+   close, expire `day` orders, apply the next session’s corporate actions, accrue financing, evaluate margin and
+   write end-of-day snapshots. Intraday equity snapshots are written every 5 minutes for accounts with
+   positions.
+
+## 2. Orders
+
+### 2.1 Order model
+
+| Field | Values / rule |
+|---|---|
+| side | `buy`, `sell`. A sell beyond the held quantity is a short sale (margin accounts with shorting enabled only) |
+| type | `market`, `limit`, `stop`, `stop_limit`, `trailing_stop` |
+| quantity | `qty` > 0, or — market orders only — `notional` > 0 (the quantity is derived from the fill price, truncated to the quantity quantum) |
+| time in force | `day` (the current session, or the next one when submitted outside a session), `gtc` (expires after 90 calendar days), `ioc`, `fok` (market and limit orders only) |
+| prices | `limit_price` (limit, stop-limit), `stop_price` (stop, stop-limit), exactly one of `trail_amount` / `trail_percent` (trailing stop) |
+| flags | `reduce_only` (may only shrink an existing position; quantity is clipped at fill time) |
+| links | `parent_order_id` + `oco_group`: bracket children (take-profit limit and stop-loss) wait in status `held` until the parent fills; siblings in one OCO group cancel each other |
+| idempotency | optional `client_order_id`, unique per account; a repeated submission returns the original order |
+| provenance | `source` (`user`, `copilot`, `agent`, `bot`, `api`, `system`), `source_ref`, free-text `note` (agents store their rationale here) |
+
+### 2.2 Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> rejected: validation fails
+  [*] --> held: bracket child
+  [*] --> new: accepted
+  held --> new: parent filled
+  held --> canceled: parent canceled / rejected / expired
+  new --> partially_filled
+  new --> filled
+  partially_filled --> filled
+  new --> canceled
+  partially_filled --> canceled
+  new --> expired
+  partially_filled --> expired
+  filled --> [*]
+  canceled --> [*]
+  expired --> [*]
+  rejected --> [*]
+```
+
+Every transition appends an `order_events` row. `replace` (change quantity or prices of a working order) is
+implemented as an atomic cancel-and-new that keeps the order id and records a `replaced` event; an order that
+is already partially filled can only reduce its remaining quantity.
+
+### 2.3 Validation (at submission)
+
+Checks run in this order; the first failure rejects the order with a machine-readable `reject_reason`:
+
+1. account is active; world is not finished; at most 200 working orders per account;
+2. instrument exists, is tradable, has market data in this world, and is quoted in the account currency;
+3. field shape per order type; prices positive; quantity respects the quantum (whole shares unless the account
+   and the instrument allow fractions);
+4. liquidity guard (when enabled for the account, always for competition and public-leaderboard accounts):
+   reference price ≥ 1.00 and order quantity ≤ 10 % of the 20-day average daily volume;
+5. **sells**: quantity beyond the available long position (held minus quantity reserved by other working sell
+   orders) requires a margin account with shorting enabled and a shortable instrument;
+6. **buying power** (§5.1): the estimated cost of the order plus existing reservations must fit. The estimate
+   uses the limit price, or for market/stop orders the reference price plus a 2 % buffer, plus commission;
+7. `reduce_only` orders must have a position to reduce.
+
+Validation uses a *reference price* (the latest price visible in the world). It is stored on the order
+(`ref_price`) for reservations and audit. Passing validation does not guarantee a fill: funds are checked again
+at fill time (§4.3).
+
+## 3. Matching
+
+Prices used below: `P` = last trade price, `bid`/`ask` when the source provides a plausible pair, otherwise
+`bid = ask = P`. `slip` = the account’s slippage in basis points (always adverse: buys pay more, sells receive
+less). All fill prices are rounded to the instrument’s price tick, away from the trader.
+
+### 3.1 Quote matching (live world)
+
+An order can be matched only by a quote whose **observation time** is later than the order’s acceptance time
+and whose session state is *regular* (24×7 instruments are always in session).
+
+| Type | Rule |
+|---|---|
+| market | fill at `ask × (1 + slip)` for buys, `bid × (1 − slip)` for sells |
+| limit | buy: when `ask ≤ limit` fill at `ask` (price improvement), never above the limit; sell: mirror image |
+| stop | buy: triggers when `P ≥ stop`; sell: when `P ≤ stop`; then fills as a market order on the same quote |
+| stop-limit | triggers like a stop, then behaves as a limit order from that quote on |
+| trailing stop | keeps a reference price (highest `P` since activation for sells, lowest for buys); the stop is `ref − trail` / `ref × (1 − trail %)` (mirror for buys); triggers like a stop |
+| IOC / FOK | evaluated against the first eligible quote only; cancelled if not marketable |
+
+Market orders accepted while the session is closed stay `new` and fill at the **official opening price** of the
+next session (with slippage). Stops and limits accepted while closed are evaluated from the open: an order that
+is already through its price at the open fills at the open (gap rule).
+
+Because public quotes are polled, a price that touches a level between two polls is not seen. This makes limit
+fills slightly pessimistic and stop triggers slightly late; both are documented limitations.
+
+### 3.2 Bar matching (replay worlds and backtests)
+
+An order accepted at the close of session *d* is first matched against bar *d+1* (`O`, `H`, `L`, `C`, `V`).
+
+| Type | Buy | Sell |
+|---|---|---|
+| market | `O × (1 + slip)` | `O × (1 − slip)` |
+| limit | if `O ≤ limit`: at `O`; else if `L ≤ limit`: at `limit` | if `O ≥ limit`: at `O`; else if `H ≥ limit`: at `limit` |
+| stop | if `O ≥ stop`: at `O × (1 + slip)`; else if `H ≥ stop`: at `stop × (1 + slip)` | if `O ≤ stop`: at `O × (1 − slip)`; else if `L ≤ stop`: at `stop × (1 − slip)` |
+| stop-limit | trigger as stop. Triggered at the open: limit rule on the same bar. Triggered inside the bar: fills at the stop price if that is within the limit, otherwise it becomes a plain limit order **from the next bar** | mirror image |
+| trailing stop | first test the trigger with the stop derived from the reference *before* this bar (gap rule at the open, then `L`/`H`); only if it did not trigger, ratchet the reference with this bar’s `H` (sell) / `L` (buy) | mirror image |
+| IOC / FOK | market: as above; limit: only if marketable at the open | |
+
+Further bar rules:
+
+* **Strict-limit option.** With `limit_fill = "through"` a limit order needs the bar to trade *through* the
+  limit (`L < limit` for buys), which is the conservative setting for backtests; the default is `touch`.
+* **Volume participation (optional).** With `max_participation = p`, an order fills at most `p × V` per bar;
+  the remainder stays working (IOC cancels it, FOK requires the full quantity). Off by default for paper
+  accounts, available in backtest settings.
+* **Bracket children on the entry bar.** A stop-loss child may trigger on the bar in which its parent filled
+  when that bar’s adverse extreme reaches the stop. A take-profit child may fill on the entry bar only when the
+  parent filled at the open. If both would fill on one bar, the stop-loss wins.
+* **Order of processing inside a bar**: corporate actions → sells and buy-to-covers → buys → children activated
+  by this bar’s fills.
+* A bar with zero volume or a missing bar (halted or not yet listed instrument) matches nothing; `day` orders
+  still expire.
+
+## 4. Accounting
+
+### 4.1 Position and cash updates
+
+Each position stores a signed quantity `q` and the total opening cost `B ≥ 0` of that quantity. A fill of
+quantity `f` at price `p` on side `s` with commission `c`:
+
+* notional `n = round(f × p, 0.01)`;
+* **cash**: buy `cash −= n + c`; sell `cash += n − c`. Short-sale proceeds are credited to cash and are locked
+  by the margin requirement;
+* **opening or adding** (fill direction equals the sign of `q`, or `q = 0`): `q ± f`, `B += n`;
+* **reducing**: `closed = min(f, |q|)`, `removed = round(B × closed / |q|, 0.01)` (the whole remaining `B` when
+  the position is closed completely); realized P&L `= closed × p − removed` for a long, `removed − closed × p`
+  for a short (computed in money units on the closed notional); `B −= removed`;
+* **crossing zero** is processed as a full close followed by an opening fill for the rest;
+* commission is expensed (`fees_paid`, a `commission` ledger row); it is not capitalized into the cost basis.
+  Reported net P&L = realized + unrealized − fees + dividends − financing.
+
+Average cost is derived (`B / |q|`), never stored. Every cash change writes one `cash_transactions` row with
+the running balance, in the same transaction as the fill.
+
+### 4.2 Valuation
+
+`equity = cash + Σ q × mark`. The mark is the last price visible in the world (live: latest quote, falling back
+to the last close; replay: the cursor bar’s close). Unrealized P&L for a long is `q × mark − B`, for a short
+`B − |q| × mark`.
+
+Account performance is time-weighted so that deposits and withdrawals do not distort it: for end-of-day
+snapshots `r_t = (E_t − F_t) / E_{t−1} − 1`, where `F_t` is the net external flow of day *t*. Return, CAGR,
+volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison (indexed to the same start) are
+computed from these daily returns; trade statistics (win rate, profit factor, average holding time) come from
+round trips reconstructed from fills.
+
+### 4.3 Funds check at fill time
+
+The price at which an order fills can differ from the reference price used at validation (gaps). Immediately
+before a buy fill, the engine recomputes what the account can afford (cash for cash accounts, initial margin
+for margin accounts). If the full quantity is not affordable, the fill is reduced to the affordable quantity
+and the remainder is cancelled with reason `insufficient_funds`. A notional order derives its quantity from
+the actual fill price, so it never overspends.
+
+### 4.4 Costs
+
+| Model | Parameters | Default |
+|---|---|---|
+| commission | `none` · `per_share` (rate, minimum, cap as % of notional) · `percent` (bps of notional) · `flat` (per order) | `none` |
+| slippage | basis points on every market/stop fill | 1 bp (equities), 5 bp (crypto) |
+| spread | used only when the source has no bid/ask: half-spread in bps added to market fills | 0 |
+| financing | margin interest (APR on negative cash) and stock-borrow fee (APR on short market value), accrued daily on an actual/360 basis | 8 % / 1 % |
+
+## 5. Buying power and margin
+
+### 5.1 Buying power
+
+* **Cash account**: `buying_power = cash − reserved`, where `reserved` is the estimated cost of working buy
+  orders. Cash can never go negative; short selling is not available.
+* **Margin account**: with long market value `LMV`, short market value `SMV`, initial margin rate `im`
+  (default 0.5, i.e. 2× leverage): `excess = equity − im × (LMV + SMV) − im × reserved_notional` and
+  `buying_power = max(0, excess / im)`.
+
+Simplifications, stated in the UI: no settlement delay (proceeds are available immediately), no pattern-day-
+trader rule, no intraday-versus-overnight margin distinction.
+
+### 5.2 Maintenance and liquidation
+
+`maintenance = 0.25 × LMV + 0.30 × SMV`. When `equity < maintenance`:
+
+1. the account is flagged (`margin_call_since`), a notification is published, and only risk-reducing orders are
+   accepted;
+2. if the deficit persists at the next evaluation point (live: the next session open or 60 minutes, whichever
+   comes first; replay: the next bar), the system cancels all working opening orders and submits `system`
+   market orders that reduce positions pro rata until `equity ≥ 1.1 × maintenance`;
+3. if equity is negative after liquidation, cash is reset to zero with an `adjustment` ledger entry and the
+   account is marked as *blown up* in its statistics (it stays usable; rankings show the event).
+
+### 5.3 Financing
+
+At each session close: interest `= max(0, −cash) × rate / 360` and borrow fee `= SMV × borrow_rate / 360`
+(multiplied by the number of calendar days to the next session), posted as `interest` and `borrow_fee` ledger
+rows.
+
+## 6. Corporate actions
+
+Stored bars are **split-adjusted and not dividend-adjusted** (`02-market-data.md`), so historical prices are
+continuous across splits and dividends appear as explicit cash events.
+
+* **Cash dividend, ex-date *x***: before the open of *x*, each account receives `q × dividend` for a long
+  position (a `dividend` ledger row) or pays it for a short. Total-return analytics therefore include dividends
+  without distorting the price chart.
+* **Split, ex-date *x*** — relevant in the live world only, because replay worlds and backtests already use
+  split-adjusted history: before the open of *x*, position quantities are multiplied by the ratio (cost basis
+  unchanged, fractional remainders paid out in cash at the previous close when the account does not allow
+  fractions), and the quantities and prices of working orders are adjusted. Stored bars are refreshed with the
+  new adjustment.
+* Symbol changes, mergers, spin-offs and delistings are not automated. An instrument that stops receiving data
+  is marked stale after 10 sessions; an administrator can retire it, which closes positions at the last price.
+
+## 7. Automation on an account
+
+At most one automation may be active on an account at a time:
+
+* a **strategy bot** (`deployment`): the strategy spec is evaluated on each completed bar; resulting order
+  intents pass normal validation; orders are tagged `source = bot`;
+* an **LLM agent**: see `06-ai-features.md`; orders are tagged `source = agent` and pass the agent risk limits
+  first.
+
+The account owner can always trade manually on the same account and can pause the automation, which cancels
+its working orders on request.
+
+## 8. Leaderboards and competitions
+
+* **Global leaderboard**: live-world accounts whose owner opted in (`public = true`). Ranked by time-weighted
+  return over 1 month, 3 months, year-to-date and since inception; a minimum age of 5 sessions and the
+  liquidity guard apply; resets are shown. Maximum drawdown and Sharpe are displayed next to the return.
+* **Competitions**: a world (live, or a replay world advanced by the organizer or on a schedule), fixed
+  starting cash and account type, a time window, optional rules (allowed universe, shorting, leverage). Joining
+  creates one dedicated account per member; these accounts cannot be reset or funded. Ranking is by equity
+  return inside the window.
+
+## 9. Concurrency and failure behaviour
+
+* Every account mutation runs inside the account guard (in-process lock + one short write transaction).
+  Matching never performs I/O: quotes or bars are loaded first, then the guard is taken.
+* Order submission is all-or-nothing: the order row, its event, and (for an immediate fill) the fill, position,
+  cash and ledger rows commit together.
+* The live loop is idempotent: a quote can only fill an order that is still working when the guard re-reads it,
+  so a crash between quote fetch and commit loses nothing and duplicates nothing.
+* A replay step is atomic per account and records the cursor last; after a crash the step is repeated only for
+  accounts that have not yet processed that bar (`accounts.last_bar_ts`).
+
+## 10. Known limitations
+
+* Quotes from public sources can be delayed and usually lack real bid/ask sizes; the simulator assumes
+  unlimited liquidity at the quoted price unless participation limits are enabled.
+* Daily-bar matching cannot know the intraday path; the conservative conventions above replace it.
+* Not modelled: options and futures, extended-hours trading, settlement cycles, pattern-day-trader rules, hard-
+  to-borrow lists, trading halts and limit-up/limit-down bands, taxes, mergers and spin-offs.

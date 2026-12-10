@@ -1,0 +1,223 @@
+# HTTP API
+
+The backend exposes one versioned JSON API under `/api/v1`, used by the web client and by users’ own scripts
+(personal API tokens). The OpenAPI document is generated from the code (`/api/v1/openapi.json`); the web
+client’s TypeScript types are generated from it and checked in, and CI fails when they drift.
+
+## 1. Conventions
+
+| Topic | Rule |
+|---|---|
+| Format | JSON, `snake_case` fields. Unknown request fields are rejected (`422`). |
+| Time | ISO 8601 UTC with `Z`. Calendar dates as `YYYY-MM-DD`. Fields ending in `_ts` are *world* time, fields ending in `_at` are wall time. |
+| Exact numbers | Cash, quantities, order and fill prices and cost basis are **strings** containing decimals (`"1250.00"`). Market data and analytics are JSON numbers. |
+| Identifiers | Integers. Symbols are canonical upper-case strings (`AAPL`, `BRK-B`, `BTC-USD`). |
+| Authentication | Browser: session cookie `sq_session` (`HttpOnly`, `SameSite=Lax`, `Secure` when served over TLS). Scripts: `Authorization: Bearer sqt_…`. |
+| CSRF | Cookie-authenticated requests with an unsafe method must send `X-CSRF-Token` (value from `GET /auth/me`); the server also checks `Origin`. Bearer-authenticated requests are exempt. |
+| Authorization | Ownership is enforced by owned loaders; a resource that is not yours answers `404`. Admin routes require `role = admin`. |
+| Token scopes | `read`, `trade` (orders, accounts, worlds), `quant` (strategies, backtests, bots), `ai` (analyses, chat, agents). Credentials, sessions, tokens, LLM keys and admin routes are **never** reachable with an API token. |
+| Pagination | `?limit=` (default 50, max 200) and `?cursor=`; responses are `{"items": [...], "next_cursor": "…" \| null}`, newest first. |
+| Idempotency | `client_order_id` on orders. Other creations are not idempotent. |
+| Rate limits | Token buckets per IP (authentication routes) and per user (writes, expensive reads, model calls). `429` with `Retry-After`. |
+| Long work | Backtests, optimizations, analyses and agent runs are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. |
+
+### Errors
+
+```json
+{"error": {"code": "insufficient_buying_power",
+           "message": "Order needs 12,480.00 USD but only 9,912.33 USD of buying power is available.",
+           "details": {"required": "12480.00", "available": "9912.33"}}}
+```
+
+| Status | Used for |
+|---|---|
+| 400 | malformed request that is not a field error |
+| 401 | not authenticated (`not_authenticated`, `invalid_credentials`, `session_expired`) |
+| 403 | authenticated but not allowed (`forbidden`, `csrf_failed`, `registration_closed`, `account_locked`) |
+| 404 | not found or not yours |
+| 409 | state conflict (`world_busy`, `automation_active`, `no_llm_provider`, `already_exists`) |
+| 422 | validation: field errors in `details.fields`, order rejections with the simulator’s `reject_reason` as `code` |
+| 429 | rate limit or quota (`rate_limited`, `llm_quota_exceeded`) |
+| 502 / 503 | upstream failure (`llm_upstream_error`, `market_data_unavailable`) — the message says which upstream |
+
+Error codes are stable API; messages are for people.
+
+## 2. Resources
+
+Paths are relative to `/api/v1`. 🔓 = no authentication. 🛡 = admin.
+
+### Meta
+
+| Method & path | Purpose |
+|---|---|
+| 🔓 `GET /health` | liveness and database check |
+| 🔓 `GET /meta` | product name and version, registration mode, feature flags, data mode, disclaimers |
+
+### Authentication and profile
+
+| Method & path | Purpose |
+|---|---|
+| 🔓 `POST /auth/register` | create a user (subject to registration mode / invite code); signs in |
+| 🔓 `POST /auth/login` · `POST /auth/logout` | session start / end |
+| `GET /auth/me` · `PATCH /auth/me` · `DELETE /auth/me` | profile, preferences, CSRF token; account deletion (password required) |
+| `POST /auth/password` | change password; revokes all other sessions |
+| `GET /auth/sessions` · `DELETE /auth/sessions/{id}` | list / revoke sessions |
+| `GET /auth/tokens` · `POST /auth/tokens` · `DELETE /auth/tokens/{id}` | personal API tokens (the secret is shown once) |
+| `GET /notifications` · `POST /notifications/read` | in-app notifications |
+
+### Market data
+
+All market reads accept `world_id` (default: the live world) and are answered **as of that world’s clock**.
+
+| Method & path | Purpose |
+|---|---|
+| `GET /market/search?q=` | instrument search (local catalogue, then providers) |
+| `GET /market/instruments/{symbol}` | instrument details and data coverage |
+| `GET /market/quotes?symbols=` | latest quotes (max 50 symbols) |
+| `GET /market/bars?symbol=&timeframe=&start=&end=&limit=&basis=` | OHLCV bars; `basis` = `split` (default) or `total` (dividend-adjusted) |
+| `POST /market/indicators` | evaluate strategy-language expressions for chart overlays |
+| `GET /market/news?symbol=` · `GET /market/fundamentals/{symbol}` | headlines; key figures |
+| `GET /market/overview` · `GET /market/clock` | indices, sectors, movers; session state and next open/close |
+| `POST /market/screen` | rank or filter a universe with an expression |
+| `GET /watchlists` · `POST /watchlists` · `PATCH/DELETE /watchlists/{id}` · `PUT/DELETE /watchlists/{id}/items/{symbol}` | watchlists |
+
+### Worlds
+
+| Method & path | Purpose |
+|---|---|
+| `GET /worlds` · `POST /worlds` · `GET/PATCH/DELETE /worlds/{id}` | the live world plus the caller’s replay worlds |
+| `GET /worlds/scenarios` | preset historical windows |
+| `POST /worlds/{id}/step` · `/play` · `/pause` · `/run-to` | replay clock control (owner only) |
+
+### Accounts and trading
+
+| Method & path | Purpose |
+|---|---|
+| `GET /accounts` · `POST /accounts` · `GET/PATCH/DELETE /accounts/{id}` | paper accounts; the detail includes cash, equity, buying power, margin state and P&L |
+| `POST /accounts/{id}/reset` · `POST /accounts/{id}/cash` | start over; deposit or withdraw virtual cash |
+| `GET /accounts/{id}/positions` · `POST /accounts/{id}/positions/{symbol}/close` | positions; flatten one |
+| `POST /accounts/{id}/orders/preview` | validate and estimate cost, fees and buying-power effect without submitting |
+| `POST /accounts/{id}/orders` | submit an order (optionally with bracket legs) |
+| `GET /accounts/{id}/orders` · `GET /accounts/{id}/orders/{order_id}` | list (`status=open\|closed\|all`, `symbol=`); detail with events and fills |
+| `PATCH /accounts/{id}/orders/{order_id}` · `DELETE /accounts/{id}/orders/{order_id}` · `DELETE /accounts/{id}/orders` | replace; cancel; cancel all |
+| `GET /accounts/{id}/fills` · `/ledger` · `/trades` | executions; cash ledger; round trips |
+| `GET /accounts/{id}/equity?range=` · `GET /accounts/{id}/performance` | equity curve; metrics with benchmark |
+| `GET /leaderboard?period=` | opt-in ranking of live accounts |
+| `GET /competitions` · `POST /competitions` · `GET/PATCH/DELETE /competitions/{id}` · `POST /competitions/{id}/join` | competitions and standings |
+
+### Quant
+
+| Method & path | Purpose |
+|---|---|
+| `GET /quant/reference` · `GET /quant/templates` | function catalogue and spec schema; strategy templates |
+| `POST /quant/validate` | validate a spec, returning issues with JSON paths |
+| `GET /strategies` · `POST /strategies` · `GET/PATCH/DELETE /strategies/{id}` | library; changing the spec creates a version |
+| `GET /strategies/{id}/versions` · `POST /strategies/{id}/fork` · `GET /strategies/public` | history; copy; gallery |
+| `POST /backtests` · `GET /backtests` · `GET/DELETE /backtests/{id}` · `POST /backtests/{id}/cancel` | run and manage backtests |
+| `GET /backtests/{id}/artifacts?parts=` | equity, trades, orders, series, logs |
+| `POST /optimizations` · `GET /optimizations` · `GET/DELETE /optimizations/{id}` · `POST /optimizations/{id}/cancel` | parameter search and walk-forward |
+| `GET /deployments` · `POST /deployments` · `GET/PATCH/DELETE /deployments/{id}` · `GET /deployments/{id}/runs` · `POST /deployments/{id}/run` | bots |
+
+### LLM providers
+
+| Method & path | Purpose |
+|---|---|
+| `GET /llm/presets` | known endpoints (protocol, base URL, key hint) to prefill the form |
+| `GET /llm/providers` · `POST /llm/providers` · `PATCH/DELETE /llm/providers/{id}` | provider profiles. The API key is write-only; responses carry only `api_key_hint` |
+| `POST /llm/providers/probe` | test a protocol / base URL / key **before** saving (egress-guarded) |
+| `POST /llm/providers/{id}/test` · `GET /llm/providers/{id}/models` | connection test; model discovery |
+| `GET /llm/usage?range=` | the caller’s token usage by day, feature and model |
+
+### AI features
+
+| Method & path | Purpose |
+|---|---|
+| `POST /ai/strategy` | natural language → strategy draft. **Streams** status and the final draft |
+| `POST /ai/explain` | explain a backtest, optimization, portfolio or order. **Streams** markdown |
+| `POST /ai/analyses` · `GET /ai/analyses` · `GET/DELETE /ai/analyses/{id}` | AI analyst reports (jobs) |
+| `GET /chat/threads` · `POST /chat/threads` · `GET/PATCH/DELETE /chat/threads/{id}` | copilot threads with their messages |
+| `POST /chat/threads/{id}/messages` | send a message. **Streams** the assistant turn |
+| `GET /proposals` · `POST /proposals/{id}/approve` · `POST /proposals/{id}/reject` | trade proposals awaiting the user |
+| `GET /agents` · `POST /agents` · `GET/PATCH/DELETE /agents/{id}` | trading agents |
+| `POST /agents/{id}/start` · `/pause` · `/stop` · `/run` | lifecycle; run once now |
+| `GET /agents/{id}/runs` · `GET /agents/{id}/runs/{run_id}` · `GET /agents/{id}/memories` · `DELETE /agents/{id}/memories/{memory_id}` | history, transcripts, journal |
+
+### Jobs and events
+
+| Method & path | Purpose |
+|---|---|
+| `GET /jobs` · `GET /jobs/{id}` · `POST /jobs/{id}/cancel` | the caller’s background jobs |
+| `GET /stream` | Server-Sent Events (see §3) |
+
+### Administration 🛡
+
+| Method & path | Purpose |
+|---|---|
+| `GET /admin/stats` | users, accounts, orders, jobs, model usage |
+| `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas |
+| `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations |
+| `GET/PATCH /admin/settings` | registration mode, defaults, limits |
+| `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` | system-wide providers |
+| `GET /admin/market/providers` · `POST /admin/market/providers/{name}/reset` | data-provider health, cooldown reset |
+| `GET /admin/jobs` · `GET /admin/audit` | operations |
+
+## 3. Event stream
+
+`GET /api/v1/stream` is a single long-lived `text/event-stream` per browser tab. It carries small
+notifications; the client reacts by refreshing the affected queries, so a missed event is harmless and
+reconnection needs no replay.
+
+| Event | Data | Sent to |
+|---|---|---|
+| `quote` | `{symbol, price, change_pct, ts, world_id}` | users who recently requested the symbol or hold it |
+| `order` | `{account_id, order_id, status, symbol}` | the account owner |
+| `fill` | `{account_id, order_id, fill_id, symbol, side, qty, price}` | the account owner |
+| `account` | `{account_id}` (cash, margin state or positions changed) | the account owner |
+| `world` | `{world_id, cursor_ts, status}` | users with an account in the world |
+| `job` | `{job_id, kind, status, progress, ref_type, ref_id}` | the job owner |
+| `agent_run` | `{agent_id, run_id, status, step}` | the agent owner |
+| `proposal` | `{proposal_id, status}` | the proposal owner |
+| `notification` | `{id, kind, title}` | the addressed user |
+
+A comment line is sent every 15 seconds as a heartbeat. Each user may hold at most 5 concurrent streams.
+
+### Streaming responses
+
+`POST /chat/threads/{id}/messages`, `POST /ai/strategy` and `POST /ai/explain` answer with
+`text/event-stream` on the same request:
+
+| Event | Data |
+|---|---|
+| `message.start` | `{message_id, provider, model}` |
+| `status` | `{stage}` — for example `calling_model`, `validating`, `repairing` |
+| `text.delta` | `{text}` |
+| `tool.start` / `tool.end` | `{call_id, name, arguments}` / `{call_id, ok, summary}` |
+| `proposal.created` | the trade proposal |
+| `draft` | strategy builder result: `{spec, explanation, assumptions, issues}` |
+| `usage` | `{input_tokens, output_tokens, cache_read_tokens}` |
+| `message.end` | `{stop_reason}` — `end_turn`, `max_tokens`, `refusal`, `tool_budget`, `canceled` |
+| `error` | the standard error object; the stream then ends |
+
+Closing the connection cancels the model request.
+
+## 4. Order submission example
+
+```http
+POST /api/v1/accounts/12/orders
+X-CSRF-Token: …
+
+{"symbol": "AAPL", "side": "buy", "type": "limit", "qty": "10", "limit_price": "187.50",
+ "tif": "gtc", "client_order_id": "my-bot-000123",
+ "bracket": {"stop_loss": {"pct": "0.05"}, "take_profit": {"price": "210.00"}}}
+```
+
+```json
+{"id": 345, "account_id": 12, "symbol": "AAPL", "side": "buy", "type": "limit", "qty": "10",
+ "limit_price": "187.50", "tif": "gtc", "status": "new", "filled_qty": "0", "avg_fill_price": null,
+ "ref_price": "189.12", "source": "api", "submitted_ts": "2026-12-10T15:04:05Z",
+ "legs": [{"id": 346, "type": "stop", "status": "held"}, {"id": 347, "type": "limit", "status": "held"}]}
+```
+
+A rejected order returns `422` with the simulator’s reason (`insufficient_buying_power`, `market_closed`,
+`not_shortable`, `fractional_not_allowed`, `liquidity_guard`, …) and is also stored with status `rejected`, so
+the order history shows what was attempted.

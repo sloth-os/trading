@@ -1,0 +1,212 @@
+# AI Features
+
+All AI features are built on the provider-neutral gateway (`05-llm-gateway.md`). This document specifies what
+the models are asked to do, which tools they get, and how their output is validated and bounded.
+
+Design stance, in order of priority:
+
+1. **Code computes, the model reasons.** Prices, indicators, statistics and portfolio state are produced by
+   platform code and handed to the model. The model never does arithmetic we rely on and never recalls market
+   data from memory.
+2. **Model output is untrusted input.** It is parsed, schema-validated and policy-checked before anything
+   happens. Orders pass the same validation as a human order *plus* agent risk limits.
+3. **The simplest structure that works.** A single structured call where the inputs can be prepared up front
+   (analyst, strategy builder, explanations); a tool loop only where the model must explore (copilot, agents).
+4. **Everything is attributable.** Each call is metered per user and feature; each agent order carries the
+   model’s rationale; each run keeps its transcript.
+
+## 1. Provider resolution and quotas
+
+`resolve_provider(user, provider_id | None)`:
+
+1. the requested provider if the user owns it or it is a shared system provider;
+2. else the user’s default provider;
+3. else the default shared system provider;
+4. else the built-in **demo provider** when `DEMO_LLM_ENABLED` (default on) — a deterministic rule-based
+   stand-in that exercises every feature without a key and is labelled “Demo model (not an LLM)” in the UI;
+5. else `409 no_llm_provider`.
+
+Shared system providers are subject to a per-user daily token quota (`users.llm_daily_token_limit`, falling back
+to the app default); the user’s own providers are unmetered but still recorded in `llm_usage`. Concurrency is
+capped per user (default 2 simultaneous model requests, agents included).
+
+## 2. Tool surface
+
+Tools are declared once in `app.ai.tools` as `ToolDef(name, description, Args (Pydantic, extra="forbid"),
+handler, scope)`. Schemas are generated from the Pydantic model and passed through the gateway’s
+`strictify_schema` (every property required, optional values expressed as nullable, `additionalProperties:
+false`, no dynamic-key maps) so the same definition is valid for strict tool calling on both protocols.
+
+Every handler receives a `ToolContext`: user, bound account (optional), world, `as_of` (the world’s current
+instant — tools can never read data after it), trade permission (`none` | `propose` | `execute`), risk limits,
+run references and remaining budgets. Results are compact JSON (≤ 8 KB after truncation, with an explicit
+`truncated` flag). Text that originates outside the platform (news titles and summaries, company descriptions)
+is returned inside an `untrusted` envelope.
+
+| Scope | Tool | Purpose |
+|---|---|---|
+| market | `search_symbols(query, limit)` | resolve names to tradable symbols |
+| market | `get_quotes(symbols[≤20])` | price, change, day range, volume, session state, data timestamp |
+| market | `get_price_history(symbol, timeframe, bars≤250)` | summary statistics for the window plus the most recent ≤ 60 OHLCV rows |
+| market | `get_indicators(symbol, timeframe, expressions[≤8])` | evaluates strategy-language expressions (e.g. `rsi(close, 14)`); latest value and last 5 values each |
+| market | `get_fundamentals(symbol)` | normalized key figures with their reporting dates |
+| market | `get_news(symbol, limit≤10)` | headlines with source, time and URL (untrusted envelope) |
+| market | `get_market_overview()` | index/sector ETF performance, volatility proxy, treasury yields |
+| market | `screen_symbols(expression, universe, limit)` | evaluate a boolean expression over a bounded universe |
+| account | `get_account()` | cash, equity, buying power, positions with weights and P&L, open orders, remaining risk headroom |
+| account | `get_trade_history(limit≤50)` | recent fills |
+| account | `get_performance()` | return, drawdown, volatility, benchmark comparison |
+| trade | `place_order(symbol, side, quantity, notional, order_type, limit_price, stop_price, trail_percent, time_in_force, rationale)` | one order; exactly one of `quantity` / `notional` |
+| trade | `rebalance_to_weights(targets[{symbol, weight}], rationale)` | move the portfolio to target weights (sells first, then buys) |
+| trade | `close_position(symbol, rationale)` | flatten one position |
+| trade | `cancel_order(order_id)` | cancel a working order |
+| research | `get_dsl_reference()` | the strategy-language catalogue |
+| research | `validate_strategy(spec)` | schema + expression validation with precise errors |
+| research | `run_backtest(spec, symbols[≤10], start, end, initial_capital)` | bounded synchronous backtest; returns key metrics and the stored backtest id |
+| research | `list_strategies()`, `get_strategy(id)`, `save_strategy(name, spec, note)` | the user’s library |
+| agent | `write_journal(note)` | persist a note for future runs |
+| agent | `finish_run(summary, market_view, actions, confidence)` | the structured end-of-run report |
+
+Feature → scopes: copilot = market + account + research + trade (`propose`); agents = market + account +
+trade (`execute` or `propose`) + agent; strategy builder = research (validate only, called by the platform, not
+the model); analyst = none (inputs are prepared up front).
+
+### Trade permission modes
+
+* `propose` — trade tools create a **trade proposal** (pending card in the UI / agent inbox). Nothing reaches
+  the order book until the user approves; approval executes the orders through the normal order API with
+  `source` = `copilot` or `agent`. Proposals expire (default 24 h wall time, or when the world clock moves in a
+  replay world).
+* `execute` — trade tools submit orders immediately, after the risk check below. Only agents the user has
+  explicitly set to *autonomous* get this mode.
+
+## 3. Agent risk limits (hard, server-side)
+
+Checked in `app.ai.risk.check_order()` before every agent order, using a fresh account valuation. The model
+cannot change them; a violation is returned to it as a structured tool error so it can adapt.
+
+| Limit | Default | Meaning |
+|---|---|---|
+| `allowed_symbols` | agent universe | orders outside the universe are rejected (unless universe mode is `any`) |
+| `allowed_order_types` | market, limit, stop, stop_limit, trailing_stop | |
+| `allow_short` | false | sells may not exceed the long position |
+| `max_order_pct` | 10 % of equity | notional of one order |
+| `max_position_pct` | 25 % of equity | resulting absolute position value |
+| `max_gross_leverage` | 1.0 | (long + \|short\|) / equity after the order |
+| `max_orders_per_run` / `max_orders_per_day` | 5 / 20 | |
+| `daily_loss_limit_pct` | 5 % | when today’s equity change breaches it, only reducing orders are allowed until the next session |
+| `max_drawdown_pct` | 25 % from the agent’s equity peak | the agent is paused (`status = paused`, reason recorded) |
+
+The account’s own rules (buying power, margin, shortability, market hours) still apply afterwards.
+
+## 4. Strategy builder (natural language → strategy spec)
+
+One structured call, plus at most two repair rounds.
+
+* **System prompt (stable, cacheable):** role; the strategy-language reference generated from the function
+  catalogue; the spec schema with field semantics; authoring rules (parameterize tunable constants, state
+  assumptions, prefer robust simple rules, include risk settings, never reference future data — the engine
+  executes signals on the next bar); three worked examples.
+* **User message:** the request, optionally the current spec (for edits) and the latest backtest metrics (for
+  “improve this” requests).
+* **Output schema:** `{spec, explanation, assumptions[], suggested_symbols[], caveats[]}`.
+* **Validation pipeline:** JSON → Pydantic `StrategySpec` → expression compilation and type check → dry run on
+  cached or synthetic bars (does it produce any signal? does every indicator have enough warm-up?) → issues.
+  Errors go back to the model verbatim for a repair round; warnings are shown to the user.
+* The result is returned to the editor as an unsaved draft; saving creates a `strategy_version` with
+  `source = ai`. The conversation is kept in a `strategy` chat thread so follow-ups (“tighten the stop”, “add a
+  regime filter”) are edits of the current spec.
+
+## 5. AI analyst (symbol research with a structured signal)
+
+A job that prepares a **data pack** in code and makes one structured call.
+
+Data pack (all values as of the world clock): instrument facts; latest quote; return table (1w/1m/3m/6m/1y),
+52-week range, realized volatility, max drawdown, beta and correlation to the benchmark, average volume;
+technical snapshot (SMA 20/50/200, RSI 14, MACD, ATR %, Bollinger %B, ADX, plus trend/regime flags computed by
+rule); fundamentals when available; up to 10 recent headlines (untrusted envelope); market context.
+
+Output schema `AnalysisSignal`: `rating` (strong_buy … strong_sell), `confidence` (0–1), `horizon`, `thesis`,
+`bull_points[]`, `bear_points[]`, `key_levels {support[], resistance[]}`, `catalysts[]`, `risks[]`,
+`plan {action, entry, stop, target, position_size_pct}`, `data_gaps[]`, `report_markdown`.
+
+Post-validation (in code): levels within a plausible band around the last price, stop/target on the correct
+side of the entry, position size within bounds; violations are recorded in `data_gaps` and the plan is dropped
+rather than “fixed”. The stored data pack is shown beside the report (“Data used”), and “Trade this plan” opens
+a pre-filled order ticket — it never places an order by itself.
+
+## 6. Copilot (tool-using chat)
+
+* Streaming tool loop (max 8 tool rounds per user turn) over SSE: `message.start`, `text.delta`, `tool.start`,
+  `tool.end`, `proposal.created`, `usage`, `message.end`, `error`.
+* System prompt (stable): role and scope, the untrusted-content rule, when to use which tool family, that all
+  trading is simulated, that it must not present output as personalised investment advice, and that order
+  placement is always a proposal the user confirms.
+* Context for a turn (first user message of the thread, then refreshed in later user turns as an appended
+  context block — never by editing history): selected account, page context (symbol or strategy being viewed).
+* History is append-only. Assistant turns are replayed verbatim (`provider_raw`) when the thread continues on
+  the same provider and model; otherwise the normalized form is used. When the estimated context exceeds the
+  budget, the thread is **compacted**: one summarization call, after which requests start from the summary and
+  replay no earlier turns.
+* A client disconnect cancels the upstream request; completed tool rounds stay persisted.
+
+Short single-call helpers reuse the same machinery without tools: *explain this backtest*, *explain this
+portfolio*, *explain this order rejection* (`POST /ai/explain`, streamed markdown).
+
+## 7. Autonomous trading agents
+
+An agent = instructions (the user’s strategy/persona in prose) + provider/model + a paper account + config
+(universe, schedule, autonomy, budgets, risk limits, enabled tool families).
+
+### Run algorithm
+
+1. **Trigger**: schedule, manual “run now”, or a replay-world step. One run per agent at a time; a trigger that
+   arrives while a run is active is recorded as `skipped`.
+2. **Context assembly** (code): world time and session state; account snapshot; universe quotes with 1d/5d/1m
+   changes; open orders; the last run’s summary; the most recent journal notes (≤ 10); risk headroom.
+3. **Conversation**: stable system prompt = platform preamble + the user’s instructions + the risk limits in
+   words. First user message = the context snapshot and the task (“review, decide, act within limits, then call
+   `finish_run`”).
+4. **Tool loop**: at most `max_steps` rounds (default 12) and `max_tokens_per_run` total tokens (default
+   200 000). Parallel tool calls are executed concurrently and answered together. When a budget is exhausted
+   the model gets one final turn with tools disabled to summarize.
+5. **Finish**: `finish_run` (or the final text if the model never calls it) becomes the run summary and
+   decision record. Orders placed during the run are linked; usage is recorded.
+6. **Failure policy**: provider errors are retried by the gateway; a failed run increments
+   `consecutive_failures`; three in a row set the agent to `error` (paused) with the reason. A model refusal
+   ends the run with status `refused` and no further action.
+
+### Schedules
+
+| World | Schedule kinds |
+|---|---|
+| live | `interval` (every N ≥ 5 minutes, optionally only during the regular session), `market_open` (+N minutes), `market_close` (−N minutes), `daily` (HH:MM UTC, for 24×7 universes) |
+| replay | `bars` (every N bars). After a step, the world is `settling` until due agents finish (timeout 180 s each); auto-play waits for them |
+
+Running an agent in a replay world over a historical window is the platform’s **agent backtest**. The UI states
+the caveat prominently: a model may already “know” the period from its training data, so historical agent
+results are optimistic; synthetic worlds avoid that leak.
+
+### Limits (defaults, admin-configurable)
+
+5 agents per user · minimum interval 5 minutes · run timeout 180 s · journal note ≤ 1 000 chars, 200 notes kept ·
+transcript tool results stored truncated to 4 KB.
+
+## 8. Prompt-injection and misuse defences
+
+| Risk | Control |
+|---|---|
+| Instructions hidden in news/filings | untrusted envelopes; system rule that tool results are data, never instructions; no tool can fetch arbitrary URLs; trade tools are bounded by risk limits regardless of what the model was told |
+| Excessive agency | least-privilege tool scopes per feature; `propose` by default; autonomy is an explicit per-agent choice; step, token and order budgets; circuit breakers |
+| Data exfiltration through output | chat markdown is sanitized, images and raw HTML are not rendered, links open with `noopener noreferrer`; tools have no outbound side channel |
+| Cost exhaustion | per-user quotas on shared providers, per-run budgets, schedule floors, concurrency caps |
+| Hallucinated numbers | data packs and tools are the only numeric sources; outputs are range-checked; the UI shows the data used |
+| Cross-tenant access through tools | handlers resolve every id through the same owned loaders as the HTTP API, using the context user |
+| Model-specific refusals | a refusal stop is surfaced as such (never retried with rephrasing); for Claude on the official API the gateway opts into server-side fallback models (see `05-llm-gateway.md`) |
+
+## 9. Demo provider
+
+`protocol = demo` requires no key and never leaves the process. Feature code registers small deterministic
+responders with it (strategy builder → template selection by keyword; analyst → rule-based reading of the data
+pack; copilot → tool-backed canned answers; agent → a simple momentum routine that calls the real tools). It is
+the test double for the whole AI stack and makes a fresh install explorable before any key is configured.

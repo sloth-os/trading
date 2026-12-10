@@ -1,0 +1,269 @@
+# Quant Workbench
+
+`app.quant` turns a **strategy specification** into decisions, and decisions into evidence: backtests,
+optimizations, walk-forward reports. It is a pure package — no database, no network — so it can run in worker
+processes and be tested exhaustively. Orders are executed by the same engine the simulator uses
+(`app.engine`, see `03-simulator.md`).
+
+## 1. Strategies are data
+
+A strategy is a JSON document, never code. The reasons are safety (nothing a user or a model writes is ever
+executed), reliability (a model can be constrained to a schema and its output can be validated and repaired),
+and reuse (the same document drives backtests, replay worlds and live bots).
+
+### 1.1 Strategy spec (schema version 1)
+
+```json
+{
+  "schema_version": 1,
+  "name": "Trend-filtered SMA crossover",
+  "description": "Long when the fast average crosses above the slow one while the market is in an uptrend.",
+  "mode": "signals",
+  "timeframe": "1d",
+  "universe": ["AAPL", "MSFT", "NVDA"],
+  "params": {
+    "fast": {"value": 20, "type": "int", "min": 5, "max": 50, "step": 5, "description": "fast SMA length"},
+    "slow": {"value": 100, "type": "int", "min": 50, "max": 250, "step": 25, "description": "slow SMA length"}
+  },
+  "indicators": {
+    "fast_ma": "sma(close, fast)",
+    "slow_ma": "sma(close, slow)",
+    "market_up": {"symbol": "SPY", "expr": "close > sma(close, 200)"}
+  },
+  "signals": {
+    "long_entry": "crossover(fast_ma, slow_ma) and market_up",
+    "long_exit": "crossunder(fast_ma, slow_ma)",
+    "short_entry": null,
+    "short_exit": null,
+    "rank_by": "roc(close, 60)"
+  },
+  "sizing": {"method": "percent_equity", "value": 0.2, "max_positions": 5},
+  "risk": {"stop_loss_pct": 0.08, "take_profit_pct": null, "trailing_stop_pct": null,
+           "atr_stop_multiple": null, "atr_period": 14, "max_holding_bars": null,
+           "max_drawdown_stop_pct": null},
+  "plots": ["fast_ma", "slow_ma"]
+}
+```
+
+| Block | Meaning |
+|---|---|
+| `mode` | `signals` — per-symbol entry/exit rules; `rebalance` — periodic portfolio construction (§1.3) |
+| `timeframe` | `1d` in v1 (the field exists so intraday bars can be added without a schema change) |
+| `universe` | default symbols (1–50). A backtest or a bot may override them |
+| `params` | named numeric constants with optional search ranges for the optimizer; usable in any expression |
+| `indicators` | named series. A string is evaluated on each traded symbol; the object form evaluates on one fixed symbol (market filters, inter-market signals) and is aligned by date. Indicators may reference earlier indicators |
+| `signals` | boolean expressions evaluated at each bar close; `rank_by` orders simultaneous entry candidates (highest first) |
+| `sizing` | `percent_equity` (fraction of equity per position), `fixed_notional`, `fixed_qty`, or `risk_based` (`risk_pct` of equity divided by the stop distance); `max_positions`; `max_position_pct` cap |
+| `risk` | protective exits attached to each entry as bracket orders (fixed or ATR-based stop, take-profit, trailing stop), a time stop, and a strategy-level drawdown stop that flattens and halts |
+| `plots` | indicator names to draw over the price chart in results |
+
+### 1.2 Signals mode semantics
+
+At the close of each bar *t*, per symbol, using data up to and including *t*:
+
+1. If the strategy is halted by its drawdown stop: nothing.
+2. Position open and (`*_exit[t]` is true or the time stop is reached): submit a closing market order.
+3. Flat and `long_entry[t]` (or `short_entry[t]`) is true, and the exit rule for that side is not true on the
+   same bar: the symbol becomes an entry candidate.
+4. Candidates are ordered by `rank_by` (descending; universe order when absent) and admitted while fewer than
+   `max_positions` positions (open plus pending) exist. Each admitted entry becomes a market order sized by
+   `sizing`, with bracket children from `risk`.
+
+Orders execute at the **next bar’s open**. There is no pyramiding in v1: an entry signal for a symbol that
+already has a position is ignored. Warm-up bars (where any referenced series is undefined) never signal.
+
+### 1.3 Rebalance mode
+
+```json
+"rebalance": {
+  "schedule": "monthly",
+  "filter": "close > sma(close, 200)",
+  "rank_by": "roc(close, 126)",
+  "rank_order": "desc",
+  "top_n": 3,
+  "weighting": "equal",
+  "weights": null,
+  "vol_window": 60,
+  "max_weight": 0.5,
+  "cash_buffer": 0.02,
+  "drift_threshold": 0.0,
+  "fallback_symbol": "SHY"
+}
+```
+
+On each rebalance bar — the **first bar of a new period** (`daily`, `weekly`, `monthly`, `quarterly`) or every
+`n` bars — at the close:
+
+1. eligible symbols = universe members with data whose `filter` is true (all, when absent);
+2. rank by `rank_by`, keep `top_n`;
+3. weights: `equal`, `inverse_volatility` (1/σ of daily returns over `vol_window`), `score` (proportional to
+   positive `rank_by` values) or `fixed` (the `weights` map, e.g. 60/40); cap at `max_weight`; scale to
+   `1 − cash_buffer`; any unallocated weight goes to `fallback_symbol` when given;
+4. target quantity per symbol = `equity × weight / close`; orders are the differences from current holdings,
+   skipped when the weight drift is below `drift_threshold`.
+
+Orders execute at the next open, sells before buys; the funds check at fill time (`03-simulator.md` §4.3)
+absorbs opening gaps. Rebalance mode is long-only in v1.
+
+### 1.4 Validation
+
+`validate_spec(spec) → [issue]`, each issue with `level` (`error` | `warning`), a JSON path and a message
+precise enough for a model to repair the spec:
+
+* schema errors (unknown fields are rejected), unknown symbols, more than 50 symbols, more than 20 parameters,
+  more than 40 indicators;
+* every expression parses, type-checks (signals must be boolean series, `rank_by` numeric) and references only
+  known names; no cycles among indicators;
+* parameter values inside their ranges; window arguments are positive integers after substitution;
+* warnings: no exit rule and no protective stop; lookback longer than a typical data window; `fast ≥ slow`
+  style inconsistencies detected by a dry run that produces no signals on sample data.
+
+## 2. Expression language
+
+A small, side-effect-free language with Python’s expression syntax.
+
+* **Parsing.** The text is parsed to a syntax tree with Python’s `ast` module in `eval` mode and immediately
+  converted by a strict whitelist: numeric and boolean literals, names, calls to catalogue functions with
+  positional arguments, unary `+ - not`, binary `+ - * / % **`, comparisons, `and` / `or`. Anything else —
+  attributes, subscripts, strings, lambdas, comprehensions, starred or keyword arguments — is a validation
+  error. The tree is never compiled or executed by Python. Limits: 500 characters, 200 nodes, depth 25.
+* **Types.** `number` (scalar), `series` (float array aligned to the bars), `bool series`. Window and period
+  arguments must be scalar integers known before evaluation (literals or parameters), which lets the validator
+  compute each expression’s warm-up length statically.
+* **Evaluation.** A tree-walking interpreter over NumPy arrays. Arithmetic propagates `NaN`; division by zero
+  yields `NaN`; comparisons with `NaN` are false; common sub-expressions are cached per symbol.
+* **Causality.** Every catalogue function is causal: its value at bar *t* depends only on bars ≤ *t*. There is
+  no function that shifts data forward. A property test perturbs future bars for every function and asserts
+  that past outputs do not change, so look-ahead cannot be expressed in the language.
+
+### Function catalogue
+
+| Group | Functions |
+|---|---|
+| Price fields | `open`, `high`, `low`, `close`, `volume`, `hl2`, `hlc3`, `ohlc4` |
+| Averages | `sma(x, n)`, `ema(x, n)`, `wma(x, n)`, `rma(x, n)` (Wilder), `vwma(x, n)` |
+| Momentum | `roc(x, n)`, `mom(x, n)`, `rsi(x, n)`, `macd(x, fast, slow)`, `macd_signal(x, fast, slow, signal)`, `macd_hist(x, fast, slow, signal)`, `stoch_k(n, smooth)`, `stoch_d(n, smooth, d)`, `cci(n)`, `willr(n)`, `mfi(n)` |
+| Volatility & bands | `atr(n)`, `natr(n)`, `true_range()`, `stdev(x, n)`, `bb_upper(x, n, k)`, `bb_lower(x, n, k)`, `bb_pctb(x, n, k)`, `bb_width(x, n, k)`, `keltner_upper(n, k)`, `keltner_lower(n, k)`, `donchian_high(n)`, `donchian_low(n)` |
+| Trend | `adx(n)`, `plus_di(n)`, `minus_di(n)`, `linreg_slope(x, n)`, `supertrend_dir(n, k)` |
+| Volume | `obv()`, `volume_ratio(n)` (volume ÷ its `n`-bar average) |
+| Rolling statistics | `highest(x, n)`, `lowest(x, n)`, `rolling_sum(x, n)`, `zscore(x, n)`, `pct_rank(x, n)`, `corr(x, y, n)`, `returns(x, n)`, `volatility(x, n)` (annualized) |
+| Shifts & events | `lag(x, n)`, `change(x, n)`, `crossover(a, b)`, `crossunder(a, b)`, `rising(x, n)`, `falling(x, n)`, `bars_since(cond)`, `any_in(cond, n)`, `all_in(cond, n)` |
+| Math | `abs`, `sqrt`, `log`, `exp`, `min(a, b)`, `max(a, b)`, `clip(x, lo, hi)`, `if(cond, a, b)`, `nz(x, default)` |
+| Calendar | `day_of_week()` (0 = Monday), `day_of_month()`, `month()` |
+
+Conventions follow common charting practice: `ema` and `rma` are seeded with the simple average of the first
+`n` values; `rsi`, `atr` and `adx` use Wilder smoothing. Each function has a reference implementation written
+as a plain loop in the tests. The catalogue (name, signature, description, warm-up) is a data structure:
+the validator, the documentation page, the editor’s autocomplete and the LLM prompt are generated from it.
+
+## 3. Strategy runner
+
+```text
+runner   = StrategyRunner(spec, param_overrides)
+prepared = runner.prepare(bars_by_symbol)          # evaluates all indicator and signal series (vectorized)
+intents  = runner.decide(prepared, i, portfolio, state)   # decisions at bar index i → order intents, new state
+```
+
+`prepare` is pure array computation. `decide` reads only index `i` of the prepared series plus a read-only
+portfolio view (equity, cash, positions, working orders) and a small JSON-serializable state (entry bars for
+time stops, equity peak for the drawdown stop, last rebalance period). The backtester calls `decide` for every
+bar; a bot calls it for the latest completed bar. Because every series is causal, both see identical values
+for the same bar; bots evaluate on the full cached history so recursively smoothed indicators have converged.
+
+An **order intent** is `{symbol, side, qty | notional, reduce_only, bracket {stop_loss, take_profit,
+trailing}, tag}`. Bracket levels may be relative to the parent’s fill price (percent or ATR multiples resolved
+at entry), so protective exits are placed where the position was actually opened.
+
+## 4. Backtester
+
+Event-driven over the union of the symbols’ bar dates:
+
+```text
+for each bar date t:
+    apply dividends with ex-date t
+    match working orders against bar t           (engine: open → intrabar levels, sells before buys)
+    mark to market at close t, accrue financing, check margin, record equity
+    intents = runner.decide(prepared, t, portfolio, state)
+    validate and queue the resulting orders       (they can fill from bar t+1)
+```
+
+* **No look-ahead by construction**: decisions at the close of *t* can only fill at *t+1*; the expression
+  language cannot reference the future; bars carry no adjustment that depends on later dividends.
+* **Costs and constraints** come from the same account settings the simulator uses: commission model, slippage,
+  cash or margin account, shorting, fractional shares, optional volume participation and strict limit fills.
+* **Data hygiene**: a symbol can be traded only on dates where it has a bar; marks carry the last close forward;
+  indicators warm up on bars loaded before the start date. The result lists data warnings (late listings, gaps,
+  short histories) and a standing note that a hand-picked universe of today’s listings carries survivorship
+  bias.
+* **Benchmark**: buy-and-hold of the benchmark symbol on a total-return basis (dividends reinvested), indexed
+  to the same starting capital.
+
+### Result
+
+| Part | Content |
+|---|---|
+| `metrics` | see §5 |
+| `equity` | per bar: equity, cash, gross exposure, drawdown, benchmark equity |
+| `trades` | round trips: symbol, side, entry/exit time and price, quantity, P&L, return, bars held, exit reason (`signal`, `stop_loss`, `take_profit`, `trailing_stop`, `time_stop`, `rebalance`, `end_of_test`) |
+| `orders` / `fills` | the raw order log with rejections and their reasons |
+| `per_symbol` | P&L contribution and trade statistics per symbol |
+| `monthly_returns` | year × month table |
+| `series` | plotted indicator values and trade markers per symbol |
+| `warnings` | data and robustness warnings (§6) |
+
+Limits: 50 symbols, 30 years of daily bars, wall-time budget per run; two concurrent quant jobs per user.
+Backtests run in the worker process pool; bars are loaded by the API process and passed in as arrays.
+
+## 5. Metrics
+
+Computed from daily equity returns `r` with `A` periods per year (252 for exchange-traded instruments, 365 for
+24×7 instruments, inferred from the bar calendar) and an annual risk-free rate `rf` (default 0):
+
+| Metric | Definition |
+|---|---|
+| total return, CAGR | `E_T / E_0 − 1`; `(E_T / E_0)^(365.25 / days) − 1` |
+| volatility | `std(r) × √A` |
+| Sharpe | `(mean(r) − rf/A) / std(r) × √A` |
+| Sortino | excess mean over downside deviation `√mean(min(r − rf/A, 0)²)`, annualized |
+| max drawdown, duration | deepest peak-to-trough decline of equity; longest time under water |
+| Calmar | CAGR ÷ \|max drawdown\| |
+| trade statistics | count, win rate, average win/loss, payoff ratio, profit factor, expectancy, average bars held, best/worst trade |
+| exposure, turnover | mean gross exposure ÷ equity; traded notional ÷ average equity per year |
+| versus benchmark | beta, annualized alpha, correlation, tracking error, information ratio, excess return |
+| statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for the number of trials) |
+
+## 6. Optimization and robustness
+
+* **Search**: grid over the declared parameter ranges, or random sampling when the grid exceeds the trial cap
+  (default 200). Objective: Sharpe (default), Sortino, CAGR, Calmar, total return or profit factor, with a
+  minimum-trades constraint. Trials run in parallel in the process pool.
+* **In-sample / out-of-sample**: the last *x* % of the window (default 30 %) is held out. Parameters are chosen
+  on the in-sample part only; the report shows both parts side by side for the top candidates.
+* **Walk-forward**: rolling or anchored train/test windows; the best in-sample parameters of each train window
+  are applied to the following test window, and the test segments are stitched into one out-of-sample equity
+  curve with its own metrics (walk-forward efficiency = OOS ÷ IS annualized return).
+* **Diagnostics and warnings**: fewer than 30 trades; out-of-sample Sharpe below half the in-sample value;
+  best parameters on the edge of the search range; a sharp peak in the parameter surface (neighbours much
+  worse than the optimum); Deflated Sharpe below 0.95; more than three optimized parameters on short data.
+  A two-parameter heat map shows the objective surface.
+
+The optimizer never writes back to the strategy automatically: the user (or the copilot, as a proposal) applies
+a parameter set, which creates a new strategy version.
+
+## 7. Bots (deployments)
+
+A deployment binds one strategy version, a symbol list and parameter values to one paper account.
+
+* **Replay worlds**: the bot runs inside every world step, right after the new bar is processed.
+* **Live world**: the bot runs once per session after the close, as soon as the final daily bar of every
+  symbol is available (retrying for up to six hours); 24×7 instruments use the 00:00 UTC bar boundary.
+* Each run stores what was evaluated (`deployment_runs`: bar time, signal values that fired, intents, resulting
+  order ids, rejections), so every bot order can be traced to the rule that produced it.
+* Orders go through normal validation with `source = bot`. A bot never bypasses buying-power or margin rules.
+* A deployment that fails three consecutive runs is set to `error` and the owner is notified.
+
+## 8. Templates
+
+Shipped strategy templates double as documentation and as few-shot examples for the strategy builder:
+SMA crossover, RSI mean reversion, Bollinger band reversion, Donchian breakout with ATR stop, MACD trend,
+dual momentum rotation with a bond fallback, 60/40 fixed-weight rebalance, low-volatility rotation.
