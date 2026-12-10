@@ -1,0 +1,69 @@
+{
+ "refRates": [
+  {
+   "effectiveDate": "2026-12-08",
+   "type": "EFFR",
+   "percentRate": 3.89,
+   "percentPercentile1": 3.86,
+   "percentPercentile25": 3.88,
+   "percentPercentile75": 3.90,
+   "percentPercentile99": 3.95,
+   "targetRateFrom": 3.75,
+   "targetRateTo": 4.00,
+   "volumeInBillions": 93,
+   "revisionIndicator": ""
+  },
+  {
+   "effectiveDate": "2026-12-07",
+   "type": "EFFR",
+   "percentRate": 3.89,
+   "percentPercentile1": 3.86,
+   "percentPercentile25": 3.88,
+   "percentPercentile75": 3.90,
+   "percentPercentile99": 3.95,
+   "targetRateFrom": 3.75,
+   "targetRateTo": 4.00,
+   "volumeInBillions": 85,
+   "revisionIndicator": ""
+  },
+  {
+   "effectiveDate": "2026-12-04",
+   "type": "EFFR",
+   "percentRate": 3.89,
+   "percentPercentile1": 3.85,
+   "percentPercentile25": 3.88,
+   "percentPercentile75": 3.90,
+   "percentPercentile99": 3.95,
+   "targetRateFrom": 3.75,
+   "targetRateTo": 4.00,
+   "volumeInBillions": 97,
+   "revisionIndicator": ""
+  },
+  {
+   "effectiveDate": "2026-12-03",
+   "type": "EFFR",
+   "percentRate": 3.89,
+   "percentPercentile1": 3.85,
+   "percentPercentile25": 3.88,
+   "percentPercentile75": 3.90,
+   "percentPercentile99": 3.94,
+   "targetRateFrom": 3.75,
+   "targetRateTo": 4.00,
+   "volumeInBillions": 96,
+   "revisionIndicator": ""
+  },
+  {
+   "effectiveDate": "2026-12-02",
+   "type": "EFFR",
+   "percentRate": 3.89,
+   "percentPercentile1": 3.86,
+   "percentPercentile25": 3.87,
+   "percentPercentile75": 3.90,
+   "percentPercentile99": 3.95,
+   "targetRateFrom": 3.75,
+   "targetRateTo": 4.00,
+   "volumeInBillions": 98,
+   "revisionIndicator": ""
+  }
+ ]
+}

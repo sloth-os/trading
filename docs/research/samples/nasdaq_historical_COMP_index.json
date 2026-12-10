@@ -1,0 +1,65 @@
+{
+ "data": {
+  "symbol": "COMP",
+  "totalRecords": 2512,
+  "tradesTable": {
+   "asOf": null,
+   "headers": {
+    "date": "Date",
+    "close": "Close/Last",
+    "volume": "Volume",
+    "open": "Open",
+    "high": "High",
+    "low": "Low"
+   },
+   "rows": [
+    {
+     "date": "12/09/2026",
+     "close": "24,063.38",
+     "volume": "--",
+     "open": "23,920.44",
+     "high": "24,159.43",
+     "low": "23,674.98"
+    },
+    {
+     "date": "12/08/2026",
+     "close": "24,026.10",
+     "volume": "--",
+     "open": "23,899.27",
+     "high": "24,086.85",
+     "low": "23,804.60"
+    },
+    {
+     "date": "12/07/2026",
+     "close": "23,826.04",
+     "volume": "--",
+     "open": "23,920.16",
+     "high": "23,971.64",
+     "low": "23,720.29"
+    },
+    {
+     "date": "12/04/2026",
+     "close": "24,186.78",
+     "volume": "--",
+     "open": "24,379.66",
+     "high": "24,531.22",
+     "low": "24,063.13"
+    },
+    {
+     "date": "12/03/2026",
+     "close": "24,773.02",
+     "volume": "--",
+     "open": "24,566.87",
+     "high": "24,865.43",
+     "low": "24,506.61"
+    }
+   ]
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

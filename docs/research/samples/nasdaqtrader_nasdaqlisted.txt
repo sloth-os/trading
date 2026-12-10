@@ -1,0 +1,14 @@
+Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares
+AAAP|Pacer Barings CLO Market Flex ETF|G|N|N|100|Y|N
+AACG|ATA Creativity Global - American Depositary Shares, each representing two common shares|S|N|D|100|N|N
+AACI|Armada Acquisition Corp. III - Class A Ordinary Share|G|N|N|100|N|N
+AACIU|Armada Acquisition Corp. III - Units|G|N|N|100|N|N
+AACIW|Armada Acquisition Corp. III - Warrant|G|N|N|100|N|N
+AACO|Abony Acquisition Corp. I - Class A Ordinary Share|G|N|N|100|N|N
+AACOU|Abony Acquisition Corp. I - Units|G|N|N|100|N|N
+AACOW|Abony Acquisition Corp. I - Warrants|G|N|N|100|N|N
+AACP|Apogee Acquisition Corp - Class A Ordinary Shares|G|N|N|100|N|N
+AACPR|Apogee Acquisition Corp - Rights|G|N|N|100|N|N
+AACPU|Apogee Acquisition Corp - Units|G|N|N|100|N|N
+ZYN|PTL LTD - Class A Ordinary Shares|S|N|N|100|N|N
+File Creation Time: 1210202608:31|||||||

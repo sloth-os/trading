@@ -1,0 +1,40 @@
+{
+ "symbol": "IBM",
+ "data": [
+  {
+   "ex_dividend_date": "2026-11-10",
+   "declaration_date": "2026-10-21",
+   "record_date": "2026-11-10",
+   "payment_date": "2026-12-10",
+   "amount": "1.69"
+  },
+  {
+   "ex_dividend_date": "2026-08-10",
+   "declaration_date": "2026-07-22",
+   "record_date": "2026-08-10",
+   "payment_date": "2026-09-10",
+   "amount": "1.69"
+  },
+  {
+   "ex_dividend_date": "2026-05-08",
+   "declaration_date": "2026-04-22",
+   "record_date": "2026-05-08",
+   "payment_date": "2026-06-10",
+   "amount": "1.69"
+  },
+  {
+   "ex_dividend_date": "2026-02-10",
+   "declaration_date": "2026-01-28",
+   "record_date": "2026-02-10",
+   "payment_date": "2026-03-10",
+   "amount": "1.68"
+  },
+  {
+   "ex_dividend_date": "1999-02-08",
+   "declaration_date": "None",
+   "record_date": "None",
+   "payment_date": "None",
+   "amount": "0.22"
+  }
+ ]
+}

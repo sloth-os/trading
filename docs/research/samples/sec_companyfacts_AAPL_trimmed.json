@@ -1,0 +1,592 @@
+{
+ "cik": 320193,
+ "entityName": "Apple Inc.",
+ "facts": {
+  "dei": {
+   "EntityCommonStockSharesOutstanding": {
+    "label": "Entity Common Stock, Shares Outstanding",
+    "description": "Indicate number of shares or other units outstanding of each of registrant's classes of capital or common stock or other ownership interests, if and as stated on cover of related periodic report. Where multiple classes or units exist define each class/interest by adding class of stock items such as Common Class A [Member], Common Class B [Member] or Partnership Interest [Member] onto the Instrument [Domain] of the Entity Listings, Instrument.",
+    "units": {
+     "shares": [
+      {
+       "end": "2025-10-17",
+       "val": 14776353000,
+       "accn": "0000320193-25-000079",
+       "fy": 2025,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2025-10-31",
+       "frame": "CY2025Q3I"
+      },
+      {
+       "end": "2026-01-16",
+       "val": 14681140000,
+       "accn": "0000320193-26-000006",
+       "fy": 2026,
+       "fp": "Q1",
+       "form": "10-Q",
+       "filed": "2026-01-30",
+       "frame": "CY2025Q4I"
+      },
+      {
+       "end": "2026-04-17",
+       "val": 14687356000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01",
+       "frame": "CY2026Q1I"
+      },
+      {
+       "end": "2026-07-17",
+       "val": 14594180000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31",
+       "frame": "CY2026Q2I"
+      },
+      {
+       "end": "2026-10-23",
+       "val": 14532182000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   },
+   "EntityPublicFloat": {
+    "label": "Entity Public Float",
+    "description": "The aggregate market value of the voting and non-voting common equity held by non-affiliates computed by reference to the price at which the common equity was last sold, or the average bid and asked price of such common equity, as of the last business day of the registrant's most recently completed second fiscal quarter.",
+    "units": {
+     "USD": [
+      {
+       "end": "2022-03-25",
+       "val": 2830067000000,
+       "accn": "0000320193-22-000108",
+       "fy": 2022,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2022-10-28",
+       "frame": "CY2022Q1I"
+      },
+      {
+       "end": "2023-03-31",
+       "val": 2591165000000,
+       "accn": "0000320193-23-000106",
+       "fy": 2023,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2023-11-03",
+       "frame": "CY2023Q1I"
+      },
+      {
+       "end": "2024-03-29",
+       "val": 2628553000000,
+       "accn": "0000320193-24-000123",
+       "fy": 2024,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2024-11-01",
+       "frame": "CY2024Q1I"
+      },
+      {
+       "end": "2025-03-28",
+       "val": 3253431000000,
+       "accn": "0000320193-25-000079",
+       "fy": 2025,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2025-10-31",
+       "frame": "CY2025Q1I"
+      },
+      {
+       "end": "2026-03-27",
+       "val": 3647099000000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2026Q1I"
+      }
+     ]
+    }
+   }
+  },
+  "us-gaap": {
+   "Assets": {
+    "label": "Assets",
+    "description": "Sum of the carrying amounts as of the balance sheet date of all assets that are recognized. Assets are probable future economic benefits obtained or controlled by an entity as a result of past transactions or events.",
+    "units": {
+     "USD": [
+      {
+       "end": "2025-09-27",
+       "val": 359241000000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2025Q3I"
+      },
+      {
+       "end": "2025-12-27",
+       "val": 379297000000,
+       "accn": "0000320193-26-000006",
+       "fy": 2026,
+       "fp": "Q1",
+       "form": "10-Q",
+       "filed": "2026-01-30",
+       "frame": "CY2025Q4I"
+      },
+      {
+       "end": "2026-03-28",
+       "val": 371082000000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01",
+       "frame": "CY2026Q1I"
+      },
+      {
+       "end": "2026-06-27",
+       "val": 383266000000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31",
+       "frame": "CY2026Q2I"
+      },
+      {
+       "end": "2026-09-26",
+       "val": 404548000000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   },
+   "NetIncomeLoss": {
+    "label": "Net Income (Loss) Attributable to Parent",
+    "description": "The portion of profit or loss for the period, net of income taxes, which is attributable to the parent.",
+    "units": {
+     "USD": [
+      {
+       "start": "2025-09-28",
+       "end": "2026-03-28",
+       "val": 71675000000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01"
+      },
+      {
+       "start": "2025-12-28",
+       "end": "2026-03-28",
+       "val": 29578000000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01",
+       "frame": "CY2026Q1"
+      },
+      {
+       "start": "2025-09-28",
+       "end": "2026-06-27",
+       "val": 101464000000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31"
+      },
+      {
+       "start": "2026-03-29",
+       "end": "2026-06-27",
+       "val": 29789000000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31",
+       "frame": "CY2026Q2"
+      },
+      {
+       "start": "2025-09-28",
+       "end": "2026-09-26",
+       "val": 132175000000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2026"
+      }
+     ]
+    }
+   },
+   "RevenueFromContractWithCustomerExcludingAssessedTax": {
+    "label": "Revenue from Contract with Customer, Excluding Assessed Tax",
+    "description": "Amount, excluding tax collected from customer, of revenue from satisfaction of performance obligation by transferring promised good or service to customer. Tax collected from customer is tax assessed by governmental authority that is both imposed on and concurrent with specific revenue-producing transaction, including, but not limited to, sales, use, value added and excise.",
+    "units": {
+     "USD": [
+      {
+       "start": "2025-09-28",
+       "end": "2026-03-28",
+       "val": 254940000000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01"
+      },
+      {
+       "start": "2025-12-28",
+       "end": "2026-03-28",
+       "val": 111184000000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01",
+       "frame": "CY2026Q1"
+      },
+      {
+       "start": "2025-09-28",
+       "end": "2026-06-27",
+       "val": 364357000000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31"
+      },
+      {
+       "start": "2026-03-29",
+       "end": "2026-06-27",
+       "val": 109417000000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31",
+       "frame": "CY2026Q2"
+      },
+      {
+       "start": "2025-09-28",
+       "end": "2026-09-26",
+       "val": 478834000000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2026"
+      }
+     ]
+    }
+   },
+   "EarningsPerShareDiluted": {
+    "label": "Earnings Per Share, Diluted",
+    "description": "The amount of net income (loss) for the period available to each share of common stock or common unit outstanding during the reporting period and to each share or unit that would have been outstanding assuming the issuance of common shares or units for all dilutive potential common shares or units outstanding during the reporting period.",
+    "units": {
+     "USD/shares": [
+      {
+       "start": "2025-09-28",
+       "end": "2026-03-28",
+       "val": 4.85,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01"
+      },
+      {
+       "start": "2025-12-28",
+       "end": "2026-03-28",
+       "val": 2.01,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01",
+       "frame": "CY2026Q1"
+      },
+      {
+       "start": "2025-09-28",
+       "end": "2026-06-27",
+       "val": 6.88,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31"
+      },
+      {
+       "start": "2026-03-29",
+       "end": "2026-06-27",
+       "val": 2.02,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31",
+       "frame": "CY2026Q2"
+      },
+      {
+       "start": "2025-09-28",
+       "end": "2026-09-26",
+       "val": 8.98,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2026"
+      }
+     ]
+    }
+   },
+   "StockholdersEquity": {
+    "label": "Stockholders' Equity Attributable to Parent",
+    "description": "Total of all stockholders' equity (deficit) items, net of receivables from officers, directors, owners, and affiliates of the entity which are attributable to the parent. The amount of the economic entity's stockholders' equity attributable to the parent excludes the amount of stockholders' equity which is allocable to that ownership interest in subsidiary equity which is not attributable to the parent (noncontrolling interest, minority interest). This excludes temporary equity and is sometimes called permanent equity.",
+    "units": {
+     "USD": [
+      {
+       "end": "2025-12-27",
+       "val": 88190000000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01",
+       "frame": "CY2025Q4I"
+      },
+      {
+       "end": "2026-03-28",
+       "val": 106491000000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01"
+      },
+      {
+       "end": "2026-03-28",
+       "val": 106491000000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31",
+       "frame": "CY2026Q1I"
+      },
+      {
+       "end": "2026-06-27",
+       "val": 107520000000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31",
+       "frame": "CY2026Q2I"
+      },
+      {
+       "end": "2026-09-26",
+       "val": 112093000000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   },
+   "CommonStockSharesOutstanding": {
+    "label": "Common Stock, Shares, Outstanding",
+    "description": "Number of shares of common stock outstanding. Common stock represent the ownership interest in a corporation.",
+    "units": {
+     "shares": [
+      {
+       "end": "2025-09-27",
+       "val": 14773260000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2025Q3I"
+      },
+      {
+       "end": "2025-12-27",
+       "val": 14702703000,
+       "accn": "0000320193-26-000006",
+       "fy": 2026,
+       "fp": "Q1",
+       "form": "10-Q",
+       "filed": "2026-01-30",
+       "frame": "CY2025Q4I"
+      },
+      {
+       "end": "2026-03-28",
+       "val": 14667688000,
+       "accn": "0000320193-26-000013",
+       "fy": 2026,
+       "fp": "Q2",
+       "form": "10-Q",
+       "filed": "2026-05-01",
+       "frame": "CY2026Q1I"
+      },
+      {
+       "end": "2026-06-27",
+       "val": 14608963000,
+       "accn": "0000320193-26-000020",
+       "fy": 2026,
+       "fp": "Q3",
+       "form": "10-Q",
+       "filed": "2026-07-31",
+       "frame": "CY2026Q2I"
+      },
+      {
+       "end": "2026-09-26",
+       "val": 14532259000,
+       "accn": "0000320193-26-000026",
+       "fy": 2026,
+       "fp": "FY",
+       "form": "10-K",
+       "filed": "2026-11-03",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   }
+  },
+  "ffd": {
+   "NetFeeAmt": {
+    "label": "",
+    "description": "",
+    "units": {
+     "USD": [
+      {
+       "end": "2026-11-06",
+       "val": 651645.01,
+       "accn": "0001140361-26-042505",
+       "fy": null,
+       "fp": null,
+       "form": "424B2",
+       "filed": "2026-11-06",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   },
+   "NrrtvMaxAggtOfferingPric": {
+    "label": "",
+    "description": "",
+    "units": {
+     "USD": [
+      {
+       "end": "2026-11-06",
+       "val": 7490172500,
+       "accn": "0001140361-26-042505",
+       "fy": null,
+       "fp": null,
+       "form": "424B2",
+       "filed": "2026-11-06",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   },
+   "TtlFeeAmt": {
+    "label": "",
+    "description": "",
+    "units": {
+     "USD": [
+      {
+       "end": "2026-11-06",
+       "val": 651645.01,
+       "accn": "0001140361-26-042505",
+       "fy": null,
+       "fp": null,
+       "form": "424B2",
+       "filed": "2026-11-06",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   },
+   "TtlOfferingAmt": {
+    "label": "",
+    "description": "",
+    "units": {
+     "USD": [
+      {
+       "end": "2026-11-06",
+       "val": 7490172500,
+       "accn": "0001140361-26-042505",
+       "fy": null,
+       "fp": null,
+       "form": "424B2",
+       "filed": "2026-11-06",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   },
+   "TtlOffsetAmt": {
+    "label": "",
+    "description": "",
+    "units": {
+     "USD": [
+      {
+       "end": "2026-11-06",
+       "val": 0,
+       "accn": "0001140361-26-042505",
+       "fy": null,
+       "fp": null,
+       "form": "424B2",
+       "filed": "2026-11-06",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   },
+   "TtlPrevslyPdAmt": {
+    "label": "",
+    "description": "",
+    "units": {
+     "USD": [
+      {
+       "end": "2026-11-06",
+       "val": 0,
+       "accn": "0001140361-26-042505",
+       "fy": null,
+       "fp": null,
+       "form": "424B2",
+       "filed": "2026-11-06",
+       "frame": "CY2026Q3I"
+      }
+     ]
+    }
+   }
+  }
+ }
+}

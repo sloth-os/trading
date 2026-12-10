@@ -1,0 +1,138 @@
+{
+ "data": {
+  "symbol": "AAPL",
+  "company": "Apple Inc. Common Stock",
+  "timeAsOf": "Dec 10, 2026 8:40 AM ET",
+  "isNasdaq100": false,
+  "lastSalePrice": "$348.6869",
+  "netChange": "-3.5831",
+  "percentageChange": "-1.02%",
+  "deltaIndicator": "down",
+  "previousClose": "$354.05",
+  "volume": "31,715,296",
+  "exchange": "NASDAQ-GS",
+  "chart": [
+   {
+    "z": {
+     "dateTime": "9:00 PM ET",
+     "value": "348.0009"
+    },
+    "x": 1796850000000,
+    "y": 348.0009
+   },
+   {
+    "z": {
+     "dateTime": "9:01 PM ET",
+     "value": "348.64"
+    },
+    "x": 1796850060000,
+    "y": 348.64
+   },
+   {
+    "z": {
+     "dateTime": "9:02 PM ET",
+     "value": "348.0301"
+    },
+    "x": 1796850120000,
+    "y": 348.0301
+   },
+   {
+    "z": {
+     "dateTime": "9:03 PM ET",
+     "value": "347.9457"
+    },
+    "x": 1796850180000,
+    "y": 347.9457
+   },
+   {
+    "z": {
+     "dateTime": "8:37 AM ET",
+     "value": "348.7969"
+    },
+    "x": 1796891820000,
+    "y": 348.7969
+   },
+   {
+    "z": {
+     "dateTime": "8:38 AM ET",
+     "value": "348.91"
+    },
+    "x": 1796891880000,
+    "y": 348.91
+   },
+   {
+    "z": {
+     "dateTime": "8:39 AM ET",
+     "value": "348.38"
+    },
+    "x": 1796891940000,
+    "y": 348.38
+   }
+  ],
+  "volumeChart": [
+   {
+    "z": {
+     "dateTime": "9:00 PM ET",
+     "value": "348.0009"
+    },
+    "x": 1796850000000,
+    "y": 348.0009
+   },
+   {
+    "z": {
+     "dateTime": "9:01 PM ET",
+     "value": "348.64"
+    },
+    "x": 1796850060000,
+    "y": 348.64
+   },
+   {
+    "z": {
+     "dateTime": "9:02 PM ET",
+     "value": "348.0301"
+    },
+    "x": 1796850120000,
+    "y": 348.0301
+   },
+   {
+    "z": {
+     "dateTime": "9:03 PM ET",
+     "value": "347.9457"
+    },
+    "x": 1796850180000,
+    "y": 347.9457
+   },
+   {
+    "z": {
+     "dateTime": "8:37 AM ET",
+     "value": "348.7969"
+    },
+    "x": 1796891820000,
+    "y": 348.7969
+   },
+   {
+    "z": {
+     "dateTime": "8:38 AM ET",
+     "value": "348.91"
+    },
+    "x": 1796891880000,
+    "y": 348.91
+   },
+   {
+    "z": {
+     "dateTime": "8:39 AM ET",
+     "value": "348.38"
+    },
+    "x": 1796891940000,
+    "y": 348.38
+   }
+  ],
+  "events": null
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

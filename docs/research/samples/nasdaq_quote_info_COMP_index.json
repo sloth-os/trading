@@ -1,0 +1,46 @@
+{
+ "data": {
+  "symbol": "COMP",
+  "companyName": "NASDAQ Composite Index",
+  "stockType": "",
+  "exchange": "Index",
+  "isNasdaqListed": false,
+  "isNasdaq100": false,
+  "isHeld": false,
+  "primaryData": {
+   "lastSalePrice": "24,063.38",
+   "netChange": "+37.27",
+   "percentageChange": "+0.16%",
+   "deltaIndicator": "up",
+   "lastTradeTimestamp": "Dec 9, 2026",
+   "isRealTime": false,
+   "bidPrice": "",
+   "askPrice": "",
+   "bidSize": "",
+   "askSize": "",
+   "volume": "",
+   "currency": null
+  },
+  "secondaryData": null,
+  "marketStatus": "Global Trading Session",
+  "assetClass": "INDEX",
+  "keyStats": {
+   "previousclose": {
+    "label": "Previous Close:",
+    "value": "24,026.11"
+   },
+   "dayrange": {
+    "label": "Day Range:",
+    "value": "23,674.98 - 24,159.43"
+   }
+  },
+  "notifications": null,
+  "gtEnabled": true
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

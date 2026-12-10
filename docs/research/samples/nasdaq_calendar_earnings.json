@@ -1,0 +1,68 @@
+{
+ "data": {
+  "asOf": "Thu, Dec 10, 2026",
+  "headers": {
+   "time": "Time",
+   "symbol": "Symbol",
+   "name": "Company Name",
+   "marketCap": "Market Cap",
+   "fiscalQuarterEnding": "Fiscal Quarter Ending",
+   "epsForecast": "Consensus EPS* Forecast",
+   "noOfEsts": "# of Ests",
+   "lastYearRptDt": "Last Year's Report Date",
+   "lastYearEPS": "Last year's EPS*"
+  },
+  "rows": [
+   {
+    "lastYearRptDt": "12/11/2025",
+    "lastYearEPS": "$4.34",
+    "time": "time-after-hours",
+    "symbol": "COST",
+    "name": "Costco Wholesale Corporation",
+    "marketCap": "$481,176,420,000",
+    "fiscalQuarterEnding": "Nov/2026",
+    "epsForecast": "$4.92",
+    "noOfEsts": "11"
+   },
+   {
+    "lastYearRptDt": "12/11/2025",
+    "lastYearEPS": "$0.64",
+    "time": "time-pre-market",
+    "symbol": "CIEN",
+    "name": "Ciena Corporation",
+    "marketCap": "$37,400,580,000",
+    "fiscalQuarterEnding": "Oct/2026",
+    "epsForecast": "$1.76",
+    "noOfEsts": "8"
+   },
+   {
+    "lastYearRptDt": "12/18/2025",
+    "lastYearEPS": "$0.60",
+    "time": "time-pre-market",
+    "symbol": "BIRK",
+    "name": "Birkenstock Holding plc",
+    "marketCap": "$5,307,156,000",
+    "fiscalQuarterEnding": "Sep/2026",
+    "epsForecast": "$0.51",
+    "noOfEsts": "9"
+   },
+   {
+    "lastYearRptDt": "12/10/2025",
+    "lastYearEPS": "($0.19)",
+    "time": "time-after-hours",
+    "symbol": "PL",
+    "name": "Planet Labs PBC",
+    "marketCap": "$3,929,558,270",
+    "fiscalQuarterEnding": "Oct/2026",
+    "epsForecast": "($0.08)",
+    "noOfEsts": "3"
+   }
+  ]
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

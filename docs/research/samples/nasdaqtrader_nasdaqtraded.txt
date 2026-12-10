@@ -1,0 +1,12 @@
+Nasdaq Traded|Symbol|Security Name|Listing Exchange|Market Category|ETF|Round Lot Size|Test Issue|Financial Status|CQS Symbol|NASDAQ Symbol|NextShares
+Y|A|Agilent Technologies, Inc. Common Stock|N| |N|100|N||A|A|N
+Y|AA|Alcoa Corporation Common Stock |N| |N|100|N||AA|AA|N
+Y|AAA|Alternative Access First Priority CLO Bond ETF|P| |Y|100|N||AAA|AAA|N
+Y|AAAA|Amplius Aggressive Asset Allocation ETF|Z| |Y|100|N||AAAA|AAAA|N
+Y|AAAB|Corgi FTSE Aaa-A Intermediate Corporate Bond ETF|Z| |Y|100|N||AAAB|AAAB|N
+Y|AAAC|Columbia AAA CLO ETF|P| |Y|100|N||AAAC|AAAC|N
+Y|AAAD|PGIM AAA CLO Aggregate Duration ETF|P| |Y|100|N||AAAD|AAAD|N
+Y|AAAP|Pacer Barings CLO Market Flex ETF|Q|G|Y|100|N|N||AAAP|N
+Y|AAAU|Goldman Sachs Physical Gold ETF Shares|Z| |Y|100|N||AAAU|AAAU|N
+Y|ZZZTX|TXSE Test Stk 5 Common Stock|F| |N|40|Y||ZZZTX|ZZZTX|N
+File Creation Time: 1210202608:32|||||

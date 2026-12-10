@@ -1,0 +1,39 @@
+{
+ "Meta Data": {
+  "1. Information": "Daily Prices (open, high, low, close) and Volumes",
+  "2. Symbol": "IBM",
+  "3. Last Refreshed": "2026-12-09",
+  "4. Output Size": "Compact",
+  "5. Time Zone": "US/Eastern"
+ },
+ "Time Series (Daily)": {
+  "2026-12-09": {
+   "1. open": "284.4900",
+   "2. high": "290.3400",
+   "3. low": "280.3883",
+   "4. close": "283.5900",
+   "5. volume": "6903671"
+  },
+  "2026-12-08": {
+   "1. open": "268.8500",
+   "2. high": "286.9100",
+   "3. low": "267.6400",
+   "4. close": "286.1900",
+   "5. volume": "9425267"
+  },
+  "2026-12-07": {
+   "1. open": "279.0200",
+   "2. high": "281.0000",
+   "3. low": "267.2550",
+   "4. close": "268.0800",
+   "5. volume": "5840446"
+  },
+  "2026-12-04": {
+   "1. open": "276.4200",
+   "2. high": "280.2800",
+   "3. low": "269.5000",
+   "4. close": "270.6100",
+   "5. volume": "7826493"
+  }
+ }
+}

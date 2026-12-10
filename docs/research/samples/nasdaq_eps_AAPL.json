@@ -1,0 +1,61 @@
+{
+ "data": {
+  "symbol": "aapl",
+  "earningsPerShare": [
+   {
+    "type": "PreviousQuarter",
+    "period": "Dec 2025",
+    "consensus": 2.65,
+    "earnings": 2.84
+   },
+   {
+    "type": "PreviousQuarter",
+    "period": "Mar 2026",
+    "consensus": 1.92,
+    "earnings": 2.01
+   },
+   {
+    "type": "PreviousQuarter",
+    "period": "Jun 2026",
+    "consensus": 1.88,
+    "earnings": 1.91
+   },
+   {
+    "type": "PreviousQuarter",
+    "period": "Sep 2026",
+    "consensus": 1.98,
+    "earnings": 2.05
+   },
+   {
+    "type": "UpcomingQuarter",
+    "period": "Dec 2026",
+    "consensus": 2.94,
+    "earnings": 0.0
+   },
+   {
+    "type": "UpcomingQuarter",
+    "period": "Mar 2027",
+    "consensus": 2.14,
+    "earnings": 0.0
+   },
+   {
+    "type": "UpcomingQuarter",
+    "period": "Jun 2027",
+    "consensus": 2.1,
+    "earnings": 0.0
+   },
+   {
+    "type": "UpcomingQuarter",
+    "period": "Sep 2027",
+    "consensus": 2.2,
+    "earnings": 0.0
+   }
+  ]
+ },
+ "message": {},
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

@@ -1,0 +1,74 @@
+{
+ "data": {
+  "symbol": "AAPL",
+  "companyName": "Apple Inc. Common Stock",
+  "stockType": "Common Stock",
+  "exchange": "NASDAQ-GS",
+  "isNasdaqListed": true,
+  "isNasdaq100": true,
+  "isHeld": false,
+  "primaryData": {
+   "lastSalePrice": "$348.61",
+   "netChange": "-3.66",
+   "percentageChange": "-1.04%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Dec 10, 2026 8:39 AM ET",
+   "isRealTime": true,
+   "bidPrice": "$348.55",
+   "askPrice": "$348.73",
+   "bidSize": "10",
+   "askSize": "40",
+   "volume": "391,547.786440",
+   "currency": null
+  },
+  "secondaryData": {
+   "lastSalePrice": "$352.50",
+   "netChange": "-1.55",
+   "percentageChange": "-0.44%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Closed at Dec 9, 2026 4:00 PM ET",
+   "isRealTime": false,
+   "bidPrice": "",
+   "askPrice": "",
+   "bidSize": "",
+   "askSize": "",
+   "volume": "",
+   "currency": null
+  },
+  "marketStatus": "Global Trading Session",
+  "assetClass": "STOCKS",
+  "keyStats": {
+   "fiftyTwoWeekHighLow": {
+    "label": "52 Week Range:",
+    "value": "243.42 - 360.83"
+   },
+   "dayrange": {
+    "label": "High/Low:",
+    "value": "346.17 - 353.69"
+   }
+  },
+  "notifications": [
+   {
+    "headline": "HIGH TECHNICAL ATTRIBUTE",
+    "eventTypes": [
+     {
+      "message": "AAPL has a High Technical Rating by Nasdaq Dorsey Wright. Discover why technical analysis matters",
+      "eventName": "High Technical Attribute",
+      "url": {
+       "label": "Discover why technical analysis matters",
+       "value": "https://www.nasdaq.com/solutions/nasdaq-dorsey-wright/technical-analysis"
+      },
+      "id": "tech_attribute"
+     }
+    ]
+   }
+  ],
+  "gtEnabled": true
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

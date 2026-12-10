@@ -1,0 +1,77 @@
+{
+ "data": {
+  "symbol": "AAPL",
+  "summaryData": {
+   "Exchange": {
+    "label": "Exchange",
+    "value": "NASDAQ-GS"
+   },
+   "Sector": {
+    "label": "Sector",
+    "value": "Technology"
+   },
+   "Industry": {
+    "label": "Industry",
+    "value": "Computer Manufacturing"
+   },
+   "OneYrTarget": {
+    "label": "1 Year Target",
+    "value": "$360.00"
+   },
+   "TodayHighLow": {
+    "label": "Today's High/Low",
+    "value": "$353.69/$346.17"
+   },
+   "ShareVolume": {
+    "label": "Share Volume",
+    "value": "395,096.945163"
+   },
+   "PreviousClose": {
+    "label": "Previous Close",
+    "value": "$352.27"
+   },
+   "FiftTwoWeekHighLow": {
+    "label": "52 Week High/Low",
+    "value": "$360.83/$243.42"
+   },
+   "MarketCap": {
+    "label": "Market Cap",
+    "value": "5,065,482,679,740"
+   },
+   "AnnualizedDividend": {
+    "label": "Annualized Dividend",
+    "value": "$1.08"
+   },
+   "ExDividendDate": {
+    "label": "Ex Dividend Date",
+    "value": "Nov 12, 2026"
+   },
+   "DividendPaymentDate": {
+    "label": "Dividend Pay Date",
+    "value": "Nov 16, 2026"
+   },
+   "Yield": {
+    "label": "Current Yield",
+    "value": "0.31%"
+   }
+  },
+  "assetClass": "STOCKS",
+  "additionalData": null,
+  "bidAsk": {
+   "Bid * Size": {
+    "label": "Bid * Size",
+    "value": "$348.44 * 2"
+   },
+   "Ask * Size": {
+    "label": "Ask * Size",
+    "value": "$348.57 * 40"
+   }
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

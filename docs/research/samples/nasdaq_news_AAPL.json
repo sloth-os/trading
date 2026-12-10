@@ -1,0 +1,62 @@
+{
+ "data": {
+  "rows": [
+   {
+    "title": "Warren Buffett’s Favorite Compounders: 3 Stocks to Hold Forever",
+    "image": "",
+    "created": "Dec 10, 2026",
+    "ago": "2 hours ago",
+    "primarysymbol": "",
+    "primarytopic": "Markets|4006",
+    "publisher": "The Motley Fool",
+    "related_symbols": ["axp|stocks","aapl|stocks","kr|stocks"],
+    "url": "/articles/warren-buffetts-favorite-compounders-3-stocks-hold-forever",
+    "id": 29016821,
+    "imagedomain": "https://www.nasdaq.com/sites/acquia.prod/files",
+    "description": "Key PointsAmerican Express and Apple are Berkshire Hathaway’s two largest stock holdings, and may well stay that way for decades.",
+    "primarytopic_url": "/topic/markets",
+    "publisher_logo": "/sites/acquia.prod/files/2022/09/28/Motley%20Fool.png"
+   },
+   {
+    "title": "Apple and Amazon Are by Far the Best-Performing “Magnificent Seven” Stocks This Year. Here’s the Better Buy for 2027.",
+    "image": "",
+    "created": "Dec 10, 2026",
+    "ago": "3 hours ago",
+    "primarysymbol": "aapl",
+    "primarytopic": "Markets|4006",
+    "publisher": "The Motley Fool",
+    "related_symbols": ["aapl|stocks","amzn|stocks"],
+    "url": "/articles/apple-and-amazon-are-far-best-performing-magnificent-seven-stocks-year-heres-better-buy",
+    "id": 29016571,
+    "imagedomain": "https://www.nasdaq.com/sites/acquia.prod/files",
+    "description": "Key PointsApple has avoided the enormous AI infrastructure spending of its \"Magnificent Seven\" peers and is focused on the 2.5 billion active devices already in customers' hands.",
+    "primarytopic_url": "/topic/markets",
+    "publisher_logo": "/sites/acquia.prod/files/2022/09/28/Motley%20Fool.png"
+   },
+   {
+    "title": "Apple Rose Nearly 30% in 2026. Can It Repeat in 2027?",
+    "image": "",
+    "created": "Dec 9, 2026",
+    "ago": "18 hours ago",
+    "primarysymbol": "aapl",
+    "primarytopic": "Markets|4006",
+    "publisher": "The Motley Fool",
+    "related_symbols": ["aapl|stocks"],
+    "url": "/articles/apple-rose-nearly-30-2026-can-it-repeat-2027",
+    "id": 29012986,
+    "imagedomain": "https://www.nasdaq.com/sites/acquia.prod/files",
+    "description": "Key PointsApple's stock price has uncoupled from its business performance.",
+    "primarytopic_url": "/topic/markets",
+    "publisher_logo": "/sites/acquia.prod/files/2022/09/28/Motley%20Fool.png"
+   }
+  ],
+  "totalrecords": 500,
+  "message": null
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

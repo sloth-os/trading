@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:foaf="http://xmlns.com/foaf/0.1/" xmlns:og="http://ogp.me/ns#"
+  xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:schema="http://schema.org/"
+  xmlns:sioc="http://rdfs.org/sioc/ns#" xmlns:sioct="http://rdfs.org/sioc/types#"
+  xmlns:skos="http://www.w3.org/2004/02/skos/core#" xmlns:xsd="http://www.w3.org/2001/XMLSchema#"
+  xmlns:nasdaq="http://nasdaq.com/reference/feeds/1.0" version="2.0" xml:base="https://www.nasdaq.com/feed/rssoutbound">
+ <channel>
+  <title>AAPL Feed</title>
+  <link>https://www.nasdaq.com/feed/rssoutbound</link>
+  <description>This feed is responsible for generating the rss feed related to the topic AAPL</description>
+  <language>en</language>
+  <item>
+   <title>Warren Buffett’s Favorite Compounders: 3 Stocks to Hold Forever</title>
+   <link>https://www.nasdaq.com/articles/warren-buffetts-favorite-compounders-3-stocks-hold-forever</link>
+   <description>
+        Key PointsAmerican Express and Apple are Berkshire Hathaway&amp;rsquo;s two largest stock holdings, and may well stay that way for decades.
+    </description>
+   <pubDate>Thu, 10 Dec 2026 11:20:02 +0000</pubDate>
+   <guid isPermaLink="true">https://www.nasdaq.com/articles/warren-buffetts-favorite-compounders-3-stocks-hold-forever?time=1796901602</guid>
+   <dc:creator>The Motley Fool</dc:creator>
+   <category>Markets</category>
+   <nasdaq:tickers>AXP,AAPL,KR</nasdaq:tickers>
+  </item>
+  <item>
+   <title>Apple and Amazon Are by Far the Best-Performing &amp;quot;Magnificent Seven&amp;quot; Stocks This Year. Here’s the Better Buy for 2027.</title>
+   <link>https://www.nasdaq.com/articles/apple-and-amazon-are-far-best-performing-magnificent-seven-stocks-year-heres-better-buy</link>
+   <description>
+        Key PointsApple has avoided the enormous AI infrastructure spending of its "Magnificent Seven" peers and is focused on the 2.5 billion active devices already in customers' hands.
+    </description>
+   <pubDate>Thu, 10 Dec 2026 10:25:02 +0000</pubDate>
+   <guid isPermaLink="true">https://www.nasdaq.com/articles/apple-and-amazon-are-far-best-performing-magnificent-seven-stocks-year-heres-better-buy?time=1796898302</guid>
+   <dc:creator>The Motley Fool</dc:creator>
+   <category>Markets</category>
+   <nasdaq:tickers>AAPL,AAPL,AMZN</nasdaq:tickers>
+  </item>
+ </channel>
+</rss>

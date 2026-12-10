@@ -1,0 +1,51 @@
+{
+ "Meta Data": {
+  "1. Information": "Daily Time Series with Splits and Dividend Events",
+  "2. Symbol": "IBM",
+  "3. Last Refreshed": "2026-12-09",
+  "4. Output Size": "Compact",
+  "5. Time Zone": "US/Eastern"
+ },
+ "Time Series (Daily)": {
+  "2026-12-09": {
+   "1. open": "284.49",
+   "2. high": "290.34",
+   "3. low": "280.3883",
+   "4. close": "283.59",
+   "5. adjusted close": "283.59",
+   "6. volume": "6903671",
+   "7. dividend amount": "0.0000",
+   "8. split coefficient": "1.0"
+  },
+  "2026-12-08": {
+   "1. open": "268.85",
+   "2. high": "286.91",
+   "3. low": "267.64",
+   "4. close": "286.19",
+   "5. adjusted close": "286.19",
+   "6. volume": "9425267",
+   "7. dividend amount": "0.0000",
+   "8. split coefficient": "1.0"
+  },
+  "2026-12-07": {
+   "1. open": "279.02",
+   "2. high": "281.0",
+   "3. low": "267.255",
+   "4. close": "268.08",
+   "5. adjusted close": "268.08",
+   "6. volume": "5840446",
+   "7. dividend amount": "0.0000",
+   "8. split coefficient": "1.0"
+  },
+  "2026-12-04": {
+   "1. open": "276.42",
+   "2. high": "280.28",
+   "3. low": "269.5",
+   "4. close": "270.61",
+   "5. adjusted close": "270.61",
+   "6. volume": "7826493",
+   "7. dividend amount": "0.0000",
+   "8. split coefficient": "1.0"
+  }
+ }
+}

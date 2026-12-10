@@ -1,0 +1,69 @@
+{
+ "data": {
+  "calendar": {
+   "asOf": "Thu, Dec 10, 2026",
+   "headers": {
+    "symbol": "Symbol",
+    "companyName": "Name",
+    "dividend_Ex_Date": "Ex-Dividend Date",
+    "payment_Date": "Payment Date",
+    "record_Date": "Record Date",
+    "dividend_Rate": "Dividend",
+    "indicated_Annual_Dividend": "Historical Annual Dividend",
+    "announcement_Date": "Announcement Date"
+   },
+   "rows": [
+    {
+     "companyName": "Auburn National Bancorporation, Inc. Common Stock",
+     "symbol": "AUBN",
+     "dividend_Ex_Date": "12/10/2026",
+     "payment_Date": "12/28/2026",
+     "record_Date": "12/10/2026",
+     "dividend_Rate": 0.27,
+     "indicated_Annual_Dividend": 1.08,
+     "announcement_Date": "11/10/2026"
+    },
+    {
+     "companyName": "BayCom Corp Common Stock",
+     "symbol": "BCML",
+     "dividend_Ex_Date": "12/10/2026",
+     "payment_Date": "1/07/2027",
+     "record_Date": "12/10/2026",
+     "dividend_Rate": 0.3,
+     "indicated_Annual_Dividend": 1.2,
+     "announcement_Date": "11/17/2026"
+    },
+    {
+     "companyName": "Brighthouse Financial, Inc. Depositary Shares 6.6% Non-Cumulative Preferred Stock, Series A",
+     "symbol": "BHFAP",
+     "dividend_Ex_Date": "12/10/2026",
+     "payment_Date": "12/28/2026",
+     "record_Date": "12/10/2026",
+     "dividend_Rate": 0.4125,
+     "indicated_Annual_Dividend": 1.65,
+     "announcement_Date": "12/10/2026"
+    },
+    {
+     "companyName": "Brighthouse Financial, Inc. Depositary Shares 6.75% Non-Cumulative Preferred Stock, Series B",
+     "symbol": "BHFAO",
+     "dividend_Ex_Date": "12/10/2026",
+     "payment_Date": "12/28/2026",
+     "record_Date": "12/10/2026",
+     "dividend_Rate": 0.421875,
+     "indicated_Annual_Dividend": 1.6875,
+     "announcement_Date": "12/10/2026"
+    }
+   ]
+  },
+  "timeframe": {
+   "minDate": "1988-10-03T00:00:00",
+   "maxDate": "2104-06-02T00:00:00"
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

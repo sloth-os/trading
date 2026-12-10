@@ -1,0 +1,57 @@
+{
+ "data": {
+  "date": "Data as of Dec 10, 2026 8:40 AM ET",
+  "records": [
+   {
+    "key": "AAPL|STOCKS",
+    "ticker": ["AAPL","Apple Inc. Common Stock"],
+    "lastSale": "$348.64",
+    "change": "-3.63",
+    "pctChange": "-1.03%",
+    "deltaIndicator": "down",
+    "volume": "31,715,296",
+    "url": "/market-activity/stocks/aapl",
+    "assetclass": "STOCKS"
+   },
+   {
+    "key": "MSFT|STOCKS",
+    "ticker": ["MSFT","Microsoft Corporation Common Stock"],
+    "lastSale": "$454.78",
+    "change": "-3.11",
+    "pctChange": "-0.68%",
+    "deltaIndicator": "down",
+    "volume": "26,893,542",
+    "url": "/market-activity/stocks/msft",
+    "assetclass": "STOCKS"
+   },
+   {
+    "key": "SPY|ETF",
+    "ticker": ["SPY","State Street Spdr S&P 500 Etf Trust"],
+    "lastSale": "$718.9999",
+    "change": "-5.7501",
+    "pctChange": "-0.79%",
+    "deltaIndicator": "down",
+    "volume": "46,578,774",
+    "url": "/market-activity/etf/spy",
+    "assetclass": "ETF"
+   },
+   {
+    "key": "COMP|INDEX",
+    "ticker": ["COMP","Nasdaq Composite Index"],
+    "lastSale": "24,063.38",
+    "change": "+37.27",
+    "pctChange": "+0.16%",
+    "deltaIndicator": "up",
+    "volume": "6,454,529,436",
+    "url": "/market-activity/index/comp",
+    "assetclass": "INDEX"
+   }
+  ]
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

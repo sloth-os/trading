@@ -1,0 +1,97 @@
+{
+ "data": {
+  "dataAsOf": "12/9/2026 7:59:00 PM",
+  "data": {
+   "asOf": null,
+   "headers": {
+    "symbol": "SYMBOL",
+    "companyName": "NAME",
+    "lastSalePrice": "LAST PRICE",
+    "netChange": "NET CHANGE",
+    "percentageChange": "% CHANGE",
+    "deltaIndicator": "DELTA",
+    "oneYearPercentage": "1 yr % CHANGE"
+   },
+   "rows": [
+    {
+     "oneYearPercentage": "-0.43%",
+     "symbol": "AAA",
+     "companyName": "Alternative Access First Priority CLO Bond ETF",
+     "lastSalePrice": "$24.8500",
+     "netChange": "-0.0173",
+     "percentageChange": "-0.0695869031816902%",
+     "deltaIndicator": "down"
+    },
+    {
+     "oneYearPercentage": "6.71%",
+     "symbol": "AAAA",
+     "companyName": "EA Series Trust Amplius Aggressive Asset Allocation ETF",
+     "lastSalePrice": "$29.3350",
+     "netChange": "-0.0250",
+     "percentageChange": "-0.08586639189421261%",
+     "deltaIndicator": "down"
+    },
+    {
+     "oneYearPercentage": "0.14%",
+     "symbol": "AAAB",
+     "companyName": "Corgi FTSE Aaa-A Intermediate Corporate Bond ETF",
+     "lastSalePrice": "$24.9650",
+     "netChange": "0.0000",
+     "percentageChange": "0%",
+     "deltaIndicator": "unch"
+    },
+    {
+     "oneYearPercentage": "0.12%",
+     "symbol": "AAAC",
+     "companyName": "Columbia AAA CLO ETF",
+     "lastSalePrice": "$20.0449",
+     "netChange": "0.0150",
+     "percentageChange": "0.07477604574299972%",
+     "deltaIndicator": "up"
+    },
+    {
+     "oneYearPercentage": "-2.49%",
+     "symbol": "AAAD",
+     "companyName": "PGIM ETF Trust PGIM AAA CLO Aggregate Duration ETF",
+     "lastSalePrice": "$48.8887",
+     "netChange": "0.0000",
+     "percentageChange": "0%",
+     "deltaIndicator": "unch"
+    },
+    {
+     "oneYearPercentage": "0.68%",
+     "symbol": "AAAP",
+     "companyName": "Pacer Barings CLO Market Flex ETF",
+     "lastSalePrice": "$25.2601",
+     "netChange": "0.0149",
+     "percentageChange": "0.05896343080107163%",
+     "deltaIndicator": "up"
+    },
+    {
+     "oneYearPercentage": "-2.19%",
+     "symbol": "ZTWO",
+     "companyName": "F/m 2-Year Investment Grade Corporate Bond ETF",
+     "lastSalePrice": "$49.6550",
+     "netChange": "0.0150",
+     "percentageChange": "0.030199315482182403%",
+     "deltaIndicator": "up"
+    },
+    {
+     "oneYearPercentage": "-44.74%",
+     "symbol": "ZVOL",
+     "companyName": "Volatility Premium Plus ETF",
+     "lastSalePrice": "$6.0750",
+     "netChange": "0.0950",
+     "percentageChange": "1.5767634854771784%",
+     "deltaIndicator": "up"
+    }
+   ]
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

@@ -1,0 +1,51 @@
+{
+ "taxonomy": "us-gaap",
+ "tag": "Assets",
+ "ccp": "CY2025Q4I",
+ "uom": "USD",
+ "label": "Assets",
+ "description": "Sum of the carrying amounts as of the balance sheet date of all assets that are recognized. Assets are probable future economic benefits obtained or controlled by an entity as a result of past transactions or events.",
+ "pts": 6246,
+ "data": [
+  {
+   "accn": "0001104659-26-001420",
+   "cik": 1750,
+   "entityName": "AAR CORP",
+   "loc": "US-IL",
+   "end": "2025-11-30",
+   "val": 3242500000
+  },
+  {
+   "accn": "0001628280-26-070154",
+   "cik": 1800,
+   "entityName": "ABBOTT LABORATORIES",
+   "loc": "US-IL",
+   "end": "2025-12-31",
+   "val": 86713000000
+  },
+  {
+   "accn": "0001193125-26-455587",
+   "cik": 2098,
+   "entityName": "ACME UNITED CORP",
+   "loc": "US-CT",
+   "end": "2025-12-31",
+   "val": 170998000
+  },
+  {
+   "accn": "0001437749-26-036346",
+   "cik": 2186,
+   "entityName": "BK Technologies Corp",
+   "loc": "US-FL",
+   "end": "2025-12-31",
+   "val": 63760000
+  },
+  {
+   "accn": "0000002488-26-000191",
+   "cik": 2488,
+   "entityName": "ADVANCED MICRO DEVICES, INC",
+   "loc": "US-CA",
+   "end": "2025-12-27",
+   "val": 76926000000
+  }
+ ]
+}

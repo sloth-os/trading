@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<rss xmlns:sa="https://seekingalpha.com/api/1.0" xmlns:media="http://search.yahoo.com/mrss/" version="2.0">
+  <channel>
+    <title>Apple Inc. - News and Analysis on Seeking Alpha</title>
+    <link>https://seekingalpha.com</link>
+    <description>&#xA9; seekingalpha.com. Use of this feed is limited to personal, non-commercial use and is governed by Seeking Alpha's Terms of Use (https://about.seekingalpha.com/terms). Publishing this feed for public or commercial use and/or misrepresentation by a third party is prohibited.</description>
+    <item>
+      <title>Apple: The $599 Million Test For Preserving Services Margins</title>
+      <link>https://seekingalpha.com/article/4976480-apple-the-599-million-test-for-preserving-services-margins?source=feed_symbol_AAPL</link>
+      <guid isPermaLink="false">https://seekingalpha.com/Article:4976480</guid>
+      <pubDate>Wed, 09 Dec 2026 18:05:22 -0500</pubDate>
+      <sa:author_name>Delta Analyst</sa:author_name>
+      <media:thumbnail url=""/>
+      <sa:picture/>
+      <sa:stock>
+        <sa:symbol>AAPL</sa:symbol>
+        <sa:company_name>Apple Inc.</sa:company_name>
+      </sa:stock>
+    </item>
+    <item>
+      <title>Apple challenges $2B EU antitrust fine over App Store rules</title>
+      <link>https://seekingalpha.com/symbol/AAPL/news?source=feed_symbol_AAPL</link>
+      <guid isPermaLink="false">https://seekingalpha.com/MarketCurrent:4680682</guid>
+      <pubDate>Wed, 09 Dec 2026 06:13:37 -0500</pubDate>
+      <sa:author_name>Pratyush Thakur</sa:author_name>
+      <media:thumbnail url=""/>
+      <sa:picture/>
+      <sa:stock>
+        <sa:symbol>AAPL</sa:symbol>
+        <sa:company_name>Apple Inc.</sa:company_name>
+      </sa:stock>
+    </item>
+  </channel>
+</rss>
+

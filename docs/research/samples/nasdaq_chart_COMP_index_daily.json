@@ -1,0 +1,85 @@
+{
+ "data": {
+  "symbol": "COMP",
+  "company": "NASDAQ Composite Index",
+  "timeAsOf": "Dec 9, 2026",
+  "isNasdaq100": false,
+  "lastSalePrice": "24,063.38",
+  "netChange": "+37.27",
+  "percentageChange": "+0.16%",
+  "deltaIndicator": "up",
+  "previousClose": "24,026",
+  "volume": null,
+  "exchange": null,
+  "chart": [
+   {
+    "z": {
+     "lastSalePrice": "454.8",
+     "percentageChange": "4.55",
+     "netChange": "454.8",
+     "dateTime": "1/1/1990"
+    },
+    "x": 631152000000,
+    "y": 454.8
+   },
+   {
+    "z": {
+     "lastSalePrice": "459.3",
+     "percentageChange": "0.06",
+     "netChange": "6.4",
+     "dateTime": "1/2/1990"
+    },
+    "x": 631238400000,
+    "y": 459.3
+   },
+   {
+    "z": {
+     "lastSalePrice": "460.9",
+     "percentageChange": "-0",
+     "netChange": "-0.2",
+     "dateTime": "1/3/1990"
+    },
+    "x": 631324800000,
+    "y": 460.9
+   },
+   {
+    "z": {
+     "lastSalePrice": "23,826.04",
+     "percentageChange": "-0.94",
+     "netChange": "-94.12",
+     "dateTime": "12/7/2026"
+    },
+    "x": 1796601600000,
+    "y": 23826.04
+   },
+   {
+    "z": {
+     "lastSalePrice": "24,026.1",
+     "percentageChange": "1.27",
+     "netChange": "126.83",
+     "dateTime": "12/8/2026"
+    },
+    "x": 1796688000000,
+    "y": 24026.1
+   },
+   {
+    "z": {
+     "lastSalePrice": "24,063.38",
+     "percentageChange": "1.43",
+     "netChange": "142.94",
+     "dateTime": "12/9/2026"
+    },
+    "x": 1796774400000,
+    "y": 24063.38
+   }
+  ],
+  "volumeChart": null,
+  "events": null
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

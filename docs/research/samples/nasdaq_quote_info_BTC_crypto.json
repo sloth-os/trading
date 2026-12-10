@@ -1,0 +1,37 @@
+{
+ "data": {
+  "symbol": "BTC",
+  "companyName": "Bitcoin",
+  "stockType": null,
+  "exchange": null,
+  "isNasdaqListed": false,
+  "isNasdaq100": false,
+  "isHeld": false,
+  "primaryData": {
+   "lastSalePrice": "$48,087.20",
+   "netChange": "-1,522.40",
+   "percentageChange": "-3.07%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Dec 10, 2026 8:55 AM ET ",
+   "isRealTime": true,
+   "bidPrice": "",
+   "askPrice": "",
+   "bidSize": "",
+   "askSize": "",
+   "volume": "",
+   "currency": null
+  },
+  "secondaryData": null,
+  "marketStatus": "Open",
+  "assetClass": "CRYPTO",
+  "keyStats": null,
+  "notifications": null,
+  "gtEnabled": true
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

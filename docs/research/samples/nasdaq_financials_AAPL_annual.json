@@ -1,0 +1,667 @@
+{
+ "data": {
+  "symbol": "AAPL",
+  "tabs": {
+   "incomeStatementTable": "Income Statement",
+   "balanceSheetTable": "Balance Sheet",
+   "cashFlowTable": "Cash Flow",
+   "financialRatiosTable": "Financial Ratios"
+  },
+  "incomeStatementTable": {
+   "asOf": null,
+   "headers": {
+    "value1": "Period Ending:",
+    "value2": "9/26/2026",
+    "value3": "9/27/2025",
+    "value4": "9/28/2024",
+    "value5": "9/30/2023"
+   },
+   "rows": [
+    {
+     "value1": "Total Revenue",
+     "value2": "$478,834,000",
+     "value3": "$416,161,000",
+     "value4": "$391,035,000",
+     "value5": "$383,285,000"
+    },
+    {
+     "value1": "Cost of Revenue",
+     "value2": "$245,232,000",
+     "value3": "$220,960,000",
+     "value4": "$210,352,000",
+     "value5": "$214,137,000"
+    },
+    {
+     "value1": "Gross Profit",
+     "value2": "$233,602,000",
+     "value3": "$195,201,000",
+     "value4": "$180,683,000",
+     "value5": "$169,148,000"
+    },
+    {
+     "value1": "Operating Expenses",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Research and Development",
+     "value2": "$45,765,000",
+     "value3": "$34,550,000",
+     "value4": "$31,370,000",
+     "value5": "$29,915,000"
+    },
+    {
+     "value1": "Sales, General and Admin.",
+     "value2": "$29,774,000",
+     "value3": "$27,601,000",
+     "value4": "$26,097,000",
+     "value5": "$24,932,000"
+    },
+    {
+     "value1": "Non-Recurring Items",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Other Operating Items",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Operating Income",
+     "value2": "$158,063,000",
+     "value3": "$133,050,000",
+     "value4": "$123,216,000",
+     "value5": "$114,301,000"
+    },
+    {
+     "value1": "Add'l income/expense items",
+     "value2": "$1,174,000",
+     "value3": "-$321,000",
+     "value4": "$269,000",
+     "value5": "-$565,000"
+    },
+    {
+     "value1": "Earnings Before Interest and Tax",
+     "value2": "$159,237,000",
+     "value3": "$132,729,000",
+     "value4": "$123,485,000",
+     "value5": "$113,736,000"
+    },
+    {
+     "value1": "Interest Expense",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Earnings Before Tax",
+     "value2": "$159,237,000",
+     "value3": "$132,729,000",
+     "value4": "$123,485,000",
+     "value5": "$113,736,000"
+    },
+    {
+     "value1": "Income Tax",
+     "value2": "$27,062,000",
+     "value3": "$20,719,000",
+     "value4": "$29,749,000",
+     "value5": "$16,741,000"
+    },
+    {
+     "value1": "Minority Interest",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Equity Earnings/Loss Unconsolidated Subsidiary",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Net Income-Cont. Operations",
+     "value2": "$132,175,000",
+     "value3": "$112,010,000",
+     "value4": "$93,736,000",
+     "value5": "$96,995,000"
+    },
+    {
+     "value1": "Net Income",
+     "value2": "$132,175,000",
+     "value3": "$112,010,000",
+     "value4": "$93,736,000",
+     "value5": "$96,995,000"
+    },
+    {
+     "value1": "Net Income Applicable to Common Shareholders",
+     "value2": "$132,175,000",
+     "value3": "$112,010,000",
+     "value4": "$93,736,000",
+     "value5": "$96,995,000"
+    }
+   ]
+  },
+  "balanceSheetTable": {
+   "asOf": null,
+   "headers": {
+    "value1": "Period Ending:",
+    "value2": "9/26/2026",
+    "value3": "9/27/2025",
+    "value4": "9/28/2024",
+    "value5": "9/30/2023"
+   },
+   "rows": [
+    {
+     "value1": "Current Assets",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Cash and Cash Equivalents",
+     "value2": "$36,305,000",
+     "value3": "$35,934,000",
+     "value4": "$29,943,000",
+     "value5": "$29,965,000"
+    },
+    {
+     "value1": "Short-Term Investments",
+     "value2": "$20,417,000",
+     "value3": "$18,763,000",
+     "value4": "$35,228,000",
+     "value5": "$31,590,000"
+    },
+    {
+     "value1": "Net Receivables",
+     "value2": "$83,713,000",
+     "value3": "$72,957,000",
+     "value4": "$66,243,000",
+     "value5": "$60,985,000"
+    },
+    {
+     "value1": "Inventory",
+     "value2": "$14,541,000",
+     "value3": "$5,718,000",
+     "value4": "$7,286,000",
+     "value5": "$6,331,000"
+    },
+    {
+     "value1": "Other Current Assets",
+     "value2": "$18,881,000",
+     "value3": "$14,585,000",
+     "value4": "$14,287,000",
+     "value5": "$14,695,000"
+    },
+    {
+     "value1": "Total Current Assets",
+     "value2": "$173,857,000",
+     "value3": "$147,957,000",
+     "value4": "$152,987,000",
+     "value5": "$143,566,000"
+    },
+    {
+     "value1": "Long-Term Assets",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Long-Term Investments",
+     "value2": "$80,213,000",
+     "value3": "$77,723,000",
+     "value4": "$91,479,000",
+     "value5": "$100,544,000"
+    },
+    {
+     "value1": "Fixed Assets",
+     "value2": "$52,084,000",
+     "value3": "$49,834,000",
+     "value4": "$45,680,000",
+     "value5": "$43,715,000"
+    },
+    {
+     "value1": "Goodwill",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Intangible Assets",
+     "value2": "$20,278,000",
+     "value3": "$11,093,000",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Other Assets",
+     "value2": "$78,116,000",
+     "value3": "$72,634,000",
+     "value4": "$74,834,000",
+     "value5": "$64,758,000"
+    },
+    {
+     "value1": "Deferred Asset Charges",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Total Assets",
+     "value2": "$404,548,000",
+     "value3": "$359,241,000",
+     "value4": "$364,980,000",
+     "value5": "$352,583,000"
+    },
+    {
+     "value1": "Current Liabilities",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Accounts Payable",
+     "value2": "$82,252,000",
+     "value3": "$69,860,000",
+     "value4": "$68,960,000",
+     "value5": "$62,611,000"
+    },
+    {
+     "value1": "Short-Term Debt / Current Portion of Long-Term Debt",
+     "value2": "$11,903,000",
+     "value3": "$20,329,000",
+     "value4": "$20,879,000",
+     "value5": "$15,807,000"
+    },
+    {
+     "value1": "Other Current Liabilities",
+     "value2": "$75,760,000",
+     "value3": "$75,442,000",
+     "value4": "$86,553,000",
+     "value5": "$66,890,000"
+    },
+    {
+     "value1": "Total Current Liabilities",
+     "value2": "$169,915,000",
+     "value3": "$165,631,000",
+     "value4": "$176,392,000",
+     "value5": "$145,308,000"
+    },
+    {
+     "value1": "Long-Term Debt",
+     "value2": "$68,208,000",
+     "value3": "$78,328,000",
+     "value4": "$85,750,000",
+     "value5": "$95,281,000"
+    },
+    {
+     "value1": "Other Liabilities",
+     "value2": "$54,332,000",
+     "value3": "$41,549,000",
+     "value4": "$45,888,000",
+     "value5": "$49,848,000"
+    },
+    {
+     "value1": "Deferred Liability Charges",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Misc. Stocks",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Minority Interest",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Total Liabilities",
+     "value2": "$292,455,000",
+     "value3": "$285,508,000",
+     "value4": "$308,030,000",
+     "value5": "$290,437,000"
+    },
+    {
+     "value1": "Stock Holders Equity",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Common Stocks",
+     "value2": "$104,815,000",
+     "value3": "$93,568,000",
+     "value4": "$83,276,000",
+     "value5": "$73,812,000"
+    },
+    {
+     "value1": "Capital Surplus",
+     "value2": "$13,700,000",
+     "value3": "-$14,264,000",
+     "value4": "-$19,154,000",
+     "value5": "-$214,000"
+    },
+    {
+     "value1": "Retained Earnings",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Treasury Stock",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Other Equity",
+     "value2": "-$6,422,000",
+     "value3": "-$5,571,000",
+     "value4": "-$7,172,000",
+     "value5": "-$11,452,000"
+    },
+    {
+     "value1": "Total Equity",
+     "value2": "$112,093,000",
+     "value3": "$73,733,000",
+     "value4": "$56,950,000",
+     "value5": "$62,146,000"
+    },
+    {
+     "value1": "Total Liabilities & Equity",
+     "value2": "$404,548,000",
+     "value3": "$359,241,000",
+     "value4": "$364,980,000",
+     "value5": "$352,583,000"
+    }
+   ]
+  },
+  "cashFlowTable": {
+   "asOf": null,
+   "headers": {
+    "value1": "Period Ending:",
+    "value2": "9/26/2026",
+    "value3": "9/27/2025",
+    "value4": "9/28/2024",
+    "value5": "9/30/2023"
+   },
+   "rows": [
+    {
+     "value1": "Net Income",
+     "value2": "$132,175,000",
+     "value3": "$112,010,000",
+     "value4": "$93,736,000",
+     "value5": "$96,995,000"
+    },
+    {
+     "value1": "Cash Flows-Operating Activities",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Depreciation",
+     "value2": "$13,423,000",
+     "value3": "$11,698,000",
+     "value4": "$11,445,000",
+     "value5": "$11,519,000"
+    },
+    {
+     "value1": "Net Income Adjustments",
+     "value2": "$14,357,000",
+     "value3": "$12,774,000",
+     "value4": "$9,422,000",
+     "value5": "$8,606,000"
+    },
+    {
+     "value1": "Changes in Operating Activities",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Accounts Receivable",
+     "value2": "-$10,710,000",
+     "value3": "-$7,029,000",
+     "value4": "-$5,144,000",
+     "value5": "-$417,000"
+    },
+    {
+     "value1": "Changes in Inventories",
+     "value2": "-$8,905,000",
+     "value3": "$1,400,000",
+     "value4": "-$1,046,000",
+     "value5": "-$1,618,000"
+    },
+    {
+     "value1": "Other Operating Activities",
+     "value2": "-$21,117,000",
+     "value3": "-$9,197,000",
+     "value4": "-$11,731,000",
+     "value5": "-$5,684,000"
+    },
+    {
+     "value1": "Liabilities",
+     "value2": "$25,874,000",
+     "value3": "-$10,174,000",
+     "value4": "$21,572,000",
+     "value5": "$1,142,000"
+    },
+    {
+     "value1": "Net Cash Flow-Operating",
+     "value2": "$145,097,000",
+     "value3": "$111,482,000",
+     "value4": "$118,254,000",
+     "value5": "$110,543,000"
+    },
+    {
+     "value1": "Cash Flows-Investing Activities",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Capital Expenditures",
+     "value2": "-$9,041,000",
+     "value3": "-$12,715,000",
+     "value4": "-$9,447,000",
+     "value5": "-$10,959,000"
+    },
+    {
+     "value1": "Investments",
+     "value2": "-$5,850,000",
+     "value3": "$29,390,000",
+     "value4": "$13,690,000",
+     "value5": "$16,001,000"
+    },
+    {
+     "value1": "Other Investing Activities",
+     "value2": "-$2,389,000",
+     "value3": "-$1,480,000",
+     "value4": "-$1,308,000",
+     "value5": "-$1,337,000"
+    },
+    {
+     "value1": "Net Cash Flows-Investing",
+     "value2": "-$17,280,000",
+     "value3": "$15,195,000",
+     "value4": "$2,935,000",
+     "value5": "$3,705,000"
+    },
+    {
+     "value1": "Cash Flows-Financing Activities",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Sale and Purchase of Stock",
+     "value2": "-$86,390,000",
+     "value3": "-$90,711,000",
+     "value4": "-$94,949,000",
+     "value5": "-$77,550,000"
+    },
+    {
+     "value1": "Net Borrowings",
+     "value2": "-$18,307,000",
+     "value3": "-$8,483,000",
+     "value4": "-$5,998,000",
+     "value5": "-$9,901,000"
+    },
+    {
+     "value1": "Other Financing Activities",
+     "value2": "-$7,028,000",
+     "value3": "-$6,071,000",
+     "value4": "-$5,802,000",
+     "value5": "-$6,012,000"
+    },
+    {
+     "value1": "Net Cash Flows-Financing",
+     "value2": "-$127,446,000",
+     "value3": "-$120,686,000",
+     "value4": "-$121,983,000",
+     "value5": "-$108,488,000"
+    },
+    {
+     "value1": "Effect of Exchange Rate",
+     "value2": "--",
+     "value3": "--",
+     "value4": "--",
+     "value5": "--"
+    },
+    {
+     "value1": "Net Cash Flow",
+     "value2": "$371,000",
+     "value3": "$5,991,000",
+     "value4": "-$794,000",
+     "value5": "$5,760,000"
+    }
+   ]
+  },
+  "financialRatiosTable": {
+   "asOf": null,
+   "headers": {
+    "value1": "Period Ending:",
+    "value2": "9/26/2026",
+    "value3": "9/27/2025",
+    "value4": "9/28/2024",
+    "value5": "9/30/2023"
+   },
+   "rows": [
+    {
+     "value1": "Liquidity Ratios",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Current Ratio",
+     "value2": "102.31998%",
+     "value3": "89.32929%",
+     "value4": "86.73126%",
+     "value5": "98.80117%"
+    },
+    {
+     "value1": "Quick Ratio",
+     "value2": "93.76218%",
+     "value3": "85.87704%",
+     "value4": "82.60068%",
+     "value5": "94.44422%"
+    },
+    {
+     "value1": "Cash Ratio",
+     "value2": "33.38257%",
+     "value3": "33.02341%",
+     "value4": "36.94669%",
+     "value5": "42.36174%"
+    },
+    {
+     "value1": "Profitability Ratios",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Gross Margin",
+     "value2": "48.78559%",
+     "value3": "46.90516%",
+     "value4": "46.20635%",
+     "value5": "44.13113%"
+    },
+    {
+     "value1": "Operating Margin",
+     "value2": "33.00998%",
+     "value3": "31.9708%",
+     "value4": "31.51022%",
+     "value5": "29.82141%"
+    },
+    {
+     "value1": "Pre-Tax Margin",
+     "value2": "33.25516%",
+     "value3": "31.89367%",
+     "value4": "31.57901%",
+     "value5": "29.674%"
+    },
+    {
+     "value1": "Profit Margin",
+     "value2": "27.60351%",
+     "value3": "26.91506%",
+     "value4": "23.97126%",
+     "value5": "25.30623%"
+    },
+    {
+     "value1": "Pre-Tax ROE",
+     "value2": "142.05793%",
+     "value3": "180.01302%",
+     "value4": "216.83055%",
+     "value5": "183.01419%"
+    },
+    {
+     "value1": "After Tax ROE",
+     "value2": "117.91548%",
+     "value3": "151.91298%",
+     "value4": "164.5935%",
+     "value5": "156.07601%"
+    }
+   ]
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

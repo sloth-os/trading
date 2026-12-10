@@ -1,0 +1,39 @@
+{
+ "data": {
+  "country": "U.S.",
+  "clndr_dt": "2026-12-10T00:00:00",
+  "trade_Date": "2026-12-10T00:00:00",
+  "marketIndicator": "Pre Market",
+  "uiMarketIndicator": "Global Trading Session",
+  "marketCountDown": "Market Opens in 49M 59S",
+  "preMidOpeningTime": "Dec 9, 2026 09:00 PM ET",
+  "preMidClosingTime": "Dec 10, 2026 12:00 AM ET",
+  "postMidOpeningTime": "Dec 10, 2026 12:00 AM ET",
+  "postMidClosingTime": "Dec 10, 2026 04:00 AM ET",
+  "preMarketOpeningTime": "Dec 10, 2026 04:00 AM ET",
+  "preMarketClosingTime": "Dec 10, 2026 09:30 AM ET",
+  "marketOpeningTime": "Dec 10, 2026 09:30 AM ET",
+  "marketClosingTime": "Dec 10, 2026 04:00 PM ET",
+  "afterHoursMarketOpeningTime": "Dec 10, 2026 04:00 PM ET",
+  "afterHoursMarketClosingTime": "Dec 10, 2026 08:00 PM ET",
+  "previousTradeDate": "Dec 9, 2026",
+  "nextTradeDate": "Dec 11, 2026",
+  "isBusinessDay": true,
+  "mrktStatus": "PREMARKET",
+  "mrktCountDown": "Opens in 49M 59S",
+  "marketCountDownInfo": "Global Trading Session is active. The U.S. Trading Session closed at 4 PM ET.",
+  "pmOpenRaw": "2026-12-09T21:00:00",
+  "ahCloseRaw": "2026-12-10T20:00:00",
+  "openRaw": "2026-12-10T09:30:00",
+  "closeRaw": "2026-12-10T16:00:00",
+  "prevTrdDTRaw": "2026-12-09T00:00:00",
+  "isTradingHours": true,
+  "is235Enabled": true
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

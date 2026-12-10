@@ -1,0 +1,139 @@
+{
+ "data": {
+  "asOf": null,
+  "headers": {
+   "symbol": "Symbol",
+   "name": "Name",
+   "lastsale": "Last Sale",
+   "netchange": "Net Change",
+   "pctchange": "% Change",
+   "marketCap": "Market Cap",
+   "country": "Country",
+   "ipoyear": "IPO Year",
+   "volume": "Volume",
+   "sector": "Sector",
+   "industry": "Industry",
+   "url": "Url"
+  },
+  "rows": [
+   {
+    "symbol": "A",
+    "name": "Agilent Technologies Inc. Common Stock",
+    "lastsale": "$182.765",
+    "netchange": "-1.275",
+    "pctchange": "-0.693%",
+    "volume": "1317057",
+    "marketCap": "51526727001.00",
+    "country": "United States",
+    "ipoyear": "1999",
+    "industry": "Biotechnology: Laboratory Analytical Instruments",
+    "sector": "Industrials",
+    "url": "/market-activity/stocks/a"
+   },
+   {
+    "symbol": "AA",
+    "name": "Alcoa Corporation Common Stock ",
+    "lastsale": "$36.505",
+    "netchange": "0.825",
+    "pctchange": "2.312%",
+    "volume": "3437913",
+    "marketCap": "9636220250.00",
+    "country": "United States",
+    "ipoyear": "2016",
+    "industry": "Aluminum",
+    "sector": "Industrials",
+    "url": "/market-activity/stocks/aa"
+   },
+   {
+    "symbol": "AAC",
+    "name": "Ares Acquisition Corporation III Class A Ordinary Shares",
+    "lastsale": "$9.9696",
+    "netchange": "-0.0404",
+    "pctchange": "-0.404%",
+    "volume": "12233",
+    "marketCap": "492685170.00",
+    "country": "",
+    "ipoyear": "2026",
+    "industry": "Metal Fabrications",
+    "sector": "Industrials",
+    "url": "/market-activity/stocks/aac"
+   },
+   {
+    "symbol": "AAC.U",
+    "name": "Ares Acquisition Corporation III Units each consisting of one Class A ordinary share and one-tenth of one redeemable warrant",
+    "lastsale": "$9.95",
+    "netchange": "-0.08",
+    "pctchange": "-0.798%",
+    "volume": "13440",
+    "marketCap": "0.00",
+    "country": "",
+    "ipoyear": "2026",
+    "industry": "",
+    "sector": "",
+    "url": "/market-activity/stocks/aac.u"
+   },
+   {
+    "symbol": "AAC.WS",
+    "name": "Ares Acquisition Corporation III Redeemable warrants each whole warrant exercisable for one Class A ordinary share at an exercise price of $11.50",
+    "lastsale": "$0.4003",
+    "netchange": "0.0003",
+    "pctchange": "0.075%",
+    "volume": "30",
+    "marketCap": "0.00",
+    "country": "",
+    "ipoyear": "",
+    "industry": "Metal Fabrications",
+    "sector": "Industrials",
+    "url": "/market-activity/stocks/aac.ws"
+   },
+   {
+    "symbol": "AACG",
+    "name": "ATA Creativity Global American Depositary Shares",
+    "lastsale": "$0.6189",
+    "netchange": "-0.0711",
+    "pctchange": "-10.304%",
+    "volume": "36333",
+    "marketCap": "42372382.00",
+    "country": "China",
+    "ipoyear": "2008",
+    "industry": "Other Consumer Services",
+    "sector": "Real Estate",
+    "url": "/market-activity/stocks/aacg"
+   },
+   {
+    "symbol": "ZYMX",
+    "name": "JBDI Holdings Limited Class A Ordinary Shares",
+    "lastsale": "$2.615",
+    "netchange": "0.075",
+    "pctchange": "2.953%",
+    "volume": "26268",
+    "marketCap": "24880501.00",
+    "country": "Singapore",
+    "ipoyear": "2024",
+    "industry": "",
+    "sector": "",
+    "url": "/market-activity/stocks/zymx"
+   },
+   {
+    "symbol": "ZYN",
+    "name": "PTL LTD Class A Ordinary Shares",
+    "lastsale": "$0.2603",
+    "netchange": "-0.0107",
+    "pctchange": "-3.948%",
+    "volume": "1445684",
+    "marketCap": "1634976.00",
+    "country": "Singapore",
+    "ipoyear": "2024",
+    "industry": "Oil Refining/Marketing",
+    "sector": "Energy",
+    "url": "/market-activity/stocks/zyn"
+   }
+  ]
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

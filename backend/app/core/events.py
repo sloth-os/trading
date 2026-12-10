@@ -1,0 +1,77 @@
+"""In-process publish/subscribe used to feed Server-Sent Events.
+
+Events are small notifications ("order 345 changed"); clients re-fetch the affected resources, so a
+dropped event is harmless. Publishing never blocks: a slow subscriber loses its oldest events.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    kind: str
+    data: dict[str, Any]
+    #: Recipient. ``None`` means "everyone whose subscription filter accepts it".
+    user_id: int | None = None
+
+
+@dataclass(eq=False)
+class Subscription:
+    user_id: int
+    queue: asyncio.Queue[Event]
+    #: Extra predicate for broadcast events (``user_id is None``), e.g. quote interest.
+    accepts_broadcast: Callable[[Event], bool] = field(default=lambda event: True)
+    dropped: int = 0
+
+    def offer(self, event: Event) -> None:
+        if event.user_id is not None:
+            if event.user_id != self.user_id:
+                return
+        elif not self.accepts_broadcast(event):
+            return
+        while True:
+            try:
+                self.queue.put_nowait(event)
+                return
+            except asyncio.QueueFull:
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    self.queue.get_nowait()
+                    self.dropped += 1
+
+    async def __aiter__(self) -> AsyncIterator[Event]:
+        while True:
+            yield await self.queue.get()
+
+
+class EventBus:
+    def __init__(self, max_queue: int = 500) -> None:
+        self._max_queue = max_queue
+        self._subs: set[Subscription] = set()
+
+    def subscribe(self, user_id: int, accepts_broadcast: Callable[[Event], bool] | None = None) -> Subscription:
+        sub = Subscription(user_id=user_id, queue=asyncio.Queue(self._max_queue))
+        if accepts_broadcast is not None:
+            sub.accepts_broadcast = accepts_broadcast
+        self._subs.add(sub)
+        return sub
+
+    def unsubscribe(self, sub: Subscription) -> None:
+        self._subs.discard(sub)
+
+    def publish(self, event: Event) -> None:
+        for sub in tuple(self._subs):
+            sub.offer(event)
+
+    def emit(self, kind: str, user_id: int | None = None, **data: Any) -> None:
+        self.publish(Event(kind=kind, data=data, user_id=user_id))
+
+    def subscriber_count(self, user_id: int | None = None) -> int:
+        if user_id is None:
+            return len(self._subs)
+        return sum(1 for sub in self._subs if sub.user_id == user_id)

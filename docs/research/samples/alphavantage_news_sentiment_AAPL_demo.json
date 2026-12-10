@@ -1,0 +1,47 @@
+{
+ "items": "50",
+ "sentiment_score_definition": "x <= -0.35: Bearish; -0.35 < x <= -0.15: Somewhat-Bearish; -0.15 < x < 0.15: Neutral; 0.15 <= x < 0.35: Somewhat_Bullish; x >= 0.35: Bullish",
+ "relevance_score_definition": "0 < x <= 1, with a higher score indicating higher relevance.",
+ "feed": [
+  {
+   "title": "Silicon Labs Secures Apple Find My Certification",
+   "url": "https://www.thelec.net/news/articleView.html?idxno=16311",
+   "time_published": "20261209T144400",
+   "authors": ["KIMGEON"],
+   "summary": "Silicon Labs Secures Apple Find My Certification",
+   "description": "Silicon Labs has introduced Bluetooth semiconductors and a development platform certified.",
+   "banner_image": "https://cdn.thelec.net/news/photo/202612/16311_16690_88.jpg",
+   "source": "THE ELEC, Korea Electronics Industry Media",
+   "category_within_source": "General",
+   "source_domain": "THE ELEC, Korea Electronics Industry Media",
+   "topics": [
+    {
+     "topic": "technology",
+     "relevance_score": "0.980789"
+    }
+   ],
+   "overall_sentiment_score": 0.346858,
+   "overall_sentiment_label": "Somewhat-Bullish",
+   "ticker_sentiment": [
+    {
+     "ticker": "SLAB",
+     "relevance_score": "1.000000",
+     "ticker_sentiment_score": "0.615295",
+     "ticker_sentiment_label": "Bullish"
+    },
+    {
+     "ticker": "AAPL",
+     "relevance_score": "0.642694",
+     "ticker_sentiment_score": "0.238764",
+     "ticker_sentiment_label": "Somewhat-Bullish"
+    },
+    {
+     "ticker": "GOOGL",
+     "relevance_score": "0.590686",
+     "ticker_sentiment_score": "0.141436",
+     "ticker_sentiment_label": "Neutral"
+    }
+   ]
+  }
+ ]
+}

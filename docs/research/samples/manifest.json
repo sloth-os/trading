@@ -1,0 +1,600 @@
+{
+ "captured": "2026-12-10 (UTC), from a US datacenter IP through an HTTPS proxy",
+ "note": "Bodies are real responses. Arrays were shortened as described per file; keys, strings and number lexemes are verbatim. JSON was re-indented for readability.",
+ "samples": [
+  {
+   "file": "nasdaq_quote_info_AAPL.json",
+   "bytes": 1784,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/info?assetclass=stocks  (headers: User-Agent: <browser-like>, Accept: application/json, text/plain, */*) [pre-market capture]",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_quote_info_SPY_etf.json",
+   "bytes": 1139,
+   "request": "GET https://api.nasdaq.com/api/quote/SPY/info?assetclass=etf",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_quote_info_COMP_index.json",
+   "bytes": 944,
+   "request": "GET https://api.nasdaq.com/api/quote/COMP/info?assetclass=index",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_quote_info_BTC_crypto.json",
+   "bytes": 756,
+   "request": "GET https://api.nasdaq.com/api/quote/BTC/info?assetclass=crypto",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_error_symbol_not_exists.json",
+   "bytes": 190,
+   "request": "GET https://api.nasdaq.com/api/quote/ZZZZQ/info?assetclass=stocks  (HTTP 200, status.rCode 400)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_error_vendor_chart_BRK.B.json",
+   "bytes": 294,
+   "request": "GET https://api.nasdaq.com/api/quote/BRK.B/chart?assetclass=stocks&fromdate=2016-12-10&todate=2026-12-10  (HTTP 200, data null, bCodeMessage 2001)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_historical_AAPL.json",
+   "bytes": 2022,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/historical?assetclass=stocks&fromdate=2016-12-10&todate=2026-12-10&limit=9999&offset=0",
+   "trimmed": "data.tradesTable.rows: kept first 6 + last 4 of 2512"
+  },
+  {
+   "file": "nasdaq_historical_COMP_index.json",
+   "bytes": 1191,
+   "request": "GET https://api.nasdaq.com/api/quote/COMP/historical?assetclass=index&fromdate=2016-12-10&todate=2026-12-10&limit=5&offset=0",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_chart_AAPL_daily.json",
+   "bytes": 2999,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/chart?assetclass=stocks&fromdate=2000-01-01&todate=2026-12-10",
+   "trimmed": "data.chart: kept first 4 + last 6 of 6775"
+  },
+  {
+   "file": "nasdaq_chart_AAPL_daily_split2020.json",
+   "bytes": 2705,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/chart?assetclass=stocks&fromdate=2020-08-24&todate=2020-09-03",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_chart_IBM_daily_1990.json",
+   "bytes": 1805,
+   "request": "GET https://api.nasdaq.com/api/quote/IBM/chart?assetclass=stocks&fromdate=1970-01-01&todate=2026-12-10  (history starts 1990-01-02; early rows have open '0')",
+   "trimmed": "data.chart: kept first 3 + last 2 of 9303"
+  },
+  {
+   "file": "nasdaq_chart_COMP_index_daily.json",
+   "bytes": 1611,
+   "request": "GET https://api.nasdaq.com/api/quote/COMP/chart?assetclass=index&fromdate=1990-01-01&todate=2026-12-10",
+   "trimmed": "data.chart: kept first 3 + last 3 of 9534"
+  },
+  {
+   "file": "nasdaq_chart_AAPL_intraday_premarket.json",
+   "bytes": 2257,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/chart?assetclass=stocks  (captured 08:40 ET: overnight/pre-market session points)",
+   "trimmed": "data.chart: kept first 4 + last 3 of 652; data.volumeChart: kept first 4 + last 3 of 652"
+  },
+  {
+   "file": "nasdaq_watchlist.json",
+   "bytes": 1974,
+   "request": "GET https://api.nasdaq.com/api/quote/watchlist?symbol=aapl%7cstocks&symbol=msft%7cstocks&symbol=spy%7cetf&symbol=comp%7cindex  [pre-market capture]",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_quote_basic.json",
+   "bytes": 1369,
+   "request": "GET https://api.nasdaq.com/api/quote/basic?symbol=aapl%7cstocks&symbol=msft%7cstocks&symbol=spy%7cetf&symbol=comp%7cindex",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_dividends_AAPL.json",
+   "bytes": 2338,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/dividends?assetclass=stocks",
+   "trimmed": "data.dividends.rows: kept first 5 + last 2 of 84"
+  },
+  {
+   "file": "nasdaq_dividends_KO_not_available.json",
+   "bytes": 654,
+   "request": "GET https://api.nasdaq.com/api/quote/KO/dividends?assetclass=stocks&limit=9999  (NYSE-listed: no dividend history)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_summary_AAPL.json",
+   "bytes": 1485,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/summary?assetclass=stocks",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_market_info.json",
+   "bytes": 1398,
+   "request": "GET https://api.nasdaq.com/api/market-info  [pre-market capture]",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_screener_stocks_download.json",
+   "bytes": 3676,
+   "request": "GET https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=25&offset=0&download=true",
+   "trimmed": "data.rows: kept first 6 + last 2 of 7331"
+  },
+  {
+   "file": "nasdaq_screener_etf_download.json",
+   "bytes": 2630,
+   "request": "GET https://api.nasdaq.com/api/screener/etf?tableonly=true&limit=25&offset=0&download=true",
+   "trimmed": "data.data.rows: kept first 6 + last 2 of 5515"
+  },
+  {
+   "file": "nasdaq_autocomplete_appl.json",
+   "bytes": 3231,
+   "request": "GET https://api.nasdaq.com/api/autocomplete/slookup/10?search=appl",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_financials_AAPL_annual.json",
+   "bytes": 14876,
+   "request": "GET https://api.nasdaq.com/api/company/AAPL/financials?frequency=1  (1 = annual, 2 = quarterly)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_company_profile_AAPL.json",
+   "bytes": 1432,
+   "request": "GET https://api.nasdaq.com/api/company/AAPL/company-profile",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_eps_AAPL.json",
+   "bytes": 1055,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/eps",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_calendar_earnings.json",
+   "bytes": 1644,
+   "request": "GET https://api.nasdaq.com/api/calendar/earnings?date=2026-12-10",
+   "trimmed": "data.rows: kept first 4 of 38"
+  },
+  {
+   "file": "nasdaq_calendar_dividends.json",
+   "bytes": 1975,
+   "request": "GET https://api.nasdaq.com/api/calendar/dividends?date=2026-12-10",
+   "trimmed": "data.calendar.rows: kept first 4 of 62"
+  },
+  {
+   "file": "nasdaq_calendar_splits.json",
+   "bytes": 1532,
+   "request": "GET https://api.nasdaq.com/api/calendar/splits?date=2026-12-10",
+   "trimmed": "data.rows: kept first 8 of 22"
+  },
+  {
+   "file": "nasdaq_news_AAPL.json",
+   "bytes": 2527,
+   "request": "GET https://www.nasdaq.com/api/news/topic/articlebysymbol?q=aapl%7cstocks&offset=0&limit=5&fallback=true  (api.nasdaq.com 301-redirects here)",
+   "trimmed": "data.rows: kept first 3 of 5"
+  },
+  {
+   "file": "nasdaq_rss_AAPL.xml",
+   "bytes": 2449,
+   "request": "GET https://www.nasdaq.com/feed/rssoutbound?symbol=AAPL",
+   "trimmed": "kept first 2 of 15 <item> elements"
+  },
+  {
+   "file": "nasdaqtrader_nasdaqlisted.txt",
+   "bytes": 906,
+   "request": "GET https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt",
+   "trimmed": "kept first 12 + last 2 of 5608 lines; last line is the 'File Creation Time' footer"
+  },
+  {
+   "file": "nasdaqtrader_otherlisted.txt",
+   "bytes": 1234,
+   "request": "GET https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt",
+   "trimmed": "kept first 14 + last 2 of 7718 lines; last line is the 'File Creation Time' footer"
+  },
+  {
+   "file": "nasdaqtrader_nasdaqtraded.txt",
+   "bytes": 870,
+   "request": "GET https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt",
+   "trimmed": "kept first 10 + last 2 of 13324 lines; last line is the 'File Creation Time' footer"
+  },
+  {
+   "file": "sec_company_tickers.json",
+   "bytes": 492,
+   "request": "GET https://www.sec.gov/files/company_tickers.json  (headers: User-Agent: 'MarketDataResearch/1.0 (admin@example.com)' (declared UA with contact; browser/curl UAs get 403 on www.sec.gov))",
+   "trimmed": "kept first 6 of 10338 entries (object keyed by row index)"
+  },
+  {
+   "file": "sec_company_tickers_exchange.json",
+   "bytes": 425,
+   "request": "GET https://www.sec.gov/files/company_tickers_exchange.json  (headers: User-Agent: 'MarketDataResearch/1.0 (admin@example.com)' (declared UA with contact; browser/curl UAs get 403 on www.sec.gov))",
+   "trimmed": "data: kept first 8 of 10338"
+  },
+  {
+   "file": "sec_submissions_AAPL_trimmed.json",
+   "bytes": 2637,
+   "request": "GET https://data.sec.gov/submissions/CIK0000320193.json  (headers: User-Agent: 'MarketDataResearch/1.0 (admin@example.com)' (declared UA with contact; browser/curl UAs get 403 on www.sec.gov))",
+   "trimmed": "filings.recent.*: kept first 4 of 1001 parallel-array entries"
+  },
+  {
+   "file": "sec_companyfacts_AAPL_trimmed.json",
+   "bytes": 15226,
+   "request": "GET https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json  (headers: User-Agent: 'MarketDataResearch/1.0 (admin@example.com)' (declared UA with contact; browser/curl UAs get 403 on www.sec.gov))",
+   "trimmed": "facts.us-gaap: kept 6 of 512 concepts; every units[*] array: kept last 5 facts"
+  },
+  {
+   "file": "sec_companyconcept_AAPL_Revenue.json",
+   "bytes": 2370,
+   "request": "GET https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/RevenueFromContractWithCustomerExcludingAssessedTax.json  (headers: User-Agent: 'MarketDataResearch/1.0 (admin@example.com)' (declared UA with contact; browser/curl UAs get 403 on www.sec.gov))",
+   "trimmed": "units.USD: kept first 2 + last 6 of 120"
+  },
+  {
+   "file": "sec_frames_Assets_CY2025Q4I.json",
+   "bytes": 1179,
+   "request": "GET https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY2025Q4I.json  (headers: User-Agent: 'MarketDataResearch/1.0 (admin@example.com)' (declared UA with contact; browser/curl UAs get 403 on www.sec.gov))",
+   "trimmed": "data: kept first 5 of 6246"
+  },
+  {
+   "file": "sec_ticker.txt",
+   "bytes": 114,
+   "request": "GET https://www.sec.gov/include/ticker.txt  (headers: User-Agent: 'MarketDataResearch/1.0 (admin@example.com)' (declared UA with contact; browser/curl UAs get 403 on www.sec.gov))",
+   "trimmed": "kept first 10 of 12084 lines"
+  },
+  {
+   "file": "alphavantage_daily_IBM_demo.json",
+   "bytes": 858,
+   "request": "GET https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=IBM&apikey=demo",
+   "trimmed": "'Time Series (Daily)': kept first 4 of 100 dates"
+  },
+  {
+   "file": "alphavantage_daily_adjusted_IBM_demo.json",
+   "bytes": 1239,
+   "request": "GET https://www.alphavantage.co/query?function=TIME_SERIES_DAILY_ADJUSTED&symbol=IBM&apikey=demo",
+   "trimmed": "'Time Series (Daily)': kept first 4 of 100 dates"
+  },
+  {
+   "file": "alphavantage_intraday_IBM_demo.json",
+   "bytes": 914,
+   "request": "GET https://www.alphavantage.co/query?function=TIME_SERIES_INTRADAY&symbol=IBM&interval=5min&apikey=demo",
+   "trimmed": "'Time Series (5min)': kept first 4 of 100 dates"
+  },
+  {
+   "file": "alphavantage_global_quote_IBM_demo.json",
+   "bytes": 320,
+   "request": "GET https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=IBM&apikey=demo",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "alphavantage_demo_key_rejected.json",
+   "bytes": 218,
+   "request": "GET https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=AAPL&apikey=demo  (demo key only serves the documented example queries)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "alphavantage_dividends_IBM_demo.json",
+   "bytes": 857,
+   "request": "GET https://www.alphavantage.co/query?function=DIVIDENDS&symbol=IBM&apikey=demo",
+   "trimmed": "data: kept first 4 + last 1 of 112"
+  },
+  {
+   "file": "alphavantage_splits_IBM_demo.json",
+   "bytes": 179,
+   "request": "GET https://www.alphavantage.co/query?function=SPLITS&symbol=IBM&apikey=demo",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "alphavantage_overview_IBM_demo.json",
+   "bytes": 2678,
+   "request": "GET https://www.alphavantage.co/query?function=OVERVIEW&symbol=IBM&apikey=demo",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "alphavantage_symbol_search_demo.json",
+   "bytes": 546,
+   "request": "GET https://www.alphavantage.co/query?function=SYMBOL_SEARCH&keywords=tesco&apikey=demo",
+   "trimmed": "bestMatches: kept first 2 of 5"
+  },
+  {
+   "file": "alphavantage_market_status_demo.json",
+   "bytes": 699,
+   "request": "GET https://www.alphavantage.co/query?function=MARKET_STATUS&apikey=demo",
+   "trimmed": "markets: kept first 3 of 16"
+  },
+  {
+   "file": "alphavantage_news_sentiment_AAPL_demo.json",
+   "bytes": 1631,
+   "request": "GET https://www.alphavantage.co/query?function=NEWS_SENTIMENT&tickers=AAPL&apikey=demo",
+   "trimmed": "feed: kept first 1 of 50"
+  },
+  {
+   "file": "alphavantage_listing_status_demo.csv",
+   "bytes": 850,
+   "request": "GET https://www.alphavantage.co/query?function=LISTING_STATUS&apikey=demo",
+   "trimmed": "kept first 12 of 14577 lines"
+  },
+  {
+   "file": "fred_fredgraph_multi_DGS3MO_DGS2_DGS10.csv",
+   "bytes": 191,
+   "request": "GET https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO,DGS2,DGS10&cosd=2026-12-01,2026-12-01,2026-12-01&coed=2026-12-09,2026-12-09,2026-12-09",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "fred_fredgraph_indices_SP500_DJIA_NASDAQCOM_VIXCLS.csv",
+   "bytes": 341,
+   "request": "GET https://fred.stlouisfed.org/graph/fredgraph.csv?id=SP500,DJIA,NASDAQCOM,VIXCLS&cosd=2026-12-01,2026-12-01,2026-12-01,2026-12-01",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "treasury_yield_sample.csv",
+   "bytes": 1244,
+   "request": "GET https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_yield_curve&field_tdr_date_value=2026&page&_format=csv",
+   "trimmed": "kept first 12 + last 3 of 236 lines"
+  },
+  {
+   "file": "treasury_yield_1990_sample.csv",
+   "bytes": 461,
+   "request": "GET https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/1990/all?type=daily_treasury_yield_curve&field_tdr_date_value=1990&page&_format=csv",
+   "trimmed": "kept first 6 + last 2 of 251 lines; note the different (shorter) tenor column set"
+  },
+  {
+   "file": "treasury_bill_rates_sample.csv",
+   "bytes": 782,
+   "request": "GET https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_bill_rates&field_tdr_date_value=2026&page&_format=csv",
+   "trimmed": "kept first 6 of 236 lines"
+  },
+  {
+   "file": "treasury_real_yield_sample.csv",
+   "bytes": 223,
+   "request": "GET https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/2026/all?type=daily_treasury_real_yield_curve&field_tdr_date_value=2026&page&_format=csv",
+   "trimmed": "kept first 6 of 236 lines"
+  },
+  {
+   "file": "treasury_yield_sample.xml",
+   "bytes": 3761,
+   "request": "GET https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value_month=202612",
+   "trimmed": "kept first 2 of 7 <entry> elements"
+  },
+  {
+   "file": "fiscaldata_avg_interest_rates.json",
+   "bytes": 2798,
+   "request": "GET https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=3",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nyfed_sofr_last5.json",
+   "bytes": 1366,
+   "request": "GET https://markets.newyorkfed.org/api/rates/secured/sofr/last/5.json",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nyfed_effr_last5.json",
+   "bytes": 1616,
+   "request": "GET https://markets.newyorkfed.org/api/rates/unsecured/effr/last/5.json",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "ecb_eurofxref_daily.xml",
+   "bytes": 1547,
+   "request": "GET https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "frankfurter_latest_USD.json",
+   "bytes": 568,
+   "request": "GET https://api.frankfurter.dev/v1/latest?base=USD",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "coinbase_candles_BTC-USD.json",
+   "bytes": 631,
+   "request": "GET https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=3600  (rows: [time, low, high, open, close, volume], newest first)",
+   "trimmed": "(root): kept first 8 + last 2 of 350"
+  },
+  {
+   "file": "coinbase_candles_BTC-USD_1d_2015.json",
+   "bytes": 393,
+   "request": "GET https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=86400&start=2015-07-20T00:00:00Z&end=2015-08-10T00:00:00Z",
+   "trimmed": "(root): kept first 5 + last 2 of 22"
+  },
+  {
+   "file": "coinbase_ticker_BTC-USD.json",
+   "bytes": 213,
+   "request": "GET https://api.exchange.coinbase.com/products/BTC-USD/ticker",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "coinbase_stats_BTC-USD.json",
+   "bytes": 222,
+   "request": "GET https://api.exchange.coinbase.com/products/BTC-USD/stats",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "coinbase_products.json",
+   "bytes": 1493,
+   "request": "GET https://api.exchange.coinbase.com/products",
+   "trimmed": "(root): kept first 3 of 847"
+  },
+  {
+   "file": "kraken_ohlc_XBTUSD_1h.json",
+   "bytes": 687,
+   "request": "GET https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=60  (rows: [time, open, high, low, close, vwap, volume, count])",
+   "trimmed": "result.XXBTZUSD: kept first 4 + last 3 of 721"
+  },
+  {
+   "file": "kraken_ticker.json",
+   "bytes": 1020,
+   "request": "GET https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD,SOLUSD",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "kraken_assetpairs.json",
+   "bytes": 1374,
+   "request": "GET https://api.kraken.com/0/public/AssetPairs?pair=XBTUSD,ETHUSD",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "bitstamp_ohlc_btcusd_1h.json",
+   "bytes": 886,
+   "request": "GET https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=3600&limit=5",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "bitstamp_ohlc_btcusd_1d_2012.json",
+   "bytes": 805,
+   "request": "GET https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=86400&limit=5&start=1325376000",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "bitstamp_ticker_btcusd.json",
+   "bytes": 296,
+   "request": "GET https://www.bitstamp.net/api/v2/ticker/btcusd/",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "binance_vision_klines_BTCUSDT_1h.json",
+   "bytes": 913,
+   "request": "GET https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=5",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "binance_com_451_restricted.json",
+   "bytes": 223,
+   "request": "GET https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=5  (HTTP 451 from this US datacenter IP)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "okx_candles_BTC-USDT_1H.json",
+   "bytes": 648,
+   "request": "GET https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=5",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "okx_ticker_BTC-USDT.json",
+   "bytes": 463,
+   "request": "GET https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "gemini_candles_btcusd_1hr.json",
+   "bytes": 308,
+   "request": "GET https://api.gemini.com/v2/candles/btcusd/1hr  (rows: [time_ms, open, high, low, close, volume])",
+   "trimmed": "(root): kept first 5 of 1463"
+  },
+  {
+   "file": "bitfinex_candles_tBTCUSD_1h.json",
+   "bytes": 274,
+   "request": "GET https://api-pub.bitfinex.com/v2/candles/trade:1h:tBTCUSD/hist?limit=5  (rows: [mts, open, close, high, low, volume])",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "coinpaprika_ticker_btc.json",
+   "bytes": 962,
+   "request": "GET https://api.coinpaprika.com/v1/tickers/btc-bitcoin",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "coingecko_429_shared_ip.json",
+   "bytes": 202,
+   "request": "GET https://api.coingecko.com/api/v3/ping  (HTTP 429 from this shared datacenter IP)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "tencent_qt_multi_gbk.txt",
+   "bytes": 2361,
+   "request": "GET https://qt.gtimg.cn/q=sh600519,sz000001,hk00700,usAAPL,sh000001  (body is GBK-encoded; bytes unmodified)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "tencent_qt_us20_gbk.txt",
+   "bytes": 7667,
+   "request": "GET https://qt.gtimg.cn/q=usAAPL,usMSFT,...,usIWM (20 symbols)  (GBK-encoded; bytes unmodified)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "tencent_usfqkline_AAPL_qfq.json",
+   "bytes": 1758,
+   "request": "GET https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get?param=usAAPL.OQ,day,,,5,qfq  (rows: [date, open, close, high, low, volume])",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "tencent_fqkline_hk00700_qfq.json",
+   "bytes": 1676,
+   "request": "GET https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=hk00700,day,,,5,qfq",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "tencent_fqkline_sh600519_qfq.json",
+   "bytes": 1985,
+   "request": "GET https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh600519,day,,,5,qfq",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "tencent_minute_usAAPL.json",
+   "bytes": 2146,
+   "request": "GET https://web.ifzq.gtimg.cn/appstock/app/UsMinute/query?code=usAAPL.OQ  (rows: 'HHMM price cumulative_volume')",
+   "trimmed": "data.usAAPL.OQ.data.data: kept first 5 + last 3 of 391"
+  },
+  {
+   "file": "sina_hq_gb18030.txt",
+   "bytes": 1119,
+   "request": "GET https://hq.sinajs.cn/list=sh600519,sz000001,hk00700,gb_aapl  with header 'Referer: https://finance.sina.com.cn/' (403 without it; GB18030-encoded; bytes unmodified)",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "sina_us_dailyk_aapl.js",
+   "bytes": 831,
+   "request": "GET https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20x=/US_MinKService.getDailyK?symbol=aapl&___qn=3  (unadjusted daily bars since 1984)",
+   "trimmed": "array: kept first 4 + last 4 of 10092 elements (byte-level cut)"
+  },
+  {
+   "file": "sina_us_mink_aapl_5m.js",
+   "bytes": 762,
+   "request": "GET https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20x=/US_MinKService.getMinK?symbol=aapl&type=5&___qn=3",
+   "trimmed": "array: kept first 3 + last 3 of 1023 elements (byte-level cut)"
+  },
+  {
+   "file": "sina_cn_kline_sh600519.json",
+   "bytes": 561,
+   "request": "GET https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh600519&scale=240&ma=no&datalen=5",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "twelvedata_time_series_AAPL_demo.json",
+   "bytes": 1019,
+   "request": "GET https://api.twelvedata.com/time_series?symbol=AAPL&interval=1day&outputsize=5&apikey=demo",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "eodhd_eod_AAPL_demo.json",
+   "bytes": 1072,
+   "request": "GET https://eodhd.com/api/eod/AAPL.US?api_token=demo&fmt=json&from=2026-12-01",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "eodhd_realtime_AAPL_demo.json",
+   "bytes": 223,
+   "request": "GET https://eodhd.com/api/real-time/AAPL.US?api_token=demo&fmt=json",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "openfigi_search_AAPL.json",
+   "bytes": 1056,
+   "request": "POST https://api.openfigi.com/v3/search  body {\"query\":\"AAPL\",\"exchCode\":\"US\"}  (keyless: 5 requests/min)",
+   "trimmed": "data: kept first 3 of 100"
+  },
+  {
+   "file": "googlenews_rss_AAPL.xml",
+   "bytes": 3522,
+   "request": "GET https://news.google.com/rss/search?q=AAPL+stock&hl=en-US&gl=US&ceid=US:en",
+   "trimmed": "kept first 2 of 100 <item> elements"
+  },
+  {
+   "file": "seekingalpha_rss_AAPL.xml",
+   "bytes": 1762,
+   "request": "GET https://seekingalpha.com/api/sa/combined/AAPL.xml",
+   "trimmed": "kept first 2 of 30 <item> elements"
+  }
+ ]
+}
