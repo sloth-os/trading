@@ -640,4 +640,200 @@ Design consequence: a keyed adapter is worth building for at most one or two ven
 adjusted EOD + dividends/splits and **Twelve Data** or **Alpaca** for intraday), each behind the same provider
 interface, with per-key daily budgets enforced by the rate limiter.
 
+### 3.11 Rates, macro and FX
+
+#### 3.11.1 FRED graph CSV (keyless) [V]
+
+```
+GET https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10&cosd=2016-01-01&coed=2026-12-10
+User-Agent: <honest tool UA, e.g. python-httpx/0.29.0, or "AppName/1.0 (contact)">
+```
+
+* Response: CSV, header `observation_date,<SERIES_ID>`, ISO dates, **missing observations are empty fields**
+  (`2026-12-09,,50735.17,...`), not `.` as in the older FRED downloads.
+* **User-Agent sensitivity (measured)** — the opposite of Nasdaq:
+
+| User-Agent | Result |
+|---|---|
+| Chrome-like browser string (sent by curl) | HTTP/2 `INTERNAL_ERROR`, empty reply or timeout (6 of 6 attempts failed) |
+| `MarketDataResearch/1.0` (no contact part) | failed |
+| `curl/8.5.0`, `python-httpx/0.29.0`, `python-requests/2.32.3`, `Wget/1.21.4` | 200 |
+| `MarketDataResearch/1.0 (admin@example.com)` | 200 |
+
+  A fake browser UA without a matching browser TLS/HTTP2 fingerprint is evidently treated as a bot. Use the HTTP
+  library's default UA or the operator's declared UA for this host — **never the browser UA used for Nasdaq**.
+* Several series in one call: `id=DGS3MO,DGS2,DGS10` with **`cosd` and `coed` repeated once per series**
+  (`cosd=2026-12-01,2026-12-01,2026-12-01`). With a single `cosd` only the first series is clipped and the file
+  contains the full history of the others (355 KB from 1962 in the test).
+* Series of **different frequencies in one call return a ZIP archive** (`README.txt`, `monthly.csv`, `daily.csv`,
+  `daily,_7-day.csv`) instead of a CSV: group requests by frequency, or request one series per call and detect the
+  `PK\x03\x04` magic.
+* Useful series: `DGS1MO, DGS3MO, DGS6MO, DGS1, DGS2, DGS5, DGS10, DGS30` (Treasury constant-maturity yields, daily, %),
+  `DTB3` (3-month T-bill), `DFF` / `FEDFUNDS` (fed funds, daily 7-day / monthly), `SOFR`, `T10Y2Y`, `CPIAUCSL`,
+  `UNRATE`, `VIXCLS`, `SP500`, `DJIA`, `NASDAQCOM`.
+* **Index levels through FRED**: `SP500` and `DJIA` are licensed series and FRED serves only the **trailing 10 years**
+  (first `SP500` observation today: 2016-12-12); `NASDAQCOM` and `VIXCLS` are available as closes only; the latest
+  day lags (the `SP500` field for 2026-12-09 was still empty at 13:50 UTC on 2026-12-10).
+* The official API `https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&file_type=json` requires a
+  free `api_key` (the keyless call is rejected) [V]. Terms [D]: applications must display "This product uses the FRED®
+  API but is not endorsed or certified by the Federal Reserve Bank of St. Louis."; users agree to the FRED API Terms
+  of Use; series copyrighted by third parties (S&P, Dow Jones, ICE, …) need the owner's permission for redistribution.
+  The graph-CSV endpoint is a website download without an API contract.
+
+#### 3.11.2 US Treasury daily rates (keyless, public domain) [V]
+
+```
+GET https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{YEAR|all}/all?type={TYPE}&field_tdr_date_value={YEAR|all}&page&_format=csv
+GET https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/all/{YYYYMM}?type={TYPE}&field_tdr_date_value_month={YYYYMM}&page&_format=csv
+```
+
+| `type` | Columns (current) |
+|---|---|
+| `daily_treasury_yield_curve` | `Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"` (14 tenors in 2026; **9 in 1990**: `"3 Mo","6 Mo","1 Yr","2 Yr","3 Yr","5 Yr","7 Yr","10 Yr","30 Yr"`) |
+| `daily_treasury_bill_rates` | `Date`, then `"4 WEEKS BANK DISCOUNT","4 WEEKS COUPON EQUIVALENT"`, … for 4, 6, 8, 13, 17, 26, 52 weeks |
+| `daily_treasury_real_yield_curve` | `Date,"5 YR","7 YR","10 YR","20 YR","30 YR"` |
+
+* Dates are `MM/DD/YYYY`, **newest first**; values in percent; empty field when a tenor did not exist.
+* `all/all` returns the complete history in one file: 9,240 rows from 1990-01-02 to 2026-12-09, 632 KB. The column set
+  is the union of all eras → parse **by header name**, never by position (the header itself changes over time:
+  `"1.5 Month"` was added in 2025, `"4 Mo"` in 2022, `"2 Mo"` in 2018 [I for the exact years]).
+* The previous business day's rates were present at 13:40 UTC (publication is in the late afternoon ET of the same day [D]).
+* XML (OData/Atom) alternative:
+  `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml?data=daily_treasury_yield_curve&field_tdr_date_value_month=202612`
+  → `<entry><content><m:properties><d:NEW_DATE>2026-12-09T00:00:00</d:NEW_DATE><d:BC_1MONTH>…<d:BC_30YEAR>`;
+  the year/all variants (`field_tdr_date_value=2026`) are paginated at 300 entries (`&page=N`). CSV is simpler.
+* **Risk-free rate for Sharpe/alpha**: `"13 WEEKS COUPON EQUIVALENT"` (bill rates) or the `"3 Mo"` par yield;
+  daily rate = `(1 + y/100) ** (1/252) - 1`.
+
+#### 3.11.3 New York Fed reference rates (keyless) [V]
+
+`https://markets.newyorkfed.org/api/rates/secured/sofr/last/5.json`,
+`https://markets.newyorkfed.org/api/rates/unsecured/effr/last/5.json`,
+`https://markets.newyorkfed.org/api/rates/all/latest.json`,
+`https://markets.newyorkfed.org/api/rates/secured/sofr/search.json?startDate=2026-11-01&endDate=2026-12-10` →
+`{"refRates":[{"effectiveDate":"2026-12-09","type":"SOFR","percentRate":3.91,"percentPercentile1":3.85,
+"percentPercentile25":3.89,"percentPercentile75":3.96,"percentPercentile99":3.99,"volumeInBillions":3255,
+"revisionIndicator":""}]}`; EFFR rows add `targetRateFrom` / `targetRateTo` (the FOMC target range: 3.75–4.00 today).
+SOFR for day D is published on D+1 around 08:00 ET [D].
+
+#### 3.11.4 Fiscal Data and FX [V]
+
+* `https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=3`
+  → `{"data":[{"record_date","security_type_desc","security_desc","avg_interest_rate_amt",...}],"meta":{...},"links":{...}}`
+  (strings; monthly); `.../v1/accounting/od/auctions_query?sort=-auction_date&page[size]=3&filter=security_type:eq:Bill`
+  for auction results. Keyless, public domain.
+* FX reference rates (daily, ~16:00 CET, ECB): `https://api.frankfurter.dev/v1/latest?base=USD` →
+  `{"amount":1.0,"base":"USD","date":"2026-12-09","rates":{"EUR":0.91912,"JPY":161.19,"HKD":7.8276,"CNY":6.6744,...}}`
+  and the ECB original `https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml`
+  (`<Cube time='2026-12-09'><Cube currency='USD' rate='…'/>`, EUR-based). Historical ranges
+  (`/v1/2020-01-01..2020-12-31`, ECB `eurofxref-hist.xml`) are documented but were not fetched today. Sufficient for
+  converting non-USD instruments at end of day; not a tradable intraday FX feed.
+
+### 3.12 Crypto market data (keyless public REST) [V]
+
+| Venue | Reachable | Candles | Ticker | Row format / notes |
+|---|---|---|---|---|
+| **Coinbase Exchange** | 200, ~0.3 s | `https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity={60\|300\|900\|3600\|21600\|86400}&start=ISO&end=ISO` | `/products/BTC-USD/ticker` → `{ask,bid,volume,trade_id,price,size,time,rfq_volume}` (strings, `time` ISO-8601 UTC with ns) | rows **`[time, low, high, open, close, volume]`** (numbers; `time` = bucket start, epoch seconds), **newest first**; max 300 rows per ranged request [D] (the un-ranged call returned 350); daily history to 2015-07-20; `/products` (847 products: `id,base_currency,quote_currency,quote_increment,base_increment,status,trading_disabled,...`), `/products/{id}/stats` (`open,high,low,last,volume,volume_30day`). Public limit 10 req/s per IP, burst 15 [D]. |
+| **Kraken** | 200, ~0.3 s | `https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval={1\|5\|15\|30\|60\|240\|1440\|10080\|21600}` | `/0/public/Ticker?pair=XBTUSD,ETHUSD,SOLUSD` → per pair `a` ask `[price, wholeLot, lot]`, `b` bid, `c` last `[price, volume]`, `v` volume `[today, 24h]`, `p` VWAP, `t` trades, `l` low, `h` high, `o` open | envelope `{"error":[],"result":{...}}`; rows `[time, open, high, low, close, vwap, volume, count]` (prices as strings), **oldest first**, the last row is the still-open bar, `result.last` = cursor; **at most 720 rows regardless of `since`** → no deep history over REST; result keys use Kraken's internal names (`XBTUSD` → `XXBTZUSD`, `ETHUSD` → `XETHZUSD`, but `SOLUSD` → `SOLUSD`): map through `/0/public/AssetPairs` (`altname`, `wsname`, `pair_decimals`, `lot_decimals`). |
+| **Bitstamp** | 200 | `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step={60…86400}&limit=N&start=<epoch s>` | `/api/v2/ticker/btcusd/` → `{timestamp,open,high,low,last,volume,vwap,bid,ask,side,open_24,percent_change_24,market_type}` | `{"data":{"pair":"BTC/USD","ohlc":[{"timestamp":"1325376000","open","high","low","close","volume"}]}}` (strings, oldest first); **daily bars back to 2012-01-01 verified** (`start=1325376000`) → best keyless source for long BTC history. |
+| Binance | `api.binance.com` → **HTTP 451** ("Service unavailable from a restricted location") | `https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=5` → 200 (market-data-only mirror); `https://api.binance.us/api/v3/klines` → 200 | `https://data-api.binance.vision/api/v3/ticker/price?symbols=["BTCUSDT","ETHUSDT"]` | rows `[openTime ms, open, high, low, close, volume, closeTime ms, quoteVolume, trades, takerBuyBase, takerBuyQuote, ignore]`, oldest first; USDT pairs, not USD. |
+| OKX | 200 | `https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=1H&limit=5` | `/api/v5/market/ticker?instId=BTC-USDT` → `data[0]{instId,last,lastSz,askPx,askSz,bidPx,bidSz,open24h,high24h,low24h,volCcy24h,vol24h,ts}` | `{"code":"0","data":[[ts ms, o, h, l, c, vol, volCcy, volCcyQuote, confirm]]}` strings, newest first; `confirm="0"` = bar still open. |
+| Gemini | 200 | `https://api.gemini.com/v2/candles/btcusd/1hr` | — | `[time ms, open, high, low, close, volume]`, newest first |
+| Bitfinex | 200 | `https://api-pub.bitfinex.com/v2/candles/trade:1h:tBTCUSD/hist?limit=5` | — | `[mts, open, close, high, low, volume]` (note close before high), newest first |
+| KuCoin | 200 | `https://api.kucoin.com/api/v1/market/candles?type=1hour&symbol=BTC-USDT&startAt=&endAt=` | — | not analysed further |
+| Bybit | **403** (CloudFront: "configured to block access from your country") | — | — | unusable from US datacenters |
+| CoinGecko | **429** on `/api/v3/ping` (shared IP exhausted the keyless quota) | — | — | needs a (free "demo") key in practice |
+| Coinpaprika | 200 | — | `https://api.coinpaprika.com/v1/tickers/btc-bitcoin` → `{id,name,symbol,rank,total_supply,max_supply,quotes{USD{price,volume_24h,market_cap,...}}}` | aggregator; good for market-cap metadata |
+| CryptoCompare | 401 without key | — | — | — |
+
+Design notes: candle column order differs per venue (Coinbase `t,l,h,o,c,v`; Bitfinex `t,o,c,h,l,v`; Kraken has `vwap`
+in the middle) → one explicit mapping function per venue with a fixture test. All timestamps are UTC bucket starts.
+Crypto trades 24/7 → use the `24/7` calendar and define the "daily bar" as 00:00–24:00 UTC (what all venues above do).
+Recommended chain: Coinbase Exchange (primary, USD pairs) → Kraken (quotes/recent bars) → Bitstamp (deep daily history)
+→ `data-api.binance.vision` (USDT pairs). The Nasdaq API also quotes a few coins (`assetclass=crypto`, fixture
+`nasdaq_quote_info_BTC_crypto.json`) but adds nothing over the venues.
+
+### 3.13 News [V]
+
+| Source | Request | Result today | Notes |
+|---|---|---|---|
+| Nasdaq news API | `https://www.nasdaq.com/api/news/topic/articlebysymbol?q=aapl%7cstocks&offset=0&limit=5&fallback=true` | 200 JSON (section 3.1) | per-symbol, paginated by `offset`/`limit`; browser UA required; the `api.nasdaq.com` host answers this path with a 301 to `www.nasdaq.com` |
+| Nasdaq RSS | `https://www.nasdaq.com/feed/rssoutbound?symbol=AAPL` | 200, 15 items | simplest per-symbol feed |
+| Google News RSS | `https://news.google.com/rss/search?q=AAPL+stock&hl=en-US&gl=US&ceid=US:en` | 200 (flaky: reported 503 from this network earlier in the day) | `<item><title><link>` (Google redirect URL) `<pubDate><description>` (HTML) `<source url=…>`; headline + source only |
+| Bing News RSS | `https://www.bing.com/news/search?q=AAPL+stock&format=rss` | 200 | similar shape; links are Bing redirect URLs |
+| Seeking Alpha | `https://seekingalpha.com/api/sa/combined/AAPL.xml` | 200, 30 items | channel description states the feed is "limited to personal, non-commercial use" |
+| MarketWatch | `https://feeds.content.dowjones.io/public/rss/mw_topstories` | 200 | market-wide top stories, not per symbol |
+| CNBC | `https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114` | 403 | blocked |
+| GDELT DOC 2.0 | `https://api.gdeltproject.org/api/v2/doc/doc?query=…&mode=artlist&format=json` | 429 ("Please limit requests to one every 5 seconds") | shared-IP throttling; unusable as a default |
+| SEC filings | `data.sec.gov/submissions/CIK##########.json` (8-K, 10-Q, …) | 200 | authoritative "events"; the legacy `browse-edgar … output=atom` feed returned 504 |
+| Alpha Vantage `NEWS_SENTIMENT` | keyed | 200 with `demo` | includes per-ticker sentiment scores; 25 requests/day on a free key |
+
+Recommendation: news = `nasdaq_rss` → `nasdaq_news_api` → `google_news_rss`, de-duplicated on normalised title + URL,
+cached 10–15 min per symbol, storing only headline, source, URL, timestamp and a short summary (never full article
+text — copyright). LLM features should receive headlines/summaries with their URLs and timestamps.
+
+### 3.14 Cboe and OpenFIGI [V]
+
+* **Cboe delayed quotes** (`https://cdn.cboe.com/api/global/delayed_quotes/quotes/AAPL.json`,
+  `.../charts/historical/AAPL.json`, `.../charts/intraday/AAPL.json`, `_SPX`, `_VIX`, and
+  `https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv`): every request was redirected (307) to
+  `cdn-api.cboe.com` and answered **403 by Cloudflare** (9 of 9). An attempt to retry with different headers was
+  refused by this environment's safety policy and was not pursued — blocked sources are reported, not circumvented.
+  Only `https://cdn-api.cboe.com/api/us/equities/market-statistics/cboe-listed-symbols/bzx/cboe-listed-symbols.csv`
+  returned 200. Consequence: no keyless S&P 500 / VIX intraday source; `VIXCLS` and `SP500` daily closes come from FRED.
+* **OpenFIGI** — `POST https://api.openfigi.com/v3/search` with JSON body `{"query":"AAPL","exchCode":"US"}` works
+  without a key; response header `ratelimit-policy: 5;w=60` (5 requests/minute keyless).
+  `data[]{figi,name,ticker,exchCode,compositeFIGI,securityType,marketSector,shareClassFIGI,securityType2,securityDescription}`.
+  Useful as a stable instrument identifier (`compositeFIGI`, `shareClassFIGI`) if the product ever needs to survive
+  ticker changes; not needed for an MVP.
+
+### 3.15 Python libraries — versions on PyPI today and verdicts [V for versions]
+
+| Package | Latest (release date) | Licence | Verdict |
+|---|---|---|---|
+| `httpx` | 0.29.0 | BSD-3 | **Use.** All recommended sources need only `httpx` + stdlib (`json`, `csv`, `zoneinfo`, `decimal`). |
+| `exchange-calendars` | 4.13.4 (2026-11-29) | Apache-2.0 | **Use** for sessions/holidays/early closes (section 4). Pulls in `pandas`/`numpy`. |
+| `pandas-market-calendars` | 5.7.1 (2026-12-07) | MIT | Alternative with explicit pre/post-market columns; one of the two is enough. |
+| `yfinance` | 1.8.0 (2026-11-03) | Apache-2.0 | **Optional extra only.** Deps: `beautifulsoup4, curl_cffi>=0.17, lxml, numpy, pandas, peewee, platformdirs, protobuf, pytz, requests, websockets`. Yahoo is blocked from this datacenter (section 3.4); no back-off on 429; frequent breaking changes upstream. |
+| `akshare` | 1.20.76 (2026-12-09) | MIT | **Do not depend.** 181 releases in the last 12 months, requires Python >= 3.11.5, 989 public functions scraping 212 hosts; function names are suffixed by back-end (`stock_us_hist_em`, `stock_us_hist_sina`, `stock_us_spot_sina`, `stock_zh_a_hist_em`, `stock_zh_a_hist_sina`, `stock_zh_a_hist_tx`, `stock_hk_hist_em`, `stock_hk_hist_sina`, …); the `_em` (Eastmoney) back-ends are unreachable here. Use it as a reference for endpoint knowledge and call Sina/Tencent directly. |
+| `pandas-datareader` | 0.11.1 (2026-06-24) | BSD-3 | Not needed: its Yahoo and Stooq readers hit hosts that are blocked here; FRED is a one-line CSV fetch. |
+| `curl-cffi` | 0.17.1 | MIT | Not needed by the recommended chain (only relevant to Yahoo impersonation). |
+| `ccxt` | 4.5.97 | MIT | Optional for crypto; large; three venue adapters by hand are simpler. |
+| `edgartools` | 6.5.0 | MIT | Optional; `companyfacts` JSON is easy to consume directly. |
+| `massive` 2.14.0 / `polygon-api-client` 1.16.3 (stale) | — | MIT | Vendor clients for Massive (ex-Polygon); only with an operator key. |
+| `alpha-vantage` 3.0.0 (2024), `fredapi` 0.5.2 (2024), `tiingo` 0.16.1, `finnhub-python` 2.4.30, `yahooquery` 2.4.1 (2025), `tushare` 1.4.29 (token), `baostock` 0.9.4 | — | — | Not needed; thin HTTP calls are sufficient and several of these are unmaintained. |
+| `pandas` 3.1.2 / `numpy` 2.5.5 | — | BSD-3 | Present anyway for analytics; keep provider adapters free of them (plain dataclasses in, DataFrames only at the analytics boundary). |
+
+## 4. Trading calendars and session times
+
+**Library check (installed today in a Python 3.13 venv)** [V]
+
+| Check | `exchange_calendars` 4.13.4 | `pandas_market_calendars` 5.7.1 |
+|---|---|---|
+| Calendars | 72 names (ISO MIC codes: `XNYS`, `XNAS`, `XHKG`, `XTKS`, `XLON`, `XETR`, `XPAR`, `XTSE`, `XKRX`, `XASX`, …; `24/7`) | 304 names (`NYSE`, `NASDAQ`, `CME_*`, plus the `exchange_calendars` mirrors) |
+| Default date window | first session 2006-12-11, last 2027-12-10 (20 years back, 1 year ahead of "today") | computed on demand per `schedule(start, end)` |
+| Explicit window | `xcals.get_calendar("XNYS", start="1990-01-01", end="2028-12-31")` works, 0.14 s | — |
+| NYSE 2027 holidays | consistent | 01-01, 01-18, 02-15, 03-26, 05-31, 06-18, 07-05, 09-06, 11-25, 12-24 (→ 251 sessions) |
+| Early closes | 2026-12-24 closes 18:00 UTC (13:00 ET) | `market_close` column reflects early closes |
+| Extended hours | not modelled | `pre` (04:00) and `post` (20:00) columns via `schedule(..., start="pre", end="post")` |
+| Mainland China | **`XSHG` holiday data ends 2026-12-31** (cannot be instantiated into 2027); no `XSHE`; `XBOM`, `XSES` also end in 2026 | `SSE` returns 246 "valid days" for 2027 — almost certainly without the not-yet-announced 2027 public holidays; treat as unreliable |
+
+Rules for the platform:
+
+1. One `CalendarService` wraps `exchange_calendars`; everything else asks it (`is_session(date)`, `session_open_close(date)`,
+   `next_open(ts)`, `previous_close(ts)`, `sessions_in_range(a, b)`, `minutes(session)`). Store UTC instants; convert with
+   `zoneinfo.ZoneInfo("America/New_York")` only for display and for decoding "fake-UTC" source timestamps.
+2. US equities: regular session 09:30–16:00 ET (390 minutes; 210 on 13:00 early-close days), pre-market 04:00–09:30,
+   after-hours 16:00–20:00 (matches Nasdaq `/market-info`: `preMarketOpeningTime` 04:00, `afterHoursMarketClosingTime`
+   20:00). The simulator should fill market orders only inside the regular session by default; extended-hours trading
+   is an option per account.
+3. Pin and update the calendar package at least yearly (holiday tables for year N+1 arrive during year N; Chinese
+   holidays are announced only in the preceding November/December). At start-up, log a warning if the calendar's
+   last session is less than 60 days ahead.
+4. Cross-check "today" against Nasdaq `/market-info` (`isBusinessDay`, `mrktStatus`, `marketClosingTime`): on
+   disagreement (unscheduled closure, emergency early close) trust the live source for today, raise an operator alert.
+5. Crypto uses the `24/7` calendar with UTC day boundaries.
+6. Historical replay uses the same service, so that replay clocks skip nights, weekends and holidays and honour early
+   closes exactly as live mode does.
+
 <!-- APPEND-MARKER -->

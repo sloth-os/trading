@@ -1,90 +1,311 @@
-# Track 3 — Simulator and Backtesting Engineering Reference
+## 1. Order lifecycle, order types and fill models
 
-Status: WORK IN PROGRESS (skeleton + first verified findings; sections are being filled in incrementally).
-Research date: 2026-12-10. Evidence labels used throughout: **[verified-live]** (fetched or computed in this
-session), **[documented]** (taken from vendor/regulator documentation or literature, not re-fetched), **[inferred]**
-(engineering judgement).
+### 1.1 How mainstream simulators fill orders (survey)
 
-## Outline
+| Simulator | Price source | Fill rule | Liquidity model | Explicitly not modelled | Evidence |
+|---|---|---|---|---|---|
+| Alpaca paper trading | Real-time NBBO (free paper-only accounts are entitled to IEX data only) | "Orders are filled only when they become marketable": buy at the ask, sell at the bid; a resting buy limit fills once the best ask reaches the limit | Order quantity "is not checked against the NBBO quantities"; a random-size partial fill is produced "10% of the time", the rest is re-evaluated | Market impact, information leakage, latency slippage, queue position, price improvement, regulatory fees, dividends, borrow fees (listed as "coming soon"). Default balance USD 100,000 | [verified-live] docs.alpaca.markets/docs/paper-trading |
+| Interactive Brokers paper account | Live market data of the linked account | Simulated; IBKR states the paper account "is a simulator with no execution or clearing abilities" and that order execution "may vary" from live; margin, leverage and maintenance margin are simulated | Top-of-book only, stops and complex types always simulated by IB (from memory of the IBKR limitations FAQ) | Mutual funds unsupported; some exchange-directed order behaviour differs | [verified-live] for the quoted statements (search result of the IBKR FAQ); the top-of-book detail is [documented, not re-fetched] |
+| TradingView Paper Trading | Chart feed (bid/ask when the feed has it) | Buys fill at ask, sells at bid; stop becomes market when the stop price is reached | Unlimited | Depth, queue, impact | [inferred from third-party summaries of TradingView help pages; official page not parsed in this session] |
+| TradingView Strategy Tester ("broker emulator") | OHLC bars | Earliest fill is "the next available tick", i.e. the open of the following bar by default. Intrabar path: if the open is closer to the high than to the low the emulator assumes open -> high -> low -> close, otherwise open -> low -> high -> close. It assumes "no gaps exist inside each chart bar". Limit orders fill "at that value or a better price"; after a gap between bars the order fills "at the opening price of the bar following the gap" | Unlimited; Bar Magnifier replays lower-timeframe bars; slippage in ticks is added to market and stop fills; `backtest_fill_limits_assumption` requires price to exceed a limit by N ticks | Queue, impact | [verified-live] tradingview.com/pine-script-docs/concepts/strategies |
+| freqtrade backtesting | OHLCV candles | Entries at the open; "All orders are filled at the requested price (no slippage) as long as the price is within the candle's high/low range"; "Stoploss exits happen exactly at stoploss price, even if low was lower"; "Low happens before high for stoploss, protecting capital first"; trailing stop: "High happens first - adjusting stoploss", then "Low uses the adjusted stoploss"; same-candle evaluation sequence: exit signal, stoploss, ROI, trailing stoploss | Unlimited | Slippage | [verified-live] freqtrade.io/en/stable/backtesting |
+| Zipline (zipline-reloaded 3.2.1) | Bars | Market orders fill on the next bar; default equity slippage `FixedBasisPointsSlippage(basis_points=5, volume_limit=0.1)`; `VolumeShareSlippage(volume_limit=0.025, price_impact=0.1)` moves price by `price_impact * volume_share^2` | Volume-capped partial fills carried to later bars | Queue | [documented, from memory of the Zipline API reference; defaults not re-fetched] |
+| backtesting.py 0.6.6 | Bars | Market orders fill at the next bar open (or the current close with `trade_on_close=True`); `spread` and `commission` parameters | Unlimited | Partial fills | [documented, from memory] |
+| Investopedia Simulator | Delayed quotes | Orders are executed against delayed prices (about 15-20 minutes); orders placed while the market is closed queue for the next session; game creators can set minimum price, per-position concentration and daily-volume limits | Game-level caps | - | [documented, from memory; not re-verified] |
 
-1. Order lifecycle, order types and fill models
-2. Accounts: cash, margin, shorts, fractional shares, settlement, PDT, corporate actions
-3. Adjusted vs raw prices
-4. Backtest engine design
-5. Performance and risk formulas with test vectors
-6. Technical indicators: definitions, seeding conventions, test vectors
-7. Market calendars and sessions
-8. Declarative strategy DSL (JSON spec + expression grammar)
-9. Appendices (verification code), Sources, Unverified / open questions
+Lessons that drive the design below:
 
-## First verified findings (to be expanded in the sections below)
+1. Every mainstream simulator fills market orders at the far touch (or next bar open) and ignores queue position. This is the accepted baseline; users will not expect more.
+2. Unlimited liquidity is the norm and it is the main exploit in paper-trading contests (buying an illiquid stock at its last print). Liquidity caps are cheap and close that hole.
+3. The better backtesters resolve intrabar ambiguity pessimistically (freqtrade) or with an explicit, documented heuristic (TradingView). Silent optimism is the classic bug.
+4. Paper brokers typically skip dividends, borrow fees and regulatory fees. Modelling them is cheap once corporate actions are stored, and makes long-horizon paper accounts track reality.
 
-### Paper-broker fill simulation (Alpaca) [verified-live]
+### 1.2 Design decisions (summary)
 
-Source: https://docs.alpaca.markets/docs/paper-trading and https://docs.alpaca.markets/docs/orders-at-alpaca
+- **One matching engine, two drivers.** Live paper trading and backtests/historical replay call the same pure function `match(order, price_event, config) -> list[Fill]`. A live quote is normalised to a degenerate bar (`open = high = low = close = last`). This guarantees backtest/paper parity and makes the fill model unit-testable with plain tuples.
+- **Deterministic.** No randomness in the default model (Alpaca-style random partial fills are optional and, when enabled, must be seeded from the order id).
+- **No look-back.** An order may only match price events whose source timestamp is later than the moment the order became working. A market order placed on bar *t* fills at the open of bar *t+1*.
+- **Pessimistic on ambiguity.** When a single bar cannot tell which of two outcomes happened first, the outcome that is worse for the account is assumed (section 1.8).
+- **Limit-or-better, stop-at-open-when-gapped.** Limits never fill worse than the limit; stops fill at the stop price unless the event opens beyond it, in which case they fill at the open.
+- **Money is exact.** Cash, prices and fees are `Decimal` (persisted as integer micro-units or TEXT in SQLite, `NUMERIC` in Postgres); quantities are `Decimal` with 9 fractional digits. Vectorised backtests may use `float64` and round at the ledger boundary; analytics always use floats.
 
-- Paper orders are matched against the real-time NBBO; "orders are filled only when they become marketable".
-- A non-marketable buy limit fills once its limit reaches the best ask; a sell limit once it reaches the best bid.
-- Eligible orders "receive partial fills for a random size 10% of the time"; the remainder is re-evaluated.
-- Order quantity is NOT checked against NBBO size (unlimited liquidity at the touch).
-- NOT simulated: market impact, information leakage, latency slippage, queue position, price improvement,
-  regulatory fees, dividends, borrow fees. Default starting balance USD 100,000.
-- Order types: market, limit, stop, stop_limit, trailing_stop. TIF: day, gtc (auto-cancelled after 90 days),
-  opg, cls, ioc, fok. Extended hours: limit orders only, TIF day or gtc, `extended_hours=true`.
-- Price increments: >= USD 1.00 max 2 decimals; < USD 1.00 max 4 decimals (otherwise rejected).
-- Stops elect on the consolidated last trade (sell stop: trade at or below stop; buy stop: at or above) and become
-  market orders; stop-limit becomes a limit order.
-- Bracket: exit legs only become active once the entry is completely filled; take-profit must be above the stop
-  for a buy bracket; cancelling one leg cancels the others; partial fill of take-profit reduces the stop quantity.
-- Trailing stop: `hwm` (high-water mark) tracked since submission; sell stop = hwm - trail_price or
-  hwm * (1 - trail_percent/100); does not trigger outside regular hours.
-- Buying-power check for opening shorts values the order at max(limit price, 1.03 * ask) * qty.
+### 1.3 Order data model
 
-### Pattern day trader rule: REPLACED in 2026 [verified-live]
+| Field | Type | Notes |
+|---|---|---|
+| `id` | UUID | Server-generated |
+| `client_order_id` | string <= 128, unique per account | Idempotency key: a repeated submit with the same key returns the existing order |
+| `account_id`, `instrument_id`, `symbol` | | Positions and orders reference the stable `instrument_id`, never the ticker (section 2.9) |
+| `side` | `buy` / `sell` | The position effect (`buy_to_open`, `sell_to_close`, `sell_to_open`, `buy_to_cover`) is derived at validation time; one order has exactly one effect (no long-to-short flips in one order) |
+| `qty` xor `notional` | Decimal | `notional` only for market DAY orders (fractional) |
+| `type` | `market`, `limit`, `stop`, `stop_limit`, `trailing_stop` | |
+| `limit_price`, `stop_price` | Decimal | Required by type |
+| `trail_price` xor `trail_percent`, `hwm` | Decimal | Trailing stop: `hwm` is the high-water mark (low-water mark for buy trailing stops) since the order became working |
+| `time_in_force` | `day`, `gtc`, `ioc`, `fok`, `opg`, `cls` | Section 1.6 |
+| `extended_hours` | bool | Only limit + `day`/`gtc` |
+| `order_class` | `simple`, `bracket`, `oco`, `oto` | `parent_id` links child legs |
+| `status` | enum | Section 1.4 |
+| `filled_qty`, `filled_avg_price` | Decimal | Volume-weighted over fills |
+| `stop_triggered_at` | timestamp or null | Stop elected; status stays `new` |
+| `created_at`, `working_at`, `filled_at`, `canceled_at`, `expired_at`, `expires_at` | timestamps (UTC) | |
+| `replaces`, `replaced_by` | UUID or null | Cancel/replace chain |
+| `reject_reason`, `cancel_reason` | machine code + message | |
+| `source` | `manual`, `strategy:<id>`, `liquidation`, `corporate_action` | Audit trail |
 
-Source: FINRA Regulatory Notice 26-10 (https://www.finra.org/rules-guidance/notices/26-10)
+Each execution is a `Fill` row: `id, order_id, ts, qty, price, reference_price, slippage_bps, commission, reg_fees, price_event_ref` (the quote timestamp or bar key that produced it). Position, cash and lot changes are derived from fills only (event sourcing: the ledger can be rebuilt from fills + cash events).
 
-- SEC approved SR-FINRA-2025-017 on 2026-04-14 (Exchange Act Release No. 105226, 91 FR 20731).
-- Effective 2026-06-04; phase-in period ends 2027-10-20.
-- The day-trading margin requirements of FINRA Rule 4210 are replaced "in their entirety", including the
-  day-trade counting used to designate a "pattern day trader" and the USD 25,000 PDT minimum equity.
-- New intraday margin standard (Rule 4210(d)(2)): an "intraday margin deficit" is the highest deficiency after an
-  "IML-reducing transaction"; must be satisfied "as promptly as possible"; a 90-calendar-day restriction applies
-  only to customers who make a practice of not satisfying deficits by the fifth business day; de-minimis
-  exception: lesser of 5% of account equity or USD 1,000.
-- Consequence for the simulator: do NOT implement the legacy 4-day-trades-in-5-days / USD 25k rule as default.
+### 1.4 State machine
 
-### Regulatory fees on sells [verified-live, partly open]
+States (a subset of Alpaca's, which has 16; the asynchronous `pending_*`, `done_for_day`, `stopped`, `suspended`, `calculated` states are unnecessary in a synchronous simulator):
 
-- SEC Section 31 fee: USD 20.60 per million of sale proceeds from 2026-04-04 (SEC Fee Rate Advisory 2026-2).
-- FINRA TAF (covered equities): USD 0.000195 per share, max USD 9.79 per trade for 2026 (status of the proposed
-  Q4-2026 pause, SR-FINRA-2026-021, still to be confirmed).
+| State | Meaning | Terminal |
+|---|---|---|
+| `accepted` | Validated and stored, not yet working (market closed, or waiting for the opening/closing auction) | no |
+| `held` | Child leg of a bracket/OTO waiting for its parent to fill | no |
+| `new` | Working: eligible for matching | no |
+| `partially_filled` | Working with `0 < filled_qty < qty` | no |
+| `filled` | Completely filled | yes |
+| `canceled` | Cancelled by the user or by the system (`cancel_reason`) | yes |
+| `expired` | Time-in-force elapsed | yes |
+| `rejected` | Failed validation at submission (never used after acceptance) | yes |
+| `replaced` | Superseded by `replaced_by` | yes |
 
-### NYSE calendar 2026-2027 [verified-live]
+| From | Event | To |
+|---|---|---|
+| (submit) | validation error | `rejected` |
+| (submit) | valid, session not open for this order | `accepted` |
+| (submit) | valid, session open | `new` |
+| (submit of a bracket/OTO) | child legs | `held` |
+| `accepted` | eligible session opens | `new` |
+| `held` | parent `filled` | `new` (or `accepted` when the market is closed) |
+| `held` | parent `canceled` / `expired` / `rejected` | `canceled` (`parent_closed`) |
+| `new`, `partially_filled` | partial execution | `partially_filled` |
+| `new`, `partially_filled` | remaining quantity executed | `filled` |
+| `accepted`, `held`, `new`, `partially_filled` | user cancel | `canceled` (`user`) |
+| `accepted`, `held`, `new`, `partially_filled` | user replace accepted | `replaced` (new order inherits `filled_qty`) |
+| `new`, `partially_filled` | DAY at session close; GTC at `expires_at`; OPG/CLS after its auction | `expired` |
+| `new`, `partially_filled` | IOC remainder; FOK not fully fillable | `canceled` (`ioc_remainder`, `fok_unfillable`) |
+| `new` (OCO/bracket exit leg) | sibling leg `filled` | `canceled` (`oco`) |
+| `new`, `partially_filled` | insufficient buying power at fill time | fill affordable quantity, then `canceled` (`insufficient_buying_power`) |
+| any non-terminal | reverse split, delisting, instrument halted permanently | `canceled` (`corporate_action`) |
+| any non-terminal | forward split or stock dividend | unchanged state; quantity and prices adjusted in place, an `order_adjusted` audit event is written |
+| any non-terminal | forced liquidation of the account | `canceled` (`liquidation`) |
 
-Source: https://www.nyse.com/markets/hours-calendars
+Invariants: `filled_qty <= qty`; terminal states never change; `rejected` implies no fills; `filled_avg_price` is null iff `filled_qty == 0`.
 
-- 2026 holidays: Jan 1, Jan 19, Feb 16, Apr 3, May 25, Jun 19, Jul 3 (observed), Sep 7, Nov 26, Dec 25.
-  Early closes 13:00 ET: Nov 27, Dec 24.
-- 2027 holidays: Jan 1, Jan 18, Feb 15, Mar 26, May 31, Jun 18 (observed), Jul 5 (observed), Sep 6, Nov 25,
-  Dec 24 (observed). Early close 13:00 ET: Nov 26.
-- Core session 09:30-16:00 ET; NYSE Arca early session 04:00-09:30, late session 16:00-20:00, overnight session
-  21:00-04:00 ET.
+### 1.5 Validation at submission
 
-### Tooling versions resolved live from PyPI (2026-12-10) [verified-live]
+| Rule | Error code |
+|---|---|
+| Instrument exists, is active and tradable; not halted/delisted | `instrument_not_tradable` |
+| Exactly one of `qty` / `notional`; value > 0; `qty` has <= 9 decimals; `notional` >= 1.00 | `invalid_quantity` |
+| Fractional or notional orders: `market` + `day` only in v1 (Alpaca allows market/limit/stop/stop-limit with DAY) | `fractional_not_supported_for_order_type` |
+| Required prices present for the type; all prices > 0 | `missing_price` |
+| Tick size: price >= 1.00 has at most 2 decimals, price < 1.00 at most 4 (Alpaca rejects otherwise) [verified-live] | `invalid_price_increment` |
+| `stop_limit`: buy requires `limit_price >= stop_price`, sell requires `limit_price <= stop_price` | `invalid_stop_limit_prices` |
+| Stop direction: buy stop must be above, sell stop below the current reference price | `stop_would_trigger_immediately` |
+| Trailing stop: exactly one of `trail_price` / `trail_percent`, > 0; `trail_percent` < 100; TIF `day` or `gtc`; not a bracket leg | `invalid_trail` |
+| TIF compatibility: `ioc`/`fok` only market/limit; `opg`/`cls` only market/limit and whole auction rules; `extended_hours` only limit with `day`/`gtc` | `invalid_time_in_force` |
+| `opg` not accepted 09:28-19:00 ET, `cls` not accepted 15:50-19:00 ET (Alpaca cut-offs) [verified-live] | `auction_cutoff_passed` |
+| Bracket: buy entry requires `take_profit.limit_price > stop_loss.stop_price`, and the stop at least 0.01 below the base price (entry limit or current price); mirrored for sells | `invalid_bracket_prices` |
+| Sell: quantity <= long position minus quantity reserved by other open sell orders; otherwise it is a short sale (next rule) | `insufficient_position` |
+| Short sale: margin account, equity >= 2,000, instrument shortable, whole shares only, no position flip in one order | `short_not_allowed` |
+| Buying power: order cost at the reservation price <= available buying power | `insufficient_buying_power` |
+| Liquidity guard: cumulative quantity today in this symbol <= `max_adv_fraction` x 20-day average daily volume (default 10 %) | `exceeds_liquidity_limit` |
+| Wash-trade guard (optional): no opposite-side open order of the same account that the new order could cross | `potential_wash_trade` |
+| Account state: not in `liquidation`, not `restricted` for opening trades | `account_restricted` |
 
-numpy 2.5.5, pandas 3.1.2, scipy 1.18.1, TA-Lib 0.8.4 (binary wheels, bundles the C library), pandas-ta
-0.4.71b0 (beta, requires numba), pandas-ta-classic 0.9.0 (MIT fork), exchange-calendars 4.13.4,
-pandas-market-calendars 5.7.1, backtesting 0.6.6 (AGPL-3.0), vectorbt 1.2.2, lark 1.3.1.
+Reservation price for the buying-power check: limit orders use the limit price; market buys use `last x (1 + collar)` and opening short sales use `max(limit, last x (1 + collar))` with `collar = 0.03` (Alpaca values opening shorts at `MAX(limit price, 3% above current ask) x quantity` [verified-live]; reusing 3 % for market buys is [inferred]). Open buy and short orders reserve buying power; closing orders release it only when they fill.
 
-## Sections 1-8
+### 1.6 Time in force
 
-(pending — being written)
+| TIF | Semantics in the simulator | Reference behaviour |
+|---|---|---|
+| `day` | Working during the regular session of the submission day (or the next session if submitted after the close). Expires at the close (16:00 ET, or the early close). With `extended_hours` it is also working 04:00-09:30 and 16:00-20:00 ET and expires at 20:00 | Alpaca [verified-live] |
+| `gtc` | Carries across sessions; `expires_at = created_at + 90 calendar days` | Alpaca cancels GTC orders 90 days after creation, job at 16:15 ET [verified-live] |
+| `ioc` | Evaluated once against the first eligible price event; any unfilled remainder is cancelled | |
+| `fok` | Evaluated once; fills only if the whole quantity can fill (liquidity cap included), otherwise cancelled | |
+| `opg` | Fills only at the official opening price of the next regular session (daily bar open in bar mode); limit-on-open fills if the open is at or better than the limit; otherwise expires | Alpaca MOO/LOO [verified-live] |
+| `cls` | Fills only at the official closing price (daily bar close in bar mode); limit-on-close analogous | Alpaca MOC/LOC [verified-live] |
 
-## Sources
+Crypto instruments: only `gtc` and `ioc` (Alpaca) and the session never closes.
 
-(pending)
+### 1.7 Matching rules
 
-## Unverified / open questions
+#### 1.7.1 The price event
 
-(pending)
+```text
+PriceEvent {
+  instrument_id, ts_start, ts_end,          # source (exchange) timestamps, UTC
+  open, high, low, close, volume | null,
+  bid | null, ask | null,                   # only for quote-type events
+  kind: "quote" | "bar",                    # a quote has open = high = low = close = last
+  session: "regular" | "pre" | "post",
+  is_session_first: bool                    # first regular-session event of the day for this instrument
+}
+```
+
+Reference prices when no bid/ask is available: `ask_est = last x (1 + h)`, `bid_est = last x (1 - h)` where `h` is the assumed half-spread (section 1.10). Stops are elected on trade prices (`last`, bar `high`/`low`), never on bid/ask, mirroring exchange practice (Alpaca: a sell stop elects on a consolidated print at or below the stop price).
+
+Live polling refinement: if the quote source exposes the running day high/low, the poller must synthesise `high`/`low` of the interval since the previous poll (`high = max(last, day_high if it increased)`), otherwise touches between polls are missed. When 1-minute bars are available they supersede polled quotes for matching.
+
+#### 1.7.2 Fill price table (prices before slippage; `O,H,L,C` are the event's prices)
+
+| Order (side) | Condition, evaluated in this order | Reference fill price |
+|---|---|---|
+| Market (buy / sell) | first eligible event | quote: `ask` / `bid` (or the estimates); bar: `O` |
+| Limit buy at `P`, marketable on arrival (quote mode, `ask <= P`) | immediately | `ask` (price improvement versus the limit) |
+| Limit buy at `P`, resting | 1. `is_session_first` and `O <= P` | `O` (opening gap in the buyer's favour) |
+| | 2. `L <= P` (rule `touch`) or `L < P` (rule `through`) | `P` |
+| Limit sell at `P`, resting | 1. `is_session_first` and `O >= P` | `O` |
+| | 2. `H >= P` (`touch`) or `H > P` (`through`) | `P` |
+| Stop sell at `S` | 1. `O <= S` (any event: gap through the stop) | `O` |
+| | 2. `L <= S` | `S` |
+| Stop buy at `S` | 1. `O >= S` | `O` |
+| | 2. `H >= S` | `S` |
+| Stop-limit sell (`S`, limit `P <= S`) | 1. `O <= S` and `O >= P` | `O` |
+| | 2. `O <= S` and `O < P`: triggered, becomes a resting limit sell; fills in the same event iff `H >= P` | `P` |
+| | 3. `L <= S < O` (triggered intrabar; marketable at the trigger because `S >= P`) | `S` |
+| Stop-limit buy (`S`, limit `P >= S`) | mirror image of the sell rules | |
+| Trailing stop sell | see 1.7.3 | |
+| OPG / CLS | regular-session open / close print | official open / close |
+
+Rules of interpretation:
+
+- Limit orders never fill at a price worse than the limit, including after slippage (slippage is not applied to limit fills; it is applied to market fills and to stop fills, and for stop-limit orders the slipped price is clamped at the limit).
+- The gap rule for stops applies to every event (pessimistic). The gap rule for limits applies only to the first event of a session, because price improvement between two intraday polls or bars cannot be demonstrated; in daily-bar backtests every bar is a session-first event.
+- `limit_fill_rule` defaults to `touch` (the Alpaca paper behaviour); `through` is the conservative option for backtests of limit-heavy strategies (equivalent to TradingView's `backtest_fill_limits_assumption = 1`).
+- A stop that has triggered but not filled (stop-limit) stays triggered; triggering is never undone.
+- Events from the `pre`/`post` sessions are ignored for all orders except limit orders with `extended_hours = true`.
+
+#### 1.7.3 Trailing stops
+
+For a sell trailing stop let `stop(h) = h - trail_price` or `h x (1 - trail_percent / 100)`; `hwm` starts at the reference price when the order becomes working.
+
+```text
+on event (O, H, L, C):
+  s_old = stop(hwm)
+  if O <= s_old:                 fill at O                    # gapped through the stop
+  hwm = max(hwm, O); s = stop(hwm)
+  if L <= s:                     fill at s                    # low first: stop from the open
+  hwm = max(hwm, H); s_new = stop(hwm)
+  if L <= s_new:                 fill at s_new                # high first, then low (pessimistic default)
+  else:                          no fill; hwm persists
+```
+
+The third test implements the worst-case ordering also used by freqtrade ("High happens first - adjusting stoploss", "Low uses the adjusted stoploss"). With `intrabar_path = "ohlc_heuristic"` the third test is applied only when the open is closer to the high than to the low; in every mode a close at or below `s_new` (`C <= s_new`) is a certain trigger because the close is the last price of the bar. Buy trailing stops mirror the logic with a low-water mark. Trailing stops are evaluated on regular-session events only (Alpaca: they "do not trigger outside regular market hours").
+
+### 1.8 Intrabar ambiguity (stop and target inside one bar)
+
+A bar gives four prices but not their order. `intrabar_path` selects the policy:
+
+| Policy | Rule | Use |
+|---|---|---|
+| `pessimistic` (default) | For each position, assume the adverse extreme was reached first: stop-loss before take-profit | Backtests and replay; never overstates results on the bar |
+| `ohlc_heuristic` | If `abs(O - H) < abs(O - L)` assume `O -> H -> L -> C`, else `O -> L -> H -> C` (TradingView broker emulator) | Parity with TradingView results |
+| `lower_timeframe` | Re-run the bar with finer bars (for example 1-minute bars inside a daily bar) when the data exists, falling back to `pessimistic` | Best accuracy; requires intraday history |
+
+Pessimistic evaluation for a long position with stop `S` and target `T` (`S < T`), on one bar:
+
+1. Position existed before the bar opened:
+   - `O <= S`: stop fills at `O`. Else if `O >= T` and the bar is session-first: target fills at `O` (not session-first: at `T`).
+   - else if `L <= S`: stop fills at `S` (even if `H >= T`: stop first).
+   - else if `H >= T`: target fills at `T`.
+2. Position opened at this bar's open (market order from the previous bar): same as case 1 without the gap tests, because the open is the first price of the bar.
+3. Position opened intrabar by a limit order (entry price `E < O`): the high may have occurred before the entry.
+   - `L <= S`: stop fills at `S` (price passed `E` on its way down to `S`, so this ordering is certain).
+   - else the target fills at `T` only if `C >= T` (close-confirmed); otherwise nothing happens on the entry bar.
+4. Position opened intrabar by a stop order (entry price `E > O`):
+   - `L <= S`: assume stop-out at `S` (the low may have followed the entry; pessimistic).
+   - else if `H >= T`: target fills at `T` (price crossed `E` before it could reach `T`, so the ordering is certain).
+
+Short positions mirror every inequality. The same four cases apply to OCO pairs. Engines that simply forbid exits on the entry bar are optimistic about stops and must not be copied.
+
+### 1.9 Liquidity: participation caps and partial fills
+
+- **Bar mode:** `max_fill = floor(participation_rate x bar_volume)` per instrument and account per bar (default `participation_rate = 0.10` for backtests, configurable; `null` means unlimited). The unfilled remainder stays working (`partially_filled`) and competes for the next bar's volume; IOC cancels the remainder; FOK is cancelled when `qty > max_fill`. Bars with zero or missing volume fill nothing when a cap is active.
+- **Quote mode:** fills are all-or-nothing against unlimited liquidity, protected by the submission-time guard `cumulative daily quantity <= max_adv_fraction x ADV20` (default 10 %) and optionally a minimum price (`min_price`, default none; contests should use 1.00 or 5.00).
+- Fractional orders are exempt from the cap arithmetic only in the rounding step (`floor` to 9 decimals instead of whole shares).
+- Optional Alpaca-style random partial fills (probability 0.10) are off by default; if enabled the RNG is seeded with a hash of the order id so replays are reproducible.
+
+### 1.10 Slippage models
+
+`side_sign = +1` for buys and `-1` for sells; `p_ref` is the reference price from 1.7.2.
+
+| Model | Formula | Defaults / remarks |
+|---|---|---|
+| `none` | `p = p_ref` | Tests |
+| `fixed_bps` | `p = p_ref x (1 + side_sign x b / 10^4)` | Default for backtests: `b = 5` for US equities and ETFs, `b = 10` for crypto [inferred defaults; 5 bps matches Zipline's default] |
+| `half_spread` | quote with bid/ask: buy at `ask`, sell at `bid`. Last-only: `p = last x (1 + side_sign x h)` | Default for live paper trading. `h` by tier [inferred]: price >= 5 and ADV >= USD 50 m: 1 bp; ADV USD 5-50 m: 5 bps; otherwise 25 bps; price < 1: 100 bps; extended hours: x 3 |
+| `volume_share` | `p = p_ref x (1 + side_sign x k x (q / V_bar)^2)`, `q <= limit x V_bar` | Zipline `VolumeShareSlippage`: `k = 0.1`, `limit = 0.025` |
+| `sqrt_impact` | `p = p_ref x (1 + side_sign x (h + Y x sigma_d x sqrt(q / ADV)))` | Square-root law of market impact; `sigma_d` = 20-day standard deviation of daily returns, `ADV` = 20-day average daily volume, `Y` in [0.5, 1.0], default 1.0 [documented: Almgren et al. 2005; Toth et al. 2011] |
+
+Worked numbers (also in the generated vectors): `p_ref = 100`, buy. `fixed_bps` 5 -> 100.05. `sqrt_impact` with `h = 2 bps`, `sigma_d = 0.02`, `q = 10,000`, `ADV = 1,000,000`, `Y = 1`: impact = `0.02 x sqrt(0.01) = 0.002` -> fill `100 x (1 + 0.0002 + 0.002) = 100.22`. `volume_share` with `q / V_bar = 0.025`: `0.1 x 0.000625 = 0.0000625` -> 100.00625.
+
+Rounding: the slipped price is rounded to the instrument tick (0.01 for prices >= 1, 0.0001 below) against the trader (buys up, sells down). Slippage never moves a limit fill beyond its limit and never moves a price outside the bar's `[L, H]` range in bar mode (clamp), except for gap fills at the open where `O` already is the bar extreme candidate.
+
+### 1.11 Commissions and regulatory fees
+
+| Model | Formula | Typical parameters |
+|---|---|---|
+| `zero` | 0 | US retail equities (default) |
+| `per_share` | `min(max(qty x c, min_per_order), max_pct x notional)` | IBKR Pro Fixed-like: `c = 0.005`, `min_per_order = 1.00`, `max_pct = 0.01` [documented, from memory] |
+| `percent` | `notional x rate` | Crypto: 0.10 %-0.25 % taker [inferred default 0.15 %]; non-US equities |
+| `per_order` | flat fee | Legacy brokers |
+
+Regulatory fees apply to **sells** of US equities/ETFs only (including short sales) and are computed per fill, each rounded **up** to the cent:
+
+```text
+sec_fee = ceil_cent(notional x sec_rate_per_million / 1_000_000)
+taf     = min(ceil_cent(shares x taf_per_share), taf_cap)
+```
+
+| Fee | Rate | Effective | Evidence |
+|---|---|---|---|
+| SEC Section 31 | USD 27.80 per million | 2024-05-22 to 2025-05-13 | [documented, from memory] |
+| SEC Section 31 | USD 0.00 per million | 2025-05-14 to 2026-04-03 | End date [verified-live] (SEC Fee Rate Advisory 2026-2: 0.00 "through April 3, 2026"); start date from memory |
+| SEC Section 31 | USD 20.60 per million | from 2026-04-04 until 60 days after the FY2027 appropriation is enacted | [verified-live] |
+| FINRA TAF (covered equities) | USD 0.000166 per share, cap 8.30 | 2024-2025 | [verified-live] as the rate text on FINRA Schedule A page; years from memory |
+| FINRA TAF | USD 0.000195 per share, cap 9.79 | 2026, and per the current FINRA schedule also 2027 and 2028 (0.000232 / 11.61 from 2029) | [verified-live] FINRA fee adjustment schedule |
+| FINRA TAF | Proposed pause for transactions 2026-10-01 to 2026-12-31 (SR-FINRA-2026-021) | Status not confirmed | [open] |
+
+Because these rates change roughly yearly, store them in a dated `fee_schedule` table (`fee_code, value, cap, valid_from, valid_to`) instead of constants; backtests select the row by fill date. Worked example at 2026 rates: sell 1,000 shares at 50.00 -> `sec_fee = 50,000 x 20.60 / 10^6 = 1.03`, `taf = ceil_cent(0.195) = 0.20`. Sell 100,000 shares at 10.00 -> `sec_fee = 20.60`, `taf = min(19.50, 9.79) = 9.79`.
+
+### 1.12 Extended hours and orders placed while the market is closed
+
+- Default: all orders work in the regular session only (09:30-16:00 ET; early closes at 13:00).
+- `extended_hours = true` is accepted only for limit orders with `day`/`gtc` (Alpaca rule [verified-live]). Such orders match `pre` (04:00-09:30) and `post` (16:00-20:00) events if the data source provides them; stops and trailing stops never trigger outside the regular session. The half-spread assumption is multiplied by 3 in extended hours [inferred]. The overnight session (20:00-04:00 ET) is out of scope for v1.
+- Orders submitted while the market is closed are stored as `accepted` and released at the next session open in submission order. Market orders then fill at the opening price (bar mode: the daily or first intraday bar open; quote mode: the first regular-session quote whose source timestamp is at or after 09:30:00 ET). Limit and stop orders are evaluated with the session-first gap rules.
+- Buying power is reserved at submission and re-checked at fill time with the actual price. If the cost exceeds what is available, the affordable quantity is filled (`floor`, whole shares unless fractional) and the remainder is cancelled with `insufficient_buying_power`.
+- Delayed data: when the feed is delayed (for example 15 minutes) two policies exist. `fill_timing = "immediate"` fills against the latest known (stale) price and is the usability default; `fill_timing = "wait_for_fresh_quote"` defers the fill until a price with source timestamp >= the order's working time arrives (Investopedia-style) and is required for leaderboards or any setting where users could exploit a real-time feed elsewhere. Every fill stores the source timestamp of the price it used.
+
+### 1.13 Cancel, replace, brackets and OCO
+
+- **Cancel:** allowed in `accepted`, `held`, `new`, `partially_filled`; synchronous; fills already booked are kept.
+- **Replace:** atomic cancel-and-new. Mutable: `qty` (must stay >= `filled_qty`), `limit_price`, `stop_price`, `trail`, `time_in_force`. Immutable: instrument, side, type, order class. The old order becomes `replaced`, the new order inherits `filled_qty`, the buying-power reservation is recomputed and the replace is rejected (old order untouched) if the new reservation fails. Notional orders cannot be replaced (Alpaca rule). A triggered stop-limit can only change its limit price.
+- **Bracket (`entry` + `take_profit` + `stop_loss`):** child legs are `held` until the entry is completely filled (Alpaca); if the entry is cancelled after a partial fill the children are activated for the filled quantity. The two exit legs form an OCO group of type *reduce*: a partial fill of one leg reduces the other leg's quantity by the same amount; a complete fill cancels the sibling. Cancelling one exit leg cancels the other (Alpaca). Exit legs are GTC by default and are not price-adjusted for cash dividends.
+- **OCO:** two exit orders for an existing position; same reduce semantics. **OTO:** entry plus a single exit leg.
+- **Same-event conflict:** if both legs are eligible on the same event, section 1.8 decides; never fill both.
+
+### 1.14 Processing order inside one event (determinism)
+
+For each price event, per account:
+
+1. Apply corporate actions effective at this session open (splits, dividends, symbol changes), adjusting or cancelling open orders (section 2.8).
+2. Release `accepted` orders whose session has started; expire orders whose TIF has elapsed.
+3. Evaluate orders eligible at the open (market, OPG, gapped stops and limits) in `working_at`, then `id` order.
+4. Evaluate intrabar candidates: protective stops first, then other stops, then limits (pessimistic ordering), each group in `working_at` order; after each fill update cash, positions, reservations and OCO siblings before evaluating the next order.
+5. At the event end: CLS orders at the close; mark-to-market; margin checks (section 2.3); end-of-day jobs after the last event of the session (expiry, interest and borrow accruals, snapshots).
+
+Strategy-generated rebalances submit sells before buys; when sells and buys execute at the same open in a backtest, buys are sized from the cash actually available after the sells and scaled down pro rata if needed (section 4.7).
+
+### 1.15 Fill-model test vectors
+
+Generated by the reference implementation in Appendix C (`misc_vectors.py`); each row is one order evaluated against one bar under the default configuration (`limit_fill_rule = touch`, `intrabar_path = pessimistic`, no slippage).
+
+_(generated block `fill_vectors` pending)_
+
+
+---
+
+_Work in progress: sections not yet written: 00, 02, 03, 04, 05, 06, 07, 08, 09._
