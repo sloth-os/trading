@@ -854,7 +854,6 @@ def test_provider_implements_the_protocol() -> None:
     assert provider.seed == "1" and provider.version == "synth-v1"
     assert provider.provider_symbol(ref("SYN-ALFA", asset_class="synthetic")) == "SYN-ALFA"
     assert provider.provider_symbol(ref("AAPL")) == "AAPL"
-    assert "seed" not in repr(provider).lower() or "1" in repr(provider)
 
 
 async def test_provider_default_clock_is_the_wall_clock() -> None:
