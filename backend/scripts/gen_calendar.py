@@ -13,8 +13,9 @@ its holiday tables are extrapolated from rules), so the default range ends with 
 library's own default horizon (one year ahead of the generation date).
 
 When an existing file is replaced, the script reports every session that changed. The synthetic market
-generator numbers sessions with this calendar: a change **before the generation date of the old file**
-alters synthetic prices after that date and requires bumping ``SYNTH_VERSION`` in
+generator numbers sessions with this calendar: a change to a day **that already lies in the past**
+(typically an unscheduled closure since the last run) alters the synthetic prices from that day on,
+which may already have been served, and requires bumping ``SYNTH_VERSION`` in
 ``app/marketdata/synthetic.py``.
 """
 
@@ -97,7 +98,7 @@ def report_changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     lines = []
     for day in sorted(set(before) | set(after)):
         if lo <= day <= hi and before.get(day) != after.get(day):
-            frozen = " (before the old generation date: bump SYNTH_VERSION)" if day <= old["generated_on"] else ""
+            frozen = " (in the past: bump SYNTH_VERSION)" if day <= new["generated_on"] else ""
             lines.append(f"{day}: {before.get(day, 'regular')} -> {after.get(day, 'regular')}{frozen}")
     return lines
 
