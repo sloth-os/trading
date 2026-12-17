@@ -22,6 +22,8 @@ frontend/playwright-report/
 
 # Runtime data and secrets
 data/
+# ... except static reference data shipped inside the package
+!backend/app/marketdata/data/
 *.db
 *.db-wal
 *.db-shm
