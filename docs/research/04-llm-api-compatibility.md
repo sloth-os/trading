@@ -1481,7 +1481,9 @@ Every adapter produces the same event stream, whatever the upstream protocol and
 
 Invariants checked by tests: one `stop` per stream; every `tool_start` has a matching `tool_end`; consumers key tool events by `index` (fragments of different calls may interleave on the OpenAI protocol); after `stop` nothing follows.
 
-Adapter skeleton (OpenAI protocol; the Anthropic adapter has the same shape with `messages.create(stream=True)`, `event.model_dump()` and `AnthropicStreamAccumulator`):
+Serialization rule [V]: convert SDK stream objects to plain dicts with **`to_dict()`**, not `model_dump()`. With the `anthropic` SDK, `event.to_dict(warnings=False)` reproduced the raw server event exactly in a local test, including an unknown block type (`fallback`) and unknown extra fields, whereas `event.model_dump()` added spurious `"text": None` / `"citations": None` keys to the unknown block (the SDK models it as the first union member) and emitted Pydantic serializer warnings. Replaying such a padded block could be rejected, so native payloads (7.1) must be built from `to_dict()` output. With the `openai` SDK both `chunk.to_dict()` and `chunk.model_dump()` keep extra fields such as `reasoning_content` and `x_groq`.
+
+Adapter skeleton (OpenAI protocol; the Anthropic adapter has the same shape with `messages.create(stream=True)`, `event.to_dict(warnings=False)` and `AnthropicStreamAccumulator`):
 
 ```python
 async def stream_openai(client: AsyncOpenAI, kwargs: dict, think_tags: bool) -> AsyncIterator[Ev]:
@@ -1490,12 +1492,14 @@ async def stream_openai(client: AsyncOpenAI, kwargs: dict, think_tags: bool) -> 
         stream = await client.chat.completions.create(**kwargs, stream=True)
         async with stream:                                  # closing the response cancels generation upstream
             async for chunk in stream:
-                for ev in acc.feed(chunk.model_dump()):     # raw chunk -> zero or more unified events
+                for ev in acc.feed(chunk.to_dict()):        # raw chunk -> zero or more unified events
                     yield ev
     except openai.APIStatusError as e:  raise map_status_error(e)       # 7.7
-    except openai.APIConnectionError as e: raise map_connection_error(e)   # includes timeouts and EgressBlocked causes
+    except openai.APIConnectionError as e: raise map_connection_error(e)   # timeouts; check the __cause__ chain for EgressBlocked
     except openai.APIError as e:        raise map_stream_error(e)       # mid-stream error object
-    except json.JSONDecodeError as e:   raise ProtocolError("invalid JSON in stream") from e
+    except EgressBlocked as e:          raise LLMError("egress_blocked", str(e)) from e   # the openai SDK lets it through unwrapped
+    except ResponseRejected as e:       raise LLMError("protocol", str(e)) from e         # size cap or compressed response (9.1)
+    except json.JSONDecodeError as e:   raise LLMError("protocol", "invalid JSON in stream") from e
     for ev in acc.finish():                                 # tool_end*, usage, stop (detects truncation)
         yield ev
 ```
@@ -1812,11 +1816,22 @@ Sources: the refusals-and-fallback page fetched today from `platform.claude.com`
 | 307 redirect to a metadata address | not followed; SDK raises `APIStatusError` (307) |
 | unresolvable name | `ConnectError` ("DNS resolution failed") |
 
-In the SDKs a blocked destination surfaces as `APIConnectionError` whose `__cause__` chain contains `EgressBlocked`; the adapter maps it to `LLMError("egress_blocked")` and never retries it.
+| `https://localhost:<port>` allowlisted, server certificate for `localhost` issued by a test CA that the client context trusts | request succeeds through both SDKs; the TCP connection goes to the pinned `127.0.0.1` while the server sees **SNI `localhost`** and the certificate is verified against the hostname |
+| `https://127.0.0.1:<port>` allowlisted, same server (certificate valid only for `localhost`) | `CERTIFICATE_VERIFY_FAILED ... IP address mismatch`: verification uses the URL host, not the dialled address |
+| same server with the default trust store (unknown CA) | `CERTIFICATE_VERIFY_FAILED ... unable to get local issuer certificate` |
+| 3 MB response body with a 1 MB cap (non-streaming call) | `ResponseTooLarge` |
+| endless SSE stream with a 1 MB cap (`stream=True`) | `ResponseTooLarge` after 808 chunks of about 1.2 KB |
+| response with `Content-Encoding: gzip` | `ResponseRejected` (the server had received `Accept-Encoding: identity`) |
 
-**Additional hardening** [I unless noted]:
+How blocked destinations surface [V]: the `anthropic` SDK wraps the guard's exception (`APIConnectionError` whose `__cause__` is `EgressBlocked`), while the `openai` SDK lets `EgressBlocked` propagate unwrapped. `ResponseTooLarge` and `ResponseRejected` propagate unwrapped from both. The adapter therefore catches these exception types directly **and** inspects the cause chain of `APIConnectionError`; it maps them to `LLMError("egress_blocked")` or `LLMError("protocol")` and never retries a blocked destination.
 
-- **Response size cap**: wrap the response byte stream in the transport and abort after 8 MB; send `Accept-Encoding: identity` and reject responses that still carry a `Content-Encoding`, so the raw cap also bounds decoded size (see 13 for verification status).
+**Response limits built into the transport** [V, same prototype]:
+
+- **Size cap**: the response byte stream is wrapped and aborted after `max_response_bytes` (default 8 MB), for streaming and non-streaming calls alike.
+- **No compression**: the transport forces `Accept-Encoding: identity` on every request and rejects any response that still carries a `Content-Encoding`, so the raw cap also bounds the decoded size (no decompression bombs). Trade-off: an endpoint that compresses regardless of the request header cannot be used; make this an operator switch if it ever matters.
+
+**Additional hardening** [I]:
+
 - **Ports**: for public hosts allow 443 and ports >= 1024; anything else needs the allowlist.
 - **Own addresses**: add the deployment's own public addresses to a deny list so the app cannot be pointed at itself.
 - **Outbound proxies**: if the deployment must use an egress proxy, the proxy resolves names and connect-level pinning no longer applies; enforce the same address policy in the proxy ACLs and keep the URL-level checks.

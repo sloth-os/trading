@@ -9,6 +9,12 @@
    "trimmed": "none (complete body)"
   },
   {
+   "file": "nasdaq_quote_info_AAPL_regular.json",
+   "bytes": 1469,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/info?assetclass=stocks  (headers: User-Agent: <browser-like>, Accept: application/json, text/plain, */*) [regular-session capture]",
+   "trimmed": "none (complete body)"
+  },
+  {
    "file": "nasdaq_quote_info_SPY_etf.json",
    "bytes": 1139,
    "request": "GET https://api.nasdaq.com/api/quote/SPY/info?assetclass=etf",
@@ -81,9 +87,21 @@
    "trimmed": "data.chart: kept first 4 + last 3 of 652; data.volumeChart: kept first 4 + last 3 of 652"
   },
   {
+   "file": "nasdaq_chart_AAPL_intraday_regular.json",
+   "bytes": 2490,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/chart?assetclass=stocks  (captured during the regular session)",
+   "trimmed": "data.chart: kept first 4 + last 4 of 703; data.volumeChart: kept first 4 + last 4 of 703"
+  },
+  {
    "file": "nasdaq_watchlist.json",
    "bytes": 1974,
    "request": "GET https://api.nasdaq.com/api/quote/watchlist?symbol=aapl%7cstocks&symbol=msft%7cstocks&symbol=spy%7cetf&symbol=comp%7cindex  [pre-market capture]",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_watchlist_regular.json",
+   "bytes": 1963,
+   "request": "GET https://api.nasdaq.com/api/quote/watchlist?symbol=aapl%7cstocks&symbol=msft%7cstocks&symbol=spy%7cetf&symbol=comp%7cindex  [regular-session capture]",
    "trimmed": "none (complete body)"
   },
   {
@@ -114,6 +132,12 @@
    "file": "nasdaq_market_info.json",
    "bytes": 1398,
    "request": "GET https://api.nasdaq.com/api/market-info  [pre-market capture]",
+   "trimmed": "none (complete body)"
+  },
+  {
+   "file": "nasdaq_market_info_regular.json",
+   "bytes": 1390,
+   "request": "GET https://api.nasdaq.com/api/market-info  [regular-session capture]",
    "trimmed": "none (complete body)"
   },
   {
@@ -595,6 +619,54 @@
    "bytes": 1762,
    "request": "GET https://seekingalpha.com/api/sa/combined/AAPL.xml",
    "trimmed": "kept first 2 of 30 <item> elements"
+  },
+  {
+   "file": "sina_hq_us_regular_gb18030.txt",
+   "bytes": 1763,
+   "request": "GET https://hq.sinajs.cn/list=gb_aapl,gb_msft,gb_brk.b,gb_spy,gb_$inx,gb_$dji,gb_$ixic  with header 'Referer: https://finance.sina.com.cn/'  (regular session, 09:31 ET; gb_brk.b comes back empty)",
+   "trimmed": "none (GB18030 bytes unmodified)"
+  },
+  {
+   "file": "tencent_qt_us20_regular_gbk.txt",
+   "bytes": 7311,
+   "request": "GET https://qt.gtimg.cn/q=usAAPL,usMSFT,usNVDA,usAMZN,usGOOGL,usMETA,usTSLA,usAVGO,usJPM,usV,usWMT,usXOM,usUNH,usKO,usDIS,usIBM,usBRK.B,usSPY,usQQQ,usIWM  (regular session, 09:31 ET)",
+   "trimmed": "none (GBK bytes unmodified)"
+  },
+  {
+   "file": "tencent_minute_usAAPL_regular.json",
+   "bytes": 2085,
+   "request": "GET https://web.ifzq.gtimg.cn/appstock/app/UsMinute/query?code=usAAPL.OQ  (regular session, 09:32 ET; rows: 'HHMM price cumulative_volume')",
+   "trimmed": "none (response body unmodified)"
+  },
+  {
+   "file": "sina_us_mink_aapl_1m.js",
+   "bytes": 1214,
+   "request": "GET https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20x=/US_MinKService.getMinK?symbol=aapl&type=1&___qn=3  (regular session, 09:31 ET)",
+   "trimmed": "array of 1023 rows cut to the first 5 and last 5 (text slice, rows unmodified)"
+  },
+  {
+   "file": "sina_us_mink_aapl_60m.js",
+   "bytes": 1244,
+   "request": "GET https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20x=/US_MinKService.getMinK?symbol=aapl&type=60&___qn=3  (regular session, 09:31 ET)",
+   "trimmed": "array of 1023 rows cut to the first 5 and last 5 (text slice, rows unmodified)"
+  },
+  {
+   "file": "nasdaq_historical_AAPL_past_window_empty.json",
+   "bytes": 180,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/historical?assetclass=stocks&fromdate=2024-01-02&todate=2024-03-01&limit=100  (past window: totalRecords 0)",
+   "trimmed": "none (response body unmodified)"
+  },
+  {
+   "file": "nasdaq_realtime_trades_AAPL_regular.json",
+   "bytes": 800,
+   "request": "GET https://api.nasdaq.com/api/quote/AAPL/realtime-trades?&limit=5  (regular session, 09:31 ET: rows empty)",
+   "trimmed": "none (response body unmodified)"
+  },
+  {
+   "file": "nasdaq_quote_info_COMP_index_regular.json",
+   "bytes": 752,
+   "request": "GET https://api.nasdaq.com/api/quote/COMP/info?assetclass=index  (regular session, 09:31 ET: still the previous close)",
+   "trimmed": "none (response body unmodified)"
   }
  ]
 }

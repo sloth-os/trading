@@ -1,0 +1,154 @@
+{
+ "data": {
+  "symbol": "AAPL",
+  "company": "Apple Inc. Common Stock",
+  "timeAsOf": "Dec 10, 2026 9:30 AM ET",
+  "isNasdaq100": false,
+  "lastSalePrice": "$348.41",
+  "netChange": "-3.86",
+  "percentageChange": "-1.10%",
+  "deltaIndicator": "down",
+  "previousClose": "$352.27",
+  "volume": "1,234,833",
+  "exchange": "NASDAQ-GS",
+  "chart": [
+   {
+    "z": {
+     "dateTime": "9:00 PM ET",
+     "value": "348.0009"
+    },
+    "x": 1796850000000,
+    "y": 348.0009
+   },
+   {
+    "z": {
+     "dateTime": "9:01 PM ET",
+     "value": "348.64"
+    },
+    "x": 1796850060000,
+    "y": 348.64
+   },
+   {
+    "z": {
+     "dateTime": "9:02 PM ET",
+     "value": "348.0301"
+    },
+    "x": 1796850120000,
+    "y": 348.0301
+   },
+   {
+    "z": {
+     "dateTime": "9:03 PM ET",
+     "value": "347.9457"
+    },
+    "x": 1796850180000,
+    "y": 347.9457
+   },
+   {
+    "z": {
+     "dateTime": "9:27 AM ET",
+     "value": "348.78"
+    },
+    "x": 1796894820000,
+    "y": 348.78
+   },
+   {
+    "z": {
+     "dateTime": "9:28 AM ET",
+     "value": "347.94"
+    },
+    "x": 1796894880000,
+    "y": 347.94
+   },
+   {
+    "z": {
+     "dateTime": "9:29 AM ET",
+     "value": "348.05"
+    },
+    "x": 1796894940000,
+    "y": 348.05
+   },
+   {
+    "z": {
+     "dateTime": "9:30 AM ET",
+     "value": "347.65"
+    },
+    "x": 1796895000000,
+    "y": 347.65
+   }
+  ],
+  "volumeChart": [
+   {
+    "z": {
+     "dateTime": "9:00 PM ET",
+     "value": "348.0009"
+    },
+    "x": 1796850000000,
+    "y": 348.0009
+   },
+   {
+    "z": {
+     "dateTime": "9:01 PM ET",
+     "value": "348.64"
+    },
+    "x": 1796850060000,
+    "y": 348.64
+   },
+   {
+    "z": {
+     "dateTime": "9:02 PM ET",
+     "value": "348.0301"
+    },
+    "x": 1796850120000,
+    "y": 348.0301
+   },
+   {
+    "z": {
+     "dateTime": "9:03 PM ET",
+     "value": "347.9457"
+    },
+    "x": 1796850180000,
+    "y": 347.9457
+   },
+   {
+    "z": {
+     "dateTime": "9:27 AM ET",
+     "value": "348.78"
+    },
+    "x": 1796894820000,
+    "y": 348.78
+   },
+   {
+    "z": {
+     "dateTime": "9:28 AM ET",
+     "value": "347.94"
+    },
+    "x": 1796894880000,
+    "y": 347.94
+   },
+   {
+    "z": {
+     "dateTime": "9:29 AM ET",
+     "value": "348.05"
+    },
+    "x": 1796894940000,
+    "y": 348.05
+   },
+   {
+    "z": {
+     "dateTime": "9:30 AM ET",
+     "value": "347.65"
+    },
+    "x": 1796895000000,
+    "y": 347.65
+   }
+  ],
+  "events": null
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}
