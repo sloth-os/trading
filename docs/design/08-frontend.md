@@ -1,0 +1,107 @@
+# Web Client
+
+A single-page application served by the API process. It is a client of the public HTTP API only — everything it
+can do, a script with an API token can do too.
+
+## 1. Stack
+
+Versions were resolved together on 2026-12-10 (`docs/research/06-web-stack-architecture.md` §1.3).
+
+| Concern | Choice | Notes |
+|---|---|---|
+| Language, build | TypeScript 7, Vite 8, React 19 | `pnpm`; strict TypeScript |
+| Routing | `react-router` 8 | client-side routes; the server falls back to `index.html` |
+| Server state | `@tanstack/react-query` 5 | one query key factory per resource; the event stream invalidates queries |
+| API types | `openapi-typescript` + `openapi-fetch` | generated from the backend's OpenAPI document and checked in |
+| Styling | Tailwind CSS 4 with design tokens as CSS variables | light and dark themes are both designed, not derived |
+| Components | a small in-repo kit (button, input, select, dialog, tabs, table, toast, tooltip) on Radix primitives | no component framework lock-in |
+| Charts | `lightweight-charts` 5 for every time series (candles, equity, drawdown); plain SVG/CSS for bars, heat maps and sparklines | attribution shown as its licence requires |
+| Markdown | `react-markdown` + `remark-gfm` | no raw HTML: model output is rendered safely |
+| Tests | Vitest + Testing Library for units, Playwright for end-to-end flows against the demo provider and synthetic data | |
+
+Not used in v1: a global client-state library (React context is enough for session, theme and the selected
+account), a form library, internationalization (strings are English; components keep text out of logic so a
+translation layer can be added).
+
+## 2. Application shell
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ◧ SlothQuant   [search symbols…]        World ▾  Account ▾   🔔  user ▾     │
+├───────────┬──────────────────────────────────────────────────────────────────┤
+│ Dashboard │                                                                  │
+│ Markets   │                         page content                             │
+│ Trade     │                                                                  │
+│ Simulator │                                                                  │
+│ Strategies│                                                                  │
+│ Backtests │                                                                  │
+│ Bots      │                                                                  │
+│ AI        │                                                  ┌─────────────┐ │
+│ Settings  │                                                  │ Copilot     │ │
+│ Admin     │                                                  │ (docked)    │ │
+└───────────┴──────────────────────────────────────────────────┴─────────────┘ │
+```
+
+* The **world** and **account** selectors are global context: every market read and every trade applies to the
+  selected world (live, or one of the user's replay worlds) and account. A replay world shows its virtual date
+  and clock controls in the header, and a persistent banner makes simulated time unmistakable.
+* A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply.
+* The copilot panel can be docked beside any page and receives the page's context (symbol, account, strategy).
+
+## 3. Pages
+
+| Area | Pages and what they do |
+|---|---|
+| Access | sign in, register (invite code when required) |
+| Dashboard | equity and day change of the selected account, equity curve, positions, open orders, recent fills, watchlist with quotes, market clock, latest agent and bot activity |
+| Markets | symbol search; symbol page with candlestick chart (ranges, indicator overlays written in the strategy expression language), quote panel, key figures, headlines, "Analyze with AI"; watchlists; market overview |
+| Trade | order ticket (market, limit, stop, stop-limit, trailing stop; quantity or notional; time in force; bracket take-profit / stop-loss) with a server-side preview of cost, fees and buying-power effect; positions with close buttons; orders with status timeline and cancel/replace; fills; cash ledger; round-trip trades |
+| Simulator | paper accounts (create, settings for commissions, slippage, margin and shorting, reset, deposit/withdraw); worlds (create a replay world from a start date or preset scenario, real or synthetic data; step, play at a speed, pause, run to a date); performance report per account versus the benchmark; leaderboard; competitions |
+| Strategies | library with templates and the public gallery; editor with three synchronized views — **AI builder** (describe the idea, review the generated spec and its explanation), **form** (universe, parameters, indicators, entry/exit rules, sizing, risk) and **JSON**; live validation with issues linked to fields; version history; fork |
+| Backtests | run form (symbols, period, capital, account kind, costs, benchmark); result page with metric tiles, equity versus benchmark, drawdown, monthly-returns heat map, trade list with markers on the price chart, per-symbol contribution, warnings; optimization runs with in-sample / out-of-sample table, parameter heat map and walk-forward equity |
+| Bots | deployments of a strategy version on an account: status, last signals, run log, pause/resume |
+| AI | copilot conversations (streaming text, visible tool calls, trade proposals to approve or reject); analyst reports (signal card with confidence and horizon, evidence, risks, the data pack used); trading agents (instructions, universe, schedule, autonomy level, risk limits, journal, run transcripts, pause) |
+| Settings | profile and password; **model providers** (presets, protocol, base URL with the effective request URL, key, model, connection test, capability check, default); API tokens; sessions; appearance |
+| Admin | users and invites, registration mode, shared model providers and quotas, market-data source status, jobs |
+
+Every long operation (backtest, optimization, analysis, agent run) is a job: the page shows progress from the
+event stream and stays usable; results are addressable by URL.
+
+## 4. Data flow
+
+* `GET /stream` (Server-Sent Events) is opened once per tab after sign-in. Events are hints (`order.updated`,
+  `account.updated`, `world.updated`, `job.updated`, `quote`, `notification`, …): handlers update or invalidate
+  the matching queries. REST stays the source of truth; on every reconnect the visible queries are refetched.
+* Streaming POST responses (copilot, strategy builder) are read with `fetch` and a small SSE parser.
+* Exact numbers (cash, quantities, fill prices) arrive as decimal strings and are formatted without converting
+  through binary floats where precision matters; market data and analytics are plain numbers.
+* All times are shown in the user's time zone with the exchange time zone available on hover; world times are
+  visually distinguished from wall-clock times.
+
+## 5. Charts
+
+Rules applied to every visualization:
+
+* The form follows the job: candlesticks for price, lines for equity and benchmark on **one** shared axis
+  (indexed to the same starting value — never a second y-axis), an area below zero for drawdown, a single-hue
+  sequential scale for the parameter heat map, a diverging scale with a neutral midpoint for monthly returns,
+  stat tiles for headline numbers.
+* A fixed categorical palette assigned in a fixed order (never cycled), validated for both themes against their
+  surfaces; text always uses text colours, never series colours.
+* Gains and losses are never encoded by colour alone: values carry a sign and an arrow. The up/down colour
+  convention is a user preference (green-up/red-down or red-up/green-down).
+* Thin marks, hairline grids, a legend whenever there are two or more series, crosshair and tooltip on every
+  time series, and a table view of the underlying data for accessibility.
+
+## 6. Accessibility and quality
+
+Keyboard-reachable controls with visible focus, semantic landmarks and labels, colour contrast checked in both
+themes, reduced-motion respected, responsive layouts down to tablet width (trading on a phone is usable but not
+the design target). Destructive or irreversible actions (account reset, world deletion, agent autonomy
+`execute`) require confirmation. Empty states explain what to do next; errors show the server's message and
+error code.
+
+## 7. Safety messaging
+
+Simulated money, delayed or synthetic data, and machine-generated analysis are labelled where they appear, with
+one short disclaimer in the footer: educational simulation, not investment advice.
