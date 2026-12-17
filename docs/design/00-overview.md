@@ -51,7 +51,7 @@ flowchart LR
     JOBS[Scheduler + job runner]
     DB[(SQLite / Postgres)]
   end
-  PUB[(Public market data\nYahoo · Nasdaq · SEC · Treasury · Coinbase · …)]
+  PUB[(Public market data\nNasdaq · Sina · Tencent · US Treasury · Coinbase · …)]
   OAI[(OpenAI-compatible endpoint)]
   ANT[(Claude-compatible endpoint)]
   SPA <-->|cookie session, CSRF header| API
@@ -67,7 +67,7 @@ flowchart LR
 ## 3. Architecture in one page
 
 **Modular monolith.** One Python 3.13 FastAPI application, one database, one container. The API serves the
-compiled React SPA. CPU-bound work (backtests, optimizations) runs in a process pool; everything else is
+compiled React SPA. CPU-bound work (backtests, optimizations) runs in spawned worker processes; everything else is
 asyncio. There is no mandatory broker, cache or queue service; Postgres is optional.
 
 | Package | Responsibility | May depend on |
@@ -76,21 +76,23 @@ asyncio. There is no mandatory broker, cache or queue service; Postgres is optio
 | `app.db` | engine/session management, column types, ORM models (single schema), migrations | core |
 | `app.identity` | users, sessions, API tokens, invites, audit log, authorization helpers | core, db |
 | `app.marketdata` | provider adapters, pacing, caching, instruments, bars, quotes, news, fundamentals, calendars, synthetic data | core, db |
-| `app.quant` | indicators, expression language, strategy spec, backtester, metrics, optimizer — **pure**, no I/O | core |
-| `app.sim` | simulator: pure engine (matching, accounting, margin) + services (accounts, orders, worlds, snapshots, leaderboards, competitions) | core, db, marketdata (through a narrow price-source interface), quant (strategy runner for bots) |
-| `app.llm` | provider-neutral LLM gateway: OpenAI-compatible and Anthropic adapters, demo provider, tool loop, structured output, metering, egress guard — **no DB access** | core |
-| `app.ai` | tools exposed to models, prompts, strategy builder, analyst, copilot, trading agents | llm, marketdata, sim, quant, identity, db |
+| `app.engine` | the simulation engine: order validation, bar and quote matching, fills, exact accounting, margin, corporate actions — **pure**, no I/O, no clock | core |
+| `app.quant` | expression language, indicators, strategy spec, strategy runner, backtester, metrics, optimizer — **pure**, no I/O | core, engine, marketdata value types |
+| `app.sim` | simulator services on top of the engine: accounts, orders, worlds and clocks, the live tick, corporate actions, snapshots, bots, leaderboards, competitions | core, db, engine, marketdata (through the `MarketData` facade), quant (strategy runner for bots) |
+| `app.llm` | provider-neutral LLM wire layer: OpenAI-compatible and Claude-compatible adapters, demo provider, tool loop, structured output, egress guard — **no DB access** | core |
+| `app.ai` | provider rows and key storage, usage metering, tools exposed to models, prompts, strategy builder, analyst, copilot, trading agents | llm, marketdata, sim, quant, identity, db |
 | `app.api` | HTTP routers, request/response schemas, SSE | everything above |
 | `app.jobs` | scheduler loops (live tick, snapshots, agents, bots, maintenance, replay auto-play) and the DB-backed job queue | everything above |
 
-Dependency rules are enforced by an import-linter test: `quant` and `llm` never import `db`; nothing imports `api`.
+Dependency rules are enforced by a test: `engine`, `quant` and `llm` never import `db`; nothing imports `api`.
 
 ### Runtime model
 
 * **Single API process** (uvicorn, one worker) is the supported topology. It owns the in-process event bus
   (feeds SSE), the scheduler loops and the per-account locks. A DB lease (`scheduler_leases`) makes the
   scheduler safe if someone does start several workers, but cross-worker event fan-out is out of scope.
-* **Process pool** for backtests/optimizations; results return to the API process which persists them.
+* **Worker processes** (one spawned process per CPU job, bounded) for backtests and optimizations; results
+  return to the API process, which persists them.
 * **Write discipline**: database transactions never span network or LLM calls. Account mutations happen under
   a per-account lock and a short write transaction (see `01-data-model.md`).
 
@@ -98,7 +100,7 @@ Dependency rules are enforced by an import-linter test: `quant` and `llm` never 
 
 ```mermaid
 flowchart TB
-  E["sim.engine (pure):\nmatch_on_bar · match_on_quote · apply_fill · validate_order · margin"]
+  E["app.engine (pure):\nmatch_on_bar · match_on_quote · apply_fill · validate_order · margin"]
   BT["Backtester (quant)\nin-memory, bar-driven"] --> E
   RW["Replay worlds (sim.service)\npersisted, bar-driven, virtual clock"] --> E
   LW["Live world (sim.service)\npersisted, quote-driven, wall clock"] --> E

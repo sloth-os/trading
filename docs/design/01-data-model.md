@@ -1,5 +1,8 @@
 # Data Model
 
+> The column-level reference generated from the code is `01a-schema-reference.md`; where it differs from
+> the tables in this document, the generated reference is authoritative.
+
 One relational schema, defined once in `backend/app/db/models/` and migrated with Alembic. The same models run
 on SQLite (default) and PostgreSQL.
 
@@ -49,7 +52,7 @@ on SQLite (default) and PostgreSQL.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `instruments` | `id`, `symbol` (unique canonical symbol, e.g. `AAPL`, `BRK-B`, `^GSPC`, `BTC-USD`), `name`, `exchange`, `asset_class` (`equity`\|`etf`\|`index`\|`crypto`\|`synthetic`), `currency`, `timezone` (IANA), `calendar` (`XNYS`\|`24x7`\|…), `tradable`, `shortable`, `fractionable`, `provider_symbols` JSON, `meta` JSON, `created_at`, `updated_at` | indexes are viewable but not tradable |
+| `instruments` | `id`, `symbol` (unique canonical symbol, e.g. `AAPL`, `BRK.B`, `^SPX`, `BTC-USD`, `SYN-ALFA`), `name`, `exchange`, `asset_class` (`equity`\|`etf`\|`index`\|`crypto`\|`synthetic`), `currency`, `timezone` (IANA), `calendar` (`XNYS`\|`24x7`\|…), `tradable`, `shortable`, `fractionable`, `provider_symbols` JSON, `meta` JSON, `created_at`, `updated_at` | indexes are viewable but not tradable |
 | `bar_series` | PK (`instrument_id`, `timeframe`); `source`, `basis` (`split`\|`total`\|`raw`), `coverage_start`, `coverage_end`, `refreshed_at`, `actions_checked_at` | coverage bookkeeping for the bar cache |
 | `bars` | PK (`instrument_id`, `timeframe`, `ts`); `open`, `high`, `low`, `close`, `volume` | canonical basis is **split-adjusted, not dividend-adjusted**; daily bars are keyed by session date at 00:00 UTC, intraday bars by bar start |
 | `corporate_actions` | `id`, `instrument_id`, `ex_date`, `kind` (`split`\|`dividend`), `value` (split ratio new/old, or cash per share on the split-adjusted basis), `source`; unique (`instrument_id`, `ex_date`, `kind`) | drive dividend credits, live position split adjustment and total-return series |

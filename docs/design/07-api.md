@@ -11,7 +11,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | Format | JSON, `snake_case` fields. Unknown request fields are rejected (`422`). |
 | Time | ISO 8601 UTC with `Z`. Calendar dates as `YYYY-MM-DD`. Fields ending in `_ts` are *world* time, fields ending in `_at` are wall time. |
 | Exact numbers | Cash, quantities, order and fill prices and cost basis are **strings** containing decimals (`"1250.00"`). Market data and analytics are JSON numbers. |
-| Identifiers | Integers. Symbols are canonical upper-case strings (`AAPL`, `BRK-B`, `BTC-USD`). |
+| Identifiers | Integers. Symbols are canonical upper-case strings (`AAPL`, `BRK.B`, `BTC-USD`). |
 | Authentication | Browser: session cookie `sq_session` (`HttpOnly`, `SameSite=Lax`, `Secure` when served over TLS). Scripts: `Authorization: Bearer sqt_…`. |
 | CSRF | Cookie-authenticated requests with an unsafe method must send `X-CSRF-Token` (value from `GET /auth/me`); the server also checks `Origin`. Bearer-authenticated requests are exempt. |
 | Authorization | Ownership is enforced by owned loaders; a resource that is not yours answers `404`. Admin routes require `role = admin`. |

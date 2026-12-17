@@ -181,8 +181,8 @@ Further bar rules:
   parent filled at the open. If both would fill on one bar, the stop-loss wins.
 * **Order of processing inside a bar**: corporate actions → sells and buy-to-covers → buys → children activated
   by this bar’s fills.
-* A bar with zero volume or a missing bar (halted or not yet listed instrument) matches nothing; `day` orders
-  still expire.
+* A missing bar (halted or not yet listed instrument) or a bar without valid positive prices matches nothing;
+  `day` orders still expire. Volume only matters when the account enables the participation cap.
 
 ## 4. Accounting
 
