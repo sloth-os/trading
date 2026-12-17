@@ -186,15 +186,29 @@ def _check_numbers(source: str) -> None:
 
 
 def _syntax_error(exc: SyntaxError, text: str, indent: int) -> ExprError:
-    position = min(max(indent + (exc.offset or 1) - 1, 0), len(text))
     message = exc.msg or "invalid syntax"
+    if not exc.offset:
+        # Python reports no column when the input ends in the middle of an expression.
+        position = len(text.rstrip())
+        if message == "invalid syntax":
+            message = "the expression is incomplete: a value is missing at the end"
+    else:
+        position = min(max(indent + exc.offset - 1, 0), len(text))
     if _WORD_ELSE.search(text):
         message = "conditional expressions (a if cond else b) are not supported; write if(cond, a, b)"
-    elif "Maybe you meant '=='" in message:
+    elif "Maybe you meant '=='" in message or _is_lone_equals(text, position):
         message = "'=' is not an operator of the language; compare with '==' and pass arguments by position"
     elif message == "invalid syntax":
         message = "invalid syntax: expected a value, an operator or a closing parenthesis here"
     return ExprError(f"syntax error: {message}", position)
+
+
+def _is_lone_equals(text: str, position: int) -> bool:
+    if position >= len(text) or text[position] != "=":
+        return False
+    before = text[position - 1] if position > 0 else ""
+    after = text[position + 1] if position + 1 < len(text) else ""
+    return before not in "=<>!" and after != "="
 
 
 class _Converter:
