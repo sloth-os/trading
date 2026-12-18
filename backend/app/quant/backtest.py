@@ -184,7 +184,7 @@ def run_backtest(
     final_marks = {symbol: float(mark) for symbol, mark in marks.items()}
     open_trades = journal.open_trades(final_marks, last, int(prepared.ts[last]))
     closed = journal.trades
-    bench_curve = _benchmark_curve(benchmark, action_list, window_ts, float(capital))
+    bench_curve = benchmark_curve(benchmark, action_list, window_ts, float(capital))
     metrics = compute_metrics(
         window_ts,
         equity,
@@ -305,7 +305,7 @@ def _marks_at(prepared: Prepared, index: int, symbols: Iterable[str]) -> dict[st
     return out
 
 
-def _benchmark_curve(
+def benchmark_curve(
     benchmark: BarData | None, actions: Iterable[ActionData], window_ts: IntArray, capital: float
 ) -> FloatArray | None:
     """Buy-and-hold of the benchmark with dividends reinvested, indexed to ``capital`` at the first
