@@ -33,8 +33,9 @@ __all__ = ["register"]
 
 #: How often live-world agent schedules are evaluated.
 _AGENT_TICK_SECONDS = 30.0
-#: Backstop for one bar of a replay world; each agent run has its own, shorter time budget.
-_AGENT_BAR_TIMEOUT_SECONDS = 660.0
+#: Backstop for one bar of a replay world, whose agents run one after the other; each run has its own,
+#: much shorter time budget.
+_AGENT_BAR_TIMEOUT_SECONDS = 1800.0
 
 
 async def _start(ctx: AppContext) -> None:

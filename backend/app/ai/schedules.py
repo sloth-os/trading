@@ -10,7 +10,6 @@ timed out, so auto-play never runs ahead of an agent.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from collections.abc import Callable
@@ -147,8 +146,8 @@ class AgentAutomation:
 
     async def on_bar(self, ctx: AutomationContext) -> None:
         """Automation hook. In a replay world: run every active agent that is due on the completed bar
-        and wait for all of them (each run has its own time budget). Live-world agents follow their
-        wall-clock schedules through :meth:`tick` instead."""
+        and return when all of them have finished (each run has its own time budget). Live-world agents
+        follow their wall-clock schedules through :meth:`tick` instead."""
         if ctx.world.is_live or not ctx.account_ids:
             return
         async with self._db.read_session() as session:
@@ -165,12 +164,13 @@ class AgentAutomation:
             for row in rows
             if bars_due(self._agents.config_of(row).schedule, calendar, row.last_world_ts, ctx.bar_ts.date())
         ]
-        outcomes = await asyncio.gather(
-            *(self._agents.run_to_completion(agent_id, "replay") for agent_id in due), return_exceptions=True
-        )
-        for agent_id, outcome in zip(due, outcomes, strict=True):
-            if isinstance(outcome, Exception):
-                log.error("agent %s failed in world %s: %r", agent_id, ctx.world.id, outcome)
+        # One after the other, in a stable order: the agents of a world share their owner's model
+        # concurrency, and a replay must not depend on which of them happened to be faster.
+        for agent_id in due:
+            try:
+                await self._agents.run_to_completion(agent_id, "replay")
+            except Exception:
+                log.exception("agent %s failed in world %s", agent_id, ctx.world.id)
 
     async def tick(self, now: datetime | None = None) -> list[int]:
         """Start the runs of live-world agents whose schedule is due at ``now`` (default: the clock) and

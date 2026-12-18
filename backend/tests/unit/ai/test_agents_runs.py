@@ -244,6 +244,12 @@ async def test_one_automation_per_account_and_one_run_at_a_time(env: Env) -> Non
     with pytest.raises(Conflict) as retired:
         await env.agents.run_now(alice, second.id)
     assert retired.value.code == "agent_stopped"
+    # A stopped agent no longer counts against the allowance, so starting it again is checked.
+    for _ in range(env.h.settings.max_agents_per_user - 1):
+        await env.agent(alice, account_id)
+    with pytest.raises(Conflict) as full:
+        await env.agents.start(alice, second.id)
+    assert full.value.code == "agent_limit_reached"
 
 
 async def test_agents_are_private_validated_and_limited(env: Env) -> None:
