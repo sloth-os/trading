@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, type ReactN
 
 import { api, http, setCsrfToken, setUnauthorizedHandler, unwrap } from './api/client'
 import { ApiError } from './api/errors'
-import type { LoginRequest, Me, Preferences, RegisterRequest, UpdateMeRequest, User } from './api/types'
+import type { LoginRequest, Me, Preferences, ProfileUpdate, RegisterRequest, User } from './api/types'
 import { authKeys } from './query'
 import { eventStream } from './stream/eventStream'
 
@@ -24,8 +24,9 @@ export interface SessionValue {
   signIn: (credentials: LoginRequest) => Promise<User>
   register: (input: RegisterRequest) => Promise<User>
   signOut: () => Promise<void>
-  updateProfile: (patch: UpdateMeRequest) => Promise<User>
-  changePassword: (currentPassword: string, newPassword: string) => Promise<void>
+  updateProfile: (patch: ProfileUpdate) => Promise<User>
+  /** Resolves with the number of other sessions that were signed out. */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<number>
   deleteAccount: (password: string) => Promise<void>
 }
 
@@ -36,41 +37,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * Accept the documented shape (`{user, csrf_token}`) and a flat profile with the token beside it, and
- * preferences under either `preferences` or `settings`, so a small server-side naming difference does not
- * lock people out of the client.
- */
+/** Validate an `AuthState` answer (`{user, csrf_token}`) before trusting it as the session. */
 export function normalizeMe(raw: unknown): Me | null {
-  if (!isRecord(raw)) return null
-  const source = isRecord(raw.user) ? raw.user : raw
+  if (!isRecord(raw) || !isRecord(raw.user)) return null
+  const source = raw.user
   if (typeof source.id !== 'number' || typeof source.username !== 'string') return null
-  const prefsSource = isRecord(source.preferences) ? source.preferences : isRecord(source.settings) ? source.settings : {}
-  const preferences: Preferences = {}
-  if (prefsSource.theme === 'light' || prefsSource.theme === 'dark' || prefsSource.theme === 'system') preferences.theme = prefsSource.theme
-  if (prefsSource.color_convention === 'green_up' || prefsSource.color_convention === 'red_up') {
-    preferences.color_convention = prefsSource.color_convention
-  }
-  if (typeof prefsSource.timezone === 'string' || prefsSource.timezone === null) preferences.timezone = prefsSource.timezone
-  const csrf = typeof raw.csrf_token === 'string' ? raw.csrf_token : typeof source.csrf_token === 'string' ? source.csrf_token : ''
   const user: User = {
     id: source.id,
     username: source.username,
     email: typeof source.email === 'string' ? source.email : null,
     display_name: typeof source.display_name === 'string' ? source.display_name : '',
     role: source.role === 'admin' ? 'admin' : 'user',
-    status: source.status === 'disabled' ? 'disabled' : 'active',
     locale: typeof source.locale === 'string' ? source.locale : 'en',
-    preferences,
+    settings: isRecord(source.settings) ? source.settings : {},
     created_at: typeof source.created_at === 'string' ? source.created_at : '',
     last_login_at: typeof source.last_login_at === 'string' ? source.last_login_at : null,
   }
-  return { user, csrf_token: csrf }
+  return { user, csrf_token: typeof raw.csrf_token === 'string' ? raw.csrf_token : '' }
+}
+
+/** The appearance preferences stored in the profile's free-form `settings`. */
+export function preferencesOf(user: User | null | undefined): Preferences {
+  const source = user?.settings ?? {}
+  const preferences: Preferences = {}
+  if (source.theme === 'light' || source.theme === 'dark' || source.theme === 'system') preferences.theme = source.theme
+  if (source.color_convention === 'green_up' || source.color_convention === 'red_up') preferences.color_convention = source.color_convention
+  if (typeof source.timezone === 'string') preferences.timezone = source.timezone
+  return preferences
 }
 
 async function fetchMe(): Promise<Me | null> {
   try {
-    const me = normalizeMe(await unwrap(api.GET('/auth/me')))
+    const me = normalizeMe(await unwrap(api.GET('/api/v1/auth/me')))
     setCsrfToken(me?.csrf_token || null)
     return me
   } catch (error) {
@@ -151,11 +149,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refresh: async () => {
         await refetchMe()
       },
-      signIn: async (credentials) => loadAfterAuth(await unwrap(api.POST('/auth/login', { body: credentials }))),
-      register: async (input) => loadAfterAuth(await unwrap(api.POST('/auth/register', { body: input }))),
+      signIn: async (credentials) => loadAfterAuth(await unwrap(api.POST('/api/v1/auth/login', { body: credentials }))),
+      register: async (input) => loadAfterAuth(await unwrap(api.POST('/api/v1/auth/register', { body: input }))),
       signOut: async () => {
         try {
-          await api.POST('/auth/logout')
+          await api.POST('/api/v1/auth/logout')
         } catch (error) {
           // Already signed out server-side is fine; anything else still ends the local session.
           if (!(error instanceof ApiError)) throw error
@@ -164,21 +162,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
       },
       updateProfile: async (patch) => {
-        const raw = await unwrap(api.PATCH('/auth/me', { body: patch }))
-        const next = normalizeMe(raw)
-        if (next) {
-          // Keep the current token when the answer does not repeat it.
-          const current = queryClient.getQueryData<Me | null>(ME_KEY)
-          const merged: Me = { user: next.user, csrf_token: next.csrf_token || current?.csrf_token || '' }
-          queryClient.setQueryData(ME_KEY, merged)
-          return merged.user
-        }
-        const fresh = await queryClient.fetchQuery({ queryKey: ME_KEY, queryFn: fetchMe, staleTime: 0 })
-        if (!fresh) throw new ApiError({ status: 401, code: 'not_authenticated', message: 'You are not signed in.' })
-        return fresh.user
+        const user = await unwrap(api.PATCH('/api/v1/auth/me', { body: patch }))
+        const current = queryClient.getQueryData<Me | null>(ME_KEY)
+        queryClient.setQueryData<Me | null>(ME_KEY, { user, csrf_token: current?.csrf_token ?? '' })
+        return user
       },
       changePassword: async (currentPassword, newPassword) => {
-        await api.POST('/auth/password', { body: { current_password: currentPassword, new_password: newPassword } })
+        const result = await unwrap(api.POST('/api/v1/auth/password', { body: { current_password: currentPassword, new_password: newPassword } }))
+        return result.revoked
       },
       deleteAccount: async (password) => {
         await http.delete('/auth/me', { body: { password } })
@@ -218,7 +209,7 @@ export function StaticSessionProvider({ value, children }: { value: Partial<Sess
     register: noop,
     signOut: async () => {},
     updateProfile: noop,
-    changePassword: async () => {},
+    changePassword: async () => 0,
     deleteAccount: async () => {},
     ...value,
   }

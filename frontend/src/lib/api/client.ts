@@ -9,6 +9,7 @@ import createClient from 'openapi-fetch'
 import { ApiError, errorFromResponse, networkError } from './errors'
 import type { paths } from './schema'
 
+/** Prefix of every route. The typed client's paths carry it (`api.GET('/api/v1/auth/me')`); `http` adds it. */
 export const API_BASE = '/api/v1'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
@@ -72,13 +73,13 @@ export async function apiFetch(request: Request): Promise<Response> {
 
 /** Typed client for the routes described in `schema.d.ts`. Errors are thrown, so `data` is set on return. */
 export const api = createClient<paths>({
-  baseUrl: API_BASE,
+  baseUrl: typeof window === 'undefined' ? 'http://localhost' : window.location.origin,
   credentials: 'same-origin',
   headers: { Accept: 'application/json' },
   fetch: apiFetch,
 })
 
-/** Unwrap an openapi-fetch result: `const me = await unwrap(api.GET('/auth/me'))`. */
+/** Unwrap an openapi-fetch result: `const me = await unwrap(api.GET('/api/v1/auth/me'))`. */
 export async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
   const { data } = await call
   return data as T

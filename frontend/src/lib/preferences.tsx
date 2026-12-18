@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { Preferences } from './api/types'
 import { resolveTimeZone } from './format/datetime'
 import { useLocalSetting } from './hooks/useLocalSetting'
-import { useSession } from './session'
+import { preferencesOf, useSession } from './session'
 
 export type ThemeChoice = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
@@ -78,13 +78,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const system = useSystemTheme()
 
   // The profile is the source of truth once it is known: mirror it locally.
-  const serverPrefs = user?.preferences
+  const serverPrefs = useMemo(() => (user ? preferencesOf(user) : null), [user])
   useEffect(() => {
     if (!serverPrefs) return
     const next: StoredPrefs = {
       theme: serverPrefs.theme ?? stored.theme,
       color_convention: serverPrefs.color_convention ?? stored.color_convention,
-      timezone: serverPrefs.timezone === undefined ? stored.timezone : serverPrefs.timezone,
+      // The server drops a key set to null, so an absent zone means "follow the browser".
+      timezone: serverPrefs.timezone ?? null,
     }
     if (next.theme !== stored.theme || next.color_convention !== stored.color_convention || next.timezone !== stored.timezone) {
       setStored(next)
@@ -105,7 +106,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       setStored({ ...stored, ...patch } as StoredPrefs)
       if (!signedIn) return
       try {
-        await updateProfile({ preferences: patch })
+        await updateProfile({ settings: { ...patch } })
       } catch (error) {
         setStored(previous)
         throw error

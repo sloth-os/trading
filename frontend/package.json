@@ -13,7 +13,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint --deny-warnings src",
     "test": "vitest run",
-    "gen:api": "openapi-typescript ../backend/openapi.json -o src/lib/api/schema.d.ts"
+    "gen:api": "node scripts/gen-api.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.8",
@@ -41,6 +41,7 @@
     "oxlint": "^1.98.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
+    "typescript-legacy": "npm:typescript@^5.9.3",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
