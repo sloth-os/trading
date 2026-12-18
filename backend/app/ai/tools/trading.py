@@ -34,14 +34,18 @@ __all__ = ["TRADE_TOOLS", "cancel_entry", "order_entry", "request_from_entry"]
 
 ZERO = Decimal("0")
 _MAX_NOTE_CHARS: Final = 500
+_QTY_PLACES: Final = 6
+_PRICE_PLACES: Final = 4
 _SOURCE_TYPES: Final = {"copilot": "chat", "agent": "agent"}
 
 AccountId = Field(default=None, ge=1, description="Account id; null uses the account this conversation is bound to.")
 Rationale = Field(min_length=3, max_length=_MAX_NOTE_CHARS, description="Why this trade, in one or two sentences.")
 
 
-def _decimal(value: float | None) -> Decimal | None:
-    return None if value is None else Decimal(str(value))
+def _decimal(value: float | None, places: int) -> Decimal | None:
+    """A model-supplied number as an exact decimal, rounded to ``places`` (binary floats such as
+    172.97500000000002 would otherwise be refused as malformed prices)."""
+    return None if value is None else Decimal(str(round(value, places)))
 
 
 def _text(value: Decimal | None) -> str | None:
@@ -77,11 +81,11 @@ class OrderArgs(ToolArgs):
             symbol=self.symbol.upper(),
             side=Side(self.side),
             type=OrderType(self.order_type or "market"),
-            qty=_decimal(self.quantity),
-            notional=_decimal(self.notional),
-            limit_price=_decimal(self.limit_price),
-            stop_price=_decimal(self.stop_price),
-            trail_percent=None if self.trail_percent is None else Decimal(str(self.trail_percent)) / Decimal(100),
+            qty=_decimal(self.quantity, _QTY_PLACES),
+            notional=_decimal(self.notional, 2),
+            limit_price=_decimal(self.limit_price, _PRICE_PLACES),
+            stop_price=_decimal(self.stop_price, _PRICE_PLACES),
+            trail_percent=None if self.trail_percent is None else Decimal(str(round(self.trail_percent, 4))) / Decimal(100),
             tif=TimeInForce(self.time_in_force or "day"),
             reduce_only=reduce_only,
             source=ctx.source,
