@@ -15,7 +15,7 @@ from app.ai.context import ToolContext
 from app.ai.datapack import evaluate_expressions, price_summary, recent_rows, rounded
 from app.ai.tools.base import UNTRUSTED_NOTICE, ToolArgs, ToolDef, untrusted
 
-__all__ = ["MARKET_TOOLS"]
+__all__ = ["MARKET_TOOLS", "scalar_figures"]
 
 _INDICATOR_HISTORY_BARS: Final = 750
 _MAX_FIELD_CHARS: Final = 300
@@ -155,7 +155,7 @@ async def get_news(ctx: ToolContext, args: GetNewsArgs) -> dict[str, Any]:
     }
 
 
-def _figures(raw: dict[str, Any]) -> dict[str, Any]:
+def scalar_figures(raw: dict[str, Any]) -> dict[str, Any]:
     """Scalar entries (one nesting level) of a provider dictionary; free text goes into an envelope."""
     out: dict[str, Any] = {}
     for key, value in list(raw.items())[:_MAX_FIGURES]:
@@ -189,8 +189,8 @@ async def get_fundamentals(ctx: ToolContext, args: GetFundamentalsArgs) -> dict[
         "name": instrument.name[:80],
         "asset_class": instrument.asset_class,
         "notice": UNTRUSTED_NOTICE,
-        "profile": _figures(profile),
-        "financials": _figures(financials),
+        "profile": scalar_figures(profile),
+        "financials": scalar_figures(financials),
     }
 
 
