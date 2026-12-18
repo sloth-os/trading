@@ -133,7 +133,7 @@ async def test_rejections_use_the_error_envelope_and_are_stored(user_client: Api
     short = await user_client.post(orders, json={"symbol": SYMBOL, "side": "sell", "qty": "1"})
     assert short.status_code == 422 and short.json()["error"]["code"] in {"insufficient_position", "shorting_disabled"}
 
-    unknown = await user_client.post(orders, json={"symbol": "SYN-NOPE", "side": "buy", "qty": "1"})
+    unknown = await user_client.post(orders, json={"symbol": "AAPL", "side": "buy", "qty": "1"})
     assert unknown.status_code == 404 and unknown.json()["error"]["code"] == "unknown_symbol"
 
     malformed = await user_client.post(orders, json={"symbol": SYMBOL, "side": "buy", "qty": "-1", "extra": True})
