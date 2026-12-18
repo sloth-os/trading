@@ -1,0 +1,120 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import { ApiError } from '@/lib/api/errors'
+
+import { EmptyState } from './Display'
+import { DataTable, type Column, type PaginationProps } from './Table'
+
+interface Row {
+  id: number
+  symbol: string
+  qty: number
+}
+
+const ROWS: Row[] = [
+  { id: 1, symbol: 'MSFT', qty: 5 },
+  { id: 2, symbol: 'AAPL', qty: 20 },
+  { id: 3, symbol: 'NVDA', qty: 10 },
+]
+
+const COLUMNS: Column<Row>[] = [
+  { id: 'symbol', header: 'Symbol', cell: (row) => row.symbol, sortValue: (row) => row.symbol },
+  { id: 'qty', header: 'Quantity', align: 'right', cell: (row) => String(row.qty), sortValue: (row) => row.qty },
+]
+
+function symbols(): string[] {
+  return screen
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => within(row).getAllByRole('cell')[0]?.textContent ?? '')
+}
+
+describe('DataTable', () => {
+  it('renders rows under a named table', () => {
+    render(<DataTable caption="Positions" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />)
+    expect(screen.getByRole('table', { name: 'Positions' })).toBeInTheDocument()
+    expect(symbols()).toEqual(['MSFT', 'AAPL', 'NVDA'])
+  })
+
+  it('sorts ascending, descending and back to the server order', async () => {
+    const user = userEvent.setup()
+    render(<DataTable caption="Positions" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />)
+    const header = screen.getByRole('columnheader', { name: /Quantity/ })
+    expect(header).toHaveAttribute('aria-sort', 'none')
+    await user.click(within(header).getByRole('button'))
+    expect(symbols()).toEqual(['MSFT', 'NVDA', 'AAPL'])
+    expect(header).toHaveAttribute('aria-sort', 'ascending')
+    await user.click(within(header).getByRole('button'))
+    expect(symbols()).toEqual(['AAPL', 'NVDA', 'MSFT'])
+    expect(header).toHaveAttribute('aria-sort', 'descending')
+    await user.click(within(header).getByRole('button'))
+    expect(symbols()).toEqual(['MSFT', 'AAPL', 'NVDA'])
+  })
+
+  it('leaves the order to the server when sorting is controlled', async () => {
+    const user = userEvent.setup()
+    const onSortChange = vi.fn()
+    render(<DataTable caption="Positions" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} sort={null} onSortChange={onSortChange} />)
+    await user.click(screen.getByRole('button', { name: /Symbol/ }))
+    expect(onSortChange).toHaveBeenCalledWith({ columnId: 'symbol', direction: 'asc' })
+    expect(symbols()).toEqual(['MSFT', 'AAPL', 'NVDA'])
+  })
+
+  it('shows skeleton rows while loading, then the empty state', () => {
+    const { rerender } = render(<DataTable caption="Positions" columns={COLUMNS} rows={undefined} loading rowKey={(row) => row.id} skeletonRows={3} />)
+    expect(screen.getAllByTestId('skeleton-row')).toHaveLength(3)
+    expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true')
+    rerender(<DataTable caption="Positions" columns={COLUMNS} rows={[]} rowKey={(row) => row.id} empty={<EmptyState title="No positions yet" description="Place an order to open one." />} />)
+    expect(screen.queryByTestId('skeleton-row')).not.toBeInTheDocument()
+    expect(screen.getByText('No positions yet')).toBeInTheDocument()
+  })
+
+  it('shows the server message and error code with a retry', async () => {
+    const user = userEvent.setup()
+    const onRetry = vi.fn()
+    const error = new ApiError({ status: 503, code: 'market_data_unavailable', message: 'The market data source is not answering.' })
+    render(<DataTable caption="Positions" columns={COLUMNS} rows={undefined} error={error} onRetry={onRetry} rowKey={(row) => row.id} />)
+    expect(screen.getByText('The market data source is not answering.')).toBeInTheDocument()
+    expect(screen.getByText('market_data_unavailable')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers row actions in a menu', async () => {
+    const user = userEvent.setup()
+    const close = vi.fn()
+    render(
+      <DataTable
+        caption="Positions"
+        columns={COLUMNS}
+        rows={ROWS}
+        rowKey={(row) => row.id}
+        rowLabel={(row) => row.symbol}
+        rowActions={(row) => [{ label: 'Close position', tone: 'danger', onSelect: () => close(row.symbol) }]}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Actions: AAPL' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Close position' }))
+    expect(close).toHaveBeenCalledWith('AAPL')
+  })
+
+  it('pages with the cursor controls', async () => {
+    const user = userEvent.setup()
+    const pagination: PaginationProps = { hasPrevious: false, hasNext: true, onPrevious: vi.fn(), onNext: vi.fn(), page: 1 }
+    render(<DataTable caption="Positions" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} pagination={pagination} />)
+    expect(screen.getByRole('button', { name: /Previous/ })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: /Next/ }))
+    expect(pagination.onNext).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens a row with the keyboard when rows are clickable', async () => {
+    const user = userEvent.setup()
+    const open = vi.fn()
+    render(<DataTable caption="Positions" columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} onRowClick={open} rowLabel={(row) => `Open ${row.symbol}`} />)
+    screen.getByRole('row', { name: 'Open AAPL' }).focus()
+    await user.keyboard('{Enter}')
+    expect(open).toHaveBeenCalledWith(ROWS[1])
+  })
+})

@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest'
+
+import { formatDate, formatDateTime, formatDuration, formatRelative, toIsoDate } from './datetime'
+import { EMPTY, formatChange, formatCompact, formatDecimal, formatMoney, formatPercent, formatPrice, formatQty } from './number'
+
+const MINUS = '\u2212'
+
+describe('decimal strings', () => {
+  it('keeps every digit of values beyond double precision', () => {
+    expect(formatMoney('1234567890123456789.12')).toBe('$1,234,567,890,123,456,789.12')
+    expect(formatQty('0.123456789012345678', { maxDecimals: 18 })).toBe('0.123456789012345678')
+    expect(formatDecimal('9007199254740993')).toBe('9,007,199,254,740,993')
+  })
+
+  it('rounds half up on the decimal digits, not on a binary float', () => {
+    expect(formatMoney('1.005')).toBe('$1.01')
+    expect(formatMoney('2.675')).toBe('$2.68')
+    expect(formatMoney('0.125', { decimals: 2 })).toBe('$0.13')
+    expect(formatPercent('0.123456')).toBe('12.35%')
+    expect(formatPercent('1.005', { scale: 'percent' })).toBe('1.01%')
+  })
+
+  it('formats money with sign, symbol and grouping', () => {
+    expect(formatMoney('-1250.5')).toBe(`${MINUS}$1,250.50`)
+    expect(formatMoney('1250.5', { sign: 'always' })).toBe('+$1,250.50')
+    expect(formatMoney('1250.5', { currency: 'CHF' })).toBe('1,250.50 CHF')
+    expect(formatMoney('1234567.891', { compact: true })).toBe('$1.23M')
+  })
+
+  it('never shows a signed zero', () => {
+    expect(formatMoney('-0.004')).toBe('$0.00')
+    expect(formatPercent('-0.00001', { sign: 'always' })).toBe('0.00%')
+    expect(formatChange('-0.004', { kind: 'money' }).direction).toBe('flat')
+  })
+
+  it('formats quantities without trailing zeros and prices with enough decimals', () => {
+    expect(formatQty('10.5000')).toBe('10.5')
+    expect(formatQty('0.00000001')).toBe('0.00000001')
+    expect(formatQty('1500')).toBe('1,500')
+    expect(formatPrice('187.5')).toBe('187.50')
+    expect(formatPrice('0.0425')).toBe('0.0425')
+  })
+
+  it('formats compact numbers', () => {
+    expect(formatCompact('1234567')).toBe('1.23M')
+    expect(formatCompact('999')).toBe('999')
+    expect(formatCompact('-2500000000')).toBe(`${MINUS}2.5B`)
+  })
+
+  it('shows a dash for missing or malformed values', () => {
+    expect(formatMoney(null)).toBe(EMPTY)
+    expect(formatQty('abc')).toBe(EMPTY)
+    expect(formatPercent(undefined)).toBe(EMPTY)
+  })
+})
+
+describe('gains and losses', () => {
+  it('carry a sign, an arrow and spoken words', () => {
+    const gain = formatChange('12.5', { kind: 'money' })
+    expect(gain).toMatchObject({ direction: 'up', arrow: '\u25B2', text: '+$12.50', full: '\u25B2 +$12.50', spoken: 'up $12.50' })
+    const loss = formatChange('-0.012', { kind: 'percent' })
+    expect(loss).toMatchObject({ direction: 'down', arrow: '\u25BC', text: `${MINUS}1.20%`, spoken: 'down 1.20%' })
+    expect(formatChange('0', { kind: 'percent' }).direction).toBe('flat')
+  })
+})
+
+describe('dates and durations', () => {
+  it('shows an instant in the requested zone', () => {
+    const instant = '2026-03-09T01:30:00Z'
+    expect(formatDateTime(instant, { timeZone: 'America/New_York' })).toContain('Mar 8, 2026')
+    expect(formatDateTime(instant, { timeZone: 'Asia/Tokyo' })).toContain('Mar 9, 2026')
+    expect(toIsoDate(instant, 'America/New_York')).toBe('2026-03-08')
+    expect(toIsoDate(instant, 'Asia/Tokyo')).toBe('2026-03-09')
+  })
+
+  it('keeps a calendar date on its day in every zone', () => {
+    expect(formatDate('2026-03-09', { timeZone: 'America/Los_Angeles' })).toBe('Mar 9, 2026')
+  })
+
+  it('formats durations and relative times', () => {
+    expect(formatDuration(850)).toBe('850 ms')
+    expect(formatDuration(42_000)).toBe('42s')
+    expect(formatDuration(185_000)).toBe('3m 05s')
+    expect(formatDuration(2 * 3600_000 + 7 * 60_000)).toBe('2h 07m')
+    expect(formatDuration(null)).toBe(EMPTY)
+    expect(formatRelative('2026-03-09T01:00:00Z', '2026-03-09T01:05:00Z')).toBe('5 minutes ago')
+  })
+})

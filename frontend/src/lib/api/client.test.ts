@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { api, http, setCsrfToken, setUnauthorizedHandler, unwrap } from './client'
+import { ApiError, errorFromBody, normalizeFieldErrors, parseRetryAfter } from './errors'
+
+function json(body: unknown, init: ResponseInit = {}): Response {
+  return new Response(JSON.stringify(body), { status: 200, ...init, headers: { 'Content-Type': 'application/json', ...init.headers } })
+}
+
+describe('ApiError mapping', () => {
+  it('reads the error envelope', () => {
+    const error = errorFromBody(422, { error: { code: 'insufficient_buying_power', message: 'Order needs 12,480.00 USD.', details: { required: '12480.00', available: '9912.33' } } })
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 422, code: 'insufficient_buying_power', message: 'Order needs 12,480.00 USD.', details: { required: '12480.00', available: '9912.33' } })
+    expect(error.isValidation).toBe(true)
+  })
+
+  it('exposes field errors by field name without the body prefix', () => {
+    const error = errorFromBody(422, {
+      error: { code: 'validation_failed', message: 'Some values are not valid.', details: { fields: [{ field: 'body.username', message: 'must be 3 to 32 characters', type: 'value_error' }, { field: 'body.settings.theme', message: 'unknown theme' }] } },
+    })
+    expect(error.fieldErrors).toEqual({ username: 'must be 3 to 32 characters', 'settings.theme': 'unknown theme' })
+    expect(normalizeFieldErrors({ email: ['already used'] })).toEqual({ email: 'already used' })
+  })
+
+  it('falls back to a code and message per status when the body is not an envelope', () => {
+    expect(errorFromBody(404, null)).toMatchObject({ code: 'not_found', status: 404 })
+    expect(errorFromBody(500, '<html>')).toMatchObject({ code: 'server_error' })
+    expect(errorFromBody(429, {}, '7')).toMatchObject({ code: 'rate_limited', retryAfter: 7, isRateLimited: true })
+  })
+
+  it('parses Retry-After as seconds or as a date', () => {
+    expect(parseRetryAfter('12')).toBe(12)
+    expect(parseRetryAfter('Wed, 21 Oct 2026 07:28:30 GMT', Date.parse('2026-10-21T07:28:00Z'))).toBe(30)
+    expect(parseRetryAfter('soon')).toBeNull()
+  })
+})
+
+describe('api client', () => {
+  const fetchMock = vi.fn<typeof fetch>()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    setCsrfToken('csrf-123')
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    setCsrfToken(null)
+    setUnauthorizedHandler(null)
+  })
+  const sent = (index = 0) => fetchMock.mock.calls[index]?.[0] as Request
+
+  it('sends cookies and the CSRF header on unsafe methods only', async () => {
+    fetchMock.mockImplementation(async () => json({ items: [], next_cursor: null }))
+    await unwrap(api.GET('/api/v1/notifications', { params: { query: { limit: 5 } } }))
+    expect(sent(0).method).toBe('GET')
+    expect(new URL(sent(0).url).pathname + new URL(sent(0).url).search).toBe('/api/v1/notifications?limit=5')
+    expect(sent(0).headers.has('X-CSRF-Token')).toBe(false)
+    expect(sent(0).credentials).toBe('same-origin')
+
+    fetchMock.mockImplementation(async () => json({ updated: 1, unread: 0 }))
+    await unwrap(api.POST('/api/v1/notifications/read', { body: { ids: [3] } }))
+    expect(sent(1).method).toBe('POST')
+    expect(sent(1).headers.get('X-CSRF-Token')).toBe('csrf-123')
+    expect(await sent(1).json()).toEqual({ ids: [3] })
+
+    fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
+    await http.delete('/auth/tokens/4')
+    expect(sent(2).method).toBe('DELETE')
+    expect(new URL(sent(2).url).pathname).toBe('/api/v1/auth/tokens/4')
+    expect(sent(2).headers.get('X-CSRF-Token')).toBe('csrf-123')
+
+    await http.patch('/auth/me', { display_name: 'A' })
+    expect(sent(3).headers.get('X-CSRF-Token')).toBe('csrf-123')
+  })
+
+  it('sends no CSRF header before the session is known', async () => {
+    setCsrfToken(null)
+    fetchMock.mockImplementation(async () => json({}))
+    await http.post('/auth/login', { username: 'a', password: 'b' })
+    expect(sent().headers.has('X-CSRF-Token')).toBe(false)
+  })
+
+  it('throws a typed ApiError for a failed request', async () => {
+    fetchMock.mockImplementation(async () => json({ error: { code: 'world_busy', message: 'The world is running.' } }, { status: 409 }))
+    await expect(unwrap(api.GET('/api/v1/meta'))).rejects.toMatchObject({ name: 'ApiError', status: 409, code: 'world_busy', message: 'The world is running.' })
+  })
+
+  it('maps a transport failure to network_error', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    await expect(http.get('/meta')).rejects.toMatchObject({ status: 0, code: 'network_error', isNetwork: true })
+  })
+
+  it('signs out on 401, except for wrong credentials', async () => {
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    fetchMock.mockImplementation(async () => json({ error: { code: 'invalid_credentials', message: 'The user name or password is not correct.' } }, { status: 401 }))
+    await expect(http.post('/auth/login', {})).rejects.toMatchObject({ code: 'invalid_credentials' })
+    expect(onUnauthorized).not.toHaveBeenCalled()
+
+    fetchMock.mockImplementation(async () => json({ error: { code: 'session_expired', message: 'The session has expired. Sign in again.' } }, { status: 401 }))
+    await expect(http.get('/jobs')).rejects.toMatchObject({ status: 401, code: 'session_expired' })
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(onUnauthorized.mock.calls[0]?.[0]).toBeInstanceOf(ApiError)
+  })
+})

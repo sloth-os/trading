@@ -75,6 +75,12 @@ export interface FeatureModule {
   settings?: SettingsSection[]
   /** A panel docked beside every page (one per application; the first registered wins). */
   sidePanel?: SidePanelDefinition
+  /**
+   * The feature works with the selected world and account (`useSelection()`): turns on the header's world
+   * and account selectors, which load `/worlds` and `/accounts`. Set it in the slices whose backend routes
+   * include the simulator.
+   */
+  usesSelection?: boolean
   /** Where the header's symbol search goes. The search is shown once a feature provides this. */
   symbolPath?: (symbol: string) => string
 }
@@ -83,21 +89,14 @@ export function defineFeature(feature: FeatureModule): FeatureModule {
   return feature
 }
 
-/** Collect the route modules of `src/features/<name>/routes.tsx`, in directory order. */
-export function discoverFeatures(): FeatureModule[] {
-  const modules = import.meta.glob<{ default?: FeatureModule }>('../features/*/routes.tsx', { eager: true })
-  return Object.keys(modules)
-    .sort()
-    .map((path) => modules[path]?.default)
-    .filter((feature): feature is FeatureModule => Boolean(feature && typeof feature.id === 'string'))
-}
-
 export interface Registry {
   features: readonly FeatureModule[]
   nav: readonly NavEntry[]
   settings: readonly SettingsSection[]
   sidePanel: SidePanelDefinition | null
   symbolPath: ((symbol: string) => string) | null
+  /** True when a feature asked for the world and account selection. */
+  usesSelection: boolean
 }
 
 export function buildRegistry(features: readonly FeatureModule[]): Registry {
@@ -112,5 +111,6 @@ export function buildRegistry(features: readonly FeatureModule[]): Registry {
     settings: features.flatMap((feature) => feature.settings ?? []).sort((a, b) => a.order - b.order || a.label.localeCompare(b.label)),
     sidePanel: features.find((feature) => feature.sidePanel)?.sidePanel ?? null,
     symbolPath: features.find((feature) => feature.symbolPath)?.symbolPath ?? null,
+    usesSelection: features.some((feature) => feature.usesSelection === true),
   }
 }

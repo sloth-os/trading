@@ -2,9 +2,9 @@
  * The selected world and account: global context for every market read and every trade.
  *
  * Only the ids are kept (per user, in local storage); names and state always come from the server, and a
- * stored id that the server no longer lists falls back to the live world and its first account. While the
- * simulator routes are not available (`/worlds` answers 404) the context reports `available: false` and the
- * selectors are not shown.
+ * stored id that the server no longer lists falls back to the live world and its first account. While no
+ * feature uses the selection, or the simulator routes are not available (`/worlds` answers 404), the context
+ * reports `available: false` and the selectors are not shown.
  */
 import { useQuery } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react'
@@ -87,10 +87,12 @@ export function resolveSelection(
   return { world, account, accounts: inWorld }
 }
 
-export function SelectionProvider({ children }: { children: ReactNode }) {
+export function SelectionProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   const { user } = useSession()
-  const userId = user?.id ?? null
-  const [stored, setStored] = useLocalSetting<StoredSelection>('selection', NONE, { userId, validate: isStored })
+  // Without a feature that uses the simulator nothing is requested (and nothing is logged as a failed request).
+  const userId = enabled ? (user?.id ?? null) : null
+  const storageUserId = user?.id ?? null
+  const [stored, setStored] = useLocalSetting<StoredSelection>('selection', NONE, { userId: storageUserId, validate: isStored })
 
   const worldsQuery = useQuery({
     queryKey: worldKeys.list(),

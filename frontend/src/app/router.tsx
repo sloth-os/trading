@@ -2,7 +2,8 @@
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 
 import { RouteError } from './ErrorBoundary'
-import { buildRegistry, discoverFeatures, type FeatureModule, type Registry } from './feature'
+import { discoverFeatures } from './discover'
+import { buildRegistry, type FeatureModule, type Registry } from './feature'
 import { RequireAdmin, RequireAnonymous, RequireAuth } from './guards'
 import { NotFoundPage } from './NotFoundPage'
 import { AppShell } from './shell/AppShell'

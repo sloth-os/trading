@@ -51,3 +51,21 @@ export function sortedUnique<T extends { time: ChartTime }>(points: readonly T[]
   for (const point of points) byTime.set(timeToSeconds(point.time), point)
   return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map((entry) => entry[1])
 }
+
+let canvasSupport: boolean | null = null
+
+/**
+ * Whether this environment can draw on a 2D canvas. Without it (very old browsers, locked-down embeds, test
+ * DOMs) the chart library fails later, inside its own render loop, so the charts check first and show their
+ * table view instead.
+ */
+export function canDrawCanvas(): boolean {
+  if (canvasSupport === null) {
+    try {
+      canvasSupport = Boolean(document.createElement('canvas').getContext('2d'))
+    } catch {
+      canvasSupport = false
+    }
+  }
+  return canvasSupport
+}

@@ -1,0 +1,166 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+import { BarList } from './BarList'
+import { HeatmapGrid } from './HeatmapGrid'
+import { CHART_PALETTES } from './palette'
+import { PriceChart } from './PriceChart'
+import { Sparkline } from './Sparkline'
+import { indexSeries, TimeSeriesChart } from './TimeSeriesChart'
+
+const MINUS = '\u2212'
+
+/** The table view: shown directly when the canvas cannot be drawn (jsdom), else behind the toggle. */
+async function openTable(name: RegExp): Promise<HTMLElement> {
+  const existing = screen.queryByRole('table', { name })
+  if (existing) return existing
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Show data table' }))
+  return screen.getByRole('table', { name })
+}
+
+describe('PriceChart', () => {
+  const candles = [
+    { time: '2026-03-02', open: 100, high: 104, low: 99, close: 103, volume: 1_200_000 },
+    { time: '2026-03-03', open: 103, high: 105, low: 101, close: 102, volume: 900_000 },
+    { time: '2026-03-04', open: 102, high: 108, low: 102, close: 107.5, volume: 1_500_000 },
+  ]
+
+  it('offers the candles, overlays and trades as a table', async () => {
+    render(
+      <PriceChart
+        title="AAPL"
+        candles={candles}
+        overlays={[{ id: 'sma', name: 'SMA(2)', data: [{ time: '2026-03-03', value: 102.5 }, { time: '2026-03-04', value: 104.75 }] }]}
+        markers={[{ time: '2026-03-03', side: 'buy' }]}
+      />,
+    )
+    const table = await openTable(/Price data for AAPL/)
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Date', 'Open', 'High', 'Low', 'Close', 'Volume', 'SMA(2)', 'Trades'])
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(3)
+    expect(within(rows[1] as HTMLElement).getByRole('rowheader')).toHaveTextContent('Mar 3, 2026')
+    expect(within(rows[1] as HTMLElement).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['103.00', '105.00', '101.00', '102.00', '900,000', '102.50', 'Buy'])
+    expect(screen.getByRole('list', { name: 'Legend' })).toHaveTextContent('SMA(2)')
+  })
+
+  it('shows empty and error states instead of a blank plot', () => {
+    const { rerender } = render(<PriceChart title="AAPL" candles={[]} />)
+    expect(screen.getByText('No data to show yet')).toBeInTheDocument()
+    rerender(<PriceChart title="AAPL" candles={[]} error={new Error('The market data source is not answering.')} />)
+    expect(screen.getByText('The market data source is not answering.')).toBeInTheDocument()
+  })
+})
+
+describe('TimeSeriesChart', () => {
+  it('indexes series to a common base and offers them as one table with a legend', async () => {
+    const strategy = indexSeries([{ time: '2026-01-02', value: 50_000 }, { time: '2026-01-05', value: 51_000 }, { time: '2026-01-06', value: 49_500 }])
+    const benchmark = indexSeries([{ time: '2026-01-02', value: 400 }, { time: '2026-01-05', value: 402 }, { time: '2026-01-06', value: 404 }])
+    expect(strategy.map((point) => point.value)).toEqual([100, 102, 99])
+    expect(benchmark[0]?.value).toBe(100)
+
+    render(<TimeSeriesChart title="Equity vs benchmark" series={[{ id: 's', name: 'Strategy', data: strategy }, { id: 'b', name: 'Benchmark', data: benchmark }]} />)
+    const legend = screen.getByRole('list', { name: 'Legend' })
+    expect(within(legend).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Strategy', 'Benchmark'])
+    const table = await openTable(/Equity vs benchmark/)
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Date', 'Strategy', 'Benchmark'])
+    const last = within(table).getAllByRole('row')[3] as HTMLElement
+    expect(within(last).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['99.00', '101.00'])
+  })
+})
+
+describe('Sparkline', () => {
+  it('names the trend and carries the points in a hidden table', () => {
+    render(<Sparkline label="Equity, last 5 days" data={[100, 101.5, 99, 104, 103.25]} />)
+    expect(screen.getByRole('img', { name: 'Equity, last 5 days: from 100.00 to 103.25, low 99.00, high 104.00' })).toBeInTheDocument()
+    const table = screen.getByRole('table', { name: 'Equity, last 5 days' })
+    expect(within(table).getAllByRole('row')).toHaveLength(6)
+    expect(within(table).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['100.00', '101.50', '99.00', '104.00', '103.25'])
+  })
+
+  it('says when there is not enough data', () => {
+    render(<Sparkline label="Equity" data={[1]} />)
+    expect(screen.getByLabelText('Equity: not enough data')).toBeInTheDocument()
+  })
+})
+
+describe('HeatmapGrid', () => {
+  const props = {
+    title: 'Monthly returns',
+    rows: ['2025', '2026'],
+    columns: ['Jan', 'Feb', 'Mar'],
+    values: [[0.021, -0.034, 0], [0.012, null]],
+    rowLabel: 'Year',
+    columnLabel: 'Month',
+    valueLabel: 'Return',
+    formatValue: (value: number) => `${value > 0 ? '+' : value < 0 ? MINUS : ''}${Math.abs(value * 100).toFixed(1)}%`,
+  }
+
+  it('labels every cell with its sign and explains the diverging scale', async () => {
+    const user = userEvent.setup()
+    render(<HeatmapGrid variant="diverging" {...props} />)
+    expect(screen.getByRole('gridcell', { name: `Year 2025, month Feb: ${MINUS}3.4%` })).toBeInTheDocument()
+    expect(screen.getByRole('gridcell', { name: 'Year 2026, month Mar: no data' })).toBeInTheDocument()
+    const legend = screen.getByTestId('heatmap-legend')
+    expect(legend).toHaveTextContent(`${MINUS}3.4%`)
+    expect(legend).toHaveTextContent('+3.4%')
+    expect(legend).toHaveTextContent('neutral at 0.0%')
+    await user.hover(screen.getByRole('gridcell', { name: 'Year 2025, month Jan: +2.1%' }))
+    expect(screen.getByTestId('heatmap-tooltip')).toHaveTextContent('2025 · Jan return +2.1%')
+  })
+
+  it('offers the grid as a table', async () => {
+    render(<HeatmapGrid variant="sequential" {...props} />)
+    const table = await openTable(/Return by year and month/)
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Year', 'Jan', 'Feb', 'Mar'])
+    const second = within(table).getAllByRole('row')[2] as HTMLElement
+    expect(within(second).getByRole('rowheader')).toHaveTextContent('2026')
+    expect(within(second).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['+1.2%', '\u2014', '\u2014'])
+  })
+})
+
+describe('BarList', () => {
+  it('is a table of names and signed figures', () => {
+    render(
+      <BarList
+        caption="Contribution by symbol"
+        signed
+        items={[
+          { id: 'AAPL', label: 'AAPL', value: 1250.5 },
+          { id: 'TSLA', label: 'TSLA', value: -430 },
+        ]}
+      />,
+    )
+    const table = screen.getByRole('table', { name: 'Contribution by symbol' })
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(within(rows[0] as HTMLElement).getByRole('rowheader')).toHaveTextContent('AAPL')
+    expect(rows[0]).toHaveTextContent('+1,250.50')
+    expect(rows[0]).toHaveTextContent('\u25B2')
+    expect(rows[1]).toHaveTextContent(`${MINUS}430.00`)
+    expect(rows[1]).toHaveTextContent('\u25BC')
+  })
+
+  it('folds the tail into "Other" and shows an empty state', () => {
+    const items = [5, 4, 3, 2, 1].map((value) => ({ id: `s${value}`, label: `S${value}`, value }))
+    const { rerender } = render(<BarList caption="Usage" items={items} maxItems={3} />)
+    expect(screen.getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['S5', 'S4', 'Other (3)'])
+    rerender(<BarList caption="Usage" items={[]} />)
+    expect(screen.getByText('Nothing to compare yet')).toBeInTheDocument()
+  })
+})
+
+describe('chart palette', () => {
+  it('matches the CSS tokens of both themes', () => {
+    const css = readFileSync(new URL('../styles/tokens.css', import.meta.url), 'utf8')
+    const dark = css.slice(css.indexOf("[data-theme='dark']"))
+    const light = css.slice(0, css.indexOf("[data-theme='dark']"))
+    for (const [block, palette] of [[light, CHART_PALETTES.light], [dark, CHART_PALETTES.dark]] as const) {
+      palette.categorical.forEach((color, index) => expect(block).toContain(`--sq-chart-${index + 1}: ${color};`))
+      expect(block).toContain(`--sq-gain-mark-a: ${palette.gainA};`)
+      expect(block).toContain(`--sq-gain-mark-b: ${palette.gainB};`)
+      expect(block).toContain(`--sq-chart-grid: ${palette.grid};`)
+      expect(block).toContain(`--sq-surface: ${palette.surface};`)
+    }
+  })
+})

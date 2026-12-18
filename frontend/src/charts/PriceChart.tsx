@@ -183,6 +183,10 @@ export function PriceChart({
   useEffect(() => {
     const element = container.current
     if (!element || !mounted) return
+    if (!canDrawCanvas()) {
+      setFailed(true)
+      return
+    }
     let chart: IChartApi
     try {
       chart = createChart(element, chartOptions(theme, daily, timeZone))

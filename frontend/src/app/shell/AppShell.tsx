@@ -56,7 +56,7 @@ export function AppShell({ registry }: { registry: Registry }) {
   }, [location.pathname])
 
   return (
-    <SelectionProvider>
+    <SelectionProvider enabled={registry.usesSelection}>
       <PageContextProvider>
         <div className="flex h-dvh min-h-0 flex-col bg-bg text-fg">
           <a href="#main" className="sr-only-focusable fixed top-2 left-2 z-[70] rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg">
