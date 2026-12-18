@@ -57,6 +57,7 @@ ignore = [
     "RUF002",
     "RUF003",
     "B008",    # FastAPI dependency defaults
+    "ASYNC109",  # explicit timeout parameters are part of the fetcher contract
     "SIM102",  # nested ifs are often clearer than one long condition
     "SIM108",  # ternaries are not always more readable
 ]

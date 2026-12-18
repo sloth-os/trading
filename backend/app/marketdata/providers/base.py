@@ -124,24 +124,26 @@ class Fetcher(Protocol):
 @runtime_checkable
 class MarketDataProvider(Protocol):
     #: Short stable id: ``nasdaq``, ``sina``, ``tencent``, ``coinbase``, ``treasury``, ``synthetic`` …
-    name: str
-    capabilities: frozenset[Capability]
+    name: ClassVar[str]
+    capabilities: ClassVar[frozenset[Capability]]
     #: Asset classes the adapter can serve (``equity``, ``etf``, ``index``, ``crypto``, ``synthetic``).
-    asset_classes: frozenset[str]
+    asset_classes: ClassVar[frozenset[str]]
     #: Host groups the adapter talks to (for status display and per-provider switches).
-    host_groups: tuple[str, ...]
-    max_quote_batch: int
+    host_groups: ClassVar[tuple[str, ...]]
+    max_quote_batch: ClassVar[int]
     #: Basis of :meth:`daily_bars` (``BASIS_*``).
-    bar_basis: str
-    requires_key: bool
+    bar_basis: ClassVar[str]
+    requires_key: ClassVar[bool]
     #: True when quotes are delayed by the source (about 15 minutes for most free sources).
-    delayed: bool
+    delayed: ClassVar[bool]
 
     def provider_symbol(self, instrument: InstrumentRef) -> str | None:
         """The source's symbol for the instrument, or ``None`` when it cannot serve it."""
         ...
 
-    async def quotes(self, instruments: Sequence[InstrumentRef], *, priority: str = PRIORITY_POLLING) -> dict[str, QuoteData]:
+    async def quotes(
+        self, instruments: Sequence[InstrumentRef], *, priority: str = PRIORITY_POLLING
+    ) -> dict[str, QuoteData]:
         """Quotes keyed by canonical symbol; instruments without a usable price are omitted."""
         ...
 
@@ -198,7 +200,9 @@ class BaseProvider:
     def provider_symbol(self, instrument: InstrumentRef) -> str | None:
         return instrument.symbol if instrument.asset_class in self.asset_classes else None
 
-    async def quotes(self, instruments: Sequence[InstrumentRef], *, priority: str = PRIORITY_POLLING) -> dict[str, QuoteData]:
+    async def quotes(
+        self, instruments: Sequence[InstrumentRef], *, priority: str = PRIORITY_POLLING
+    ) -> dict[str, QuoteData]:
         raise self._unsupported("quotes")
 
     async def daily_bars(

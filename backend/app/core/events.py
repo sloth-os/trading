@@ -68,7 +68,7 @@ class EventBus:
         for sub in tuple(self._subs):
             sub.offer(event)
 
-    def emit(self, kind: str, user_id: int | None = None, **data: Any) -> None:
+    def emit(self, kind: str, /, user_id: int | None = None, **data: Any) -> None:
         self.publish(Event(kind=kind, data=data, user_id=user_id))
 
     def subscriber_count(self, user_id: int | None = None) -> int:
