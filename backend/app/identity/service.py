@@ -269,7 +269,7 @@ class IdentityService:
             ).first()
         if row is None:
             raise NotAuthenticated("The session has expired. Sign in again.", code="session_expired")
-        auth_session, user = row.tuple()
+        auth_session, user = row
         if (
             auth_session.revoked_at is not None
             or auth_session.expires_at <= now
@@ -309,7 +309,7 @@ class IdentityService:
             ).first()
         if row is None:
             raise invalid
-        api_token, user = row.tuple()
+        api_token, user = row
         if (
             api_token.revoked_at is not None
             or (api_token.expires_at is not None and api_token.expires_at <= now)
@@ -565,13 +565,38 @@ class IdentityService:
             raise ValueError("SQ_ADMIN_USERNAME is set but SQ_ADMIN_PASSWORD is empty: there is no default password")
         if len(password) < settings.password_min_length:
             raise ValueError(f"SQ_ADMIN_PASSWORD must be at least {settings.password_min_length} characters long")
-        password_hash = await self._hash(password)
-        async with self._db.write_session() as session:
-            user = User(username=username, display_name=username, password_hash=password_hash, role="admin")
-            session.add(user)
-            await session.flush()
-            self._audit(session, "admin.bootstrap", user.id, meta={"promoted": False})
+        user = await self.create_user(username, password, role="admin", audit_action="admin.bootstrap")
         log.info("created the bootstrap administrator account")
+        return user
+
+    async def create_user(
+        self,
+        username: str,
+        password: str,
+        *,
+        role: Literal["admin", "user"] = "user",
+        display_name: str = "",
+        email: str | None = None,
+        audit_action: str = "user.create",
+    ) -> User:
+        """Create a user directly, regardless of the registration mode (bootstrap, tools, tests)."""
+        username = normalize_username(username)
+        password_hash = await self._hash(password)
+        try:
+            async with self._db.write_session() as session:
+                await self._ensure_unique(session, username, email)
+                user = User(
+                    username=username,
+                    display_name=display_name or username,
+                    email=email,
+                    password_hash=password_hash,
+                    role=role,
+                )
+                session.add(user)
+                await session.flush()
+                self._audit(session, audit_action, user.id)
+        except IntegrityError as exc:
+            raise Conflict("That user name or e-mail address is already taken.", code="already_exists") from exc
         return user
 
     async def list_users(
