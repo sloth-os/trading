@@ -251,7 +251,11 @@ def test_every_warmup_rule_is_a_constant_expression_over_the_window_parameters()
         ("bb_upper(close, 20, close)", "argument 3 ('k') of bb_upper() must be a number known before", "close)"),
         ("bb_upper(close, 20, -1)", "must be at least 0", "-1"),
         # argument kinds
-        ("sma(close > open, 5)", "argument 1 ('x') of sma() must be a series, but 'close > open' is a condition", "close >"),
+        (
+            "sma(close > open, 5)",
+            "argument 1 ('x') of sma() must be a series, but 'close > open' is a condition",
+            "close >",
+        ),
         ("abs(close > open)", "must be a number or series", "close >"),
         ("any_in(close, 5)", "argument 1 ('cond') of any_in() must be a condition, but 'close' is a series", "close"),
         ("bars_since(1)", "must be a condition, but '1' is a number", "1)"),
@@ -267,7 +271,11 @@ def test_every_warmup_rule_is_a_constant_expression_over_the_window_parameters()
         ("nz()", "nz() takes 1 to 2 arguments", "nz"),
         ("nz(close, 0, 1)", "nz() takes 1 to 2 arguments", "nz"),
         # operators
-        ("close + (close > open)", "operator '+' needs numbers or series, but its right operand is a condition", "close > open"),
+        (
+            "close + (close > open)",
+            "operator '+' needs numbers or series, but its right operand is a condition",
+            "close > open",
+        ),
         ("(close > open) * 2", "its left operand is a condition", "close > open"),
         ("-(close > open)", "unary '-' needs a number or a series", "close > open"),
         ("not close", "'not' needs a condition, but its operand is a series", "close"),
@@ -324,7 +332,7 @@ def test_environment_changes_follow_parameter_values() -> None:
     node = parse_expression("crossover(sma(close, fast), sma(close, slow))")
     assert analyze(node, TypeEnv({"fast": 5, "slow": 20})).warmup == 20
     assert analyze(node, TypeEnv({"fast": 50, "slow": 200})).warmup == 200
-    with pytest.raises(ExprError, match="must be a whole number, but it is 7.5"):
+    with pytest.raises(ExprError, match=r"must be a whole number, but it is 7\.5"):
         analyze(node, TypeEnv({"fast": 7.5, "slow": 20}))
 
 
