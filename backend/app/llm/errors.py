@@ -516,9 +516,7 @@ def _plain_text(response: httpx2.Response) -> str:
     return re.sub(r"\s+", " ", text).strip()[:_MAX_PROVIDER_MESSAGE]
 
 
-def offending_param(
-    status: int | None, message: str, sent: Iterable[str], body_param: str | None = None
-) -> str | None:
+def offending_param(status: int | None, message: str, sent: Iterable[str], body_param: str | None = None) -> str | None:
     """Which optional parameter of the request does a 400 / 404 / 422 complain about?
 
     Only names that were actually sent are candidates. The structured ``param`` field wins; otherwise the

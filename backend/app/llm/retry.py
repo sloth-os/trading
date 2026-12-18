@@ -78,9 +78,7 @@ class RetryPolicy:
     #: How often a malformed or truncated response is retried.
     protocol_retries: int = 1
 
-    def backoff(
-        self, retry_index: int, *, retry_after: float | None = None, rng: Callable[[], float]
-    ) -> float | None:
+    def backoff(self, retry_index: int, *, retry_after: float | None = None, rng: Callable[[], float]) -> float | None:
         """Seconds to wait before retry number ``retry_index`` (0-based); ``None`` = do not retry."""
         if retry_after is not None:
             if retry_after > self.max_retry_after:

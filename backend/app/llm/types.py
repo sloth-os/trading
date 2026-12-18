@@ -373,6 +373,9 @@ class LLMResult:
     degraded: list[str] = field(default_factory=list)
     #: Upstream requests made for this call (1 + retries + degradations).
     attempts: int = 1
+    #: The model that actually served the turn when the provider substituted the requested one
+    #: (Anthropic server-side refusal fallback); empty otherwise. Callers must show it.
+    fallback_model: str = ""
 
     @property
     def text(self) -> str:
