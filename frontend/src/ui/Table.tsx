@@ -1,7 +1,6 @@
 /** Table primitives, DataTable (sorting, cursor pagination, row actions, states) and Pagination. */
 import { useCallback, useMemo, useState, type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from 'react'
 
-import type { Page } from '@/lib/api/types'
 import { cn } from '@/lib/cn'
 
 import { Button, IconButton } from './Button'
@@ -133,7 +132,7 @@ export interface CursorPager {
   /** Back to the first page (call when filters change). */
   reset: () => void
   /** Props for `Pagination` / `DataTable`, given the page that was loaded. */
-  bind: (loaded: Pick<Page<unknown>, 'next_cursor' | 'items'> | undefined, busy?: boolean) => PaginationProps
+  bind: (loaded: { items: readonly unknown[]; next_cursor?: string | null } | undefined, busy?: boolean) => PaginationProps
 }
 
 /**

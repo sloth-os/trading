@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 import type { Preferences } from './api/types'
 import { resolveTimeZone } from './format/datetime'
-import { useLocalSetting } from './hooks/useLocalSetting'
+import { readSetting, settingKey, useLocalSetting } from './hooks/useLocalSetting'
 import { preferencesOf, useSession } from './session'
 
 export type ThemeChoice = 'system' | 'light' | 'dark'
@@ -70,6 +70,18 @@ export function applyThemeAttributes(theme: ResolvedTheme, convention: ColorConv
   const root = document.documentElement
   root.dataset.theme = theme
   root.dataset.updown = convention === 'red_up' ? 'red-up' : 'green-up'
+}
+
+/** Apply the locally remembered theme without waiting for React or the profile. */
+export function stampStoredTheme(): void {
+  let stored: StoredPrefs = DEFAULTS
+  try {
+    const parsed: unknown = JSON.parse(readSetting(settingKey('prefs')) ?? 'null')
+    if (isStoredPrefs(parsed)) stored = parsed
+  } catch {
+    // Unreadable setting: the defaults apply.
+  }
+  applyThemeAttributes(stored.theme === 'system' ? systemTheme() : stored.theme, stored.color_convention)
 }
 
 export function PreferencesProvider({ children }: { children: ReactNode }) {

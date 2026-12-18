@@ -1,0 +1,38 @@
+/**
+ * Application-wide providers, outermost first: server state, the session, preferences (theme, up / down
+ * colours, time zone), toasts and confirmations. The router is rendered inside them.
+ */
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { useEffect, useState, type ReactNode } from 'react'
+
+import { PreferencesProvider } from '@/lib/preferences'
+import { accountKeys, createQueryClient, notificationKeys, worldKeys } from '@/lib/query'
+import { SessionProvider } from '@/lib/session'
+import { eventStream } from '@/lib/stream/eventStream'
+import { ConfirmProvider, ToastProvider } from '@/ui'
+
+/** Which queries the foundation's resources refresh on which server event. Features register their own. */
+export function registerCoreInvalidations(): () => void {
+  const off = [
+    eventStream.invalidateOn('notification', () => [notificationKeys.all]),
+    eventStream.invalidateOn('world', () => [worldKeys.all]),
+    eventStream.invalidateOn('account', () => [accountKeys.all]),
+  ]
+  return () => off.forEach((remove) => remove())
+}
+
+export function AppProviders({ children, queryClient }: { children: ReactNode; queryClient?: QueryClient }) {
+  const [client] = useState(() => queryClient ?? createQueryClient())
+  useEffect(() => registerCoreInvalidations(), [])
+  return (
+    <QueryClientProvider client={client}>
+      <SessionProvider>
+        <PreferencesProvider>
+          <ToastProvider>
+            <ConfirmProvider>{children}</ConfirmProvider>
+          </ToastProvider>
+        </PreferencesProvider>
+      </SessionProvider>
+    </QueryClientProvider>
+  )
+}
