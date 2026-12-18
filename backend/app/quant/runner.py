@@ -578,20 +578,25 @@ class StrategyRunner:
                     OrderIntent(symbol, "sell", qty=-gap / mark, reduce_only=True, tag=TAG_REBALANCE, ref_price=mark)
                 )
                 funds -= gap
-        buys: list[OrderIntent] = []
-        funds *= BUYING_POWER_HEADROOM
+        # Buys share the available funds proportionally, so a fully invested target keeps its weights.
+        wanted: list[tuple[str, float, float]] = []
         for symbol, _held, mark, gap in gaps:
             if gap < smallest:
                 continue
             if not prepared.data[symbol].has_bar[index]:
                 decision.notes.append(f"{symbol}: no bar on this date, the buy is left for the next rebalance")
                 continue
-            notional = min(gap, funds)
+            wanted.append((symbol, mark, gap))
+        funds *= BUYING_POWER_HEADROOM
+        total = sum(gap for _symbol, _mark, gap in wanted)
+        scale = min(1.0, funds / total) if total > 0 else 0.0
+        buys: list[OrderIntent] = []
+        for symbol, mark, gap in wanted:
+            notional = gap * scale
             if notional < smallest:
                 decision.notes.append(f"{symbol}: rebalance buy skipped, not enough buying power")
                 continue
             buys.append(OrderIntent(symbol, "buy", notional=round(notional, 2), tag=TAG_REBALANCE, ref_price=mark))
-            funds -= notional
         for intent in (*sells, *buys):
             decision.fired[intent.symbol] = [TAG_REBALANCE]
         decision.intents.extend([*sells, *buys])

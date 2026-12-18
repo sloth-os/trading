@@ -92,9 +92,21 @@ def test_unusable_specs_and_overrides_raise_spec_errors():
     with pytest.raises(SpecError, match="unknown field"):
         StrategyRunner({**signal_spec(), "extra": 1})
     with pytest.raises(ValueError, match="not strictly ascending"):
-        StrategyRunner(signal_spec()).prepare({"AAA": flat("AAA", [1, 2]).slice(0, 2).__class__(
-            symbol="AAA", ts=np.array([stamp(1), stamp(0)]), open=np.ones(2), high=np.ones(2), low=np.ones(2),
-            close=np.ones(2), volume=np.ones(2))})
+        StrategyRunner(signal_spec()).prepare(
+            {
+                "AAA": flat("AAA", [1, 2])
+                .slice(0, 2)
+                .__class__(
+                    symbol="AAA",
+                    ts=np.array([stamp(1), stamp(0)]),
+                    open=np.ones(2),
+                    high=np.ones(2),
+                    low=np.ones(2),
+                    close=np.ones(2),
+                    volume=np.ones(2),
+                )
+            }
+        )
     overridden = StrategyRunner(signal_spec(params={"level": {"value": 99}}), {"level": 50}, symbols=["XXX", "YYY"])
     assert overridden.params == {"level": 50.0} and overridden.symbols == ("XXX", "YYY")
 
@@ -189,7 +201,9 @@ def test_atr_stop_and_brackets_are_resolved_at_decision_time():
     assert intent.bracket == Bracket(stop_loss_pct=pytest.approx(0.13), take_profit_pct=0.5)
     assert intent.notional == pytest.approx(1000.0)
 
-    wide = StrategyRunner({**spec, "risk": {"trailing_stop_pct": 0.1, "take_profit_pct": 2.0}, "sizing": {"value": 0.1}})
+    wide = StrategyRunner(
+        {**spec, "risk": {"trailing_stop_pct": 0.1, "take_profit_pct": 2.0}, "sizing": {"value": 0.1}}
+    )
     (intent,) = wide.decide(wide.prepare({"AAA": ohlc("AAA", rows)}), 2, CASH, {}).intents
     # A target of +200 % cannot be a fraction of the fill price for the engine: it becomes a price.
     assert intent.bracket == Bracket(take_profit_price=300.0, trailing_pct=0.1)
@@ -304,16 +318,17 @@ def test_filter_rank_slots_and_fallback_decide_the_weights():
     runner = StrategyRunner(spec)
     assert (runner.symbols, runner.traded_symbols) == (("AAA", "BBB", "CCC"), ("AAA", "BBB", "CCC", "SAFE"))
     decision = runner.decide(runner.prepare(bars), 1, CASH, {})
-    assert {i.symbol: i.notional for i in decision.intents} == {"AAA": 5000.0, "CCC": 5000.0}
+    # Half of equity each, scaled together to 99.5 % of the buying power (room for commissions).
+    assert {i.symbol: i.notional for i in decision.intents} == {"AAA": 4975.0, "CCC": 4975.0}
 
     one_slot = StrategyRunner({**spec, "rebalance": {**spec["rebalance"], "top_n": 1, "max_weight": 0.7}})
     decision = one_slot.decide(one_slot.prepare(bars), 1, CASH, {})
     # CCC wins the slot but is capped at 70 %; the rest goes to the fallback.
-    assert {i.symbol: i.notional for i in decision.intents} == {"CCC": 7000.0, "SAFE": 3000.0}
+    assert {i.symbol: i.notional for i in decision.intents} == {"CCC": 6965.0, "SAFE": 2985.0}
 
     picky = StrategyRunner({**spec, "rebalance": {**spec["rebalance"], "filter": "roc(close, 1) > 15"}})
     decision = picky.decide(picky.prepare(bars), 1, CASH, {})
-    assert {i.symbol: i.notional for i in decision.intents} == {"CCC": 5000.0, "SAFE": 5000.0}
+    assert {i.symbol: i.notional for i in decision.intents} == {"CCC": 4975.0, "SAFE": 4975.0}
 
     lowest = StrategyRunner({**spec, "rebalance": {**spec["rebalance"], "rank_order": "asc", "filter": None}})
     decision = lowest.decide(lowest.prepare(bars), 1, CASH, {})
@@ -325,7 +340,7 @@ def test_score_and_inverse_volatility_weights():
     score = StrategyRunner(rotation(schedule="daily", rank_by="roc(close, 1)", weighting="score"))
     decision = score.decide(score.prepare(bars), 1, CASH, {})
     # Positive scores 10 and 30 share the invested weight 1 : 3; the negative score gets nothing.
-    assert {i.symbol: i.notional for i in decision.intents} == {"AAA": 2500.0, "CCC": 7500.0}
+    assert {i.symbol: i.notional for i in decision.intents} == {"AAA": 2487.5, "CCC": 7462.5}
 
     # Alternating +-1 % and +-3 % returns: volatilities 1 : 3 -> weights 3 : 1.
     calm = [100 * (1.01 if i % 2 else 1 / 1.01) for i in range(12)]
@@ -340,7 +355,7 @@ def test_score_and_inverse_volatility_weights():
     ]
     weights = {i.symbol: i.notional / 10_000 for i in inverse.decide(prepared, 11, CASH, {}).intents}
     assert weights["AAA"] / weights["BBB"] == pytest.approx(3.0, rel=0.02)
-    assert sum(weights.values()) == pytest.approx(1.0)
+    assert sum(weights.values()) == pytest.approx(0.995)
 
 
 def test_rebalance_orders_are_differences_with_sells_first_and_a_drift_trigger():
@@ -362,11 +377,9 @@ def test_rebalance_orders_are_differences_with_sells_first_and_a_drift_trigger()
     assert [(i.symbol, i.side, i.qty, i.notional, i.reduce_only) for i in decision.intents] == [
         ("AAA", "sell", 10.0, None, True),
         ("CCC", "sell", 50, None, True),
-        ("BBB", "buy", None, 3000.0, False),
+        # 1000 cash + 2000 expected from the two sells fund the buy, less the 0.5 % headroom.
+        ("BBB", "buy", None, 2985.0, False),
     ]
-    # 1000 cash + 2000 from the sells = 3000: the buy fits exactly under the 99.5 % headroom rule?
-    # No: 3000 * 0.995 = 2985 would be too little, the buying power counted is 1000 + 1000 + 1000.
-    assert decision.intents[-1].notional == 3000.0 - 0.0 or decision.intents[-1].notional == 2985.0
 
     banded = StrategyRunner({**spec, "rebalance": {**spec["rebalance"], "drift_threshold": 0.2}})
     near = PortfolioView(
@@ -384,11 +397,20 @@ def test_to_order_request_maps_quantities_and_brackets():
     whole = AccountSettings(allow_fractional=False)
     instrument = InstrumentInfo("AAA")
     entry = OrderIntent(
-        "AAA", "buy", notional=1234.567, bracket=Bracket(stop_loss_pct=0.0812345678, take_profit_price=300.0), tag="entry_long"
+        "AAA",
+        "buy",
+        notional=1234.567,
+        bracket=Bracket(stop_loss_pct=0.0812345678, take_profit_price=300.0),
+        tag="entry_long",
     )
     request = to_order_request(entry, instrument, whole, source="bot", source_ref="deployment:7")
     assert isinstance(request, OrderRequest)
-    assert (request.side, request.type, request.notional, request.qty) == (Side.BUY, OrderType.MARKET, Decimal("1234.57"), None)
+    assert (request.side, request.type, request.notional, request.qty) == (
+        Side.BUY,
+        OrderType.MARKET,
+        Decimal("1234.57"),
+        None,
+    )
     assert (request.stop_loss.pct, request.take_profit.price) == (Decimal("0.081235"), Decimal("300.0000"))
     assert (request.source, request.source_ref, request.meta, request.note) == (
         "bot",
@@ -400,7 +422,9 @@ def test_to_order_request_maps_quantities_and_brackets():
     assert to_order_request(closing, instrument, whole).qty == Decimal("12")
     assert to_order_request(closing, instrument, AccountSettings()).qty == Decimal("12.900000")
     assert to_order_request(OrderIntent("AAA", "sell", qty=0.4, reduce_only=True), instrument, whole) is None
-    trailing = to_order_request(OrderIntent("AAA", "buy", notional=100, bracket=Bracket(trailing_pct=0.1)), instrument, whole)
+    trailing = to_order_request(
+        OrderIntent("AAA", "buy", notional=100, bracket=Bracket(trailing_pct=0.1)), instrument, whole
+    )
     assert trailing.trailing_stop.percent == Decimal("0.1") and trailing.stop_loss is None
 
 
@@ -409,7 +433,9 @@ def test_portfolio_view_and_submit_intents_on_an_engine_account():
     instruments = {"AAA": InstrumentInfo("AAA"), "BBB": InstrumentInfo("BBB")}
     state = AccountState(kind="cash", cash=Decimal("10000.00"), settings=AccountSettings(slippage_bps=Decimal(0)))
     effects = Effects()
-    entry = OrderIntent("AAA", "buy", notional=9800.0, bracket=Bracket(stop_loss_pct=0.1), tag="entry_long", ref_price=100.0)
+    entry = OrderIntent(
+        "AAA", "buy", notional=9800.0, bracket=Bracket(stop_loss_pct=0.1), tag="entry_long", ref_price=100.0
+    )
     submission = submit_intents(state, [entry], instruments, {}, now, effects)
     assert submission.orders[0][1].status.value == "new" and submission.skipped == []
     later = datetime(2024, 1, 3, tzinfo=UTC)
