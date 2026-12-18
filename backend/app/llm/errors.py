@@ -239,7 +239,7 @@ def extract_error_fields(body: Any, raw_text: str = "") -> ErrorFields:
         try:
             parsed = json.loads(body)
         except ValueError:
-            return ErrorFields(message=body or raw_text)
+            return ErrorFields(message=raw_text or _strip_markup(body))
         if not isinstance(parsed, (dict, list)):
             return ErrorFields(message=body)
         return extract_error_fields(parsed, raw_text)
@@ -505,15 +505,19 @@ def map_exception(exc: BaseException, *, redactor: Redactor, host: str = "") -> 
     return protocol_error(f"unexpected {type(exc).__name__}", retryable=False)
 
 
-def _plain_text(response: httpx2.Response) -> str:
-    """Start of a non-JSON error body with markup removed; empty when the body was not read."""
-    try:
-        text = response.text
-    except (httpx2.ResponseNotRead, httpx2.StreamError, UnicodeDecodeError):
-        return ""
+def _strip_markup(text: str) -> str:
+    """The start of a non-JSON body as one line of text, without HTML markup."""
     if "<" in text and ">" in text:
         text = re.sub(r"(?s)<(script|style)\b.*?</\1>|<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()[:_MAX_PROVIDER_MESSAGE]
+
+
+def _plain_text(response: httpx2.Response) -> str:
+    """Start of a non-JSON error body with markup removed; empty when the body was not read."""
+    try:
+        return _strip_markup(response.text)
+    except (httpx2.ResponseNotRead, httpx2.StreamError, UnicodeDecodeError):
+        return ""
 
 
 def offending_param(status: int | None, message: str, sent: Iterable[str], body_param: str | None = None) -> str | None:

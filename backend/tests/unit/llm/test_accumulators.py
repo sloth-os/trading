@@ -24,9 +24,7 @@ def run_openai(chunks: list[dict[str, Any]], **options: Any) -> tuple[OpenAIStre
     return accumulator, events + accumulator.finish()
 
 
-def run_anthropic(
-    events: list[dict[str, Any]], **options: Any
-) -> tuple[AnthropicStreamAccumulator, list[StreamEvent]]:
+def run_anthropic(events: list[dict[str, Any]], **options: Any) -> tuple[AnthropicStreamAccumulator, list[StreamEvent]]:
     accumulator = AnthropicStreamAccumulator(**options)
     out = [event for item in events for event in accumulator.feed(item)]
     return accumulator, out + accumulator.finish()
@@ -82,7 +80,10 @@ def test_openai_text_and_interleaved_parallel_tool_calls() -> None:
     assert usage is not None and (usage.input_tokens, usage.output_tokens, usage.estimated) == (9, 20, False)
     native = accumulator.native_message()
     assert native["content"] == "Hello"
-    assert [call["function"]["arguments"] for call in native["tool_calls"]] == ['{"symbol":"AAPL"}', '{"symbol":"MSFT"}']
+    assert [call["function"]["arguments"] for call in native["tool_calls"]] == [
+        '{"symbol":"AAPL"}',
+        '{"symbol":"MSFT"}',
+    ]
 
 
 def test_openai_tool_call_quirks_missing_index_id_object_arguments_wrong_finish() -> None:
@@ -101,7 +102,9 @@ def test_openai_tool_call_quirks_missing_index_id_object_arguments_wrong_finish(
     _, events = run_openai(
         [
             chunk({"tool_calls": [{"index": 0, "id": "x1", "function": {"name": "f", "arguments": "{}"}}]}),
-            chunk({"tool_calls": [{"index": 0, "id": "x2", "function": {"name": "g", "arguments": '{"b":2}'}}]}, "stop"),
+            chunk(
+                {"tool_calls": [{"index": 0, "id": "x2", "function": {"name": "g", "arguments": '{"b":2}'}}]}, "stop"
+            ),
         ]
     )
     assert_invariants(events)
@@ -171,11 +174,14 @@ def test_openai_usage_placement_variants_and_estimation() -> None:
     groq = {"choices": [], "x_groq": {"usage": {"prompt_tokens": 2, "completion_tokens": 3}}}
     for chunks, expected in (
         ([on_content_chunk], (4, 2)),
-        ([chunk({"content": "x"}, "stop"), {"choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 1}}], (5, 1)),
+        (
+            [chunk({"content": "x"}, "stop"), {"choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 1}}],
+            (5, 1),
+        ),
         ([chunk({"content": "x"}, "stop"), groq], (2, 3)),
     ):
         usage = run_openai(chunks)[1][-2].usage
-        assert usage is not None and (usage.input_tokens, usage.output_tokens, usage.estimated) == expected + (False,)
+        assert usage is not None and (usage.input_tokens, usage.output_tokens, usage.estimated) == (*expected, False)
 
     estimated = run_openai([chunk({"content": "x" * 40}, "stop")], prompt_chars=400)[1][-2].usage
     assert estimated is not None and estimated.estimated
@@ -241,7 +247,11 @@ def test_openai_error_objects_and_complete_bodies() -> None:
 def test_anthropic_standard_stream_with_thinking_and_parallel_tools() -> None:
     stream = [
         message_start(input_tokens=5, output_tokens=0),
-        {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+        },
         {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm"}},
         {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}},
         {"type": "content_block_stop", "index": 0},
@@ -329,7 +339,9 @@ def test_anthropic_truncated_streams_and_error_events() -> None:
     assert run_anthropic([])[1][-1].reason is StopReason.ERROR
     assert run_anthropic([message_start(), {"type": "message_stop"}])[1][-1].reason is StopReason.ERROR
     with pytest.raises(ProviderStreamError) as caught:
-        run_anthropic([message_start(), {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}])
+        run_anthropic(
+            [message_start(), {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}]
+        )
     assert caught.value.body["error"]["type"] == "overloaded_error"
 
 

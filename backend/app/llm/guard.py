@@ -208,7 +208,15 @@ class _ResolutionFailed(Exception):
 async def _resolve_checked(
     policy: EgressPolicy, resolver: Resolver, host: str, port: int, timeout: float | None
 ) -> list[str]:
-    """The addresses of ``host`` after the policy check, in resolution order."""
+    """The addresses of ``host`` after the policy check, in resolution order. An IP literal is its own
+    address; names in other notations (``2130706433``, ``127.1``) go through the resolver like any name."""
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        pass
+    else:
+        policy.check_addresses(host, port, [host])
+        return [host]
     try:
         async with asyncio.timeout(timeout if timeout is not None else _RESOLVE_TIMEOUT_SECONDS):
             addresses = list(dict.fromkeys(await resolver(host, port)))
