@@ -271,12 +271,17 @@ def submit_order(
     effects: Effects,
     *,
     account_active: bool = True,
+    extra_buying_power: Decimal = ZERO,
 ) -> Order:
     """Validate ``req`` and add the resulting order (and its bracket legs) to the book.
 
     ``ref_price`` is the latest price visible in the account's world and ``marks`` the prices of the
     account's holdings. The returned order has status ``new``, or ``rejected`` with a reason; rejected
     orders are reported through ``effects`` too so that the attempt is recorded.
+
+    ``extra_buying_power`` is credited in the buying-power check of this order only. A batch that sells
+    before it buys (a portfolio rebalance) passes the expected proceeds of the sells it has already
+    submitted; the funds check at fill time is unaffected, so the account still cannot overspend.
     """
     settings = state.settings
     quantum = instrument.qty_quantum(settings)
@@ -370,11 +375,12 @@ def submit_order(
                 required = opening
             else:
                 required = opening + commission_for(settings.commission, opening_qty, est_price, opening)
-            if required > val.buying_power:
+            available_power = val.buying_power + max(ZERO, extra_buying_power)
+            if required > available_power:
                 return reject(
                     RejectReason.INSUFFICIENT_BUYING_POWER,
                     required=str(required),
-                    available=str(val.buying_power),
+                    available=str(available_power),
                 )
 
     if order.type is OrderType.TRAILING_STOP:
