@@ -1,0 +1,468 @@
+"""Equity snapshots and the performance report computed from them.
+
+Snapshots are floats for analytics; the exact books live in the ledger. Performance is time-weighted so
+that deposits and withdrawals do not distort it: for consecutive end-of-day snapshots
+``r_t = (E_t - F_t) / E_{t-1} - 1`` where ``F_t`` is the net external cash flow of day *t*.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Final, Protocol
+
+import numpy as np
+from numpy.typing import NDArray
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.sim import Account, EquitySnapshot
+from app.engine.types import Valuation
+from app.marketdata.types import BarData, date_to_epoch
+
+__all__ = [
+    "BenchmarkComparison",
+    "PerformanceMetrics",
+    "PerformanceReport",
+    "RoundTrip",
+    "TradeStats",
+    "build_report",
+    "compute_metrics",
+    "delete_snapshots",
+    "load_snapshots",
+    "round_trips",
+    "trade_stats",
+    "twr_returns",
+    "write_snapshot",
+]
+
+FloatArray = NDArray[np.float64]
+
+KIND_EOD: Final = "eod"
+KIND_INTRADAY: Final = "intraday"
+_DAYS_PER_YEAR: Final = 365.25
+_ZERO = Decimal("0")
+
+
+# --------------------------------------------------------------------------------------------------
+# Storage
+# --------------------------------------------------------------------------------------------------
+
+
+async def write_snapshot(
+    session: AsyncSession, account: Account, valuation: Valuation, ts: datetime, kind: str = KIND_EOD
+) -> EquitySnapshot:
+    """Insert or overwrite the snapshot of ``account`` at ``ts`` (idempotent per timestamp).
+
+    An end-of-day snapshot records the external cash flow since the previous one, derived from the
+    account's cumulative net deposits, so it stays correct however often a day is re-processed.
+    """
+    net_flow = 0.0
+    if kind == KIND_EOD:
+        booked = await session.scalar(
+            select(func.coalesce(func.sum(EquitySnapshot.net_flow), 0.0)).where(
+                EquitySnapshot.account_id == account.id, EquitySnapshot.kind == KIND_EOD, EquitySnapshot.ts < ts
+            )
+        )
+        net_flow = float(account.net_deposits - account.starting_cash) - float(booked or 0.0)
+    row = await session.get(EquitySnapshot, (account.id, ts))
+    if row is None:
+        row = EquitySnapshot(account_id=account.id, ts=ts)
+        session.add(row)
+    elif row.kind == KIND_EOD and kind != KIND_EOD:
+        return row  # never downgrade an end-of-day snapshot
+    row.kind = kind
+    row.equity = float(valuation.equity)
+    row.cash = float(valuation.cash)
+    row.long_value = float(valuation.long_value)
+    row.short_value = float(valuation.short_value)
+    row.net_flow = net_flow
+    return row
+
+
+async def load_snapshots(
+    session: AsyncSession,
+    account_id: int,
+    *,
+    kind: str | None = KIND_EOD,
+    start: datetime | None = None,
+    limit: int | None = None,
+) -> list[EquitySnapshot]:
+    """Snapshots in ascending time; with ``limit`` the latest ``limit`` of them."""
+    query = select(EquitySnapshot).where(EquitySnapshot.account_id == account_id)
+    if kind is not None:
+        query = query.where(EquitySnapshot.kind == kind)
+    if start is not None:
+        query = query.where(EquitySnapshot.ts >= start)
+    if limit is None:
+        return list((await session.scalars(query.order_by(EquitySnapshot.ts))).all())
+    rows = (await session.scalars(query.order_by(EquitySnapshot.ts.desc()).limit(limit))).all()
+    return list(reversed(rows))
+
+
+async def delete_snapshots(session: AsyncSession, account_id: int) -> None:
+    await session.execute(delete(EquitySnapshot).where(EquitySnapshot.account_id == account_id))
+
+
+# --------------------------------------------------------------------------------------------------
+# Return metrics
+# --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PerformanceMetrics:
+    """Metrics of one return series. Fractions, not percentages; ``None`` when not computable."""
+
+    periods: int
+    total_return: float
+    cagr: float | None
+    volatility: float | None
+    sharpe: float | None
+    sortino: float | None
+    #: Largest peak-to-trough decline as a non-positive fraction (-0.25 = a 25 % drawdown).
+    max_drawdown: float
+    best_period: float | None
+    worst_period: float | None
+
+
+def twr_returns(equity: FloatArray, flows: FloatArray) -> FloatArray:
+    """Time-weighted period returns ``r_t = (E_t - F_t) / E_{t-1} - 1`` for ``t = 1 … n-1``.
+
+    ``flows[t]`` is the net external cash flow between snapshot ``t-1`` and ``t``. A period that starts
+    without equity has no defined return and counts as zero.
+    """
+    if len(equity) < 2:
+        return np.empty(0, dtype=np.float64)
+    previous = equity[:-1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        returns = (equity[1:] - flows[1:]) / previous - 1.0
+    result: FloatArray = np.where(previous > 0, returns, 0.0)
+    return result
+
+
+def _growth(returns: FloatArray) -> FloatArray:
+    """Value of one unit invested at the start, including the starting point."""
+    curve: FloatArray = np.concatenate(([1.0], np.cumprod(1.0 + returns)))
+    return curve
+
+
+def compute_metrics(
+    returns: FloatArray, *, years: float, risk_free_rate: float = 0.0, periods_per_year: int = 252
+) -> PerformanceMetrics:
+    """Metrics of period ``returns`` spanning ``years`` calendar years."""
+    count = len(returns)
+    if count == 0:
+        return PerformanceMetrics(0, 0.0, None, None, None, None, 0.0, None, None)
+    curve = _growth(returns)
+    total = float(curve[-1] - 1.0)
+    cagr = None
+    if years > 0 and curve[-1] > 0:
+        cagr = float(curve[-1] ** (1.0 / years) - 1.0) if years >= 1.0 / _DAYS_PER_YEAR else None
+    peaks = np.maximum.accumulate(curve)
+    drawdown = float(np.min(curve / peaks - 1.0))
+
+    volatility = sharpe = sortino = None
+    rf_period = risk_free_rate / periods_per_year
+    excess = returns - rf_period
+    if count >= 2:
+        deviation = float(np.std(returns, ddof=1))
+        volatility = deviation * math.sqrt(periods_per_year)
+        if deviation > 1e-12:
+            sharpe = float(np.mean(excess)) / deviation * math.sqrt(periods_per_year)
+        downside = float(np.sqrt(np.mean(np.minimum(excess, 0.0) ** 2)))
+        if downside > 1e-12:
+            sortino = float(np.mean(excess)) / downside * math.sqrt(periods_per_year)
+    return PerformanceMetrics(
+        periods=count,
+        total_return=total,
+        cagr=cagr,
+        volatility=volatility,
+        sharpe=sharpe,
+        sortino=sortino,
+        max_drawdown=drawdown,
+        best_period=float(np.max(returns)),
+        worst_period=float(np.min(returns)),
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+# Round trips
+# --------------------------------------------------------------------------------------------------
+
+
+class FillLike(Protocol):
+    """What :func:`round_trips` reads from a fill (ORM rows and engine fills both qualify)."""
+
+    @property
+    def symbol(self) -> str: ...
+    @property
+    def side(self) -> str: ...
+    @property
+    def qty(self) -> Decimal: ...
+    @property
+    def price(self) -> Decimal: ...
+    @property
+    def commission(self) -> Decimal: ...
+    @property
+    def realized_pnl(self) -> Decimal: ...
+    @property
+    def ts(self) -> datetime: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RoundTrip:
+    """A position from the fill that opened it to the fill that closed it (or still open)."""
+
+    symbol: str
+    direction: str  # long | short
+    #: Total quantity bought (long) or sold short over the life of the position.
+    qty: Decimal
+    entry_ts: datetime
+    exit_ts: datetime | None
+    entry_price: Decimal
+    exit_price: Decimal | None
+    #: Realized profit before fees.
+    realized_pnl: Decimal
+    fees: Decimal
+    is_open: bool
+
+    @property
+    def net_pnl(self) -> Decimal:
+        return self.realized_pnl - self.fees
+
+    @property
+    def holding_seconds(self) -> float | None:
+        return None if self.exit_ts is None else (self.exit_ts - self.entry_ts).total_seconds()
+
+
+@dataclass(slots=True)
+class _OpenTrip:
+    symbol: str
+    direction: str
+    entry_ts: datetime
+    position: Decimal = _ZERO  # absolute open quantity
+    opened_qty: Decimal = _ZERO
+    opened_notional: Decimal = _ZERO
+    closed_qty: Decimal = _ZERO
+    closed_notional: Decimal = _ZERO
+    realized: Decimal = _ZERO
+    fees: Decimal = _ZERO
+
+    def finish(self, exit_ts: datetime | None) -> RoundTrip:
+        return RoundTrip(
+            symbol=self.symbol,
+            direction=self.direction,
+            qty=self.opened_qty,
+            entry_ts=self.entry_ts,
+            exit_ts=exit_ts,
+            entry_price=self.opened_notional / self.opened_qty,
+            exit_price=None if self.closed_qty == 0 else self.closed_notional / self.closed_qty,
+            realized_pnl=self.realized,
+            fees=self.fees,
+            is_open=exit_ts is None,
+        )
+
+
+def round_trips(fills: Sequence[FillLike]) -> list[RoundTrip]:
+    """Reconstruct round trips from fills given in execution order.
+
+    A fill that takes a position through zero closes one trip and opens the next; its commission is
+    split by quantity. Trips still open are returned last-in-order with ``is_open`` set.
+    """
+    open_trips: dict[str, _OpenTrip] = {}
+    done: list[RoundTrip] = []
+    for fill in fills:
+        remaining = fill.qty
+        buy = fill.side == "buy"
+        trip = open_trips.get(fill.symbol)
+        if trip is not None and (trip.direction == "long") != buy:
+            closing = min(remaining, trip.position)
+            share = closing / fill.qty
+            trip.position -= closing
+            trip.closed_qty += closing
+            trip.closed_notional += closing * fill.price
+            trip.realized += fill.realized_pnl
+            trip.fees += fill.commission * share
+            remaining -= closing
+            if trip.position == 0:
+                done.append(trip.finish(fill.ts))
+                del open_trips[fill.symbol]
+                trip = None
+        if remaining > 0:
+            if trip is None:
+                trip = open_trips[fill.symbol] = _OpenTrip(fill.symbol, "long" if buy else "short", fill.ts)
+            trip.position += remaining
+            trip.opened_qty += remaining
+            trip.opened_notional += remaining * fill.price
+            trip.fees += fill.commission * (remaining / fill.qty)
+    done.extend(trip.finish(None) for trip in open_trips.values())
+    return done
+
+
+@dataclass(frozen=True, slots=True)
+class TradeStats:
+    closed: int
+    open: int
+    wins: int
+    losses: int
+    win_rate: float | None
+    #: Gross profit divided by gross loss (``None`` without losing trades).
+    profit_factor: float | None
+    average_win: float | None
+    average_loss: float | None
+    average_holding_days: float | None
+
+
+def trade_stats(trips: Sequence[RoundTrip]) -> TradeStats:
+    closed = [trip for trip in trips if not trip.is_open]
+    results = [float(trip.net_pnl) for trip in closed]
+    wins = [value for value in results if value > 0]
+    losses = [value for value in results if value < 0]
+    holding = [trip.holding_seconds for trip in closed if trip.holding_seconds is not None]
+    return TradeStats(
+        closed=len(closed),
+        open=len(trips) - len(closed),
+        wins=len(wins),
+        losses=len(losses),
+        win_rate=len(wins) / len(closed) if closed else None,
+        profit_factor=sum(wins) / -sum(losses) if losses else None,
+        average_win=sum(wins) / len(wins) if wins else None,
+        average_loss=sum(losses) / len(losses) if losses else None,
+        average_holding_days=sum(holding) / len(holding) / 86_400 if holding else None,
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+# The report
+# --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkComparison:
+    symbol: str
+    metrics: PerformanceMetrics
+    #: Account return minus benchmark return over the same snapshots.
+    excess_return: float
+    beta: float | None
+    correlation: float | None
+    #: Benchmark value indexed to 1.0 at the first snapshot, one entry per snapshot.
+    curve: list[float] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class PerformanceReport:
+    start: datetime | None
+    end: datetime | None
+    start_equity: float | None
+    end_equity: float | None
+    #: Deposits minus withdrawals after the first snapshot.
+    net_flow: float
+    metrics: PerformanceMetrics
+    trades: TradeStats
+    benchmark: BenchmarkComparison | None
+    #: Snapshot timestamps and the account's time-weighted value indexed to 1.0 at the first snapshot.
+    timestamps: list[datetime] = field(default_factory=list)
+    curve: list[float] = field(default_factory=list)
+
+
+def _session_day(ts: datetime) -> date:
+    return ts.astimezone(UTC).date()
+
+
+def _benchmark_levels(bars: BarData, days: Sequence[date]) -> FloatArray | None:
+    """The benchmark's last close on or before each day; ``None`` unless every day has one."""
+    if bars.is_empty:
+        return None
+    keys = np.asarray([date_to_epoch(day) for day in days], dtype=np.int64)
+    index = np.searchsorted(bars.ts, keys, side="right") - 1
+    if int(index.min()) < 0:
+        return None
+    levels: FloatArray = bars.close[index]
+    return levels if bool(np.all(levels > 0)) else None
+
+
+def _compare(
+    symbol: str,
+    bars: BarData,
+    days: Sequence[date],
+    returns: FloatArray,
+    account: PerformanceMetrics,
+    *,
+    years: float,
+    risk_free_rate: float,
+    periods_per_year: int,
+) -> BenchmarkComparison | None:
+    levels = _benchmark_levels(bars, days)
+    if levels is None or len(levels) < 2:
+        return None
+    bench_returns: FloatArray = levels[1:] / levels[:-1] - 1.0
+    metrics = compute_metrics(
+        bench_returns, years=years, risk_free_rate=risk_free_rate, periods_per_year=periods_per_year
+    )
+    beta = correlation = None
+    if len(returns) >= 3:
+        variance = float(np.var(bench_returns, ddof=1))
+        deviation = float(np.std(returns, ddof=1))
+        if variance > 1e-18:
+            covariance = float(np.cov(returns, bench_returns, ddof=1)[0, 1])
+            beta = covariance / variance
+            if deviation > 1e-12:
+                correlation = covariance / (deviation * math.sqrt(variance))
+    return BenchmarkComparison(
+        symbol=symbol,
+        metrics=metrics,
+        excess_return=account.total_return - metrics.total_return,
+        beta=beta,
+        correlation=correlation,
+        curve=[float(value) for value in levels / levels[0]],
+    )
+
+
+def build_report(
+    snapshots: Sequence[EquitySnapshot],
+    fills: Sequence[FillLike],
+    *,
+    benchmark_symbol: str = "",
+    benchmark_bars: BarData | None = None,
+    risk_free_rate: float = 0.0,
+    periods_per_year: int = 252,
+) -> PerformanceReport:
+    """The performance report of an account from its end-of-day snapshots (ascending) and its fills."""
+    trades = trade_stats(round_trips(fills))
+    if not snapshots:
+        empty = compute_metrics(np.empty(0, dtype=np.float64), years=0.0)
+        return PerformanceReport(None, None, None, None, 0.0, empty, trades, None)
+
+    equity = np.asarray([row.equity for row in snapshots], dtype=np.float64)
+    flows = np.asarray([row.net_flow for row in snapshots], dtype=np.float64)
+    timestamps = [row.ts for row in snapshots]
+    returns = twr_returns(equity, flows)
+    years = (timestamps[-1] - timestamps[0]).total_seconds() / 86_400 / _DAYS_PER_YEAR
+    metrics = compute_metrics(returns, years=years, risk_free_rate=risk_free_rate, periods_per_year=periods_per_year)
+    benchmark = None
+    if benchmark_bars is not None and benchmark_symbol:
+        benchmark = _compare(
+            benchmark_symbol,
+            benchmark_bars,
+            [_session_day(ts) for ts in timestamps],
+            returns,
+            metrics,
+            years=years,
+            risk_free_rate=risk_free_rate,
+            periods_per_year=periods_per_year,
+        )
+    return PerformanceReport(
+        start=timestamps[0],
+        end=timestamps[-1],
+        start_equity=float(equity[0]),
+        end_equity=float(equity[-1]),
+        net_flow=float(flows[1:].sum()),
+        metrics=metrics,
+        trades=trades,
+        benchmark=benchmark,
+        timestamps=timestamps,
+        curve=[float(value) for value in _growth(returns)],
+    )

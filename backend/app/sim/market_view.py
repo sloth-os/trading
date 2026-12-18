@@ -1,0 +1,348 @@
+"""Market data as one world sees it.
+
+:class:`WorldMarket` is the only way routers, bots and AI tools read market data for a world. In the live
+world it passes requests on to the market data facade. In a replay world it clips everything to the world
+clock: bars end at the last completed session, quotes are synthesized from the cursor bar, news and
+corporate actions stop at the world's present, and figures that are not stored point in time are withheld.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Final
+
+from app.core.errors import NotFound
+from app.engine.costs import to_price
+from app.marketdata.api import MarketData, TradingCalendar
+from app.marketdata.symbols import is_synthetic_symbol
+from app.marketdata.types import (
+    TIMEFRAME_DAILY,
+    ActionData,
+    BarData,
+    InstrumentRef,
+    NewsData,
+    QuoteData,
+    SearchHit,
+    epoch_to_date,
+)
+from app.sim.worlds import WorldView, session_close
+
+__all__ = ["SYNTHETIC_BENCHMARK", "WorldClock", "WorldMarket"]
+
+#: Benchmark of synthetic worlds: the generated broad-market fund.
+SYNTHETIC_BENCHMARK: Final = "SYN-MKTX"
+
+#: Profile entries that describe the instrument itself rather than its present state.
+_TIMELESS_PROFILE_KEYS: Final = frozenset(
+    {
+        "symbol",
+        "name",
+        "exchange",
+        "asset_class",
+        "kind",
+        "sector",
+        "industry",
+        "description",
+        "currency",
+        "calendar",
+        "country",
+        "website",
+        "source",
+        "synthetic",
+    }
+)
+_FINANCIALS_WITHHELD: Final = (
+    "Financial statements are not stored point in time; they are hidden in replay worlds so that later "
+    "figures cannot leak into the past."
+)
+_PROFILE_WITHHELD: Final = "Present-day figures are hidden in replay worlds: "
+_NEWS_WITHHELD_LIMIT: Final = 200
+
+
+@dataclass(frozen=True, slots=True)
+class WorldClock:
+    """Session state of a world for clock displays."""
+
+    world_id: int
+    kind: str
+    now: datetime
+    #: ``pre`` | ``regular`` | ``post`` | ``closed``. A replay world always stands at a close.
+    state: str
+    last_session: date | None
+    next_open: datetime | None
+    next_close: datetime | None
+    status: str
+    phase: str
+
+
+class WorldMarket:
+    """Market data clipped to a world's clock."""
+
+    def __init__(self, market_data: MarketData, view: WorldView, *, benchmark_symbol: str = "SPY") -> None:
+        self._md = market_data
+        self.view = view
+        self._benchmark = benchmark_symbol
+
+    # ------------------------------------------------------------------ clock and calendars
+
+    @property
+    def calendar(self) -> TradingCalendar:
+        return self._md.calendar(self.view.calendar)
+
+    def calendar_for(self, instrument: InstrumentRef) -> TradingCalendar:
+        return self._md.calendar_for(instrument)
+
+    @property
+    def benchmark_symbol(self) -> str:
+        return SYNTHETIC_BENCHMARK if self.view.synthetic else self._benchmark
+
+    def clock(self) -> WorldClock:
+        view = self.view
+        calendar = self.calendar
+        if view.is_live:
+            session = calendar.session_at(view.now)
+            state = calendar.market_state(view.now)
+            next_open: datetime | None = calendar.next_open(view.now)
+            next_close = session.close if session is not None else None
+            if next_close is None and next_open is not None:
+                following = calendar.session_at(next_open)
+                next_close = None if following is None else following.close
+        else:
+            state = "closed"
+            next_open = next_close = None
+            if view.last_session is not None and not view.finished:
+                following = calendar.session(calendar.next_session(view.last_session))
+                if following is not None:
+                    next_open, next_close = following.open, session_close(calendar, following.day)
+        return WorldClock(
+            world_id=view.id,
+            kind=view.kind,
+            now=view.now,
+            state=state,
+            last_session=view.last_session,
+            next_open=next_open,
+            next_close=next_close,
+            status=view.status,
+            phase=view.phase,
+        )
+
+    def _clip(self, end: date | None) -> date | None:
+        """The latest session date a reader may ask for (``None`` = whatever the facade serves)."""
+        if self.view.is_live:
+            return end
+        last = self.view.last_session
+        if last is None:
+            raise RuntimeError("a replay world always has a last session")
+        return last if end is None else min(end, last)
+
+    # ------------------------------------------------------------------ instruments
+
+    def _check_visible(self, instrument: InstrumentRef) -> InstrumentRef:
+        if self.view.synthetic and not is_synthetic_symbol(instrument.symbol):
+            raise NotFound("Only generated instruments (SYN-...) exist in a synthetic world.", code="unknown_symbol")
+        return instrument
+
+    async def resolve(self, symbol: str) -> InstrumentRef:
+        """The instrument of ``symbol`` in this world; ``NotFound(code="unknown_symbol")`` otherwise."""
+        return self._check_visible(await self._md.resolve(symbol))
+
+    async def resolve_many(self, symbols: Sequence[str]) -> dict[str, InstrumentRef]:
+        """Instruments keyed by the symbol as given (upper-cased); unknown or invisible ones are omitted."""
+        found = await self._md.resolve_many(symbols)
+        if not self.view.synthetic:
+            return found
+        return {key: ref for key, ref in found.items() if is_synthetic_symbol(ref.symbol)}
+
+    async def search(self, query: str, *, limit: int = 12) -> list[SearchHit]:
+        if not self.view.synthetic:
+            return await self._md.search(query, limit=limit)
+        hits = await self._md.search(query, limit=max(limit * 4, 40))
+        return [hit for hit in hits if is_synthetic_symbol(hit.symbol)][:limit]
+
+    # ------------------------------------------------------------------ bars
+
+    async def bars(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = TIMEFRAME_DAILY,
+        limit: int | None = None,
+        allow_fetch: bool = True,
+    ) -> BarData:
+        """Completed bars up to the world clock (see :meth:`MarketData.bars`)."""
+        instrument = await self.resolve(symbol)
+        upper = self._clip(end)
+        if upper is not None and start is not None and start > upper:
+            return BarData(symbol=instrument.symbol, timeframe=timeframe)
+        return await self._md.bars(
+            instrument.symbol, start=start, end=upper, timeframe=timeframe, limit=limit, allow_fetch=allow_fetch
+        )
+
+    async def bars_many(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        allow_fetch: bool = True,
+    ) -> dict[str, BarData]:
+        """Daily bars keyed by canonical symbol; unknown or invisible symbols are omitted."""
+        visible = sorted({ref.symbol for ref in (await self.resolve_many(symbols)).values()})
+        upper = self._clip(end)
+        if not visible or (upper is not None and start is not None and start > upper):
+            return {}
+        return await self._md.bars_many(visible, start=start, end=upper, allow_fetch=allow_fetch)
+
+    async def avg_daily_volume(self, symbol: str, *, window: int = 20) -> float | None:
+        instrument = await self.resolve(symbol)
+        return await self._md.avg_daily_volume(instrument.symbol, end=self._clip(None), window=window)
+
+    # ------------------------------------------------------------------ quotes and prices
+
+    def _bar_quote(self, instrument: InstrumentRef, bars: BarData) -> QuoteData | None:
+        """A replay quote: the last visible bar's close, stamped with that session's close."""
+        if bars.is_empty:
+            return None
+        day = epoch_to_date(int(bars.ts[-1]))
+        if day == self.view.last_session:
+            ts = self.view.now
+        else:
+            calendar = self._md.calendar_for(instrument)
+            ts = min(session_close(calendar, day), self.view.now) if calendar.is_session(day) else self.view.now
+        return QuoteData(
+            symbol=instrument.symbol,
+            ts=ts,
+            observed_at=self.view.now,
+            price=float(bars.close[-1]),
+            open=float(bars.open[-1]),
+            high=float(bars.high[-1]),
+            low=float(bars.low[-1]),
+            prev_close=float(bars.close[-2]) if len(bars) > 1 else None,
+            volume=float(bars.volume[-1]),
+            market_state="closed",
+            source=bars.source,
+            delayed=False,
+        )
+
+    async def quotes(self, symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
+        """Latest visible prices keyed by canonical symbol; symbols without a price are omitted.
+
+        Live world: the facade's quotes. Replay world: synthesized from the cursor bar, never newer than
+        the world clock.
+        """
+        instruments = {ref.symbol: ref for ref in (await self.resolve_many(symbols)).values()}
+        if not instruments:
+            return {}
+        if self.view.is_live:
+            return await self._md.quotes(sorted(instruments), max_age=max_age)
+        ordered = sorted(instruments)
+        series = await asyncio.gather(
+            *(self._md.bars(symbol, end=self.view.last_session, limit=2) for symbol in ordered)
+        )
+        quotes: dict[str, QuoteData] = {}
+        for symbol, bars in zip(ordered, series, strict=True):
+            quote = self._bar_quote(instruments[symbol], bars)
+            if quote is not None:
+                quotes[symbol] = quote
+        return quotes
+
+    async def quote(self, symbol: str) -> QuoteData | None:
+        instrument = await self.resolve(symbol)
+        return (await self.quotes([instrument.symbol])).get(instrument.symbol)
+
+    async def _last_closes(self, symbols: Iterable[str]) -> dict[str, Decimal]:
+        ordered = sorted(set(symbols))
+        series = await asyncio.gather(*(self._md.bars(symbol, end=self._clip(None), limit=1) for symbol in ordered))
+        closes: dict[str, Decimal] = {}
+        for symbol, bars in zip(ordered, series, strict=True):
+            price = None if bars.is_empty else to_price(float(bars.close[-1]))
+            if price is not None:
+                closes[symbol] = price
+        return closes
+
+    async def marks(self, symbols: Iterable[str]) -> dict[str, Decimal]:
+        """Valuation prices by canonical symbol: the latest quote (live, falling back to the last close)
+        or the cursor bar's close (replay). Symbols without any price are omitted."""
+        wanted = sorted({ref.symbol for ref in (await self.resolve_many(sorted(set(symbols)))).values()})
+        if not wanted:
+            return {}
+        if self.view.is_replay:
+            return await self._last_closes(wanted)
+        marks: dict[str, Decimal] = {}
+        for symbol, quote in (await self._md.quotes(wanted)).items():
+            price = to_price(quote.price)
+            if price is not None:
+                marks[symbol] = price
+        missing = [symbol for symbol in wanted if symbol not in marks]
+        if missing:
+            marks.update(await self._last_closes(missing))
+        return marks
+
+    async def reference_price(self, symbol: str) -> Decimal | None:
+        """The latest price visible in the world, as stored on a new order (``ref_price``)."""
+        instrument = await self.resolve(symbol)
+        return (await self.marks([instrument.symbol])).get(instrument.symbol)
+
+    # ------------------------------------------------------------------ reference data
+
+    async def actions(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        kinds: Sequence[str] = ("split", "dividend"),
+    ) -> list[ActionData]:
+        """Corporate actions; in a replay world only those with an ex-date up to the world's date."""
+        instrument = await self.resolve(symbol)
+        upper = self._clip(end)
+        if upper is not None and start is not None and start > upper:
+            return []
+        return await self._md.actions(instrument.symbol, start=start, end=upper, kinds=kinds)
+
+    async def news(self, symbol: str | None = None, *, limit: int = 20) -> list[NewsData]:
+        """Headlines published before the world's present. A synthetic world has no news."""
+        if self.view.synthetic:
+            return []
+        if symbol is not None:
+            symbol = (await self.resolve(symbol)).symbol
+        limit = max(1, min(limit, _NEWS_WITHHELD_LIMIT))
+        if self.view.is_live:
+            return await self._md.news(symbol, limit=limit)
+        items = await self._md.news(symbol, limit=limit, before=self.view.now)
+        return [item for item in items if item.published_at < self.view.now]
+
+    async def profile(self, symbol: str) -> dict[str, Any]:
+        """The instrument's profile. Replay worlds keep the timeless entries and list the rest under
+        ``withheld``."""
+        instrument = await self.resolve(symbol)
+        profile = await self._md.profile(instrument.symbol)
+        if self.view.is_live:
+            return profile
+        kept = {key: value for key, value in profile.items() if key in _TIMELESS_PROFILE_KEYS}
+        hidden = sorted(key for key in profile if key not in _TIMELESS_PROFILE_KEYS)
+        kept["withheld"] = [_PROFILE_WITHHELD + ", ".join(hidden)] if hidden else []
+        return kept
+
+    async def financials(self, symbol: str) -> dict[str, Any]:
+        """Key financial figures; withheld entirely in replay worlds."""
+        instrument = await self.resolve(symbol)
+        if self.view.is_live:
+            return await self._md.financials(instrument.symbol)
+        return {"withheld": [_FINANCIALS_WITHHELD]}
+
+    async def risk_free_rate(self) -> float:
+        return await self._md.risk_free_rate(self._clip(None))
+
+    async def benchmark_closes(self, start: date, end: date | None = None) -> BarData:
+        """Daily bars of the world's benchmark from ``start`` (an empty series when it is unavailable)."""
+        try:
+            return await self.bars(self.benchmark_symbol, start=start - timedelta(days=7), end=end)
+        except NotFound:
+            return BarData(symbol=self.benchmark_symbol)
