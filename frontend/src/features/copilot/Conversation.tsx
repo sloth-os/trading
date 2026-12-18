@@ -85,7 +85,17 @@ function SettingsDialog({ onOpenChange, draft, onSave, saving }: { onOpenChange:
   )
 }
 
-export function Conversation({ threadId, onThreadCreated, page, compact = false, className }: ConversationProps) {
+export function Conversation({ threadId: openThreadId, onThreadCreated, page, compact = false, className }: ConversationProps) {
+  /**
+   * The thread this component created with the first message. The parent learns about it through
+   * `onThreadCreated` and passes it back as `threadId` a little later (a navigation); until then the
+   * conversation already belongs to it, so the turn that is starting is not mistaken for another thread's.
+   */
+  const [adopted, setAdopted] = useState<number | null>(null)
+  const threadId = openThreadId ?? adopted
+  useEffect(() => {
+    if (openThreadId !== null && adopted !== null) setAdopted(null)
+  }, [openThreadId, adopted])
   const queryClient = useQueryClient()
   const toast = useToast()
   const selection = useSelection()
@@ -165,6 +175,7 @@ export function Conversation({ threadId, onThreadCreated, page, compact = false,
       try {
         const created = await createThread({ context, provider_id: draft.choice.providerId, model: draft.choice.model, trade_permission: draft.permission })
         id = created.id
+        setAdopted(created.id)
         void queryClient.invalidateQueries({ queryKey: threadKeys.lists() })
         onThreadCreated(created.id)
       } catch (error) {

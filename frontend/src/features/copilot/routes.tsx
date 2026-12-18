@@ -14,8 +14,8 @@ export default defineFeature({
   id: 'copilot',
   routes: [
     { path: 'ai', element: <Navigate to="/ai/copilot" replace /> },
-    { path: 'ai/copilot', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./CopilotPage')).CopilotPage }) },
-    { path: 'ai/copilot/:threadId', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./CopilotPage')).CopilotPage }) },
+    // One route for "new" and "open": the page stays mounted when the first message creates the thread.
+    { path: 'ai/copilot/:threadId?', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./CopilotPage')).CopilotPage }) },
     { path: 'ai/proposals', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./ProposalsPage')).ProposalsPage }) },
   ],
   nav: [{ id: 'ai', label: 'AI', to: '/ai', icon: SparklesIcon, order: NAV_ORDER.ai }],

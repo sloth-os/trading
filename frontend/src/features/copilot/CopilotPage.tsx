@@ -75,13 +75,13 @@ export function ThreadList({ activeId, onNavigate }: { activeId: number | null; 
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="primary" size="sm" leftIcon={<PlusIcon size={14} />} asChild>
           <Link to="/ai/copilot" onClick={onNavigate}>
             New conversation
           </Link>
         </Button>
-        <SegmentedControl<'active' | 'archived'> aria-label="Which conversations to list" size="sm" className="ml-auto" value={archived ? 'archived' : 'active'} onValueChange={(value) => setArchived(value === 'archived')} options={[{ value: 'active', label: 'Active' }, { value: 'archived', label: 'Archived' }]} />
+        <SegmentedControl<'active' | 'archived'> aria-label="Which conversations to list" size="sm" value={archived ? 'archived' : 'active'} onValueChange={(value) => setArchived(value === 'archived')} options={[{ value: 'active', label: 'Active' }, { value: 'archived', label: 'Archived' }]} />
       </div>
       {threads.isPending ? (
         <SkeletonText lines={5} />
