@@ -1,0 +1,173 @@
+"""When agents run: live-world schedules on a controllable clock and replay worlds that wait for their agents."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from pydantic import ValidationError
+
+from app.ai.agents import AgentConfig, AgentUpdate
+from app.ai.schedules import AFTER_CLOSE_GRACE, Schedule, bars_due, next_run_at
+from app.core.config import Settings
+from app.db.session import Database
+from app.llm.demo import ScriptStep
+from app.marketdata.calendar import get_calendar
+from tests.unit.ai.agents_support import WALL_NOW, make_env, order_args
+
+FINISH = ("finish_run", {"summary": "Done.", "market_view": "Calm.", "actions": [], "confidence": None})
+XNYS = get_calendar("XNYS")
+#: Monday 2024-12-02: the regular session is 14:30 to 21:00 UTC.
+OPEN = datetime(2024, 12, 2, 14, 30, tzinfo=UTC)
+CLOSE = datetime(2024, 12, 2, 21, 0, tzinfo=UTC)
+
+
+def test_live_schedules_become_instants_of_the_market_calendar() -> None:
+    assert next_run_at(Schedule(), XNYS, WALL_NOW) == CLOSE + AFTER_CLOSE_GRACE
+    assert next_run_at(Schedule(), XNYS, CLOSE + AFTER_CLOSE_GRACE) == CLOSE + timedelta(days=1) + AFTER_CLOSE_GRACE
+    # Friday evening: the next close is Monday's.
+    friday = datetime(2024, 12, 6, 22, 0, tzinfo=UTC)
+    assert next_run_at(Schedule(), XNYS, friday) == datetime(2024, 12, 9, 21, 0, tzinfo=UTC) + AFTER_CLOSE_GRACE
+
+    after_open = Schedule(kind="market_open", minutes=45)
+    assert next_run_at(after_open, XNYS, WALL_NOW) == OPEN + timedelta(minutes=45)
+    assert next_run_at(after_open, XNYS, OPEN + timedelta(hours=1)) == OPEN + timedelta(days=1, minutes=45)
+    before_close = Schedule(kind="market_close", minutes=15)
+    assert next_run_at(before_close, XNYS, WALL_NOW) == CLOSE - timedelta(minutes=15)
+
+    every = Schedule(kind="interval", minutes=30)
+    assert next_run_at(every, XNYS, WALL_NOW) == WALL_NOW + timedelta(minutes=30)
+    assert next_run_at(every, XNYS, CLOSE - timedelta(minutes=5)) == OPEN + timedelta(days=1)
+    around_the_clock = Schedule(kind="interval", minutes=30, session_only=False)
+    assert next_run_at(around_the_clock, XNYS, CLOSE) == CLOSE + timedelta(minutes=30)
+
+    daily = Schedule(kind="daily", time="09:15")
+    assert next_run_at(daily, XNYS, WALL_NOW) == datetime(2024, 12, 3, 9, 15, tzinfo=UTC)
+    assert next_run_at(daily, XNYS, datetime(2024, 12, 7, 9, 0, tzinfo=UTC)) == datetime(2024, 12, 7, 9, 15, tzinfo=UTC)
+
+
+def test_schedules_are_validated_and_replay_agents_count_bars() -> None:
+    for bad in (
+        {"kind": "interval", "minutes": 4},
+        {"kind": "daily"},
+        {"kind": "daily", "time": "25:00"},
+        {"every_bars": 0},
+    ):
+        with pytest.raises(ValidationError):
+            Schedule.model_validate(bad)
+    monday = datetime(2024, 6, 3, 20, 0, tzinfo=UTC)
+    assert bars_due(Schedule(), XNYS, None, date(2024, 6, 3))
+    assert not bars_due(Schedule(), XNYS, monday, date(2024, 6, 3))
+    assert bars_due(Schedule(), XNYS, monday, date(2024, 6, 4))
+    every_third = Schedule(every_bars=3)
+    assert not bars_due(every_third, XNYS, monday, date(2024, 6, 5))
+    assert bars_due(every_third, XNYS, monday, date(2024, 6, 6))
+    # A weekend is not a bar: Friday to Monday is one session.
+    friday = datetime(2024, 6, 7, 20, 0, tzinfo=UTC)
+    assert not bars_due(Schedule(every_bars=2), XNYS, friday, date(2024, 6, 10))
+
+
+async def test_a_replay_world_settles_when_its_agents_have_finished(db: Database, settings: Settings) -> None:
+    env = await make_env(db, settings)
+    try:
+        alice = env.h.alice
+        await env.stack.add_provider(alice)
+        world = await env.replay_world(alice)
+        account_id = await env.account(alice, world.id)
+        agent = await env.agent(alice, account_id, autonomy="execute", schedule={"every_bars": 2})
+        await env.agents.start(alice, agent.id)
+        assert (await env.agents.get(alice, agent.id)).next_run_at is None  # replay agents follow the bars
+
+        env.script(ScriptStep(tool_calls=[("place_order", order_args(quantity=3))]), ScriptStep(tool_calls=[FINISH]))
+        stepped = await env.h.sim.replay.step(alice, world.id)
+        # The step returned only after the agent's run: the run is complete and the world is idle again.
+        assert stepped.world.phase == "idle"
+        runs, _next = await env.agents.runs(alice, agent.id)
+        (run,) = runs
+        assert (run.status, run.trigger, run.world_ts) == ("done", "replay", stepped.world.now)
+        (order,) = (await env.h.sim.orders.list(alice, account_id))[0]
+        assert order.id in run.order_ids and order.status != "filled"
+
+        # The next bar fills the order; the agent is not due (every second bar), so no model is asked.
+        asked = len(env.factory.requests)
+        await env.h.sim.replay.step(alice, world.id)
+        assert (await env.h.sim.orders.detail(alice, account_id, order.id)).order.status == "filled"
+        assert len(env.factory.requests) == asked and len((await env.agents.runs(alice, agent.id))[0]) == 1
+
+        env.script(ScriptStep(tool_calls=[FINISH]))
+        await env.h.sim.replay.step(alice, world.id)
+        runs, _next = await env.agents.runs(alice, agent.id)
+        assert [item.status for item in runs] == ["done", "done"]
+        # A paused agent holds no slot and is left alone.
+        await env.agents.pause(alice, agent.id)
+        await env.h.sim.replay.step(alice, world.id, 2)
+        assert len((await env.agents.runs(alice, agent.id))[0]) == 2
+    finally:
+        await env.agents.shutdown()
+        await env.h.sim.stop()
+
+
+async def test_a_replay_world_settles_when_an_agent_times_out(db: Database, settings: Settings) -> None:
+    env = await make_env(db, settings, bar_timeout=0.3)
+    try:
+        alice = env.h.alice
+        await env.stack.add_provider(alice)
+        world = await env.replay_world(alice)
+        account_id = await env.account(alice, world.id)
+        agent = await env.agent(alice, account_id, autonomy="execute")
+        await env.agents.start(alice, agent.id)
+        env.script(ScriptStep(tool_calls=[FINISH], delay_s=30.0))
+        stepped = await env.h.sim.replay.step(alice, world.id)
+        assert stepped.world.phase == "idle" and stepped.steps == 1
+        (run,) = (await env.agents.runs(alice, agent.id))[0]
+        assert run.status == "canceled" and run.finished_at is not None
+        # The interrupted run does not block the next one.
+        env.script(ScriptStep(tool_calls=[FINISH]))
+        await env.h.sim.replay.step(alice, world.id)
+        assert [item.status for item in (await env.agents.runs(alice, agent.id))[0]] == ["done", "canceled"]
+    finally:
+        await env.agents.shutdown()
+        await env.h.sim.stop()
+
+
+async def test_live_schedules_are_evaluated_on_the_clock(db: Database, settings: Settings) -> None:
+    env = await make_env(db, settings)
+    try:
+        alice = env.h.alice
+        await env.stack.add_provider(alice)
+        account_id = await env.account(alice)
+        agent = await env.agent(alice, account_id, schedule={"kind": "market_close", "minutes": 30})
+        assert (await env.agents.get(alice, agent.id)).next_run_at is None
+        started = await env.agents.start(alice, agent.id)
+        due = CLOSE - timedelta(minutes=30)
+        assert started.next_run_at == due
+
+        assert await env.automation.tick() == []
+        env.h.clock.set(due - timedelta(seconds=1))
+        assert await env.automation.tick() == [] and env.factory.requests == []
+
+        env.h.clock.set(due + timedelta(seconds=20))
+        env.script(ScriptStep(tool_calls=[FINISH]))
+        (run_id,) = await env.automation.tick()
+        await env.agents.wait_idle()
+        run = await env.agents.run(alice, agent.id, run_id)
+        assert (run.status, run.trigger) == ("done", "schedule")
+        stored = await env.agents.get(alice, agent.id)
+        assert stored.next_run_at == due + timedelta(days=1) and stored.last_run_at == env.h.clock()
+        # Not due again until tomorrow, however often the task ticks.
+        assert await env.automation.tick() == []
+
+        # A changed schedule is applied at once; a paused agent is not scheduled at all.
+        patched = await env.agents.update(
+            alice,
+            agent.id,
+            AgentUpdate(config=AgentConfig.model_validate({**stored.config, "schedule": {"kind": "after_close"}})),
+        )
+        assert patched.next_run_at == CLOSE + AFTER_CLOSE_GRACE
+        paused = await env.agents.pause(alice, agent.id)
+        assert paused.next_run_at is None
+        env.h.clock.set(CLOSE + timedelta(hours=1))
+        assert await env.automation.tick() == []
+    finally:
+        await env.agents.shutdown()
+        await env.h.sim.stop()
