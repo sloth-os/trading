@@ -1,0 +1,246 @@
+"""The opt-in leaderboard of the live world.
+
+Accounts whose owner made them public are ranked by their time-weighted return over a period: one month,
+three months, the year to date or since inception. The figures come from the end-of-day equity snapshots
+alone (deposits and withdrawals are neutralized through each snapshot's net flow), so ranking never values
+an account or reads market data. An account must have completed :data:`MIN_SESSIONS` sessions since it was
+opened or last reset before it is ranked; a reset erases the snapshots, so "since inception" starts over
+and the number of resets is shown next to the result.
+
+Standings are cached per period for a short time; :meth:`Leaderboard.invalidate` drops the cache when an
+account joins or leaves the ranking.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Final
+
+import numpy as np
+from sqlalchemy import select
+
+from app.core.clock import day_start, ensure_utc, utcnow
+from app.core.errors import ValidationFailed
+from app.db.models import User
+from app.db.models.sim import LIVE_WORLD_ID, Account, EquitySnapshot
+from app.db.session import Database
+from app.sim.snapshots import KIND_EOD, compute_metrics, twr_returns
+
+__all__ = [
+    "MIN_SESSIONS",
+    "PERIODS",
+    "AccountStanding",
+    "Leaderboard",
+    "LeaderboardEntry",
+    "SnapshotPoint",
+    "Standings",
+    "period_start",
+    "standing",
+]
+
+#: Completed sessions an account needs since inception (or its last reset) to be ranked.
+MIN_SESSIONS: Final = 5
+#: Ranking periods: one month, three months, year to date, since inception.
+PERIODS: Final = ("1m", "3m", "ytd", "all")
+_PERIOD_DAYS: Final = {"1m": 31, "3m": 92}
+_DAYS_PER_YEAR: Final = 365.25
+_ID_CHUNK: Final = 500
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotPoint:
+    """One end-of-day snapshot: equity and the external cash flow since the previous one."""
+
+    ts: datetime
+    equity: float
+    net_flow: float
+
+
+@dataclass(frozen=True, slots=True)
+class AccountStanding:
+    """The performance of one account over a period."""
+
+    return_pct: float
+    #: A non-positive fraction.
+    max_drawdown: float
+    sharpe: float | None
+    #: Completed sessions inside the period.
+    sessions: int
+    #: Completed sessions since inception or the last reset.
+    age_sessions: int
+    since_ts: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class LeaderboardEntry:
+    rank: int
+    account_id: int
+    user_id: int
+    account_name: str
+    trader: str
+    reset_count: int
+    standing: AccountStanding
+
+
+@dataclass(frozen=True, slots=True)
+class Standings:
+    period: str
+    generated_at: datetime
+    entries: tuple[LeaderboardEntry, ...]
+    #: ``(account_id, user_id)`` of public accounts that are too young to be ranked.
+    pending: tuple[tuple[int, int], ...]
+
+
+def period_start(period: str, now: datetime) -> datetime | None:
+    """The instant a ranking period begins (``None`` = since inception)."""
+    if period not in PERIODS:
+        raise ValidationFailed(
+            f"period must be one of {', '.join(PERIODS)}.",
+            code="invalid_period",
+            details={"fields": [{"field": "period", "message": "unknown period", "type": "invalid_period"}]},
+        )
+    if period == "ytd":
+        return day_start(now.date().replace(month=1, day=1))
+    days = _PERIOD_DAYS.get(period)
+    return None if days is None else now - timedelta(days=days)
+
+
+def standing(points: Sequence[SnapshotPoint], start: datetime | None) -> AccountStanding | None:
+    """Rank figures from an account's end-of-day snapshots (ascending), or ``None`` while the account is
+    younger than :data:`MIN_SESSIONS`.
+
+    The period's base is the last snapshot at or before ``start`` (the first snapshot when the account is
+    younger than the period), so the first return of the period is measured from the previous close.
+    """
+    age = len(points) - 1
+    if age < MIN_SESSIONS:
+        return None
+    base = 0
+    if start is not None:
+        for index, point in enumerate(points):
+            if point.ts > start:
+                break
+            base = index
+    window = points[base:]
+    equity = np.asarray([point.equity for point in window], dtype=np.float64)
+    flows = np.asarray([point.net_flow for point in window], dtype=np.float64)
+    returns = twr_returns(equity, flows)
+    years = max((window[-1].ts - window[0].ts).total_seconds() / 86_400 / _DAYS_PER_YEAR, 0.0)
+    metrics = compute_metrics(returns, years=years)
+    return AccountStanding(
+        return_pct=metrics.total_return,
+        max_drawdown=metrics.max_drawdown,
+        sharpe=metrics.sharpe,
+        sessions=len(returns),
+        age_sessions=age,
+        since_ts=points[0].ts,
+    )
+
+
+class Leaderboard:
+    """Computes and caches the standings of the live world's public accounts."""
+
+    def __init__(
+        self,
+        db: Database,
+        *,
+        clock: Callable[[], datetime] = utcnow,
+        ttl_seconds: float = 60.0,
+        max_accounts: int = 2000,
+    ) -> None:
+        self._db = db
+        self._clock = clock
+        self._ttl = ttl_seconds
+        self._max_accounts = max_accounts
+        self._cache: dict[str, tuple[float, int, Standings]] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._generation = 0
+
+    def invalidate(self) -> None:
+        """Forget the cached standings (an account became public or private, was reset or closed)."""
+        self._generation += 1
+        self._cache.clear()
+
+    async def standings(self, period: str = "all") -> Standings:
+        """The ranking for ``period``, best return first. Served from the cache while it is fresh."""
+        now = self._clock()
+        start = period_start(period, now)
+        cached = self._fresh(period)
+        if cached is not None:
+            return cached
+        async with self._locks.setdefault(period, asyncio.Lock()):
+            cached = self._fresh(period)
+            if cached is not None:
+                return cached
+            generation = self._generation
+            result = await self._compute(period, start, now)
+            if generation == self._generation:
+                self._cache[period] = (time.monotonic() + self._ttl, generation, result)
+            return result
+
+    def _fresh(self, period: str) -> Standings | None:
+        cached = self._cache.get(period)
+        if cached is None or cached[0] <= time.monotonic() or cached[1] != self._generation:
+            return None
+        return cached[2]
+
+    async def _compute(self, period: str, start: datetime | None, now: datetime) -> Standings:
+        async with self._db.read_session() as session:
+            accounts = (
+                await session.execute(
+                    select(
+                        Account.id, Account.user_id, Account.name, Account.reset_count, User.display_name, User.username
+                    )
+                    .join(User, User.id == Account.user_id)
+                    .where(
+                        Account.world_id == LIVE_WORLD_ID,
+                        Account.is_public.is_(True),
+                        Account.status == "active",
+                        Account.competition_id.is_(None),
+                        User.status == "active",
+                    )
+                    .order_by(Account.id)
+                    .limit(self._max_accounts)
+                )
+            ).all()
+            points: dict[int, list[SnapshotPoint]] = {row.id: [] for row in accounts}
+            account_ids = list(points)
+            for offset in range(0, len(account_ids), _ID_CHUNK):
+                rows = await session.execute(
+                    select(EquitySnapshot.account_id, EquitySnapshot.ts, EquitySnapshot.equity, EquitySnapshot.net_flow)
+                    .where(
+                        EquitySnapshot.account_id.in_(account_ids[offset : offset + _ID_CHUNK]),
+                        EquitySnapshot.kind == KIND_EOD,
+                    )
+                    .order_by(EquitySnapshot.account_id, EquitySnapshot.ts)
+                )
+                for account_id, ts, equity, net_flow in rows:
+                    points[account_id].append(SnapshotPoint(ensure_utc(ts), float(equity), float(net_flow)))
+
+        ranked: list[tuple[AccountStanding, int, int, str, str, int]] = []
+        pending: list[tuple[int, int]] = []
+        for row in accounts:
+            result = standing(points[row.id], start)
+            if result is None:
+                pending.append((row.id, row.user_id))
+            else:
+                trader = row.display_name.strip() or row.username
+                ranked.append((result, row.id, row.user_id, row.name, trader, row.reset_count))
+        ranked.sort(key=lambda item: (-item[0].return_pct, -item[0].max_drawdown, item[1]))
+        entries = tuple(
+            LeaderboardEntry(
+                rank=rank,
+                account_id=account_id,
+                user_id=user_id,
+                account_name=name,
+                trader=trader,
+                reset_count=reset_count,
+                standing=result,
+            )
+            for rank, (result, account_id, user_id, name, trader, reset_count) in enumerate(ranked, start=1)
+        )
+        return Standings(period=period, generated_at=now, entries=entries, pending=tuple(pending))

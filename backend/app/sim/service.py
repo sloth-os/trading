@@ -134,11 +134,15 @@ async def _start(ctx: AppContext) -> None:
     await simulator.start(live_loop=ctx.settings.scheduler_enabled)
     ctx.simulator = simulator
     ctx.features["simulator"] = True
+    # Quote events are broadcast: deliver them only to users who hold or recently requested the symbol.
+    ctx.broadcast_filters.append(simulator.live.accepts_event)
 
 
 async def _stop(ctx: AppContext) -> None:
     simulator = ctx.simulator
     if isinstance(simulator, Simulator):
+        if simulator.live.accepts_event in ctx.broadcast_filters:
+            ctx.broadcast_filters.remove(simulator.live.accepts_event)
         await simulator.stop()
     owned = ctx.services.pop(_OWNED_MARKET_DATA, None)
     if owned is not None:

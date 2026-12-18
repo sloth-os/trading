@@ -124,6 +124,8 @@ async def test_broadcasts_pass_through_the_registered_filters(
     app: FastAPI, context: AppContext, user_client: ApiClient
 ) -> None:
     context.broadcast_filters.append(lambda _user_id, event: event.data.get("symbol") == "AAPL")
+    # The simulator's own filter delivers quotes only for symbols the user asked for.
+    context.simulator.live.watch(["AAPL", "TSLA"], user_id=int(user_client.user["id"]))
 
     async with Stream(app, _cookie(user_client)) as stream:
         await stream.chunk()

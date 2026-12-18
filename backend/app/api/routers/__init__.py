@@ -12,7 +12,20 @@ from fastapi import APIRouter, FastAPI
 from fastapi.routing import APIRoute
 
 from app.api.errors import ERROR_RESPONSES
-from app.api.routers import admin, auth, jobs, notifications, stream, system
+from app.api.routers import (
+    accounts,
+    admin,
+    auth,
+    jobs,
+    leaderboard,
+    market,
+    notifications,
+    stream,
+    system,
+    trading,
+    watchlists,
+    worlds,
+)
 
 __all__ = ["API_V1_PREFIX", "ROUTERS", "include_routers"]
 
@@ -24,6 +37,12 @@ ROUTERS: list[APIRouter] = [
     auth.router,
     notifications.router,
     jobs.router,
+    market.router,
+    watchlists.router,
+    worlds.router,
+    accounts.router,
+    trading.router,
+    leaderboard.router,
     stream.router,
     admin.router,
 ]
