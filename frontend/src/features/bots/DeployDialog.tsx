@@ -1,0 +1,154 @@
+/** Deploy a strategy version on a paper account as a bot. */
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
+
+import { tryDecimal } from '@/lib/format'
+import { Button, Callout, Dialog, ErrorState, Field, Input, NumberInput, Select, Switch } from '@/ui'
+
+import { useAccounts, useWorlds } from '../simulator/api'
+import { StrategyPicker, usePickedSpec, type PickedStrategy } from '../strategies/StrategyPicker'
+import { useDeploymentMutations } from './api'
+import type { Deployment } from './types'
+
+export interface DeployDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Preselected strategy (coming from the editor or a backtest). */
+  initial?: PickedStrategy
+  /** Preselected account (the one chosen in the header). */
+  accountId?: number | null
+  onDeployed: (deployment: Deployment) => void
+}
+
+/** `"aapl, msft"` → `['AAPL', 'MSFT']`. */
+export function parseSymbols(text: string): string[] {
+  return [...new Set(text.split(/[\s,;]+/).map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))]
+}
+
+export function DeployDialog({ open, onOpenChange, initial, accountId, onDeployed }: DeployDialogProps) {
+  const [picked, setPicked] = useState<PickedStrategy>(initial ?? { strategyId: null, version: null })
+  const [account, setAccount] = useState<string>(accountId ? String(accountId) : '')
+  const [name, setName] = useState('')
+  const [symbols, setSymbols] = useState('')
+  const [params, setParams] = useState<Record<string, string>>({})
+  const [active, setActive] = useState(true)
+  const [submitted, setSubmitted] = useState(false)
+  const accounts = useAccounts()
+  const worlds = useWorlds()
+  const { spec, name: strategyName, loading } = usePickedSpec(picked)
+  const { create } = useDeploymentMutations()
+  const reset = create.reset
+
+  useEffect(() => {
+    if (!open) return
+    setPicked(initial ?? { strategyId: null, version: null })
+    setAccount(accountId ? String(accountId) : '')
+    setName('')
+    setSymbols('')
+    setParams({})
+    setActive(true)
+    setSubmitted(false)
+    reset()
+    // Reset only when the dialog opens: the preselection must not overwrite what the user changes later.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  const accountOptions = useMemo(() => {
+    const worldName = new Map((worlds.data ?? []).map((world) => [world.id, world.kind === 'live' ? 'Live world' : world.name]))
+    return (accounts.data ?? []).map((item) => ({ value: String(item.id), label: `${item.name} · ${worldName.get(item.world_id) ?? `World ${item.world_id}`}`, disabled: item.automation !== null && item.automation !== undefined }))
+  }, [accounts.data, worlds.data])
+  const chosen = (accounts.data ?? []).find((item) => String(item.id) === account)
+  const universe = Array.isArray(spec?.universe) ? spec.universe : []
+  const overrides = parseSymbols(symbols)
+  const badParam = Object.values(params).some((text) => text.trim() !== '' && !tryDecimal(text))
+  const errors = {
+    strategy: picked.strategyId === null ? 'Choose the strategy to deploy.' : undefined,
+    account: account === '' ? 'Choose the account the bot trades on.' : undefined,
+    symbols: overrides.length > 50 ? 'At most 50 symbols.' : undefined,
+    params: badParam ? 'Parameter values must be numbers.' : undefined,
+  }
+  const invalid = Object.values(errors).some(Boolean)
+
+  const submit = () => {
+    setSubmitted(true)
+    if (invalid || picked.strategyId === null) return
+    const values: Record<string, number> = {}
+    for (const [key, text] of Object.entries(params)) if (text.trim() !== '') values[key] = Number(text)
+    create.mutate(
+      { name: name.trim() || strategyName || 'Bot', strategy_id: picked.strategyId, version: picked.version, account_id: Number(account), symbols: overrides.length > 0 ? overrides : null, params: values, active },
+      { onSuccess: onDeployed },
+    )
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      title="Deploy a bot"
+      description="The bot evaluates one strategy version on every completed bar of the account’s world and submits simulated orders through the normal order checks."
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="primary" loading={create.isPending} disabled={loading} onClick={submit}>
+            Deploy bot
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="flex flex-col gap-3"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          submit()
+        }}
+      >
+        <StrategyPicker value={picked} onChange={setPicked} error={submitted ? errors.strategy : undefined} />
+        <Field
+          label="Account"
+          required
+          error={submitted ? errors.account : undefined}
+          hint={
+            !accounts.isPending && accountOptions.length === 0 ? (
+              <>
+                You have no paper account yet. <Link to="/simulator/accounts" className="text-accent-text underline">Create one</Link> first.
+              </>
+            ) : (
+              'An account runs one automation at a time; accounts that already have one are not selectable.'
+            )
+          }
+        >
+          <Select value={account} placeholder={accounts.isPending ? 'Loading…' : 'Choose an account'} options={accountOptions} onValueChange={setAccount} />
+        </Field>
+        {chosen && chosen.kind === 'cash' ? <Callout tone="info">A cash account cannot sell short or borrow: short entries of the strategy will be refused.</Callout> : null}
+        <Field label="Bot name" labelAside="optional" hint="Defaults to the strategy’s name.">
+          <Input value={name} maxLength={100} placeholder={strategyName ?? ''} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label="Symbols" labelAside="optional" error={submitted ? errors.symbols : undefined} hint={universe.length > 0 ? `Empty: the strategy’s universe (${universe.slice(0, 6).join(', ')}${universe.length > 6 ? ', …' : ''}).` : 'Empty: the strategy’s universe. Separate symbols with commas.'}>
+          <Input value={symbols} className="font-mono uppercase" placeholder="Strategy universe" onChange={(event) => setSymbols(event.target.value)} />
+        </Field>
+        {Object.keys(spec?.params ?? {}).length > 0 ? (
+          <fieldset>
+            <legend className="mb-1 text-xs font-medium text-fg">Parameters</legend>
+            <p className="mb-2 text-xs text-muted">Empty fields use the strategy’s values.</p>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+              {Object.entries(spec?.params ?? {}).map(([key, param]) => (
+                <Field key={key} label={<span className="font-mono">{key}</span>}>
+                  <NumberInput value={params[key] ?? ''} allowNegative maxDecimals={param?.type === 'int' ? 0 : 8} placeholder={String(param?.value ?? '')} onValueChange={(text) => setParams((current) => ({ ...current, [key]: text }))} />
+                </Field>
+              ))}
+            </div>
+            {submitted && errors.params ? (
+              <p role="alert" className="mt-1 text-xs text-danger">
+                {errors.params}
+              </p>
+            ) : null}
+          </fieldset>
+        ) : null}
+        <Switch label="Start trading at once" description="Off: the bot is created paused and trades only after you resume it." checked={active} onCheckedChange={setActive} />
+        {create.error ? <ErrorState compact error={create.error} title="The bot could not be deployed" /> : null}
+      </form>
+    </Dialog>
+  )
+}
