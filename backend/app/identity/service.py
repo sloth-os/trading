@@ -123,7 +123,11 @@ class IdentityService:
     # --- registration and sign-in ---------------------------------------------------------------
 
     async def register(self, data: RegisterRequest, *, ip: str = "", user_agent: str = "") -> SessionGrant:
-        """Create a user according to the registration mode and sign them in."""
+        """Create a user according to the registration mode and sign them in.
+
+        The first user of an installation becomes its administrator. When a bootstrap administrator is
+        configured that account exists before anybody can register, so every registration is an ordinary user.
+        """
         mode = self._settings().registration_mode
         if mode == "closed":
             raise Forbidden("Registration is closed on this server.", code="registration_closed")
@@ -136,17 +140,21 @@ class IdentityService:
                 await self._ensure_unique(session, data.username, data.email)
                 if mode == "invite":
                     await self._consume_invite(session, data.invite_code or "")
+                is_first_user = await session.scalar(select(User.id).limit(1)) is None
                 user = User(
                     username=data.username,
                     email=data.email,
                     display_name=data.display_name or data.username,
                     password_hash=password_hash,
+                    role="admin" if is_first_user else "user",
                     last_login_at=utcnow(),
                 )
                 session.add(user)
                 await session.flush()
                 auth_session, token = self._new_session(session, user.id, ip, user_agent)
                 self._audit(session, "user.register", user.id, ip=ip)
+                if is_first_user:
+                    self._audit(session, "admin.bootstrap", user.id, ip=ip, meta={"first_user": True})
                 await session.flush()
         except IntegrityError as exc:
             raise Conflict("That user name or e-mail address is already taken.", code="already_exists") from exc

@@ -46,7 +46,6 @@ async def test_register_stores_only_hashes_and_signs_in(db: Database, identity: 
 
     assert grant.user.username == "alice"
     assert grant.user.email == "alice@example.org"
-    assert grant.user.role == "user"
     assert PASSWORD not in grant.user.password_hash and grant.user.password_hash.startswith("$argon2id$")
     assert grant.token not in repr(grant)
     async with db.read_session() as session:
@@ -58,6 +57,27 @@ async def test_register_stores_only_hashes_and_signs_in(db: Database, identity: 
     principal = await identity.authenticate_session(grant.token)
     assert principal.user.id == grant.user.id
     assert principal.method == "session" and principal.csrf_token == stored.csrf_token
+
+
+async def test_first_registered_user_becomes_the_administrator(db: Database, identity: IdentityService) -> None:
+    first = await identity.register(_signup("alice"))
+    second = await identity.register(_signup("bob"))
+
+    assert first.user.role == "admin"
+    assert second.user.role == "user"
+    async with db.read_session() as session:
+        promoted = (await session.scalars(select(AuditLog).where(AuditLog.action == "admin.bootstrap"))).all()
+    assert [(entry.user_id, entry.meta) for entry in promoted] == [(first.user.id, {"first_user": True})]
+
+
+async def test_registration_after_the_bootstrap_administrator_is_an_ordinary_user(
+    settings: Settings, db: Database, bus: EventBus
+) -> None:
+    configured = settings.model_copy(update={"admin_username": "boss", "admin_password": SecretStr(PASSWORD)})
+    identity = IdentityService(db, lambda: configured, bus)
+    await identity.ensure_bootstrap_admin()
+
+    assert (await identity.register(_signup("alice"))).user.role == "user"
 
 
 async def test_register_rejects_duplicates_and_weak_passwords(identity: IdentityService) -> None:
