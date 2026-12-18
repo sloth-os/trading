@@ -1,0 +1,98 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useLocation } from 'react-router'
+
+import { useMeta } from '@/app/meta'
+import { useSession } from '@/lib/session'
+import { Button, Callout, Field, Input } from '@/ui'
+
+import { AuthLayout } from './AuthLayout'
+import { describeAuthError, type FormFailure } from './errors'
+
+/** Seconds left until `until` (epoch ms), ticking once a second; 0 when there is nothing to wait for. */
+export function useCountdown(until: number | null): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (until === null) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [until])
+  return until === null ? 0 : Math.max(0, Math.ceil((until - now) / 1000))
+}
+
+export function SignInPage() {
+  const { signIn } = useSession()
+  const meta = useMeta()
+  const location = useLocation()
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const [failure, setFailure] = useState<FormFailure | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [blockedUntil, setBlockedUntil] = useState<number | null>(null)
+  const wait = useCountdown(blockedUntil)
+  const usernameInput = useRef<HTMLInputElement>(null)
+  const passwordInput = useRef<HTMLInputElement>(null)
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy || wait > 0) return
+    const missing: Record<string, string> = {}
+    if (!username.trim()) missing.username = 'Enter your user name.'
+    if (!password) missing.password = 'Enter your password.'
+    setFields(missing)
+    setFailure(null)
+    if (missing.username) return usernameInput.current?.focus()
+    if (missing.password) return passwordInput.current?.focus()
+    setBusy(true)
+    try {
+      // On success the route guard takes over and opens the page that was asked for.
+      await signIn({ username: username.trim(), password })
+    } catch (error) {
+      const described = describeAuthError(error)
+      setFailure(described)
+      setFields(described.fields)
+      setBlockedUntil(described.retryAfter ? Date.now() + described.retryAfter * 1000 : null)
+      setPassword('')
+      passwordInput.current?.focus()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const canRegister = meta.data ? meta.data.registration_mode !== 'closed' : false
+  return (
+    <AuthLayout
+      title="Sign in"
+      aside={
+        canRegister ? (
+          <>
+            New here?{' '}
+            <Link to="/register" state={location.state} className="rounded-xs text-accent-text underline-offset-2 hover:underline">
+              Create an account
+            </Link>
+          </>
+        ) : meta.data ? (
+          'Registration is closed on this server. Ask its administrator for an account.'
+        ) : null
+      }
+    >
+      <form onSubmit={submit} noValidate className="flex flex-col gap-3" aria-label="Sign in">
+        {failure ? (
+          <Callout tone={failure.tone} title={failure.title}>
+            {failure.message}
+          </Callout>
+        ) : null}
+        <Field label="User name" error={fields.username} required>
+          <Input ref={usernameInput} name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} autoFocus value={username} onChange={(event) => setUsername(event.target.value)} />
+        </Field>
+        <Field label="Password" error={fields.password} required>
+          <Input ref={passwordInput} name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+        </Field>
+        <Button type="submit" variant="primary" size="lg" loading={busy} disabled={wait > 0} className="mt-1">
+          {wait > 0 ? `Try again in ${wait}s` : 'Sign in'}
+        </Button>
+      </form>
+    </AuthLayout>
+  )
+}

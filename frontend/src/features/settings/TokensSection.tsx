@@ -1,0 +1,236 @@
+import { useState, type FormEvent } from 'react'
+
+import { ApiError } from '@/lib/api/errors'
+import { TOKEN_SCOPES, type ApiToken, type CreatedApiToken, type TokenScope } from '@/lib/api/types'
+import { Badge, Button, Callout, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, Field, Input, KeyIcon, PlusIcon, Select, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
+
+import { useCreateToken, useRevokeToken, useTokens } from './api'
+
+export const SCOPE_HELP: Record<TokenScope, { label: string; description: string }> = {
+  read: { label: 'Read', description: 'Read your data: market data, accounts, orders, strategies, results. Always included.' },
+  trade: { label: 'Trade', description: 'Place, change and cancel simulated orders; manage accounts and worlds.' },
+  quant: { label: 'Quant', description: 'Create strategies, run backtests and optimizations, manage bots.' },
+  ai: { label: 'AI', description: 'Run analyses, chat with the copilot and manage agents (uses your model quota).' },
+}
+
+const EXPIRY_OPTIONS = [
+  { value: '30', label: '30 days' },
+  { value: '90', label: '90 days' },
+  { value: '365', label: '1 year' },
+  { value: 'never', label: 'No expiry' },
+] as const
+type Expiry = (typeof EXPIRY_OPTIONS)[number]['value']
+
+const COLUMNS: Column<ApiToken>[] = [
+  {
+    id: 'name',
+    header: 'Name',
+    sortValue: (row) => row.name,
+    cell: (row) => (
+      <div className="min-w-0">
+        <p className="font-medium break-words text-fg">{row.name}</p>
+        <p className="font-mono text-xs text-muted">{row.prefix}…</p>
+      </div>
+    ),
+  },
+  {
+    id: 'scopes',
+    header: 'Scopes',
+    cell: (row) => (
+      <span className="flex flex-wrap gap-1">
+        {row.scopes.map((scope) => (
+          <Badge key={scope}>{SCOPE_HELP[scope as TokenScope]?.label ?? scope}</Badge>
+        ))}
+      </span>
+    ),
+  },
+  { id: 'created', header: 'Created', hideBelow: 'md', nowrap: true, sortValue: (row) => row.created_at, cell: (row) => <Time value={row.created_at} format="date" /> },
+  { id: 'used', header: 'Last used', nowrap: true, sortValue: (row) => row.last_used_at, cell: (row) => (row.last_used_at ? <Time value={row.last_used_at} format="relative" /> : <span className="text-muted">Never</span>) },
+  { id: 'expires', header: 'Expires', hideBelow: 'md', nowrap: true, cell: (row) => (row.expires_at ? <Time value={row.expires_at} format="date" /> : <span className="text-muted">Never</span>) },
+]
+
+function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (token: CreatedApiToken) => void }) {
+  const create = useCreateToken()
+  const [name, setName] = useState('')
+  const [scopes, setScopes] = useState<Set<TokenScope>>(new Set(['read']))
+  const [expiry, setExpiry] = useState<Expiry>('90')
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const [failure, setFailure] = useState<string | null>(null)
+
+  const close = (next: boolean) => {
+    if (!next) {
+      setName('')
+      setScopes(new Set(['read']))
+      setExpiry('90')
+      setFields({})
+      setFailure(null)
+    }
+    onOpenChange(next)
+  }
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    setFailure(null)
+    if (!name.trim()) {
+      setFields({ name: 'Give the token a name so you can recognize it later.' })
+      return
+    }
+    setFields({})
+    create.mutate(
+      { name: name.trim(), scopes: TOKEN_SCOPES.filter((scope) => scopes.has(scope)), expires_in_days: expiry === 'never' ? null : Number(expiry) },
+      {
+        onSuccess: (token) => {
+          close(false)
+          onCreated(token)
+        },
+        onError: (error) => {
+          if (error instanceof ApiError && error.isValidation && Object.keys(error.fieldErrors).length > 0) setFields(error.fieldErrors)
+          else setFailure(error instanceof Error ? error.message : 'Could not create the token.')
+        },
+      },
+    )
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={close}
+      title="Create an API token"
+      description="A token lets a script use the HTTP API as you. It can never change your password, sessions, tokens or model keys."
+      footer={
+        <>
+          <Button onClick={() => close(false)}>Cancel</Button>
+          <Button type="submit" form="create-token-form" variant="primary" loading={create.isPending}>
+            Create token
+          </Button>
+        </>
+      }
+    >
+      <form id="create-token-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
+        {failure ? <Callout tone="danger">{failure}</Callout> : null}
+        <Field label="Name" error={fields.name} required hint="For example the script or machine that will use it.">
+          <Input name="name" maxLength={64} autoComplete="off" autoFocus value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-xs font-medium text-fg">Scopes</legend>
+          {TOKEN_SCOPES.map((scope) => (
+            <Checkbox
+              key={scope}
+              label={SCOPE_HELP[scope].label}
+              description={SCOPE_HELP[scope].description}
+              checked={scopes.has(scope)}
+              disabled={scope === 'read'}
+              onCheckedChange={(checked) =>
+                setScopes((current) => {
+                  const next = new Set(current)
+                  if (checked) next.add(scope)
+                  else next.delete(scope)
+                  next.add('read')
+                  return next
+                })
+              }
+            />
+          ))}
+          {fields.scopes ? <p className="text-xs text-danger">{fields.scopes}</p> : null}
+        </fieldset>
+        <Field label="Expires after" error={fields.expires_in_days} className="max-w-48">
+          <Select<Expiry> value={expiry} onValueChange={setExpiry} options={EXPIRY_OPTIONS} />
+        </Field>
+      </form>
+    </Dialog>
+  )
+}
+
+function SecretDialog({ token, onClose }: { token: CreatedApiToken | null; onClose: () => void }) {
+  return (
+    <Dialog
+      open={token !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      modalOnly
+      title="Copy your new token"
+      description={token ? `“${token.name}” was created.` : undefined}
+      footer={
+        <Button variant="primary" onClick={onClose}>
+          I have copied it
+        </Button>
+      }
+    >
+      {token ? (
+        <div className="flex flex-col gap-3">
+          <Callout tone="warning" title="This is the only time the token is shown">
+            Store it somewhere safe now. If you lose it, revoke it and create a new one.
+          </Callout>
+          <CodeBlock code={token.token} title="Token" wrap />
+          <p className="text-xs text-muted">
+            Send it as <code className="font-mono">Authorization: Bearer {token.prefix}…</code> with requests to <code className="font-mono">/api/v1</code>.
+          </p>
+        </div>
+      ) : null}
+    </Dialog>
+  )
+}
+
+export function TokensSection() {
+  const tokens = useTokens()
+  const revoke = useRevokeToken()
+  const confirm = useConfirm()
+  const toast = useToast()
+  const [creating, setCreating] = useState(false)
+  const [created, setCreated] = useState<CreatedApiToken | null>(null)
+
+  const onRevoke = async (token: ApiToken) => {
+    const ok = await confirm({
+      title: `Revoke “${token.name}”?`,
+      description: 'Scripts that use this token stop working immediately. This cannot be undone.',
+      confirmLabel: 'Revoke token',
+      tone: 'danger',
+    })
+    if (!ok) return
+    revoke.mutate(token.id, {
+      onSuccess: () => toast.success('Token revoked'),
+      onError: (error) => toast.error('Could not revoke the token', error),
+    })
+  }
+
+  return (
+    <>
+      <Card
+        title="API tokens"
+        description="Personal tokens for your own scripts. Everything the web client does is available through the same HTTP API."
+        actions={
+          <Button variant="primary" leftIcon={<PlusIcon size={14} />} onClick={() => setCreating(true)}>
+            Create token
+          </Button>
+        }
+        flush
+      >
+        <DataTable
+          caption="API tokens"
+          columns={COLUMNS}
+          rows={tokens.data}
+          rowKey={(row) => row.id}
+          loading={tokens.isPending}
+          refreshing={tokens.isFetching && !tokens.isPending}
+          error={tokens.error}
+          onRetry={() => void tokens.refetch()}
+          rowLabel={(row) => row.name}
+          rowActions={(row) => [{ label: 'Revoke token', icon: <TrashIcon size={14} />, tone: 'danger', onSelect: () => void onRevoke(row) }]}
+          skeletonRows={2}
+          empty={
+            <EmptyState
+              compact
+              icon={<KeyIcon size={24} />}
+              title="No API tokens yet"
+              description="Create a token to place simulated orders or run backtests from your own code."
+              action={<Button onClick={() => setCreating(true)}>Create token</Button>}
+            />
+          }
+        />
+      </Card>
+      <CreateTokenDialog open={creating} onOpenChange={setCreating} onCreated={setCreated} />
+      <SecretDialog token={created} onClose={() => setCreated(null)} />
+    </>
+  )
+}
