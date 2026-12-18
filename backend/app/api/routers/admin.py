@@ -1,0 +1,205 @@
+"""Administration: users, invitations, run-time settings, statistics, jobs, the audit trail.
+
+Every route requires an administrator signed in with a cookie session (never an API token).
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import func, select
+
+from app.api.deps import AdminUser, ClientAddress, Context, CurrentPrincipal, Pagination, id_page, require_admin
+from app.api.schemas.common import Page
+from app.api.schemas.jobs import AdminJobOut, JobStatus
+from app.api.schemas.system import ModelUsageStats, StatsOut, UserStats
+from app.api.state import AppContext
+from app.core.clock import utcnow
+from app.db.models import Account, Invite, Job, LLMUsage, Order, User
+from app.identity.runtime_settings import EDITABLE_SETTINGS
+from app.identity.schemas import (
+    AdminUserOut,
+    AdminUserUpdate,
+    AuditEntryOut,
+    InviteCreate,
+    InviteCreated,
+    InviteOut,
+    RevokedSessions,
+    RuntimeSettingsOut,
+    RuntimeSettingsUpdate,
+    invite_state,
+)
+
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
+
+
+# --- statistics -------------------------------------------------------------------------------------
+
+
+@router.get("/stats", response_model=StatsOut)
+async def get_stats(ctx: Context) -> StatsOut:
+    """Totals for the administration overview."""
+    since = utcnow() - timedelta(hours=24)
+    async with ctx.db.read_session() as session:
+        user_rows = (
+            await session.execute(select(User.status, User.role, func.count()).group_by(User.status, User.role))
+        ).all()
+        accounts = await session.scalar(select(func.count()).select_from(Account))
+        orders = await session.scalar(select(func.count()).select_from(Order))
+        job_rows = (await session.execute(select(Job.status, func.count()).group_by(Job.status))).all()
+        usage_total = await session.scalar(select(func.count()).select_from(LLMUsage))
+        usage_day = (
+            await session.execute(
+                select(
+                    func.count(),
+                    func.coalesce(func.sum(LLMUsage.input_tokens), 0),
+                    func.coalesce(func.sum(LLMUsage.output_tokens), 0),
+                ).where(LLMUsage.ts >= since)
+            )
+        ).one()
+    users = UserStats(
+        total=sum(count for _status, _role, count in user_rows),
+        active=sum(count for user_status, _role, count in user_rows if user_status == "active"),
+        disabled=sum(count for user_status, _role, count in user_rows if user_status == "disabled"),
+        admins=sum(count for _status, role, count in user_rows if role == "admin"),
+    )
+    return StatsOut(
+        users=users,
+        accounts=int(accounts or 0),
+        orders=int(orders or 0),
+        jobs={job_status: count for job_status, count in job_rows},
+        jobs_running_now=ctx.jobs.running_count(),
+        model_usage=ModelUsageStats(
+            requests_24h=int(usage_day[0]),
+            input_tokens_24h=int(usage_day[1]),
+            output_tokens_24h=int(usage_day[2]),
+            requests_total=int(usage_total or 0),
+        ),
+        open_streams=ctx.bus.subscriber_count(),
+    )
+
+
+# --- users ------------------------------------------------------------------------------------------
+
+
+@router.get("/users", response_model=Page[AdminUserOut])
+async def list_users(
+    ctx: Context,
+    page: Pagination,
+    q: Annotated[str, Query(max_length=64, description="Filter by user name or display name.")] = "",
+) -> Page[AdminUserOut]:
+    rows, next_id = await ctx.identity.list_users(limit=page.limit, before_id=page.before_id, query=q.strip())
+    return id_page([AdminUserOut.model_validate(row) for row in rows], next_id)
+
+
+@router.patch("/users/{user_id}", response_model=AdminUserOut)
+async def update_user(
+    user_id: int, body: AdminUserUpdate, admin: AdminUser, ctx: Context, ip: ClientAddress
+) -> AdminUserOut:
+    """Change a user's role, status or daily model quota. Disabling a user ends their sessions."""
+    user = await ctx.identity.admin_update_user(admin.id, user_id, body, ip=ip)
+    if user.status == "disabled":
+        await ctx.jobs.cancel_user_jobs(user_id)
+    return AdminUserOut.model_validate(user)
+
+
+@router.post("/users/{user_id}/revoke-sessions", response_model=RevokedSessions)
+async def revoke_user_sessions(user_id: int, principal: CurrentPrincipal, ctx: Context) -> RevokedSessions:
+    """Sign a user out everywhere (the administrator's own current session is kept)."""
+    keep = principal.session_id if user_id == principal.user.id else None
+    revoked = await ctx.identity.admin_revoke_sessions(principal.user.id, user_id, except_session_id=keep)
+    return RevokedSessions(revoked=revoked)
+
+
+# --- invitations ------------------------------------------------------------------------------------
+
+
+def _invite_out(invite: Invite) -> InviteOut:
+    return InviteOut(
+        id=invite.id,
+        note=invite.note,
+        max_uses=invite.max_uses,
+        uses=invite.uses,
+        created_at=invite.created_at,
+        expires_at=invite.expires_at,
+        revoked_at=invite.revoked_at,
+        state=invite_state(
+            uses=invite.uses, max_uses=invite.max_uses, expires_at=invite.expires_at, revoked_at=invite.revoked_at
+        ),
+    )
+
+
+@router.get("/invites", response_model=Page[InviteOut])
+async def list_invites(ctx: Context, page: Pagination) -> Page[InviteOut]:
+    rows, next_id = await ctx.identity.list_invites(limit=page.limit, before_id=page.before_id)
+    return id_page([_invite_out(row) for row in rows], next_id)
+
+
+@router.post("/invites", response_model=InviteCreated, status_code=status.HTTP_201_CREATED)
+async def create_invite(body: InviteCreate, admin: AdminUser, ctx: Context) -> InviteCreated:
+    """Create a single-use invitation code. The code is part of this response only."""
+    invite, code = await ctx.identity.create_invite(admin.id, body.note, body.expires_in_hours)
+    return InviteCreated(**_invite_out(invite).model_dump(), code=code)
+
+
+@router.delete("/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_invite(invite_id: int, admin: AdminUser, ctx: Context) -> None:
+    await ctx.identity.revoke_invite(admin.id, invite_id)
+
+
+# --- run-time settings ------------------------------------------------------------------------------
+
+
+def _settings_out(ctx: AppContext) -> RuntimeSettingsOut:
+    effective = ctx.effective_settings
+    values = {name: getattr(effective, name) for name in EDITABLE_SETTINGS}
+    return RuntimeSettingsOut(**values, overridden=ctx.runtime.overridden)
+
+
+@router.get("/settings", response_model=RuntimeSettingsOut)
+async def get_settings(ctx: Context) -> RuntimeSettingsOut:
+    return _settings_out(ctx)
+
+
+@router.patch("/settings", response_model=RuntimeSettingsOut)
+async def update_settings(body: RuntimeSettingsUpdate, admin: AdminUser, ctx: Context) -> RuntimeSettingsOut:
+    """Override settings at run time. A ``null`` value restores the server configuration."""
+    changes = body.model_dump(include=body.model_fields_set)
+    if changes:
+        await ctx.runtime.update(changes, updated_by=admin.id)
+        await ctx.identity.audit("admin.settings_update", admin.id, meta={"changed": sorted(changes)})
+    return _settings_out(ctx)
+
+
+# --- operations -------------------------------------------------------------------------------------
+
+
+@router.get("/jobs", response_model=Page[AdminJobOut])
+async def list_all_jobs(
+    ctx: Context,
+    page: Pagination,
+    status: Annotated[JobStatus | None, Query()] = None,
+    kind: Annotated[str | None, Query(max_length=32)] = None,
+    user_id: Annotated[int | None, Query()] = None,
+) -> Page[AdminJobOut]:
+    """Jobs of all users, newest first."""
+    rows, next_id = await ctx.jobs.list_jobs(
+        limit=page.limit, before_id=page.before_id, user_id=user_id, status=status, kind=kind
+    )
+    return id_page([AdminJobOut.model_validate(row) for row in rows], next_id)
+
+
+@router.get("/audit", response_model=Page[AuditEntryOut])
+async def list_audit(
+    ctx: Context,
+    page: Pagination,
+    user_id: Annotated[int | None, Query()] = None,
+    action: Annotated[str, Query(max_length=64)] = "",
+) -> Page[AuditEntryOut]:
+    """The audit trail, newest first."""
+    rows, next_id = await ctx.identity.list_audit(
+        limit=page.limit, before_id=page.before_id, user_id=user_id, action=action
+    )
+    return id_page([AuditEntryOut.model_validate(row) for row in rows], next_id)

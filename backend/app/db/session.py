@@ -74,11 +74,16 @@ class Database:
 
     @contextlib.asynccontextmanager
     async def read_session(self) -> AsyncIterator[AsyncSession]:
-        """A read-only unit of work (changes are never committed)."""
+        """A read-only unit of work (changes are never committed).
+
+        Rows loaded here stay usable after the block: they are detached before the rollback, which
+        would otherwise expire them.
+        """
         async with self._read_factory() as session:
             try:
                 yield session
             finally:
+                session.expunge_all()
                 await session.rollback()
 
     async def dispose(self) -> None:

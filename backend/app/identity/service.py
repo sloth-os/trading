@@ -1,0 +1,772 @@
+"""Identity: users, sessions, API tokens, invitations, notifications, audit trail.
+
+Every method manages its own short transactions. Password hashing (deliberately slow) runs in a worker
+thread and never inside a write transaction.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any, Final, Literal
+
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.clock import utcnow
+from app.core.config import Settings
+from app.core.errors import Conflict, Forbidden, NotAuthenticated, NotFound, ValidationFailed
+from app.core.events import Event, EventBus
+from app.core.security import (
+    DUMMY_PASSWORD_HASH,
+    constant_time_equals,
+    hash_password,
+    hash_token,
+    new_token,
+    verify_password,
+)
+from app.db.models import ApiToken, AuditLog, AuthSession, Invite, Notification, User
+from app.db.session import Database
+from app.identity.schemas import (
+    TOKEN_SCOPES,
+    AdminUserUpdate,
+    ProfileUpdate,
+    RegisterRequest,
+    normalize_username,
+)
+
+__all__ = [
+    "API_TOKEN_PREFIX",
+    "IdentityService",
+    "Principal",
+    "SessionGrant",
+    "csrf_matches",
+]
+
+log = logging.getLogger(__name__)
+
+API_TOKEN_PREFIX: Final = "sqt_"  # noqa: S105 (a prefix, not a secret)
+MAX_TOKENS_PER_USER: Final = 20
+MAX_SESSIONS_PER_USER: Final = 30
+#: A session's ``last_seen_at`` and sliding expiry are refreshed at most this often.
+_SESSION_TOUCH_INTERVAL: Final = timedelta(minutes=5)
+_TOKEN_TOUCH_INTERVAL: Final = timedelta(minutes=1)
+#: Expired and revoked sessions are kept this long before they are deleted.
+_SESSION_RETENTION: Final = timedelta(days=2)
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    """An authenticated caller."""
+
+    user: User
+    method: Literal["session", "token"]
+    session_id: int | None = None
+    csrf_token: str | None = None
+    token_id: int | None = None
+    scopes: frozenset[str] = frozenset()
+
+    @property
+    def is_admin(self) -> bool:
+        return self.user.role == "admin"
+
+
+@dataclass(frozen=True, slots=True)
+class SessionGrant:
+    """A freshly created session. ``token`` is the cookie value; only its hash is stored."""
+
+    user: User
+    session: AuthSession
+    token: str
+
+    def __repr__(self) -> str:
+        return f"<SessionGrant user={self.user.id} session={self.session.id}>"
+
+
+def _invalid_credentials() -> NotAuthenticated:
+    return NotAuthenticated("The user name or password is not correct.", code="invalid_credentials")
+
+
+def _field_error(field: str, message: str, kind: str = "value_error") -> ValidationFailed:
+    return ValidationFailed(
+        f"{field.rsplit('.', 1)[-1]}: {message}",
+        details={"fields": [{"field": field, "message": message, "type": kind}]},
+    )
+
+
+class IdentityService:
+    def __init__(self, db: Database, settings: Callable[[], Settings], bus: EventBus) -> None:
+        """``settings`` returns the effective settings (administrators change some at run time)."""
+        self._db = db
+        self._settings = settings
+        self._bus = bus
+
+    # --- passwords ------------------------------------------------------------------------------
+
+    async def _hash(self, password: str) -> str:
+        return await asyncio.to_thread(hash_password, password, self._settings())
+
+    async def _verify(self, password_hash: str, password: str) -> tuple[bool, bool]:
+        return await asyncio.to_thread(verify_password, password_hash, password, self._settings())
+
+    def _check_new_password(self, password: str, username: str, field: str = "body.password") -> None:
+        minimum = self._settings().password_min_length
+        if len(password) < minimum:
+            raise _field_error(field, f"must be at least {minimum} characters long", "string_too_short")
+        if password.strip().lower() == username.lower():
+            raise _field_error(field, "must not be the same as the user name")
+
+    # --- registration and sign-in ---------------------------------------------------------------
+
+    async def register(self, data: RegisterRequest, *, ip: str = "", user_agent: str = "") -> SessionGrant:
+        """Create a user according to the registration mode and sign them in."""
+        mode = self._settings().registration_mode
+        if mode == "closed":
+            raise Forbidden("Registration is closed on this server.", code="registration_closed")
+        if mode == "invite" and not data.invite_code:
+            raise Forbidden("An invitation code is required to register.", code="invite_required")
+        self._check_new_password(data.password, data.username)
+        password_hash = await self._hash(data.password)
+        try:
+            async with self._db.write_session() as session:
+                await self._ensure_unique(session, data.username, data.email)
+                if mode == "invite":
+                    await self._consume_invite(session, data.invite_code or "")
+                user = User(
+                    username=data.username,
+                    email=data.email,
+                    display_name=data.display_name or data.username,
+                    password_hash=password_hash,
+                    last_login_at=utcnow(),
+                )
+                session.add(user)
+                await session.flush()
+                auth_session, token = self._new_session(session, user.id, ip, user_agent)
+                self._audit(session, "user.register", user.id, ip=ip)
+                await session.flush()
+        except IntegrityError as exc:
+            raise Conflict("That user name or e-mail address is already taken.", code="already_exists") from exc
+        return SessionGrant(user, auth_session, token)
+
+    async def login(self, username: str, password: str, *, ip: str = "", user_agent: str = "") -> SessionGrant:
+        """Verify credentials and start a session.
+
+        Unknown users cost the same hashing work as known ones. Repeated failures lock the account for
+        ``login_lock_minutes``.
+        """
+        settings = self._settings()
+        async with self._db.read_session() as session:
+            user = await session.scalar(select(User).where(User.username == normalize_username(username)))
+        if user is None:
+            await asyncio.to_thread(verify_password, DUMMY_PASSWORD_HASH, password, None)
+            raise _invalid_credentials()
+        now = utcnow()
+        if user.locked_until is not None and user.locked_until > now:
+            raise Forbidden(
+                "Too many failed sign-in attempts. The account is locked for a while.", code="account_locked"
+            )
+        matches, needs_rehash = await self._verify(user.password_hash, password)
+        if not matches:
+            async with self._db.write_session() as session:
+                row = await session.get(User, user.id)
+                if row is not None:
+                    row.failed_logins += 1
+                    if row.failed_logins >= settings.login_max_failures:
+                        row.failed_logins = 0
+                        row.locked_until = now + timedelta(minutes=settings.login_lock_minutes)
+                        self._audit(session, "user.locked", row.id, ip=ip)
+            raise _invalid_credentials()
+        if user.status != "active":
+            raise Forbidden("This account is disabled.", code="account_disabled")
+        new_hash = await self._hash(password) if needs_rehash else None
+        async with self._db.write_session() as session:
+            row = await session.get(User, user.id)
+            if row is None or row.status != "active":
+                raise _invalid_credentials()
+            row.failed_logins = 0
+            row.locked_until = None
+            row.last_login_at = now
+            if new_hash is not None:
+                row.password_hash = new_hash
+            await self._trim_sessions(session, row.id)
+            auth_session, token = self._new_session(session, row.id, ip, user_agent)
+            self._audit(session, "user.login", row.id, ip=ip)
+            await session.flush()
+        return SessionGrant(row, auth_session, token)
+
+    async def logout(self, user_id: int, session_id: int) -> None:
+        await self.revoke_session(user_id, session_id)
+
+    def _new_session(self, session: AsyncSession, user_id: int, ip: str, user_agent: str) -> tuple[AuthSession, str]:
+        settings = self._settings()
+        now = utcnow()
+        absolute = now + timedelta(hours=settings.session_absolute_ttl_hours)
+        token = new_token()
+        auth_session = AuthSession(
+            user_id=user_id,
+            token_hash=hash_token(token),
+            csrf_token=new_token(),
+            expires_at=min(now + timedelta(hours=settings.session_ttl_hours), absolute),
+            absolute_expires_at=absolute,
+            last_seen_at=now,
+            ip=ip[:64],
+            user_agent=user_agent[:255],
+        )
+        session.add(auth_session)
+        return auth_session, token
+
+    async def _trim_sessions(self, session: AsyncSession, user_id: int) -> None:
+        """Keep the number of live sessions per user bounded: the oldest ones are revoked."""
+        now = utcnow()
+        live = (
+            await session.scalars(
+                select(AuthSession)
+                .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None), AuthSession.expires_at > now)
+                .order_by(AuthSession.last_seen_at.desc())
+                .offset(MAX_SESSIONS_PER_USER - 1)
+            )
+        ).all()
+        for stale in live:
+            stale.revoked_at = now
+
+    async def _ensure_unique(self, session: AsyncSession, username: str, email: str | None) -> None:
+        clauses = [User.username == username]
+        if email:
+            clauses.append(User.email == email)
+        if await session.scalar(select(User.id).where(or_(*clauses)).limit(1)) is not None:
+            raise Conflict("That user name or e-mail address is already taken.", code="already_exists")
+
+    async def _consume_invite(self, session: AsyncSession, code: str) -> None:
+        invite = await session.scalar(
+            select(Invite).where(Invite.code_hash == hash_token(code.strip())).with_for_update()
+        )
+        now = utcnow()
+        if (
+            invite is None
+            or invite.revoked_at is not None
+            or invite.uses >= invite.max_uses
+            or (invite.expires_at is not None and invite.expires_at <= now)
+        ):
+            raise Forbidden("The invitation code is not valid or was already used.", code="invalid_invite")
+        invite.uses += 1
+
+    # --- authentication of requests -------------------------------------------------------------
+
+    async def authenticate_session(self, token: str) -> Principal:
+        """Resolve a session cookie. Raises ``session_expired`` for unknown, expired or revoked sessions."""
+        now = utcnow()
+        async with self._db.read_session() as session:
+            row = (
+                await session.execute(
+                    select(AuthSession, User)
+                    .join(User, User.id == AuthSession.user_id)
+                    .where(AuthSession.token_hash == hash_token(token))
+                )
+            ).first()
+        if row is None:
+            raise NotAuthenticated("The session has expired. Sign in again.", code="session_expired")
+        auth_session, user = row.tuple()
+        if (
+            auth_session.revoked_at is not None
+            or auth_session.expires_at <= now
+            or auth_session.absolute_expires_at <= now
+            or user.status != "active"
+        ):
+            raise NotAuthenticated("The session has expired. Sign in again.", code="session_expired")
+        if now - auth_session.last_seen_at >= _SESSION_TOUCH_INTERVAL:
+            sliding = min(now + timedelta(hours=self._settings().session_ttl_hours), auth_session.absolute_expires_at)
+            async with self._db.write_session() as session:
+                await session.execute(
+                    update(AuthSession)
+                    .where(AuthSession.id == auth_session.id, AuthSession.revoked_at.is_(None))
+                    .values(last_seen_at=now, expires_at=sliding)
+                )
+        return Principal(
+            user=user,
+            method="session",
+            session_id=auth_session.id,
+            csrf_token=auth_session.csrf_token,
+            scopes=frozenset(TOKEN_SCOPES),
+        )
+
+    async def authenticate_token(self, token: str) -> Principal:
+        """Resolve a personal API token (``sqt_...``)."""
+        invalid = NotAuthenticated("The API token is not valid.", code="invalid_token")
+        if not token.startswith(API_TOKEN_PREFIX) or len(token) > 200:
+            raise invalid
+        now = utcnow()
+        async with self._db.read_session() as session:
+            row = (
+                await session.execute(
+                    select(ApiToken, User)
+                    .join(User, User.id == ApiToken.user_id)
+                    .where(ApiToken.token_hash == hash_token(token))
+                )
+            ).first()
+        if row is None:
+            raise invalid
+        api_token, user = row.tuple()
+        if (
+            api_token.revoked_at is not None
+            or (api_token.expires_at is not None and api_token.expires_at <= now)
+            or user.status != "active"
+        ):
+            raise invalid
+        if api_token.last_used_at is None or now - api_token.last_used_at >= _TOKEN_TOUCH_INTERVAL:
+            async with self._db.write_session() as session:
+                await session.execute(update(ApiToken).where(ApiToken.id == api_token.id).values(last_used_at=now))
+        return Principal(
+            user=user,
+            method="token",
+            token_id=api_token.id,
+            scopes=frozenset(api_token.scopes) | {"read"},
+        )
+
+    async def is_principal_valid(self, principal: Principal) -> bool:
+        """Whether a previously authenticated caller may still act (used by long-lived streams)."""
+        now = utcnow()
+        async with self._db.read_session() as session:
+            user = await session.get(User, principal.user.id)
+            if user is None or user.status != "active":
+                return False
+            if principal.session_id is not None:
+                auth_session = await session.get(AuthSession, principal.session_id)
+                return (
+                    auth_session is not None
+                    and auth_session.revoked_at is None
+                    and auth_session.expires_at > now
+                    and auth_session.absolute_expires_at > now
+                )
+            if principal.token_id is not None:
+                api_token = await session.get(ApiToken, principal.token_id)
+                return (
+                    api_token is not None
+                    and api_token.revoked_at is None
+                    and (api_token.expires_at is None or api_token.expires_at > now)
+                )
+        return False
+
+    # --- profile --------------------------------------------------------------------------------
+
+    async def get_user(self, user_id: int) -> User:
+        async with self._db.read_session() as session:
+            user = await session.get(User, user_id)
+        if user is None:
+            raise NotFound("User not found.")
+        return user
+
+    async def update_profile(self, user_id: int, changes: ProfileUpdate) -> User:
+        """Apply the fields present in ``changes``. Preference keys are merged; ``null`` removes a key."""
+        provided = changes.model_fields_set
+        try:
+            async with self._db.write_session() as session:
+                user = await self._require_user(session, user_id)
+                if "display_name" in provided and changes.display_name is not None:
+                    user.display_name = changes.display_name or user.username
+                if "locale" in provided and changes.locale is not None:
+                    user.locale = changes.locale
+                if "email" in provided and changes.email != user.email:
+                    if changes.email is not None:
+                        taken = await session.scalar(
+                            select(User.id).where(User.email == changes.email, User.id != user_id)
+                        )
+                        if taken is not None:
+                            raise Conflict("That e-mail address is already in use.", code="already_exists")
+                    user.email = changes.email
+                if "settings" in provided and changes.settings is not None:
+                    merged = dict(user.settings)
+                    for key, value in changes.settings.items():
+                        if value is None:
+                            merged.pop(key, None)
+                        else:
+                            merged[key] = value
+                    user.settings = merged
+        except IntegrityError as exc:
+            raise Conflict("That e-mail address is already in use.", code="already_exists") from exc
+        return user
+
+    async def change_password(self, user_id: int, current: str, new: str, *, keep_session_id: int | None) -> int:
+        """Change the password and revoke every other session. Returns the number of revoked sessions."""
+        user = await self.get_user(user_id)
+        matches, _ = await self._verify(user.password_hash, current)
+        if not matches:
+            raise _invalid_credentials()
+        self._check_new_password(new, user.username, "body.new_password")
+        new_hash = await self._hash(new)
+        async with self._db.write_session() as session:
+            row = await self._require_user(session, user_id)
+            row.password_hash = new_hash
+            row.failed_logins = 0
+            row.locked_until = None
+            revoked = await self._revoke_sessions(session, user_id, except_session_id=keep_session_id)
+            self._audit(session, "user.password_change", user_id)
+        return revoked
+
+    async def delete_account(self, user_id: int, password: str) -> None:
+        """Delete the user and, through cascades, everything they own. Needs the current password."""
+        user = await self.get_user(user_id)
+        matches, _ = await self._verify(user.password_hash, password)
+        if not matches:
+            raise _invalid_credentials()
+        async with self._db.write_session() as session:
+            row = await self._require_user(session, user_id)
+            if row.role == "admin":
+                others = await session.scalar(
+                    select(func.count())
+                    .select_from(User)
+                    .where(User.role == "admin", User.status == "active", User.id != user_id)
+                )
+                if not others:
+                    raise Conflict("The only administrator cannot delete their account.", code="last_admin")
+            await session.delete(row)
+            self._audit(session, "user.delete", None, target_type="user", target_id=str(user_id))
+
+    async def _require_user(self, session: AsyncSession, user_id: int) -> User:
+        user = await session.get(User, user_id)
+        if user is None:
+            raise NotFound("User not found.")
+        return user
+
+    # --- sessions -------------------------------------------------------------------------------
+
+    async def list_sessions(self, user_id: int) -> Sequence[AuthSession]:
+        """The user's live sessions, most recently used first."""
+        now = utcnow()
+        async with self._db.read_session() as session:
+            return (
+                await session.scalars(
+                    select(AuthSession)
+                    .where(
+                        AuthSession.user_id == user_id,
+                        AuthSession.revoked_at.is_(None),
+                        AuthSession.expires_at > now,
+                        AuthSession.absolute_expires_at > now,
+                    )
+                    .order_by(AuthSession.last_seen_at.desc(), AuthSession.id.desc())
+                )
+            ).all()
+
+    async def revoke_session(self, user_id: int, session_id: int) -> None:
+        async with self._db.write_session() as session:
+            row = await session.get(AuthSession, session_id)
+            if row is None or row.user_id != user_id:
+                raise NotFound("Session not found.")
+            if row.revoked_at is None:
+                row.revoked_at = utcnow()
+
+    async def revoke_all_sessions(self, user_id: int, *, except_session_id: int | None = None) -> int:
+        async with self._db.write_session() as session:
+            return await self._revoke_sessions(session, user_id, except_session_id=except_session_id)
+
+    async def _revoke_sessions(self, session: AsyncSession, user_id: int, *, except_session_id: int | None) -> int:
+        statement = (
+            update(AuthSession)
+            .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+            .values(revoked_at=utcnow())
+        )
+        if except_session_id is not None:
+            statement = statement.where(AuthSession.id != except_session_id)
+        result = await session.execute(statement)
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    async def purge_expired_sessions(self) -> int:
+        """Delete sessions that expired or were revoked a while ago (periodic housekeeping)."""
+        cutoff = utcnow() - _SESSION_RETENTION
+        async with self._db.write_session() as session:
+            result = await session.execute(
+                delete(AuthSession).where(
+                    or_(
+                        AuthSession.expires_at < cutoff,
+                        AuthSession.absolute_expires_at < cutoff,
+                        AuthSession.revoked_at < cutoff,
+                    )
+                )
+            )
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    # --- API tokens -----------------------------------------------------------------------------
+
+    async def list_tokens(self, user_id: int) -> Sequence[ApiToken]:
+        async with self._db.read_session() as session:
+            return (
+                await session.scalars(
+                    select(ApiToken)
+                    .where(ApiToken.user_id == user_id, ApiToken.revoked_at.is_(None))
+                    .order_by(ApiToken.id.desc())
+                )
+            ).all()
+
+    async def create_token(
+        self, user_id: int, name: str, scopes: Sequence[str], expires_in_days: int | None = None
+    ) -> tuple[ApiToken, str]:
+        """Create a personal API token. Returns the row and the secret, which is never stored."""
+        unknown = set(scopes) - set(TOKEN_SCOPES)
+        if unknown:
+            raise _field_error("body.scopes", f"unknown scope: {', '.join(sorted(unknown))}")
+        granted = [scope for scope in TOKEN_SCOPES if scope in scopes or scope == "read"]
+        secret = new_token(API_TOKEN_PREFIX)
+        now = utcnow()
+        async with self._db.write_session() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(ApiToken)
+                .where(ApiToken.user_id == user_id, ApiToken.revoked_at.is_(None))
+            )
+            if (count or 0) >= MAX_TOKENS_PER_USER:
+                raise Conflict(f"At most {MAX_TOKENS_PER_USER} API tokens are allowed.", code="token_limit_reached")
+            token = ApiToken(
+                user_id=user_id,
+                name=name,
+                prefix=secret[:10],
+                token_hash=hash_token(secret),
+                scopes=granted,
+                expires_at=None if expires_in_days is None else now + timedelta(days=expires_in_days),
+            )
+            session.add(token)
+            self._audit(session, "token.create", user_id, meta={"scopes": granted})
+            await session.flush()
+        return token, secret
+
+    async def revoke_token(self, user_id: int, token_id: int) -> None:
+        async with self._db.write_session() as session:
+            row = await session.get(ApiToken, token_id)
+            if row is None or row.user_id != user_id or row.revoked_at is not None:
+                raise NotFound("API token not found.")
+            row.revoked_at = utcnow()
+            self._audit(session, "token.revoke", user_id, target_type="api_token", target_id=str(token_id))
+
+    # --- administration -------------------------------------------------------------------------
+
+    async def ensure_bootstrap_admin(self) -> User | None:
+        """Create the administrator named in the settings, or promote the existing user of that name.
+
+        An existing user's password is never changed. Returns ``None`` when no administrator is configured.
+        """
+        settings = self._settings()
+        username = normalize_username(settings.admin_username)
+        if not username:
+            return None
+        async with self._db.read_session() as session:
+            existing = await session.scalar(select(User).where(User.username == username))
+        if existing is not None:
+            if existing.role != "admin":
+                async with self._db.write_session() as session:
+                    row = await self._require_user(session, existing.id)
+                    row.role = "admin"
+                    self._audit(session, "admin.bootstrap", row.id, meta={"promoted": True})
+                    return row
+            return existing
+        password = settings.admin_password.get_secret_value() if settings.admin_password is not None else ""
+        if not password:
+            raise ValueError("SQ_ADMIN_USERNAME is set but SQ_ADMIN_PASSWORD is empty: there is no default password")
+        if len(password) < settings.password_min_length:
+            raise ValueError(f"SQ_ADMIN_PASSWORD must be at least {settings.password_min_length} characters long")
+        password_hash = await self._hash(password)
+        async with self._db.write_session() as session:
+            user = User(username=username, display_name=username, password_hash=password_hash, role="admin")
+            session.add(user)
+            await session.flush()
+            self._audit(session, "admin.bootstrap", user.id, meta={"promoted": False})
+        log.info("created the bootstrap administrator account")
+        return user
+
+    async def list_users(
+        self, *, limit: int, before_id: int | None = None, query: str = ""
+    ) -> tuple[Sequence[User], int | None]:
+        """Users, newest first. Returns the page and the id to continue from (``None`` at the end)."""
+        statement = select(User)
+        if query:
+            pattern = f"%{query.lower()}%"
+            statement = statement.where(or_(User.username.like(pattern), func.lower(User.display_name).like(pattern)))
+        async with self._db.read_session() as session:
+            return await _page(session, statement, User.id, limit, before_id)
+
+    async def admin_update_user(self, admin_id: int, user_id: int, changes: AdminUserUpdate, *, ip: str = "") -> User:
+        """Change a user's role, status or model quota. Administrators cannot change themselves."""
+        provided = changes.model_fields_set
+        async with self._db.write_session() as session:
+            user = await self._require_user(session, user_id)
+            if user_id == admin_id and (
+                (changes.role is not None and changes.role != user.role)
+                or (changes.status is not None and changes.status != user.status)
+            ):
+                raise Conflict("Administrators cannot change their own role or status.", code="cannot_modify_self")
+            meta: dict[str, Any] = {}
+            if changes.role is not None and changes.role != user.role:
+                user.role = meta["role"] = changes.role
+            if changes.status is not None and changes.status != user.status:
+                user.status = meta["status"] = changes.status
+                if changes.status == "disabled":
+                    await self._revoke_sessions(session, user_id, except_session_id=None)
+                else:
+                    user.failed_logins = 0
+                    user.locked_until = None
+            if "llm_daily_token_limit" in provided and changes.llm_daily_token_limit is not None:
+                user.llm_daily_token_limit = changes.llm_daily_token_limit or None
+                meta["llm_daily_token_limit"] = user.llm_daily_token_limit
+            if meta:
+                self._audit(session, "admin.user_update", admin_id, "user", str(user_id), ip=ip, meta=meta)
+        return user
+
+    async def admin_revoke_sessions(self, admin_id: int, user_id: int, *, except_session_id: int | None = None) -> int:
+        async with self._db.write_session() as session:
+            await self._require_user(session, user_id)
+            revoked = await self._revoke_sessions(session, user_id, except_session_id=except_session_id)
+            self._audit(session, "admin.revoke_sessions", admin_id, "user", str(user_id))
+        return revoked
+
+    async def create_invite(self, admin_id: int, note: str = "", expires_in_hours: int = 168) -> tuple[Invite, str]:
+        """Create a single-use invitation. Returns the row and the code, which is never stored."""
+        code = new_token(nbytes=18)
+        async with self._db.write_session() as session:
+            invite = Invite(
+                code_hash=hash_token(code),
+                note=note,
+                created_by=admin_id,
+                max_uses=1,
+                expires_at=utcnow() + timedelta(hours=expires_in_hours),
+            )
+            session.add(invite)
+            await session.flush()
+            self._audit(session, "admin.invite_create", admin_id, "invite", str(invite.id))
+        return invite, code
+
+    async def list_invites(self, *, limit: int, before_id: int | None = None) -> tuple[Sequence[Invite], int | None]:
+        async with self._db.read_session() as session:
+            return await _page(session, select(Invite), Invite.id, limit, before_id)
+
+    async def revoke_invite(self, admin_id: int, invite_id: int) -> None:
+        async with self._db.write_session() as session:
+            invite = await session.get(Invite, invite_id)
+            if invite is None:
+                raise NotFound("Invitation not found.")
+            if invite.revoked_at is None:
+                invite.revoked_at = utcnow()
+                self._audit(session, "admin.invite_revoke", admin_id, "invite", str(invite_id))
+
+    async def list_audit(
+        self, *, limit: int, before_id: int | None = None, user_id: int | None = None, action: str = ""
+    ) -> tuple[Sequence[AuditLog], int | None]:
+        statement = select(AuditLog)
+        if user_id is not None:
+            statement = statement.where(AuditLog.user_id == user_id)
+        if action:
+            statement = statement.where(AuditLog.action == action)
+        async with self._db.read_session() as session:
+            return await _page(session, statement, AuditLog.id, limit, before_id)
+
+    # --- notifications --------------------------------------------------------------------------
+
+    async def notify(
+        self, user_id: int, kind: str, title: str, body: str = "", *, ref_type: str = "", ref_id: str | int = ""
+    ) -> Notification:
+        """Store a notification and announce it to the user's open streams."""
+        async with self._db.write_session() as session:
+            notification = Notification(
+                user_id=user_id,
+                kind=kind[:32],
+                title=title[:200],
+                body=body,
+                ref_type=ref_type[:32],
+                ref_id=str(ref_id)[:64],
+            )
+            session.add(notification)
+            await session.flush()
+        data = {"id": notification.id, "kind": notification.kind, "title": notification.title}
+        self._bus.publish(Event(kind="notification", data=data, user_id=user_id))
+        return notification
+
+    async def list_notifications(
+        self, user_id: int, *, limit: int, before_id: int | None = None, unread_only: bool = False
+    ) -> tuple[Sequence[Notification], int | None]:
+        statement = select(Notification).where(Notification.user_id == user_id)
+        if unread_only:
+            statement = statement.where(Notification.read_at.is_(None))
+        async with self._db.read_session() as session:
+            return await _page(session, statement, Notification.id, limit, before_id)
+
+    async def unread_notifications(self, user_id: int) -> int:
+        async with self._db.read_session() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(Notification)
+                .where(Notification.user_id == user_id, Notification.read_at.is_(None))
+            )
+        return int(count or 0)
+
+    async def mark_notifications_read(self, user_id: int, ids: Sequence[int] | None = None) -> int:
+        """Mark the given notifications (or all of them) as read. Returns how many changed."""
+        statement = (
+            update(Notification)
+            .where(Notification.user_id == user_id, Notification.read_at.is_(None))
+            .values(read_at=utcnow())
+        )
+        if ids is not None:
+            if not ids:
+                return 0
+            statement = statement.where(Notification.id.in_(ids))
+        async with self._db.write_session() as session:
+            result = await session.execute(statement)
+        return int(getattr(result, "rowcount", 0) or 0)
+
+    # --- audit ----------------------------------------------------------------------------------
+
+    async def audit(
+        self,
+        action: str,
+        user_id: int | None,
+        target_type: str = "",
+        target_id: str = "",
+        *,
+        ip: str = "",
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """Append an entry to the audit trail (for callers outside this service)."""
+        async with self._db.write_session() as session:
+            self._audit(session, action, user_id, target_type, target_id, ip=ip, meta=meta)
+
+    @staticmethod
+    def _audit(
+        session: AsyncSession,
+        action: str,
+        user_id: int | None,
+        target_type: str = "",
+        target_id: str = "",
+        *,
+        ip: str = "",
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        session.add(
+            AuditLog(
+                user_id=user_id,
+                action=action[:64],
+                target_type=target_type[:32],
+                target_id=target_id[:64],
+                ip=ip[:64],
+                meta=meta or {},
+            )
+        )
+
+
+async def _page[T](
+    session: AsyncSession, statement: Any, id_column: Any, limit: int, before_id: int | None
+) -> tuple[Sequence[T], int | None]:
+    """Keyset pagination by descending id: fetch one extra row to learn whether more follow."""
+    if before_id is not None:
+        statement = statement.where(id_column < before_id)
+    rows: Sequence[T] = (await session.scalars(statement.order_by(id_column.desc()).limit(limit + 1))).all()
+    if len(rows) > limit:
+        rows = rows[:limit]
+        return rows, int(getattr(rows[-1], id_column.key))
+    return rows, None
+
+
+def csrf_matches(principal: Principal, presented: str | None) -> bool:
+    """Constant-time comparison of the presented CSRF token with the session's."""
+    if principal.csrf_token is None or not presented:
+        return False
+    return constant_time_equals(principal.csrf_token, presented)

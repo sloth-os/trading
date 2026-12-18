@@ -1,0 +1,86 @@
+"""Administrator-editable settings.
+
+A small set of settings (registration mode, per-user limits, defaults) can be changed at run time. The
+overrides live in the ``app_settings`` table and are layered over the server configuration:
+:meth:`RuntimeSettings.effective` returns a :class:`~app.core.config.Settings` copy with them applied, so
+callers read ``ctx.runtime.effective().max_accounts_per_user`` exactly like a configured value.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import select
+
+from app.core.config import Settings
+from app.db.models import AppSetting
+from app.db.session import Database
+from app.identity.schemas import RuntimeSettingsUpdate
+
+__all__ = ["EDITABLE_SETTINGS", "RuntimeSettings"]
+
+#: The settings an administrator may override.
+EDITABLE_SETTINGS: tuple[str, ...] = tuple(RuntimeSettingsUpdate.model_fields)
+
+
+class RuntimeSettings:
+    def __init__(self, base: Settings, db: Database) -> None:
+        self._base = base
+        self._db = db
+        self._overrides: dict[str, Any] = {}
+        self._effective = base
+
+    @property
+    def base(self) -> Settings:
+        """The server configuration without overrides."""
+        return self._base
+
+    @property
+    def overridden(self) -> list[str]:
+        return sorted(self._overrides)
+
+    def effective(self) -> Settings:
+        """The configuration with the administrator's overrides applied (cached, cheap to call)."""
+        return self._effective
+
+    async def load(self) -> None:
+        """Read the stored overrides. Unknown or invalid rows are ignored."""
+        async with self._db.read_session() as session:
+            rows = (await session.scalars(select(AppSetting).where(AppSetting.key.in_(EDITABLE_SETTINGS)))).all()
+        self._apply({row.key: row.value for row in rows})
+
+    async def update(self, changes: dict[str, Any], *, updated_by: int | None) -> None:
+        """Store overrides. A ``None`` value removes the override. ``changes`` must already be validated
+        (keys from :data:`EDITABLE_SETTINGS`)."""
+        unknown = set(changes) - set(EDITABLE_SETTINGS)
+        if unknown:
+            raise ValueError(f"settings that cannot be changed at run time: {sorted(unknown)}")
+        async with self._db.write_session() as session:
+            for key, value in changes.items():
+                row = await session.get(AppSetting, key)
+                if value is None:
+                    if row is not None:
+                        await session.delete(row)
+                elif row is None:
+                    session.add(AppSetting(key=key, value=value, updated_by=updated_by))
+                else:
+                    row.value = value
+                    row.updated_by = updated_by
+        merged = dict(self._overrides)
+        for key, value in changes.items():
+            if value is None:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+        self._apply(merged)
+
+    def _apply(self, overrides: dict[str, Any]) -> None:
+        valid: dict[str, Any] = {}
+        for key, value in overrides.items():
+            try:
+                RuntimeSettingsUpdate.model_validate({key: value})
+            except ValueError:
+                continue
+            valid[key] = value
+        self._overrides = valid
+        self._effective = self._base.model_copy(update=valid) if valid else self._base

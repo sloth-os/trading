@@ -1,0 +1,270 @@
+"""The application factory.
+
+``create_app()`` builds the FastAPI application; its lifespan creates the
+:class:`~app.api.state.AppContext`, migrates the database and starts the registered services.
+
+Extending the application
+    * routers: add one line to ``app.api.routers.ROUTERS``;
+    * services, job handlers and periodic tasks: expose ``register(registry)`` in a module of the package
+      and add that module's name to :data:`PLUGIN_MODULES` (see :mod:`app.api.registry`).
+
+Run with ``uvicorn app.main:app``; the module-level ``app`` is created on first access.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
+from sqlalchemy import func, select
+from starlette.responses import FileResponse, Response
+
+from app.api.errors import install_error_handlers
+from app.api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
+from app.api.migrations import upgrade_database
+from app.api.registry import PeriodicRegistration, Registry, ServiceRegistration
+from app.api.routers import API_V1_PREFIX, include_routers
+from app.api.routers.system import product_version
+from app.api.state import AppContext
+from app.core.config import Settings, get_settings
+from app.core.errors import NotFound
+from app.core.events import EventBus
+from app.core.logging import setup_logging
+from app.core.security import make_secret_box
+from app.db.models import LIVE_WORLD_ID, World
+from app.db.session import Database, make_database
+from app.identity.runtime_settings import RuntimeSettings
+from app.identity.service import IdentityService
+from app.jobs.procpool import ProcessRunner
+from app.jobs.runner import JobRunner
+from app.jobs.scheduler import Scheduler
+
+__all__ = ["PLUGIN_MODULES", "build_registry", "create_app"]
+
+log = logging.getLogger(__name__)
+
+#: Modules exposing ``register(registry: Registry) -> None``, in start-up order. One line per package.
+PLUGIN_MODULES: tuple[str, ...] = ()
+
+_SESSION_PURGE_INTERVAL_SECONDS = 6 * 3600.0
+
+
+def build_registry(modules: tuple[str, ...] | None = None) -> Registry:
+    """Collect what the core and every plugin module register."""
+    registry = Registry()
+
+    async def purge_sessions(ctx: AppContext) -> None:
+        await ctx.identity.purge_expired_sessions()
+
+    registry.add_periodic(
+        "identity.purge_sessions", purge_sessions, interval_seconds=_SESSION_PURGE_INTERVAL_SECONDS, jitter_seconds=300
+    )
+    for module_name in PLUGIN_MODULES if modules is None else modules:
+        importlib.import_module(module_name).register(registry)
+    return registry
+
+
+async def ensure_live_world(db: Database, settings: Settings) -> None:
+    """World 1 is the live market; it exists in every database."""
+    async with db.write_session() as session:
+        if await session.get(World, LIVE_WORLD_ID) is not None:
+            return
+        world = World(
+            kind="live",
+            name="Live market",
+            data_mode="synthetic" if settings.market_data_mode == "synthetic" else "market",
+            status="running",
+        )
+        if await session.scalar(select(func.count()).select_from(World)):
+            world.id = LIVE_WORLD_ID
+        session.add(world)
+        await session.flush()
+        if world.id != LIVE_WORLD_ID:
+            raise RuntimeError(f"the live world must have id {LIVE_WORLD_ID}, the database assigned {world.id}")
+
+
+def _periodic(ctx: AppContext, task: PeriodicRegistration) -> Callable[[], Awaitable[None]]:
+    async def run() -> None:
+        await task.func(ctx)
+
+    return run
+
+
+def _prepare_data_dir(settings: Settings) -> None:
+    Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
+
+
+async def _build_context(settings: Settings) -> AppContext:
+    """Create the core objects and bring the database to the current schema."""
+    _prepare_data_dir(settings)
+    db = make_database(settings)
+    try:
+        await upgrade_database(db)
+        runtime = RuntimeSettings(settings, db)
+        await runtime.load()
+        bus = EventBus()
+        return AppContext(
+            settings=settings,
+            db=db,
+            bus=bus,
+            secret_box=make_secret_box(settings),
+            runtime=runtime,
+            identity=IdentityService(db, runtime.effective, bus),
+            jobs=JobRunner(db, bus, settings, per_user_limit=lambda: runtime.effective().max_concurrent_jobs_per_user),
+            scheduler=Scheduler(enabled=settings.scheduler_enabled, db=db),
+            processes=ProcessRunner(settings.resolved_worker_processes),
+        )
+    except BaseException:
+        await db.dispose()
+        raise
+
+
+@contextlib.asynccontextmanager
+async def _running_context(
+    settings: Settings, registry: Registry, overrides: dict[str, Any]
+) -> AsyncIterator[AppContext]:
+    ctx = await _build_context(settings)
+    owned_db = ctx.db
+    started: list[ServiceRegistration] = []
+    try:
+        # Overrides are applied before the hooks (so hooks see the fakes) and again afterwards (so a
+        # hook cannot replace them).
+        ctx.apply_overrides(overrides)
+        await ctx.identity.ensure_bootstrap_admin()
+        await ensure_live_world(ctx.db, settings)
+        for job in registry.jobs:
+            ctx.jobs.register(job.kind, job.handler, timeout_seconds=job.timeout_seconds)
+        for task in registry.periodic:
+            ctx.scheduler.add(
+                task.name,
+                _periodic(ctx, task),
+                interval_seconds=task.interval_seconds,
+                jitter_seconds=task.jitter_seconds,
+                run_immediately=task.run_immediately,
+            )
+        for service in registry.services:
+            await service.start(ctx)
+            started.append(service)
+        ctx.apply_overrides(overrides)
+        await ctx.jobs.start(ctx)
+        await ctx.scheduler.start()
+        yield ctx
+    finally:
+        await _shutdown_step("scheduler", ctx.scheduler.stop())
+        await _shutdown_step("job runner", ctx.jobs.stop())
+        for service in reversed(started):
+            if service.stop is not None:
+                await _shutdown_step(f"service {service.name}", service.stop(ctx))
+        await _shutdown_step("database", owned_db.dispose())
+        if ctx.db is not owned_db:
+            await _shutdown_step("database", ctx.db.dispose())
+
+
+async def _shutdown_step(what: str, step: Awaitable[None]) -> None:
+    """Shutdown continues past a failing component."""
+    try:
+        await step
+    except Exception:
+        log.exception("stopping the %s failed", what)
+
+
+def _install_static_client(app: FastAPI, static_dir: Path) -> None:
+    """Serve the built web client: real files as they are, ``index.html`` for client-side routes."""
+    root = static_dir.resolve()
+    index = root / "index.html"
+
+    async def serve_client(full_path: str) -> Response:
+        if full_path == "api" or full_path.startswith("api/"):
+            raise NotFound("Not found.")
+        candidate = (root / full_path).resolve()
+        if full_path and candidate.is_relative_to(root) and candidate.is_file():
+            immutable = full_path.startswith("assets/")
+            cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
+            return FileResponse(candidate, headers={"Cache-Control": cache})
+        if "." in full_path.rsplit("/", 1)[-1]:
+            raise NotFound("Not found.")  # a missing file, not a client-side route
+        return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    app.add_api_route("/{full_path:path}", serve_client, methods=["GET"], include_in_schema=False)
+
+
+def _check_operation_ids(app: FastAPI) -> None:
+    seen: dict[str, str] = {}
+    for route in app.routes:
+        if isinstance(route, APIRoute) and route.include_in_schema:
+            if route.name in seen:
+                raise RuntimeError(
+                    f"operation id {route.name!r} is used by both {seen[route.name]} and {route.path}: "
+                    "endpoint function names must be unique"
+                )
+            seen[route.name] = route.path
+
+
+def create_app(settings: Settings | None = None, *, context_overrides: dict[str, Any] | None = None) -> FastAPI:
+    """Build the application.
+
+    ``context_overrides`` replaces :class:`AppContext` attributes by name (``market_data``, ``simulator``,
+    ``llm_factory``, ...) or adds entries to ``AppContext.services``; tests use it to inject fakes.
+    Nothing is started before the lifespan runs.
+    """
+    settings = settings or get_settings()
+    registry = build_registry()
+    overrides = dict(context_overrides or {})
+
+    @contextlib.asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        if settings.env != "test":
+            setup_logging(settings.log_level, settings.log_json)
+        async with _running_context(settings, registry, overrides) as ctx:
+            application.state.context = ctx
+            try:
+                yield
+            finally:
+                application.state.context = None
+
+    docs_url = f"{API_V1_PREFIX}/docs" if settings.docs_enabled else None
+    app = FastAPI(
+        title=settings.app_name,
+        version=product_version(),
+        description="Multi-user AI quantitative trading platform on simulated money.",
+        lifespan=lifespan,
+        openapi_url=f"{API_V1_PREFIX}/openapi.json",
+        docs_url=docs_url,
+        redoc_url=None,
+        generate_unique_id_function=lambda route: route.name,
+    )
+    app.state.context = None
+    app.state.registry = registry
+    install_error_handlers(app)
+    app.add_middleware(BodySizeLimitMiddleware)
+    app.add_middleware(
+        RequestContextMiddleware, docs_paths=(docs_url,) if docs_url else (), hsts=settings.cookies_secure
+    )
+    include_routers(app)
+    _check_operation_ids(app)
+    if settings.static_dir:
+        static_dir = Path(settings.static_dir)
+        if (static_dir / "index.html").is_file():
+            _install_static_client(app, static_dir)
+        else:
+            log.warning("SQ_STATIC_DIR=%s has no index.html: the web client is not served", static_dir)
+    return app
+
+
+_app: FastAPI | None = None
+
+
+def __getattr__(name: str) -> Any:
+    """Create the module-level ``app`` on first access (``uvicorn app.main:app``)."""
+    global _app
+    if name == "app":
+        if _app is None:
+            _app = create_app()
+        return _app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
