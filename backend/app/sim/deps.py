@@ -14,8 +14,9 @@ from app.sim.guard import Guard
 
 __all__ = ["Notifier", "SimDeps"]
 
-#: ``await notify(user_id, kind, title, body)``: tells an account owner about a margin call and the like.
-Notifier = Callable[[int, str, str, str], Awaitable[object]]
+#: ``await notify(user_id, kind, title, body, account_id)``: tells an account owner about a margin call
+#: and the like.
+Notifier = Callable[[int, str, str, str, int], Awaitable[object]]
 
 
 @dataclass(slots=True)

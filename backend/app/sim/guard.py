@@ -7,7 +7,8 @@ Three kinds of lock exist, always taken in this order:
     of one world never overlap;
 ``clock(world_id)``
     held while a replay step processes accounts and moves the cursor, and by every account mutation in
-    a replay world, so an order is never accepted "between" two sessions;
+    a replay world (see :func:`app.sim.access.mutation`), so an order is never accepted "between" two
+    sessions;
 ``account(account_id)``
     the account guard: one mutation of an account at a time. The holder runs ONE short write
     transaction (load, engine call, persist), commits, and publishes events afterwards.
@@ -21,8 +22,6 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Hashable
 from dataclasses import dataclass, field
-
-from app.db.models.sim import LIVE_WORLD_ID
 
 __all__ = ["Guard", "KeyedLocks"]
 
@@ -77,16 +76,6 @@ class Guard:
 
     def step(self, world_id: int) -> contextlib.AbstractAsyncContextManager[None]:
         return self._steps.hold(world_id)
-
-    @contextlib.asynccontextmanager
-    async def mutation(self, world_id: int, account_id: int) -> AsyncIterator[None]:
-        """What a user-facing account mutation holds: the world clock (replay only), then the account."""
-        if world_id == LIVE_WORLD_ID:
-            async with self._accounts.hold(account_id):
-                yield
-            return
-        async with self._clocks.hold(world_id), self._accounts.hold(account_id):
-            yield
 
     def stepping(self, world_id: int) -> bool:
         """True while a replay step of this world is in progress (including settling)."""

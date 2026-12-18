@@ -35,9 +35,11 @@ from app.marketdata.types import CALENDAR_24X7, InstrumentRef
 
 __all__ = [
     "AUTOMATION_KEY",
+    "AutomationClaim",
     "LoadedAccount",
     "Persisted",
     "account_settings",
+    "automation_claim",
     "instrument_info",
     "load_state",
     "order_from_row",
@@ -51,6 +53,22 @@ _MEMO_MAX = 200
 
 #: Key inside ``accounts.settings`` that holds the automation claim (not a trading rule).
 AUTOMATION_KEY = "automation"
+
+
+@dataclass(frozen=True, slots=True)
+class AutomationClaim:
+    """The automation that currently trades an account (at most one per account)."""
+
+    kind: str
+    ref_id: str
+
+
+def automation_claim(raw: dict[str, Any] | None) -> AutomationClaim | None:
+    """The claim stored in ``accounts.settings``, if any."""
+    claim = (raw or {}).get(AUTOMATION_KEY)
+    if not isinstance(claim, dict) or not claim.get("kind"):
+        return None
+    return AutomationClaim(kind=str(claim["kind"]), ref_id=str(claim.get("ref_id", "")))
 
 
 def account_settings(raw: dict[str, Any] | None) -> AccountSettings:
