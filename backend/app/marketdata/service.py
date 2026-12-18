@@ -1,0 +1,2007 @@
+"""The market data facade: provider chains, caches, the quote poller and mode resolution.
+
+:class:`MarketDataService` implements :class:`app.marketdata.api.MarketData`. It owns
+
+* the **provider chains**: for every capability the enabled adapters in the given order, filtered by
+  asset class and :meth:`provider_symbol`; a provider that fails, is cooling down or does not know the
+  instrument is skipped and the next one answers;
+* **negative caches** (unknown symbols, instruments a source does not carry, empty answers) and
+  **single flight** (concurrent identical requests share one upstream call);
+* the **bar cache** in the database: first-use backfill, one incremental refresh after each session
+  close with a ten-session overlap check that detects a rewritten (split) history, and never the
+  still-forming session;
+* the **quote cache** in memory with batched refreshes, a watch registry (hot and warm symbols with
+  expiring interest), a poller task and snapshots flushed to the database in batches;
+* **mode resolution**: ``synthetic`` (the generator serves every symbol), ``live`` (never generated data
+  for real symbols), ``hybrid`` (generated data as the labelled last resort) and ``auto`` (a start-up
+  self-test picks ``live`` or ``synthetic``). Instruments of asset class ``synthetic`` are served by the
+  generator in every mode.
+
+Network I/O always happens outside database transactions: data is fetched first and stored afterwards.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import inspect
+import json
+import logging
+import math
+import random
+from collections.abc import Awaitable, Callable, Coroutine, Hashable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
+from fractions import Fraction
+from typing import Any, Final, Protocol, cast
+
+import numpy as np
+
+from app.core.clock import ensure_utc, utcnow
+from app.core.config import Settings
+from app.core.errors import NotFound, ValidationFailed
+from app.core.events import EventBus
+from app.core.logging import redact
+from app.db.session import Database
+from app.marketdata import synthetic
+from app.marketdata.api import QuoteListener, TradingCalendar
+from app.marketdata.calendar import get_calendar
+from app.marketdata.pacing import CircuitOpenError, Pacer
+from app.marketdata.providers.base import (
+    BASIS_RAW,
+    BASIS_TOTAL,
+    PRIORITY_BACKFILL,
+    PRIORITY_INTERACTIVE,
+    PRIORITY_POLLING,
+    Capability,
+    MarketDataProvider,
+    NoDataError,
+    NotSupportedError,
+    ProviderError,
+    SymbolNotSupportedError,
+    UnavailableError,
+)
+from app.marketdata.store import (
+    INTERNAL_EXCHANGE,
+    MarketStore,
+    NewInstrument,
+    ProviderStateRecord,
+    SeriesCoverage,
+)
+from app.marketdata.symbols import guess_asset_class, is_synthetic_symbol, normalize_symbol
+from app.marketdata.types import (
+    ASSET_CLASSES,
+    CALENDAR_24X7,
+    CALENDAR_XNYS,
+    TIMEFRAME_DAILY,
+    TIMEFRAMES,
+    ActionData,
+    BarData,
+    InstrumentRef,
+    NewsData,
+    ProviderStatus,
+    QuoteData,
+    SearchHit,
+    date_to_epoch,
+    epoch_to_date,
+)
+
+logger = logging.getLogger(__name__)
+
+SYNTHETIC: Final = "synthetic"
+MODE_AUTO: Final = "auto"
+MODE_LIVE: Final = "live"
+MODE_HYBRID: Final = "hybrid"
+MODE_SYNTHETIC: Final = "synthetic"
+
+TIER_HOT: Final = "hot"
+TIER_WARM: Final = "warm"
+
+#: Internal instrument whose ``rate`` bars hold the risk-free rate history (close = annualized fraction).
+RATES_SYMBOL: Final = "RATE:US3M"
+RATES_TIMEFRAME: Final = "rate"
+
+#: Sessions re-fetched with every incremental refresh to detect a rewritten history.
+OVERLAP_SESSIONS: Final = 10
+#: Stored and fresh closes within this relative distance are the same price (vendors round differently).
+PRICE_TOLERANCE: Final = 0.02
+#: Smallest relative change of a whole history that is treated as a split (a 3 % stock dividend).
+MIN_SPLIT_CHANGE: Final = 0.03
+
+SplitListener = Callable[[ActionData], Awaitable[None] | None]
+
+_DAY: Final = timedelta(days=1)
+_UNKNOWN_SYMBOL_TTL: Final = 24 * 3600.0
+_UNCERTAIN_SYMBOL_TTL: Final = 300.0
+_UNSUPPORTED_TTL: Final = 24 * 3600.0
+_NO_DATA_TTL: Final = 300.0
+_RETRY_TTL: Final = 600.0
+_BAR_RETRY_TTL: Final = 900.0
+_BAR_RETRY_SLOW_TTL: Final = 6 * 3600.0
+_ACTIONS_TTL: Final = timedelta(hours=24)
+_ACTIONS_LOOKAHEAD: Final = timedelta(days=60)
+_NEWS_TTL: Final = 600.0
+_NEWS_RECENT: Final = timedelta(days=2)
+_PROFILE_TTL: Final = timedelta(days=30)
+_FINANCIALS_TTL: Final = timedelta(hours=24)
+_EMPTY_FUNDAMENTALS_TTL: Final = timedelta(hours=24)
+_SEARCH_TTL: Final = 300.0
+_INTRADAY_TTL: Final = 60.0
+_INTRADAY_PAST_TTL: Final = 3600.0
+_RATES_RETRY: Final = timedelta(minutes=30)
+_WARM_POLL_SECONDS: Final = 55.0
+_EXTENDED_HOURS_TTL: Final = 60.0
+_CLOSED_TTL: Final = 300.0
+#: Delayed sources publish the final price of a session some time after the close.
+_SETTLE_AFTER_CLOSE: Final = timedelta(minutes=20)
+_QUOTE_INTEREST_TTL: Final = 120.0
+_FUTURE_TOLERANCE: Final = timedelta(minutes=2)
+_FLUSH_SECONDS: Final = 30.0
+_FLUSH_ROWS: Final = 200
+_SELF_TEST_TIMEOUT: Final = 25.0
+_CALENDAR_WARNING_DAYS: Final = 60
+_BARS_MANY_CONCURRENCY: Final = 8
+_MAX_ERROR_TEXT: Final = 300
+_MAX_QUERY: Final = 64
+
+_STEP_FULL: Final = "full"
+_STEP_UPGRADE: Final = "upgrade"
+_STEP_INCREMENTAL: Final = "incremental"
+_STEP_EXTEND: Final = "extend"
+
+_OK: Final = "ok"
+_MISS: Final = "miss"
+_ERROR: Final = "error"
+
+_PROBES: Final = (
+    InstrumentRef(id=0, symbol="AAPL", name="Apple Inc.", asset_class="equity"),
+    InstrumentRef(id=0, symbol="MSFT", name="Microsoft Corporation", asset_class="equity"),
+    InstrumentRef(id=0, symbol="SPY", name="SPDR S&P 500 ETF Trust", asset_class="etf"),
+)
+
+
+# --------------------------------------------------------------------------- pure helpers
+
+
+VERDICT_CONSISTENT: Final = "consistent"
+VERDICT_SPLIT: Final = "split"
+VERDICT_MISMATCH: Final = "mismatch"
+VERDICT_DISJOINT: Final = "disjoint"
+
+
+@dataclass(frozen=True, slots=True)
+class OverlapCheck:
+    """Result of comparing stored bars with freshly fetched bars of the same sessions."""
+
+    verdict: str
+    #: New shares per old share (``split`` only).
+    ratio: float = 1.0
+    #: First session on the new basis when it lies inside the overlap; ``None`` when every common
+    #: session was rewritten (the ex-date is then the first session after the stored series).
+    ex_date: date | None = None
+
+
+def _snap_ratio(ratio: float) -> float:
+    """Rounds a measured split ratio to the nearby simple fraction (1.9996 becomes 2, 0.1001 becomes 1/10)."""
+    simple = Fraction(ratio).limit_denominator(20)
+    if simple > 0 and abs(float(simple) / ratio - 1.0) <= 0.005:
+        return float(simple)
+    return ratio
+
+
+def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
+    """Detects a rewritten history.
+
+    A split makes upstream sources divide every earlier price by the split ratio. Stored closes then
+    differ from fresh ones by one common ratio on all sessions before the ex-date and agree from the
+    ex-date on. Anything else that differs is a ``mismatch`` (a correction or another source).
+    """
+    _, in_stored, in_fresh = np.intersect1d(stored.ts, fresh.ts, return_indices=True)
+    if len(in_stored) == 0:
+        return OverlapCheck(VERDICT_DISJOINT)
+    ratios = stored.close[in_stored] / fresh.close[in_fresh]
+    same = np.abs(ratios - 1.0) <= PRICE_TOLERANCE
+    if bool(same.all()):
+        return OverlapCheck(VERDICT_CONSISTENT)
+    rewritten = len(same) if bool((~same).all()) else int(np.argmax(same))
+    if rewritten == 0 or not bool(same[rewritten:].all()):
+        return OverlapCheck(VERDICT_MISMATCH)
+    head = ratios[:rewritten]
+    ratio = float(np.median(head))
+    common = bool(np.all(np.abs(head / ratio - 1.0) <= PRICE_TOLERANCE))
+    if not common or not math.isfinite(ratio) or ratio <= 0 or abs(math.log(ratio)) < math.log1p(MIN_SPLIT_CHANGE):
+        return OverlapCheck(VERDICT_MISMATCH)
+    ex_date = epoch_to_date(int(stored.ts[in_stored[rewritten]])) if rewritten < len(same) else None
+    return OverlapCheck(VERDICT_SPLIT, ratio=_snap_ratio(ratio), ex_date=ex_date)
+
+
+def adjust_for_splits(bars: BarData, splits: Iterable[ActionData]) -> BarData:
+    """Converts as-traded (raw) bars to the split-adjusted basis: prices before each ex-date are divided
+    by the split ratio and volumes multiplied by it."""
+    factor = np.ones(len(bars), dtype=np.float64)
+    for split in splits:
+        if split.kind == "split" and math.isfinite(split.value) and split.value > 0:
+            factor[bars.ts < date_to_epoch(split.ex_date)] *= split.value
+    return BarData(
+        symbol=bars.symbol,
+        timeframe=bars.timeframe,
+        ts=bars.ts,
+        open=bars.open / factor,
+        high=bars.high / factor,
+        low=bars.low / factor,
+        close=bars.close / factor,
+        volume=bars.volume * factor,
+        source=bars.source,
+    )
+
+
+def clean_bars(
+    bars: BarData,
+    *,
+    symbol: str,
+    source: str,
+    first: date | None = None,
+    last: date | None = None,
+    not_after: datetime | None = None,
+) -> BarData:
+    """Validates a provider's bars before they are stored or served.
+
+    Rows without a positive, finite close are dropped, as are rows outside ``[first, last]`` and rows
+    later than ``not_after``. A missing open, high or low is replaced by the close, and high and low are
+    widened to contain open and close. The result is ascending without duplicate keys.
+    """
+    if bars.is_empty:
+        return BarData(symbol=symbol, timeframe=bars.timeframe, source=source)
+    ts = np.asarray(bars.ts, dtype=np.int64)
+    # Ascending and unique; of duplicate keys the last row wins.
+    _, last_seen = np.unique(ts[::-1], return_index=True)
+    pick = len(ts) - 1 - last_seen
+    ts = ts[pick]
+    close = np.asarray(bars.close, dtype=np.float64)[pick]
+    with np.errstate(invalid="ignore"):
+        keep = np.isfinite(close) & (close > 0)
+
+        def filled(column: Any) -> Any:
+            values = np.asarray(column, dtype=np.float64)[pick]
+            return np.where(np.isfinite(values) & (values > 0), values, close)
+
+        open_ = filled(bars.open)
+        high = np.maximum(np.maximum(filled(bars.high), open_), close)
+        low = np.minimum(np.minimum(filled(bars.low), open_), close)
+        volume = np.asarray(bars.volume, dtype=np.float64)[pick]
+        volume = np.where(np.isfinite(volume) & (volume >= 0), volume, 0.0)
+    if first is not None:
+        keep &= ts >= date_to_epoch(first)
+    if last is not None:
+        keep &= ts <= date_to_epoch(last)
+    if not_after is not None:
+        keep &= ts <= int(not_after.timestamp())
+    return BarData(
+        symbol=symbol,
+        timeframe=bars.timeframe,
+        ts=ts[keep],
+        open=open_[keep],
+        high=high[keep],
+        low=low[keep],
+        close=close[keep],
+        volume=volume[keep],
+        source=source,
+    )
+
+
+def _copy_bars(bars: BarData) -> BarData:
+    return BarData(
+        symbol=bars.symbol,
+        timeframe=bars.timeframe,
+        ts=bars.ts.copy(),
+        open=bars.open.copy(),
+        high=bars.high.copy(),
+        low=bars.low.copy(),
+        close=bars.close.copy(),
+        volume=bars.volume.copy(),
+        source=bars.source,
+    )
+
+
+def _positive(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) and value > 0 else None
+
+
+def _describe(exc: BaseException) -> str:
+    return redact(f"{type(exc).__name__}: {exc}")[:_MAX_ERROR_TEXT]
+
+
+class _Expiring[K: Hashable, V]:
+    """A bounded mapping whose entries expire (on the service clock)."""
+
+    def __init__(self, clock: Callable[[], datetime], max_size: int = 20_000) -> None:
+        self._clock = clock
+        self._max_size = max_size
+        self._items: dict[K, tuple[datetime, V]] = {}
+
+    def get(self, key: K) -> V | None:
+        item = self._items.get(key)
+        if item is None:
+            return None
+        if item[0] <= self._clock():
+            del self._items[key]
+            return None
+        return item[1]
+
+    def has(self, key: K) -> bool:
+        return self.get(key) is not None
+
+    def put(self, key: K, value: V, ttl: float) -> None:
+        now = self._clock()
+        if len(self._items) >= self._max_size:
+            self._items = {k: item for k, item in self._items.items() if item[0] > now}
+            for stale in list(self._items)[: max(0, len(self._items) - self._max_size * 9 // 10)]:
+                del self._items[stale]
+        self._items[key] = (now + timedelta(seconds=ttl), value)
+
+    def discard(self, key: K) -> None:
+        self._items.pop(key, None)
+
+    def clear(self) -> None:
+        self._items.clear()
+
+
+@dataclass(frozen=True, slots=True)
+class _Outcome[T]:
+    status: str
+    value: T | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Answer[T]:
+    """What a chain produced: the answering provider and its value, or neither. ``errors`` counts the
+    providers that failed for a reason other than not carrying the data."""
+
+    provider: MarketDataProvider | None
+    value: T | None
+    errors: int = 0
+
+
+@dataclass(slots=True)
+class _Stats:
+    ok_count: int = 0
+    error_count: int = 0
+    last_ok_at: datetime | None = None
+    last_error_at: datetime | None = None
+    last_error: str = ""
+    dirty: bool = False
+
+
+@dataclass(slots=True)
+class _Interest:
+    hot_until: datetime | None = None
+    warm_until: datetime | None = None
+
+    def is_hot(self, now: datetime) -> bool:
+        return self.hot_until is not None and self.hot_until > now
+
+    def is_warm(self, now: datetime) -> bool:
+        return self.warm_until is not None and self.warm_until > now
+
+
+class _Closable(Protocol):
+    async def aclose(self) -> None: ...
+
+
+def _usable_always(value: object) -> bool:
+    return True
+
+
+# --------------------------------------------------------------------------- the service
+
+
+class MarketDataService:
+    """See the module docstring. Construct it once per process and call :meth:`start` / :meth:`stop`
+    from the application lifespan.
+
+    ``providers`` are consulted in the given order. ``pacer`` (for circuit states on the status page),
+    ``fetcher`` (closed by :meth:`stop`) and ``unavailable`` (provider id → reason, listed as disabled by
+    :meth:`status`) are supplied by :func:`app.marketdata.registry.build_market_data`.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        providers: Sequence[MarketDataProvider],
+        *,
+        calendars: Callable[[str], TradingCalendar] = get_calendar,
+        clock: Callable[[], datetime] = utcnow,
+        event_bus: EventBus | None = None,
+        pacer: Pacer | None = None,
+        fetcher: _Closable | None = None,
+        unavailable: Mapping[str, str] | None = None,
+        self_test_timeout: float = _SELF_TEST_TIMEOUT,
+    ) -> None:
+        self._settings = settings
+        self._store = MarketStore(db)
+        self._calendars = calendars
+        self._clock = clock
+        self._bus = event_bus
+        self._pacer = pacer
+        self._fetcher = fetcher
+        self._self_test_timeout = self_test_timeout
+
+        disabled = {name.strip().lower() for name in settings.market_providers_disabled}
+        self._unavailable: dict[str, str] = dict(unavailable or {})
+        self._providers: list[MarketDataProvider] = []
+        for provider in providers:
+            if provider.name in disabled:
+                self._unavailable.setdefault(provider.name, "disabled by configuration")
+            else:
+                self._providers.append(provider)
+        self._synthetic = next((p for p in self._providers if p.name == SYNTHETIC), None)
+
+        self._configured_mode: str = settings.market_data_mode
+        self._mode: str | None = None if self._configured_mode == MODE_AUTO else self._configured_mode
+        self._mode_reason = "self-test pending" if self._mode is None else "configured"
+
+        self._instruments: dict[str, InstrumentRef] = {}
+        self._by_id: dict[int, InstrumentRef] = {}
+        self._reference_checked: set[str] = set()
+        self._unknown: _Expiring[str, bool] = _Expiring(self._now)
+        self._skip: _Expiring[tuple[Hashable, ...], bool] = _Expiring(self._now)
+        self._attempts: _Expiring[tuple[Hashable, ...], bool] = _Expiring(self._now)
+        self._bar_retry: _Expiring[tuple[int, str], bool] = _Expiring(self._now)
+        self._search_cache: _Expiring[tuple[str, int], list[SearchHit]] = _Expiring(self._now, 2_000)
+        self._intraday_cache: _Expiring[tuple[int, date | None], BarData] = _Expiring(self._now, 500)
+        self._news_checked: _Expiring[str, bool] = _Expiring(self._now)
+        self._series: dict[int, SeriesCoverage | None] = {}
+        self._prev_close: dict[str, tuple[date, float | None]] = {}
+
+        self._quotes: dict[str, QuoteData] = {}
+        self._quote_flights: dict[str, asyncio.Future[None]] = {}
+        self._dirty: dict[int, QuoteData] = {}
+        self._flushed_at: datetime | None = None
+        self._watch: dict[str, _Interest] = {}
+        self._listeners: list[QuoteListener] = []
+        self._split_listeners: list[SplitListener] = []
+
+        self._rates: tuple[Any, Any] | None = None
+        self._rates_valid_until: datetime | None = None
+        self._rates_instrument: InstrumentRef | None = None
+
+        self._stats: dict[str, _Stats] = {}
+        self._flights: dict[Hashable, asyncio.Task[Any]] = {}
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._poller: asyncio.Task[None] | None = None
+        self._started = False
+
+    # ------------------------------------------------------------------ plumbing
+
+    def _now(self) -> datetime:
+        return ensure_utc(self._clock())
+
+    def _spawn[T](self, coro: Coroutine[Any, Any, T], name: str) -> asyncio.Task[T]:
+        task = asyncio.create_task(coro, name=name)
+        self._tasks.add(task)
+        task.add_done_callback(self._reap)
+        return task
+
+    def _reap(self, task: asyncio.Task[Any]) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled():
+            task.exception()  # retrieved here; callers awaiting the task receive it as well
+
+    async def _single[T](self, key: tuple[Hashable, ...], factory: Callable[[], Coroutine[Any, Any, T]]) -> T:
+        """Single flight: concurrent callers with the same key share one run of ``factory``. The work
+        runs in its own task, so a cancelled caller does not cancel it for the others."""
+        task = self._flights.get(key)
+        if task is None:
+            task = self._spawn(factory(), f"marketdata:{key[0]}")
+            self._flights[key] = task
+            task.add_done_callback(lambda _done, key=key: self._flights.pop(key, None))  # type: ignore[misc]
+        return cast(T, await asyncio.shield(task))
+
+    def _stats_for(self, name: str) -> _Stats:
+        stats = self._stats.get(name)
+        if stats is None:
+            stats = self._stats[name] = _Stats()
+        return stats
+
+    async def _invoke[T](
+        self,
+        provider: MarketDataProvider,
+        capability: Capability,
+        call: Callable[[], Awaitable[T]],
+        *,
+        symbol: str | None = None,
+    ) -> _Outcome[T]:
+        """Runs one provider call and classifies the outcome; provider errors never propagate."""
+        stats = self._stats_for(provider.name)
+        try:
+            value = await call()
+        except SymbolNotSupportedError:
+            if symbol is not None:
+                self._skip.put((provider.name, "*", symbol), True, _UNSUPPORTED_TTL)
+            return _Outcome(_MISS)
+        except NoDataError:
+            self._skip.put((provider.name, capability.value, symbol), True, _NO_DATA_TTL)
+            return _Outcome(_MISS)
+        except NotSupportedError:
+            return _Outcome(_MISS)
+        except CircuitOpenError:
+            return _Outcome(_ERROR)  # nothing was sent: no new entry in the provider's error log
+        except ProviderError as exc:
+            self._record_error(stats, exc)
+            logger.info("market data provider %s failed for %s: %s", provider.name, capability.value, _describe(exc))
+            return _Outcome(_ERROR)
+        except Exception as exc:  # an adapter bug must not take the request down while others can answer
+            self._record_error(stats, exc)
+            logger.exception("market data provider %s raised an unexpected error for %s", provider.name, capability)
+            return _Outcome(_ERROR)
+        stats.ok_count += 1
+        stats.last_ok_at = self._now()
+        stats.dirty = True
+        return _Outcome(_OK, value)
+
+    def _record_error(self, stats: _Stats, exc: BaseException) -> None:
+        stats.error_count += 1
+        stats.last_error_at = self._now()
+        stats.last_error = _describe(exc)
+        stats.dirty = True
+
+    def _skipped(self, provider: MarketDataProvider, capability: Capability, symbol: str | None) -> bool:
+        if symbol is not None and self._skip.has((provider.name, "*", symbol)):
+            return True
+        return self._skip.has((provider.name, capability.value, symbol))
+
+    async def _first[T](
+        self,
+        capability: Capability,
+        chain: Sequence[MarketDataProvider],
+        call: Callable[[MarketDataProvider], Awaitable[T]],
+        *,
+        symbol: str | None = None,
+        usable: Callable[[T], bool] = _usable_always,
+    ) -> _Answer[T]:
+        """The first provider of ``chain`` that answers with a usable value."""
+        errors = 0
+        for provider in chain:
+            if self._skipped(provider, capability, symbol):
+                continue
+            outcome = await self._invoke(provider, capability, lambda p=provider: call(p), symbol=symbol)  # type: ignore[misc]
+            if outcome.status == _ERROR:
+                errors += 1
+                continue
+            if outcome.status == _MISS:
+                continue
+            value = cast(T, outcome.value)
+            if not usable(value):
+                self._skip.put((provider.name, capability.value, symbol), True, _NO_DATA_TTL)
+                continue
+            return _Answer(provider, value, errors)
+        return _Answer(None, None, errors)
+
+    # ------------------------------------------------------------------ mode and chains
+
+    @property
+    def mode(self) -> str:
+        """Effective mode. ``auto`` reads as ``synthetic`` until the self-test has decided."""
+        return self._mode or MODE_SYNTHETIC
+
+    @property
+    def configured_mode(self) -> str:
+        return self._configured_mode
+
+    @property
+    def mode_reason(self) -> str:
+        """Why the effective mode is what it is (for the status page banner)."""
+        return self._mode_reason
+
+    async def _ensure_mode(self) -> str:
+        if self._mode is None:
+            await self._single(("self-test",), self.self_test)
+        return self.mode
+
+    def _set_mode(self, mode: str) -> None:
+        if mode == self._mode:
+            return
+        self._mode = mode
+        # Data of the wrong kind must not survive a mode change.
+        self._quotes = {
+            symbol: quote for symbol, quote in self._quotes.items() if self._kind_fits(symbol, quote.source)
+        }
+        self._unknown.clear()
+        self._search_cache.clear()
+        self._intraday_cache.clear()
+        self._prev_close.clear()
+
+    def _kind_fits(self, symbol: str, source: str) -> bool:
+        """Whether data from ``source`` may be served for ``symbol`` in the current mode."""
+        generated = source == SYNTHETIC
+        if is_synthetic_symbol(symbol) or self.mode == MODE_SYNTHETIC:
+            return generated
+        if self.mode == MODE_LIVE:
+            return not generated
+        return True
+
+    def _wants_synthetic(self, instrument: InstrumentRef) -> bool:
+        return instrument.is_synthetic or self.mode == MODE_SYNTHETIC
+
+    def _source_filter(self, instrument: InstrumentRef) -> bool | None:
+        """``True``: only generated records, ``False``: only real ones, ``None``: both (hybrid)."""
+        if self._wants_synthetic(instrument):
+            return True
+        return False if self.mode == MODE_LIVE else None
+
+    def _chain(
+        self,
+        capability: Capability,
+        instrument: InstrumentRef | None = None,
+        *,
+        symbol: str | None = None,
+    ) -> list[MarketDataProvider]:
+        """Providers for a capability in the configured order, real sources before the generator.
+
+        With ``instrument`` the chain is filtered by asset class and :meth:`provider_symbol`; with a
+        bare canonical ``symbol`` (first-use lookup) by the asset class the symbol suggests.
+        """
+        if instrument is not None:
+            synthetic_only = self._wants_synthetic(instrument)
+            classes = {instrument.asset_class}
+        elif symbol is not None:
+            synthetic_only = is_synthetic_symbol(symbol) or self.mode == MODE_SYNTHETIC
+            guessed = guess_asset_class(symbol)
+            classes = {"equity", "etf"} if guessed in ("equity", "etf") else {guessed}
+        else:
+            synthetic_only = self.mode == MODE_SYNTHETIC
+            classes = set()
+        real: list[MarketDataProvider] = []
+        generated: list[MarketDataProvider] = []
+        for provider in self._providers:
+            if capability not in provider.capabilities:
+                continue
+            is_generator = provider.name == SYNTHETIC
+            if synthetic_only != is_generator and (synthetic_only or self.mode == MODE_LIVE):
+                continue
+            if classes and not classes & provider.asset_classes:
+                continue
+            if instrument is not None and provider.provider_symbol(instrument) is None:
+                continue
+            (generated if is_generator else real).append(provider)
+        return real + generated
+
+    async def self_test(self) -> str:
+        """Probes the real sources once: a batch quote and a few daily bars of well-known symbols.
+
+        In ``auto`` mode the result decides the effective mode: ``live`` when a quote source and a
+        history source answered, otherwise ``synthetic``. Returns the effective mode.
+        """
+        real = [provider for provider in self._providers if provider.name != SYNTHETIC]
+        quote_source = history_source = ""
+        try:
+            async with asyncio.timeout(self._self_test_timeout):
+                quote_source = await self._probe_quotes(real)
+                if quote_source or self._configured_mode != MODE_AUTO:
+                    history_source = await self._probe_history(real)
+        except TimeoutError:
+            logger.warning("market data self-test timed out after %.0f s", self._self_test_timeout)
+        if quote_source and history_source:
+            reason = f"self-test passed: quotes from {quote_source}, history from {history_source}"
+        else:
+            missing = " and ".join(
+                name for name, source in (("quote", quote_source), ("history", history_source)) if not source
+            )
+            reason = f"self-test failed: no {missing} source answered"
+        if self._configured_mode == MODE_AUTO:
+            self._set_mode(MODE_LIVE if quote_source and history_source else MODE_SYNTHETIC)
+            self._mode_reason = reason
+            logger.info("market data mode auto resolved to %s (%s)", self.mode, reason)
+        else:
+            self._mode_reason = f"configured; {reason}"
+        return self.mode
+
+    async def _probe_quotes(self, real: Sequence[MarketDataProvider]) -> str:
+        for provider in real:
+            if Capability.QUOTES not in provider.capabilities:
+                continue
+            probes = [ref for ref in _PROBES if provider.provider_symbol(ref) is not None]
+            if not probes:
+                continue
+            outcome = await self._invoke(
+                provider,
+                Capability.QUOTES,
+                lambda p=provider, refs=probes: p.quotes(refs, priority=PRIORITY_INTERACTIVE),  # type: ignore[misc]
+            )
+            quotes = outcome.value or {}
+            if outcome.status == _OK and any(_positive(quote.price) for quote in quotes.values()):
+                return provider.name
+        return ""
+
+    async def _probe_history(self, real: Sequence[MarketDataProvider]) -> str:
+        now = self._now()
+        for provider in real:
+            if Capability.DAILY_BARS not in provider.capabilities or provider.bar_basis == BASIS_TOTAL:
+                continue
+            probe = next((ref for ref in _PROBES if provider.provider_symbol(ref) is not None), None)
+            if probe is None:
+                continue
+            end = self.calendar_for(probe).last_completed_session(now)
+            if end is None:
+                continue
+            outcome = await self._invoke(
+                provider,
+                Capability.DAILY_BARS,
+                lambda p=provider, ref=probe, last=end: p.daily_bars(  # type: ignore[misc]
+                    ref, last - 10 * _DAY, last, priority=PRIORITY_INTERACTIVE
+                ),
+            )
+            if outcome.status == _OK and outcome.value is not None and not outcome.value.is_empty:
+                return provider.name
+        return ""
+
+    # ------------------------------------------------------------------ lifecycle and status
+
+    async def start(self) -> None:
+        if self._started:
+            return
+        self._started = True
+        for name, record in (await self._store.read_provider_states()).items():
+            stats = self._stats_for(name)
+            stats.ok_count = record.ok_count
+            stats.error_count = record.error_count
+            stats.last_ok_at = record.last_ok_at
+            stats.last_error_at = record.last_error_at
+            stats.last_error = record.last_error
+        self._warn_about_calendar_data()
+        await self._ensure_mode()
+        await self._warm_quotes()
+        if self._settings.market_poller_enabled:
+            self._poller = asyncio.create_task(self._poll_loop(), name="marketdata:poller")
+            self._spawn(self._seed_quietly(), "marketdata:universe")
+
+    async def stop(self) -> None:
+        was_started, self._started = self._started, False
+        tasks = list(self._tasks)
+        if self._poller is not None:
+            tasks.append(self._poller)
+            self._poller = None
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._flights.clear()
+        if was_started or self._dirty:
+            try:
+                await self.flush()
+            except Exception:
+                logger.exception("could not flush market data state on shutdown")
+        if self._fetcher is not None:
+            await self._fetcher.aclose()
+
+    def _warn_about_calendar_data(self) -> None:
+        try:
+            version = getattr(self.calendar(CALENDAR_XNYS), "data_version", None)
+        except ValueError:
+            return
+        last_day = getattr(version, "last_day", None)
+        if isinstance(last_day, date) and (last_day - self._now().date()).days < _CALENDAR_WARNING_DAYS:
+            logger.warning(
+                "the XNYS calendar data ends on %s; later sessions follow the holiday rules only", last_day.isoformat()
+            )
+
+    async def _warm_quotes(self) -> None:
+        delayed = {provider.name: provider.delayed for provider in self._providers}
+        for quote in await self._store.read_quote_snapshots():
+            if quote.symbol not in self._quotes and self._kind_fits(quote.symbol, quote.source):
+                self._quotes[quote.symbol] = replace(quote, delayed=delayed.get(quote.source, True))
+
+    async def flush(self) -> None:
+        """Writes pending quote snapshots and provider health counters to the database."""
+        self._flushed_at = self._now()
+        dirty, self._dirty = self._dirty, {}
+        if dirty:
+            try:
+                await self._store.upsert_quote_snapshots(list(dirty.items()))
+            except Exception:
+                self._dirty = {**dirty, **self._dirty}
+                raise
+        records = []
+        for name, stats in self._stats.items():
+            if stats.dirty:
+                stats.dirty = False
+                records.append(
+                    ProviderStateRecord(
+                        provider=name,
+                        ok_count=stats.ok_count,
+                        error_count=stats.error_count,
+                        last_ok_at=stats.last_ok_at,
+                        last_error_at=stats.last_error_at,
+                        last_error=stats.last_error,
+                        cooldown_until=self._cooldown(name)[0],
+                    )
+                )
+        await self._store.write_provider_states(records)
+
+    async def _flush_quietly(self) -> None:
+        try:
+            await self.flush()
+        except Exception:
+            logger.exception("could not flush market data state")
+
+    def _schedule_flush(self) -> None:
+        if not self._dirty or ("flush",) in self._flights:
+            return
+        now = self._now()
+        due = self._flushed_at is None or (now - self._flushed_at).total_seconds() >= _FLUSH_SECONDS
+        if due or len(self._dirty) >= _FLUSH_ROWS:
+            task = self._spawn(self._flush_quietly(), "marketdata:flush")
+            self._flights[("flush",)] = task
+            task.add_done_callback(lambda _done: self._flights.pop(("flush",), None))
+
+    def _cooldown(self, provider_name: str) -> tuple[datetime | None, list[str]]:
+        """Latest circuit cool-down among the provider's host groups, with one note per open circuit."""
+        provider = next((p for p in self._providers if p.name == provider_name), None)
+        if provider is None or self._pacer is None:
+            return None, []
+        until: datetime | None = None
+        notes: list[str] = []
+        for snapshot in self._pacer.snapshot():
+            if snapshot.group in provider.host_groups and snapshot.cooldown_until is not None:
+                until = snapshot.cooldown_until if until is None else max(until, snapshot.cooldown_until)
+                notes.append(f"{snapshot.group}: {snapshot.reason.replace('_', ' ')}")
+        return until, notes
+
+    async def status(self) -> list[ProviderStatus]:
+        out: list[ProviderStatus] = []
+        for provider in self._providers:
+            stats = self._stats.get(provider.name) or _Stats()
+            cooldown_until, notes = self._cooldown(provider.name)
+            is_generator = provider.name == SYNTHETIC
+            if self.mode == MODE_SYNTHETIC and not is_generator:
+                notes.append("not used in synthetic mode")
+            elif self.mode == MODE_LIVE and is_generator:
+                notes.append("serves synthetic instruments only")
+            elif self.mode == MODE_HYBRID and is_generator:
+                notes.append("last resort for real symbols")
+            if provider.delayed and Capability.QUOTES in provider.capabilities:
+                notes.append("delayed quotes")
+            out.append(
+                ProviderStatus(
+                    name=provider.name,
+                    enabled=True,
+                    capabilities=tuple(sorted(capability.value for capability in provider.capabilities)),
+                    ok_count=stats.ok_count,
+                    error_count=stats.error_count,
+                    last_ok_at=stats.last_ok_at,
+                    last_error_at=stats.last_error_at,
+                    last_error=stats.last_error,
+                    cooldown_until=cooldown_until,
+                    requires_key=provider.requires_key,
+                    note="; ".join(notes),
+                )
+            )
+        out.extend(
+            ProviderStatus(name=name, enabled=False, note=note) for name, note in sorted(self._unavailable.items())
+        )
+        return out
+
+    # ------------------------------------------------------------------ calendars
+
+    def calendar(self, name: str = CALENDAR_XNYS) -> TradingCalendar:
+        return self._calendars(name)
+
+    def calendar_for(self, instrument: InstrumentRef) -> TradingCalendar:
+        return self._calendars(instrument.calendar)
+
+    # ------------------------------------------------------------------ instruments
+
+    def _remember(self, instrument: InstrumentRef) -> InstrumentRef:
+        self._instruments[instrument.symbol] = instrument
+        self._by_id[instrument.id] = instrument
+        return instrument
+
+    def _is_stale_stand_in(self, instrument: InstrumentRef) -> bool:
+        """A row created from the generator for a real symbol, seen again while real sources are in use."""
+        return (
+            instrument.meta.get("source") == SYNTHETIC
+            and not instrument.is_synthetic
+            and self.mode != MODE_SYNTHETIC
+            and instrument.symbol not in self._reference_checked
+        )
+
+    def _new_instrument(self, symbol: str, hit: SearchHit, source: str) -> NewInstrument:
+        asset_class = hit.asset_class if hit.asset_class in ASSET_CLASSES else guess_asset_class(symbol)
+        if is_synthetic_symbol(symbol):
+            asset_class = "synthetic"
+        tradable = asset_class != "index"
+        shortable = asset_class in ("equity", "etf")
+        if asset_class == "synthetic":
+            listing = synthetic.listing(symbol)
+            calendar = listing.calendar
+            tradable = listing.kind != synthetic.KIND_INDEX
+            shortable = listing.kind in (synthetic.KIND_STOCK, synthetic.KIND_ETF)
+        elif asset_class == "crypto":
+            calendar = CALENDAR_24X7
+        else:
+            calendar = CALENDAR_XNYS
+        return NewInstrument(
+            symbol=symbol,
+            name=" ".join(hit.name.split()),
+            exchange=hit.exchange,
+            asset_class=asset_class,
+            currency=hit.currency or "USD",
+            timezone="UTC" if calendar == CALENDAR_24X7 else "America/New_York",
+            calendar=calendar,
+            tradable=tradable,
+            shortable=shortable and tradable,
+            meta={"source": source},
+        )
+
+    async def _lookup(self, symbol: str) -> _Answer[SearchHit | None]:
+        """Asks the lookup chain. The generator vouches for a real symbol only when it is the only
+        source (synthetic mode) or when the real sources could not be asked (hybrid mode)."""
+        chain = self._chain(Capability.LOOKUP, symbol=symbol)
+        real = [provider for provider in chain if provider.name != SYNTHETIC]
+        generated = [provider for provider in chain if provider.name == SYNTHETIC]
+
+        async def call(provider: MarketDataProvider) -> SearchHit | None:
+            return await provider.lookup(symbol)
+
+        def found(hit: SearchHit | None) -> bool:
+            return hit is not None
+
+        answer: _Answer[SearchHit | None] = _Answer(None, None, 0)
+        if real:
+            answer = await self._first(Capability.LOOKUP, real, call, symbol=symbol, usable=found)
+        if answer.value is None and generated and (not real or answer.errors):
+            fallback = await self._first(Capability.LOOKUP, generated, call, symbol=symbol, usable=found)
+            answer = _Answer(fallback.provider, fallback.value, answer.errors + fallback.errors)
+        return answer
+
+    async def _resolve_uncached(self, symbol: str) -> InstrumentRef | None:
+        stored = await self._store.get_instrument(symbol)
+        if stored is not None:
+            if self._is_stale_stand_in(stored):
+                stored = await self._refresh_reference(stored)
+            return self._remember(stored)
+        answer = await self._lookup(symbol)
+        if answer.value is None or answer.provider is None:
+            self._unknown.put(symbol, True, _UNCERTAIN_SYMBOL_TTL if answer.errors else _UNKNOWN_SYMBOL_TTL)
+            return None
+        created = await self._store.create_instrument(self._new_instrument(symbol, answer.value, answer.provider.name))
+        return self._remember(created)
+
+    async def _refresh_reference(self, instrument: InstrumentRef) -> InstrumentRef:
+        """Replaces the generator's stand-in reference data once real sources know the symbol."""
+        self._reference_checked.add(instrument.symbol)
+        answer = await self._lookup(instrument.symbol)
+        if answer.value is None or answer.provider is None or answer.provider.name == SYNTHETIC:
+            return instrument
+        new = self._new_instrument(instrument.symbol, answer.value, answer.provider.name)
+        updated = await self._store.update_instrument(
+            instrument.id,
+            {
+                "name": new.name,
+                "exchange": new.exchange,
+                "asset_class": new.asset_class,
+                "calendar": new.calendar,
+                "timezone": new.timezone,
+                "tradable": new.tradable,
+                "shortable": new.shortable,
+                "meta": {**instrument.meta, "source": answer.provider.name},
+            },
+        )
+        return updated or instrument
+
+    @staticmethod
+    def _unknown_symbol(symbol: str) -> NotFound:
+        return NotFound(f"Unknown symbol {symbol[:40]}", code="unknown_symbol", details={"symbol": symbol[:40]})
+
+    async def resolve(self, symbol: str) -> InstrumentRef:
+        try:
+            canonical = normalize_symbol(symbol)
+        except ValueError:
+            raise self._unknown_symbol(symbol.strip()) from None
+        await self._ensure_mode()
+        cached = self._instruments.get(canonical)
+        if cached is not None:
+            return cached
+        if self._unknown.has(canonical):
+            raise self._unknown_symbol(canonical)
+        instrument = await self._single(("resolve", canonical), lambda: self._resolve_uncached(canonical))
+        if instrument is None:
+            raise self._unknown_symbol(canonical)
+        return instrument
+
+    async def resolve_many(self, symbols: Sequence[str]) -> dict[str, InstrumentRef]:
+        await self._ensure_mode()
+        canonical: dict[str, str] = {}
+        for given in symbols:
+            try:
+                canonical[given] = normalize_symbol(given)
+            except ValueError:
+                continue
+        missing = {name for name in canonical.values() if name not in self._instruments}
+        if len(missing) > 1:
+            for stored in (await self._store.get_instruments(missing)).values():
+                if not self._is_stale_stand_in(stored):
+                    self._remember(stored)
+        found: dict[str, InstrumentRef] = {}
+
+        async def one(given: str) -> None:
+            try:
+                found[given.strip().upper()] = await self.resolve(given)
+            except NotFound:
+                return
+
+        await asyncio.gather(*(one(given) for given in canonical))
+        return found
+
+    async def instruments_by_id(self, ids: Iterable[int]) -> dict[int, InstrumentRef]:
+        wanted = set(ids)
+        found = {key: self._by_id[key] for key in wanted if key in self._by_id}
+        missing = wanted - found.keys()
+        if missing:
+            for key, stored in (await self._store.instruments_by_id(missing)).items():
+                found[key] = stored
+                if stored.exchange != INTERNAL_EXCHANGE and not self._is_stale_stand_in(stored):
+                    self._remember(stored)
+        return found
+
+    async def search(self, query: str, *, limit: int = 12) -> list[SearchHit]:
+        needle = " ".join(query.split())[:_MAX_QUERY]
+        if not needle or limit <= 0:
+            return []
+        await self._ensure_mode()
+        hits: dict[str, SearchHit] = {
+            ref.symbol: SearchHit(
+                symbol=ref.symbol,
+                name=ref.name,
+                exchange=ref.exchange,
+                asset_class=ref.asset_class,
+                currency=ref.currency,
+                known=True,
+            )
+            for ref in await self._store.search_instruments(needle, limit=limit)
+        }
+        if len(hits) < limit:
+            key = (needle.upper(), limit)
+            remote = self._search_cache.get(key)
+            if remote is None:
+                remote = await self._single(("search", *key), lambda: self._remote_search(needle, limit))
+            for hit in remote:
+                hits.setdefault(hit.symbol, hit)
+        upper = needle.upper()
+
+        def rank(hit: SearchHit) -> int:
+            if hit.symbol == upper:
+                return 0
+            return 1 if hit.symbol.startswith(upper) else 2
+
+        return sorted(hits.values(), key=rank)[:limit]
+
+    async def _remote_search(self, needle: str, limit: int) -> list[SearchHit]:
+        chain = self._chain(Capability.SEARCH)
+        real = [provider for provider in chain if provider.name != SYNTHETIC]
+
+        async def call(provider: MarketDataProvider) -> list[SearchHit]:
+            return await provider.search(needle, limit=limit)
+
+        answer = await self._first(Capability.SEARCH, real, call, usable=bool)
+        found = list(answer.value or [])
+        generator = self._synthetic
+        if generator is not None and Capability.SEARCH in generator.capabilities:
+            outcome = await self._invoke(generator, Capability.SEARCH, lambda: generator.search(needle, limit=limit))
+            # Outside synthetic mode the generator only contributes its own instruments, plus stand-ins
+            # in hybrid mode when no real source could be asked.
+            stand_ins = self.mode == MODE_SYNTHETIC or (self.mode == MODE_HYBRID and not found and answer.errors > 0)
+            found.extend(hit for hit in outcome.value or [] if stand_ins or hit.asset_class == "synthetic")
+        cleaned: dict[str, SearchHit] = {}
+        for hit in found:
+            try:
+                symbol = normalize_symbol(hit.symbol)
+            except ValueError:
+                continue
+            cleaned.setdefault(symbol, replace(hit, symbol=symbol, name=" ".join(hit.name.split())[:200]))
+        known = await self._store.get_instruments(cleaned) if cleaned else {}
+        result = [replace(hit, known=symbol in known) for symbol, hit in cleaned.items()][:limit]
+        self._search_cache.put((needle.upper(), limit), result, _SEARCH_TTL if not answer.errors else _NO_DATA_TTL)
+        return result
+
+    async def seed_universe(self) -> int:
+        """Stores the listings of every source that publishes one (existing rows are left untouched).
+        Returns the number of listings read."""
+        await self._ensure_mode()
+        listings: dict[str, NewInstrument] = {}
+        for provider in self._providers:
+            if Capability.UNIVERSE not in provider.capabilities:
+                continue
+            if provider.name != SYNTHETIC and self.mode == MODE_SYNTHETIC:
+                continue
+            outcome = await self._invoke(provider, Capability.UNIVERSE, provider.universe)
+            for hit in outcome.value or []:
+                try:
+                    symbol = normalize_symbol(hit.symbol)
+                except ValueError:
+                    continue
+                if provider.name == SYNTHETIC and not is_synthetic_symbol(symbol):
+                    continue
+                listings.setdefault(symbol, self._new_instrument(symbol, hit, provider.name))
+        await self._store.create_instruments(list(listings.values()))
+        return len(listings)
+
+    async def _seed_quietly(self) -> None:
+        try:
+            count = await self.seed_universe()
+            logger.info("market data universe: %d listings read", count)
+        except Exception:
+            logger.exception("could not seed the instrument table")
+
+    # ------------------------------------------------------------------ daily bars
+
+    async def _series_of(self, instrument: InstrumentRef, *, reload: bool = False) -> SeriesCoverage | None:
+        if reload or instrument.id not in self._series:
+            self._series[instrument.id] = await self._store.get_series(instrument.id)
+        return self._series[instrument.id]
+
+    def _series_changed(self, instrument: InstrumentRef, series: SeriesCoverage | None) -> None:
+        self._series[instrument.id] = series
+        self._prev_close.pop(instrument.symbol, None)
+
+    def _backfill_start(self, last: date) -> date:
+        years = max(1, self._settings.market_backfill_years)
+        return date(last.year - years, last.month, min(last.day, 28))
+
+    def _bar_chain(self, instrument: InstrumentRef, *, generated: bool | None = None) -> list[MarketDataProvider]:
+        """History sources on a storable basis; ``generated`` restricts them to the generator or to
+        real sources."""
+        return [
+            provider
+            for provider in self._chain(Capability.DAILY_BARS, instrument)
+            if provider.bar_basis != BASIS_TOTAL and (generated is None or (provider.name == SYNTHETIC) == generated)
+        ]
+
+    def _plan(
+        self, instrument: InstrumentRef, series: SeriesCoverage | None, last: date, want_start: date | None
+    ) -> str | None:
+        """The next maintenance step of the instrument's daily series, or ``None`` when it is current
+        (or the step was tried recently)."""
+        steps: list[str] = []
+        if series is None or series.coverage_end is None:
+            steps.append(_STEP_FULL)
+        else:
+            generated = series.source == SYNTHETIC
+            wants_generated = self._wants_synthetic(instrument)
+            if wants_generated and not generated:
+                steps.append(_STEP_FULL)
+            else:
+                if generated and not wants_generated:
+                    steps.append(_STEP_UPGRADE)
+                if series.coverage_end < last:
+                    steps.append(_STEP_INCREMENTAL)
+                elif (
+                    want_start is not None and series.coverage_start is not None and want_start < series.coverage_start
+                ):
+                    steps.append(_STEP_EXTEND)
+        return next((step for step in steps if not self._bar_retry.has((instrument.id, step))), None)
+
+    async def _ensure_daily(self, instrument: InstrumentRef, last: date, want_start: date | None) -> None:
+        # A step changes the series or marks itself as tried, so the plan converges; several steps can
+        # be due in a row (for example a re-download followed by an extension).
+        for _ in range(3):
+            series = await self._series_of(instrument)
+            if self._plan(instrument, series, last, want_start) is None:
+                return
+            await self._single(("bars", instrument.id), lambda: self._maintain(instrument, last, want_start))
+
+    async def _maintain(self, instrument: InstrumentRef, last: date, want_start: date | None) -> None:
+        series = await self._series_of(instrument, reload=True)
+        step = self._plan(instrument, series, last, want_start)
+        if step == _STEP_FULL:
+            await self._download(instrument, series, last, want_start, upgrade=False)
+        elif step == _STEP_UPGRADE:
+            await self._download(instrument, series, last, want_start, upgrade=True)
+        elif step == _STEP_INCREMENTAL and series is not None:
+            await self._refresh_incremental(instrument, series, last)
+        elif step == _STEP_EXTEND and series is not None and want_start is not None:
+            await self._extend_back(instrument, series, want_start)
+
+    async def _fetch_daily(
+        self, instrument: InstrumentRef, chain: Sequence[MarketDataProvider], start: date, end: date, priority: str
+    ) -> _Answer[BarData]:
+        async def call(provider: MarketDataProvider) -> BarData:
+            raw = await provider.daily_bars(instrument, start, end, priority=priority)
+            bars = clean_bars(raw, symbol=instrument.symbol, source=provider.name, first=start, last=end)
+            if provider.bar_basis == BASIS_RAW and not bars.is_empty:
+                bars = adjust_for_splits(bars, await self._known_splits(instrument))
+            return bars
+
+        return await self._first(
+            Capability.DAILY_BARS, chain, call, symbol=instrument.symbol, usable=lambda bars: not bars.is_empty
+        )
+
+    async def _known_splits(self, instrument: InstrumentRef) -> list[ActionData]:
+        """Split table for adjusting as-traded bars. Refuses to guess: when the split sources have never
+        answered for the instrument, the raw-basis provider is treated as unavailable."""
+        current = await self._refresh_actions(instrument)
+        series = await self._series_of(instrument)
+        if not current and (series is None or series.actions_checked_at is None):
+            raise UnavailableError("split history is unavailable; as-traded bars cannot be adjusted")
+        return await self._store.read_actions(instrument.id, instrument.symbol, kinds=("split",), synthetic=False)
+
+    async def _store_series(
+        self,
+        instrument: InstrumentRef,
+        previous: SeriesCoverage | None,
+        provider: MarketDataProvider,
+        bars: BarData,
+        start: date,
+        last: date,
+        *,
+        split: ActionData | None = None,
+    ) -> None:
+        same_kind = previous is not None and (previous.source == SYNTHETIC) == (provider.name == SYNTHETIC)
+        coverage = SeriesCoverage(
+            instrument_id=instrument.id,
+            source=provider.name,
+            coverage_start=start,
+            coverage_end=bars.last_date,
+            refreshed_at=self._now(),
+            # Dividends are stored on the split-adjusted basis: a split (or another kind of source)
+            # makes the stored ones stale.
+            actions_checked_at=previous.actions_checked_at if previous and same_kind and split is None else None,
+        )
+        await self._store.replace_series(coverage, bars, actions=[split] if split else [])
+        self._series_changed(instrument, coverage)
+        if bars.last_date is not None and bars.last_date < last:
+            self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
+        if provider.name == SYNTHETIC and not self._wants_synthetic(instrument):
+            self._bar_retry.put((instrument.id, _STEP_UPGRADE), True, _BAR_RETRY_TTL)
+
+    async def _download(
+        self,
+        instrument: InstrumentRef,
+        series: SeriesCoverage | None,
+        last: date,
+        want_start: date | None,
+        *,
+        upgrade: bool,
+    ) -> None:
+        """First-use backfill, or (``upgrade``) the replacement of generated stand-in bars by real ones."""
+        start = self._backfill_start(last)
+        if want_start is not None and want_start < start:
+            start = want_start
+        chain = self._bar_chain(instrument, generated=False if upgrade else None)
+        answer = await self._fetch_daily(instrument, chain, start, last, PRIORITY_BACKFILL)
+        if answer.provider is not None and answer.value is not None:
+            await self._store_series(instrument, series, answer.provider, answer.value, start, last)
+            return
+        retry = _BAR_RETRY_TTL if answer.errors else _BAR_RETRY_SLOW_TTL
+        self._bar_retry.put((instrument.id, _STEP_UPGRADE if upgrade else _STEP_FULL), True, retry)
+        if upgrade and self.mode == MODE_LIVE:
+            # Live mode never serves generated data for a real instrument.
+            await self._store.delete_bars(instrument.id)
+            self._series_changed(instrument, None)
+            self._bar_retry.put((instrument.id, _STEP_FULL), True, retry)
+
+    async def _refresh_incremental(self, instrument: InstrumentRef, series: SeriesCoverage, last: date) -> None:
+        """Fetches the sessions since the last stored bar together with the ten before them and
+        compares the overlap: equal → append; rewritten by a common ratio → a split; else → re-download."""
+        end = cast(date, series.coverage_end)
+        calendar = self.calendar_for(instrument)
+        overlap_start = calendar.add_sessions(end, -(OVERLAP_SESSIONS - 1))
+        generated = series.source == SYNTHETIC
+        chain = sorted(self._bar_chain(instrument, generated=generated), key=lambda p: p.name != series.source)
+        answer = await self._fetch_daily(instrument, chain, overlap_start, last, PRIORITY_POLLING)
+        provider, fresh = answer.provider, answer.value
+        if provider is None or fresh is None:
+            self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
+            return
+        stored = await self._store.read_bars(instrument.id, instrument.symbol, start=overlap_start, end=end)
+        check = compare_overlap(stored, fresh)
+        new = fresh.window(start=end + _DAY)
+        if check.verdict == VERDICT_CONSISTENT:
+            if new.is_empty:
+                # The source has not published the session yet (or the instrument stopped trading).
+                gap = len(calendar.sessions_between(end + _DAY, last))
+                retry = _BAR_RETRY_TTL if gap <= 3 else _BAR_RETRY_SLOW_TTL
+                self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, retry)
+                return
+            await self._store.upsert_bars(instrument.id, new)
+            updated = await self._store.set_series(instrument.id, coverage_end=new.last_date, refreshed_at=self._now())
+            self._series_changed(instrument, updated)
+            if new.last_date is not None and new.last_date < last:
+                self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
+            return
+
+        start = series.coverage_start or self._backfill_start(last)
+        full = await self._fetch_daily(instrument, [provider], start, last, PRIORITY_BACKFILL)
+        if full.provider is None or full.value is None:
+            self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
+            return
+        split: ActionData | None = None
+        if check.verdict == VERDICT_SPLIT:
+            ex_date = check.ex_date or new.first_date or calendar.next_session(end)
+            split = ActionData(
+                symbol=instrument.symbol, ex_date=ex_date, kind="split", value=check.ratio, source=provider.name
+            )
+        else:
+            logger.warning(
+                "stored bars of %s disagree with %s (%s); the series was downloaded again",
+                instrument.symbol,
+                provider.name,
+                check.verdict,
+            )
+        await self._store_series(instrument, series, provider, full.value, start, last, split=split)
+        if split is not None:
+            await self._announce_split(split)
+
+    async def _extend_back(self, instrument: InstrumentRef, series: SeriesCoverage, want_start: date) -> None:
+        """Fetches history older than the stored coverage (a caller asked for an earlier start)."""
+        until = cast(date, series.coverage_start) - _DAY
+        generated = series.source == SYNTHETIC
+        chain = sorted(self._bar_chain(instrument, generated=generated), key=lambda p: p.name != series.source)
+
+        async def call(provider: MarketDataProvider) -> BarData:
+            raw = await provider.daily_bars(instrument, want_start, until, priority=PRIORITY_BACKFILL)
+            bars = clean_bars(raw, symbol=instrument.symbol, source=provider.name, first=want_start, last=until)
+            if provider.bar_basis == BASIS_RAW and not bars.is_empty:
+                bars = adjust_for_splits(bars, await self._known_splits(instrument))
+            return bars
+
+        # An empty answer is an answer: the source has no older history.
+        answer = await self._first(Capability.DAILY_BARS, chain, call, symbol=instrument.symbol)
+        if answer.provider is None or answer.value is None:
+            self._bar_retry.put((instrument.id, _STEP_EXTEND), True, _BAR_RETRY_TTL)
+            return
+        if not answer.value.is_empty:
+            await self._store.upsert_bars(instrument.id, answer.value)
+        updated = await self._store.set_series(instrument.id, coverage_start=want_start)
+        self._series_changed(instrument, updated)
+
+    async def _announce_split(self, split: ActionData) -> None:
+        logger.warning(
+            "split detected for %s: %g new shares per old share, ex-date %s",
+            split.symbol,
+            split.value,
+            split.ex_date.isoformat(),
+        )
+        if self._bus is not None:
+            self._bus.emit("market.split", symbol=split.symbol, ex_date=split.ex_date.isoformat(), ratio=split.value)
+        for listener in list(self._split_listeners):
+            try:
+                result = listener(split)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                logger.exception("a split listener failed for %s", split.symbol)
+
+    def add_split_listener(self, listener: SplitListener) -> None:
+        """Calls ``listener`` (after the re-downloaded series was committed) for every detected split.
+        The same notification goes to the event bus as ``market.split``."""
+        self._split_listeners.append(listener)
+
+    async def bars(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = TIMEFRAME_DAILY,
+        limit: int | None = None,
+        allow_fetch: bool = True,
+    ) -> BarData:
+        if timeframe not in TIMEFRAMES:
+            raise ValidationFailed(f"Unsupported timeframe {timeframe[:16]!r}", code="invalid_timeframe")
+        instrument = await self.resolve(symbol)
+        if timeframe != TIMEFRAME_DAILY:
+            intraday = await self._intraday(instrument, end, allow_fetch=allow_fetch)
+            if intraday.timeframe != timeframe:
+                return BarData(symbol=instrument.symbol, timeframe=timeframe)
+            window = intraday.window(start, end)
+            return _copy_bars(window if limit is None else window.tail(max(0, limit)))
+        last = self.calendar_for(instrument).last_completed_session(self._now())
+        if last is None:
+            return BarData(symbol=instrument.symbol)
+        if allow_fetch:
+            await self._ensure_daily(instrument, last, start)
+        series = await self._series_of(instrument)
+        if series is None or not self._kind_fits(instrument.symbol, series.source):
+            return BarData(symbol=instrument.symbol)
+        # The session in progress is never served as a bar.
+        upper = last if end is None else min(end, last)
+        return await self._store.read_bars(
+            instrument.id, instrument.symbol, start=start, end=upper, limit=limit, source=series.source
+        )
+
+    async def bars_many(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = TIMEFRAME_DAILY,
+        allow_fetch: bool = True,
+    ) -> dict[str, BarData]:
+        gate = asyncio.Semaphore(_BARS_MANY_CONCURRENCY)
+        found: dict[str, BarData] = {}
+
+        async def one(symbol: str) -> None:
+            async with gate:
+                try:
+                    data = await self.bars(symbol, start=start, end=end, timeframe=timeframe, allow_fetch=allow_fetch)
+                except NotFound:
+                    return
+                found[data.symbol] = data
+
+        await asyncio.gather(*(one(symbol) for symbol in dict.fromkeys(symbols)))
+        return found
+
+    async def _intraday(self, instrument: InstrumentRef, day: date | None, *, allow_fetch: bool = True) -> BarData:
+        key = (instrument.id, day)
+        cached = self._intraday_cache.get(key)
+        if cached is not None:
+            return cached
+        if not allow_fetch:
+            return BarData(symbol=instrument.symbol, timeframe="1m")
+        return await self._single(("intraday", *key), lambda: self._fetch_intraday(instrument, day))
+
+    async def _fetch_intraday(self, instrument: InstrumentRef, day: date | None) -> BarData:
+        now = self._now()
+
+        async def call(provider: MarketDataProvider) -> BarData:
+            raw = await provider.intraday_bars(instrument, day)
+            return clean_bars(raw, symbol=instrument.symbol, source=provider.name, not_after=now)
+
+        answer = await self._first(
+            Capability.INTRADAY_BARS,
+            self._chain(Capability.INTRADAY_BARS, instrument),
+            call,
+            symbol=instrument.symbol,
+            usable=lambda bars: not bars.is_empty,
+        )
+        bars = answer.value if answer.value is not None else BarData(symbol=instrument.symbol, timeframe="1m")
+        past = day is not None and day < now.date() and not bars.is_empty
+        self._intraday_cache.put((instrument.id, day), bars, _INTRADAY_PAST_TTL if past else _INTRADAY_TTL)
+        return bars
+
+    async def intraday(self, symbol: str, *, day: date | None = None) -> BarData:
+        instrument = await self.resolve(symbol)
+        return _copy_bars(await self._intraday(instrument, day))
+
+    async def avg_daily_volume(self, symbol: str, *, end: date | None = None, window: int = 20) -> float | None:
+        if window <= 0:
+            return None
+        bars = await self.bars(symbol, end=end, limit=window)
+        return None if bars.is_empty else float(bars.volume.mean())
+
+    # ------------------------------------------------------------------ quotes
+
+    def _is_fresh(self, instrument: InstrumentRef, quote: QuoteData | None, now: datetime, max_age: float) -> bool:
+        """Whether the cached quote is good enough. While the market is closed a quote taken after the
+        final price settled stays fresh until the next pre-market: nothing is fetched for nothing."""
+        if quote is None:
+            return False
+        age = (now - quote.observed_at).total_seconds()
+        calendar = self.calendar_for(instrument)
+        state = calendar.market_state(now)
+        if state == "regular":
+            return age <= max_age
+        if state in ("pre", "post"):
+            return age <= max(max_age, _EXTENDED_HOURS_TTL)
+        completed = calendar.last_completed_session(now)
+        session = None if completed is None else calendar.session(completed)
+        if session is not None:
+            settled = session.close + _SETTLE_AFTER_CLOSE
+            if quote.observed_at >= settled:
+                return True
+            if now >= settled:
+                return False
+        return age <= max(max_age, _CLOSED_TTL)
+
+    def _quote_chain(self, instrument: InstrumentRef) -> list[MarketDataProvider]:
+        chain = self._chain(Capability.QUOTES, instrument)
+        series = self._series.get(instrument.id)
+        if self.mode == MODE_HYBRID and series is not None and series.source != SYNTHETIC:
+            # Generated quotes next to real bars would be on a different price level.
+            chain = [provider for provider in chain if provider.name != SYNTHETIC]
+        return chain
+
+    async def quotes(self, symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
+        instruments = {ref.symbol: ref for ref in (await self.resolve_many(symbols)).values()}
+        self._register(instruments, TIER_WARM, _QUOTE_INTEREST_TTL)
+        now = self._now()
+        ttl = self._settings.quote_ttl_seconds if max_age is None else max(0.0, max_age)
+        stale = [ref for ref in instruments.values() if not self._is_fresh(ref, self._quotes.get(ref.symbol), now, ttl)]
+        if stale:
+            await self._refresh_quotes(stale, PRIORITY_INTERACTIVE)
+        return {symbol: quote for symbol in instruments if (quote := self._quotes.get(symbol)) is not None}
+
+    def cached_quote(self, symbol: str) -> QuoteData | None:
+        try:
+            return self._quotes.get(normalize_symbol(symbol))
+        except ValueError:
+            return None
+
+    async def _refresh_quotes(self, instruments: Sequence[InstrumentRef], priority: str) -> None:
+        """Refreshes the quotes of ``instruments``; a symbol that is being refreshed already is awaited,
+        not fetched twice."""
+        loop = asyncio.get_running_loop()
+        waiting: list[asyncio.Future[None]] = []
+        mine: list[InstrumentRef] = []
+        for instrument in instruments:
+            flight = self._quote_flights.get(instrument.symbol)
+            if flight is None:
+                flight = loop.create_future()
+                self._quote_flights[instrument.symbol] = flight
+                mine.append(instrument)
+            waiting.append(flight)
+        if mine:
+            self._spawn(self._fetch_quotes(mine, priority), "marketdata:quotes")
+        await asyncio.gather(*(asyncio.shield(flight) for flight in waiting))
+
+    async def _fetch_quotes(self, instruments: Sequence[InstrumentRef], priority: str) -> None:
+        try:
+            accepted = await self._collect_quotes(instruments, priority)
+            updated = await self._ingest_quotes(accepted)
+            if updated:
+                await self._notify(updated)
+                self._schedule_flush()
+        except Exception:
+            logger.exception("quote refresh failed")
+        finally:
+            for instrument in instruments:
+                flight = self._quote_flights.pop(instrument.symbol, None)
+                if flight is not None and not flight.done():
+                    flight.set_result(None)
+
+    async def _collect_quotes(
+        self, instruments: Sequence[InstrumentRef], priority: str
+    ) -> list[tuple[InstrumentRef, QuoteData]]:
+        """Walks every instrument down its chain; instruments that share the next source are asked in
+        batches, different sources concurrently."""
+        chains = {ref.symbol: self._quote_chain(ref) for ref in instruments}
+        position = dict.fromkeys(chains, 0)
+        pending = {ref.symbol: ref for ref in instruments}
+        accepted: list[tuple[InstrumentRef, QuoteData]] = []
+        while pending:
+            groups: dict[str, tuple[MarketDataProvider, list[InstrumentRef]]] = {}
+            for symbol, instrument in list(pending.items()):
+                chain = chains[symbol]
+                index = position[symbol]
+                while index < len(chain) and self._skipped(chain[index], Capability.QUOTES, symbol):
+                    index += 1
+                position[symbol] = index
+                if index >= len(chain):
+                    del pending[symbol]
+                    continue
+                groups.setdefault(chain[index].name, (chain[index], []))[1].append(instrument)
+            if not groups:
+                break
+            answers = await asyncio.gather(
+                *(self._quote_group(provider, members, priority) for provider, members in groups.values())
+            )
+            for (_provider, members), answer in zip(groups.values(), answers, strict=True):
+                for instrument in members:
+                    quote = answer.get(instrument.symbol)
+                    if quote is None:
+                        position[instrument.symbol] += 1
+                    else:
+                        accepted.append((instrument, quote))
+                        del pending[instrument.symbol]
+        return accepted
+
+    async def _quote_group(
+        self, provider: MarketDataProvider, members: Sequence[InstrumentRef], priority: str
+    ) -> dict[str, QuoteData]:
+        now = self._now()
+        size = max(1, provider.max_quote_batch)
+        found: dict[str, QuoteData] = {}
+        for offset in range(0, len(members), size):
+            batch = list(members[offset : offset + size])
+            outcome = await self._invoke(
+                provider,
+                Capability.QUOTES,
+                lambda refs=batch: provider.quotes(refs, priority=priority),  # type: ignore[misc]
+            )
+            if outcome.status != _OK or outcome.value is None:
+                continue
+            for instrument in batch:
+                quote = self._checked_quote(instrument, outcome.value.get(instrument.symbol), provider, now)
+                if quote is None:
+                    self._skip.put((provider.name, Capability.QUOTES.value, instrument.symbol), True, _NO_DATA_TTL)
+                else:
+                    found[instrument.symbol] = quote
+        return found
+
+    def _checked_quote(
+        self, instrument: InstrumentRef, quote: QuoteData | None, provider: MarketDataProvider, now: datetime
+    ) -> QuoteData | None:
+        """Validates a provider's quote: a positive price and a market time that is not in the future."""
+        if quote is None or _positive(quote.price) is None:
+            return None
+        ts = ensure_utc(quote.ts)
+        if ts > now + _FUTURE_TOLERANCE:
+            return None
+        volume = (
+            quote.volume if quote.volume is not None and math.isfinite(quote.volume) and quote.volume >= 0 else None
+        )
+        return replace(
+            quote,
+            symbol=instrument.symbol,
+            ts=ts,
+            observed_at=min(ensure_utc(quote.observed_at), now),
+            bid=_positive(quote.bid),
+            ask=_positive(quote.ask),
+            open=_positive(quote.open),
+            high=_positive(quote.high),
+            low=_positive(quote.low),
+            prev_close=_positive(quote.prev_close),
+            volume=volume,
+            market_state=quote.market_state or self.calendar_for(instrument).market_state(now),
+            source=quote.source or provider.name,
+        )
+
+    async def _own_prev_close(self, instrument: InstrumentRef, quote: QuoteData) -> float | None:
+        """Close of the last stored session before the quote's session (never fetches)."""
+        calendar = self.calendar_for(instrument)
+        day = quote.ts.astimezone(calendar.tz).date()
+        cached = self._prev_close.get(instrument.symbol)
+        if cached is not None and cached[0] == day:
+            return cached[1]
+        value: float | None = None
+        series = await self._series_of(instrument)
+        if series is not None and (series.source == SYNTHETIC) == (quote.source == SYNTHETIC):
+            bars = await self._store.read_bars(instrument.id, instrument.symbol, end=day - _DAY, limit=1)
+            value = None if bars.is_empty else float(bars.close[-1])
+        self._prev_close[instrument.symbol] = (day, value)
+        return value
+
+    async def _ingest_quotes(self, accepted: Sequence[tuple[InstrumentRef, QuoteData]]) -> list[QuoteData]:
+        updated: list[QuoteData] = []
+        for instrument, fresh in accepted:
+            quote = fresh
+            if quote.prev_close is None:
+                quote = replace(quote, prev_close=await self._own_prev_close(instrument, quote))
+            current = self._quotes.get(instrument.symbol)
+            same_kind = current is not None and (current.source == SYNTHETIC) == (quote.source == SYNTHETIC)
+            if current is not None and same_kind and quote.ts < current.ts:
+                # An older market time from a slower source: keep the newer price, note the observation.
+                quote = replace(current, observed_at=max(current.observed_at, quote.observed_at))
+            self._quotes[instrument.symbol] = quote
+            self._dirty[instrument.id] = quote
+            updated.append(quote)
+        return updated
+
+    async def _notify(self, quotes: Sequence[QuoteData]) -> None:
+        for listener in list(self._listeners):
+            try:
+                result = listener(quotes)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                logger.exception("a quote listener failed")
+
+    def add_quote_listener(self, listener: QuoteListener) -> None:
+        self._listeners.append(listener)
+
+    # ------------------------------------------------------------------ watch registry and poller
+
+    def _prune_watch(self, now: datetime) -> None:
+        expired = [s for s, interest in self._watch.items() if not interest.is_hot(now) and not interest.is_warm(now)]
+        for symbol in expired:
+            del self._watch[symbol]
+
+    def _register(self, symbols: Iterable[str], tier: str, ttl: float) -> None:
+        now = self._now()
+        self._prune_watch(now)
+        until = now + timedelta(seconds=max(0.0, ttl))
+        hot = sum(1 for interest in self._watch.values() if interest.is_hot(now))
+        for symbol in symbols:
+            interest = self._watch.setdefault(symbol, _Interest())
+            # Beyond the cap a symbol is still kept fresh, at the warm rate.
+            if tier == TIER_HOT and (interest.is_hot(now) or hot < self._settings.market_max_hot_symbols):
+                hot += 0 if interest.is_hot(now) else 1
+                interest.hot_until = until if interest.hot_until is None else max(interest.hot_until, until)
+            else:
+                interest.warm_until = until if interest.warm_until is None else max(interest.warm_until, until)
+
+    def watch(self, symbols: Iterable[str], *, tier: str = TIER_HOT, ttl: float = 180.0) -> None:
+        if tier not in (TIER_HOT, TIER_WARM):
+            raise ValueError(f"unknown watch tier {tier!r}")
+        canonical: list[str] = []
+        for symbol in symbols:
+            try:
+                canonical.append(normalize_symbol(symbol))
+            except ValueError:
+                continue
+        self._register(canonical, tier, ttl)
+
+    def watched(self, tier: str | None = None) -> list[str]:
+        """Symbols with unexpired interest: all of them, or those polled at the ``hot`` / ``warm`` rate."""
+        now = self._now()
+        self._prune_watch(now)
+        if tier is None:
+            return sorted(self._watch)
+        return sorted(s for s, interest in self._watch.items() if interest.is_hot(now) == (tier == TIER_HOT))
+
+    async def poll_once(self) -> int:
+        """One poller cycle: refreshes the watched symbols whose quote is due (hot symbols every tick,
+        warm ones about once a minute, nothing while their market is closed and settled). Returns the
+        number of symbols that were due."""
+        now = self._now()
+        self._prune_watch(now)
+        if not self._watch:
+            return 0
+        instruments = await self.resolve_many(list(self._watch))
+        hot_age = max(1.0, self._settings.live_tick_seconds) * 0.5
+        due: list[InstrumentRef] = []
+        for symbol, interest in list(self._watch.items()):
+            instrument = instruments.get(symbol)
+            if instrument is None:
+                del self._watch[symbol]  # nobody knows the symbol
+                continue
+            max_age = hot_age if interest.is_hot(now) else _WARM_POLL_SECONDS
+            if not self._is_fresh(instrument, self._quotes.get(symbol), now, max_age):
+                due.append(instrument)
+        if due:
+            await self._refresh_quotes(due, PRIORITY_POLLING)
+        return len(due)
+
+    async def _poll_loop(self) -> None:
+        tick = max(1.0, self._settings.live_tick_seconds)
+        while True:
+            try:
+                await self.poll_once()
+                self._schedule_flush()
+            except Exception:
+                logger.exception("market data poll cycle failed")
+            await asyncio.sleep(tick * random.uniform(0.9, 1.1))  # noqa: S311 - jitter, not a secret
+
+    # ------------------------------------------------------------------ corporate actions
+
+    async def _refresh_actions(self, instrument: InstrumentRef) -> bool:
+        """Makes sure the stored actions are current; False when the sources could not be asked."""
+        series = await self._series_of(instrument)
+        checked = None if series is None else series.actions_checked_at
+        if checked is not None and self._now() - checked < _ACTIONS_TTL:
+            return True
+        if self._attempts.has(("actions", instrument.id)):
+            return False
+        return await self._single(("actions", instrument.id), lambda: self._fetch_actions(instrument))
+
+    async def _fetch_actions(self, instrument: InstrumentRef) -> bool:
+        now = self._now()
+        start = self._backfill_start(now.date())
+        end = now.date() + _ACTIONS_LOOKAHEAD
+        found: list[ActionData] = []
+        complete = True
+        for capability, kind in ((Capability.SPLITS, "split"), (Capability.DIVIDENDS, "dividend")):
+
+            async def call(provider: MarketDataProvider, capability: Capability = capability) -> list[ActionData]:
+                if capability is Capability.SPLITS:
+                    return await provider.splits(instrument, start, end)
+                return await provider.dividends(instrument, start, end)
+
+            answer = await self._first(capability, self._chain(capability, instrument), call, symbol=instrument.symbol)
+            if answer.provider is None:
+                complete = complete and answer.errors == 0
+                continue
+            for action in answer.value or []:
+                if action.kind == kind and math.isfinite(action.value) and action.value > 0:
+                    found.append(
+                        replace(action, symbol=instrument.symbol, source=action.source or answer.provider.name)
+                    )
+        if found:
+            await self._store.upsert_actions(instrument.id, found)
+        if not complete:
+            self._attempts.put(("actions", instrument.id), True, _RETRY_TTL)
+            return False
+        self._series[instrument.id] = await self._store.set_series(instrument.id, actions_checked_at=now)
+        return True
+
+    async def actions(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        kinds: Sequence[str] = ("split", "dividend"),
+    ) -> list[ActionData]:
+        instrument = await self.resolve(symbol)
+        await self._refresh_actions(instrument)
+        return await self._store.read_actions(
+            instrument.id,
+            instrument.symbol,
+            start=start,
+            end=end,
+            kinds=kinds,
+            synthetic=self._source_filter(instrument),
+        )
+
+    # ------------------------------------------------------------------ news
+
+    async def news(
+        self, symbol: str | None = None, *, limit: int = 20, before: datetime | None = None
+    ) -> list[NewsData]:
+        if limit <= 0:
+            return []
+        instrument = None if symbol is None else await self.resolve(symbol)
+        await self._ensure_mode()
+        now = self._now()
+        cutoff = None if before is None else ensure_utc(before)
+        generated = self.mode == MODE_SYNTHETIC if instrument is None else self._wants_synthetic(instrument)
+        if generated:
+            # Stored headlines are about the real instrument; generated data never mixes with them.
+            answer = await self._first(
+                Capability.NEWS,
+                self._chain(Capability.NEWS, instrument),
+                lambda provider: provider.news(instrument, limit=limit),
+                symbol=None if instrument is None else instrument.symbol,
+            )
+            items = [item for item in answer.value or [] if cutoff is None or ensure_utc(item.published_at) < cutoff]
+            return sorted(items, key=lambda item: item.published_at, reverse=True)[:limit]
+        key = "" if instrument is None else instrument.symbol
+        if (cutoff is None or cutoff > now - _NEWS_RECENT) and not self._news_checked.has(key):
+            await self._single(("news", key), lambda: self._refresh_news(instrument, key, limit))
+        if instrument is not None:
+            return await self._store.read_news(key, limit=limit, before=cutoff)
+        seen: set[tuple[str, str]] = set()
+        merged: list[NewsData] = []
+        for item in await self._store.read_news(None, limit=limit * 3, before=cutoff):
+            identity = (item.title.casefold(), item.url)
+            if identity not in seen:
+                seen.add(identity)
+                merged.append(item)
+        return merged[:limit]
+
+    async def _refresh_news(self, instrument: InstrumentRef | None, key: str, limit: int) -> None:
+        now = self._now()
+        fetched_at = await self._store.news_fetched_at(key)
+        if fetched_at is not None and (now - fetched_at).total_seconds() < _NEWS_TTL:
+            self._news_checked.put(key, True, _NEWS_TTL - (now - fetched_at).total_seconds())
+            return
+        answer = await self._first(
+            Capability.NEWS,
+            self._chain(Capability.NEWS, instrument),
+            lambda provider: provider.news(instrument, limit=max(limit, 20)),
+            symbol=None if instrument is None else key,
+        )
+        if answer.provider is None:
+            self._news_checked.put(key, True, _RETRY_TTL if answer.errors else _NEWS_TTL)
+            return
+        items: list[NewsData] = []
+        for item in answer.value or []:
+            title = " ".join(item.title.split())
+            published_at = ensure_utc(item.published_at)
+            if not title or published_at > now + _FUTURE_TOLERANCE:
+                continue
+            identity = f"{key}\x1f{item.uid or item.url or title}".encode()
+            items.append(
+                replace(
+                    item,
+                    uid=hashlib.blake2b(identity, digest_size=16).hexdigest(),
+                    symbol=key,
+                    published_at=published_at,
+                    title=title,
+                    source=item.source or answer.provider.name,
+                )
+            )
+        await self._store.upsert_news(
+            items, instrument_id=None if instrument is None else instrument.id, fetched_at=now
+        )
+        self._news_checked.put(key, True, _NEWS_TTL)
+
+    # ------------------------------------------------------------------ fundamentals
+
+    async def _fundamentals(self, symbol: str, kind: str, capability: Capability, ttl: timedelta) -> dict[str, Any]:
+        try:
+            instrument = await self.resolve(symbol)
+        except NotFound:
+            return {}
+        record = await self._store.get_fundamentals(instrument.id, kind)
+        if record is not None and not self._kind_fits(instrument.symbol, record.source):
+            record = None
+        if record is not None:
+            lifetime = ttl if record.payload else min(ttl, _EMPTY_FUNDAMENTALS_TTL)
+            if self._now() - record.fetched_at < lifetime:
+                return dict(record.payload)
+        if not self._attempts.has((kind, instrument.id)):
+            fetched = await self._single(
+                (kind, instrument.id), lambda: self._fetch_fundamentals(instrument, kind, capability)
+            )
+            if fetched is not None:
+                return fetched
+        return {} if record is None else dict(record.payload)
+
+    async def _fetch_fundamentals(
+        self, instrument: InstrumentRef, kind: str, capability: Capability
+    ) -> dict[str, Any] | None:
+        async def call(provider: MarketDataProvider) -> dict[str, Any]:
+            if capability is Capability.PROFILE:
+                return await provider.profile(instrument)
+            return await provider.financials(instrument)
+
+        answer = await self._first(capability, self._chain(capability, instrument), call, symbol=instrument.symbol)
+        if answer.provider is None:
+            if answer.errors:
+                self._attempts.put((kind, instrument.id), True, _RETRY_TTL)
+                return None
+            payload: dict[str, Any] = {}
+            source = SYNTHETIC if self._wants_synthetic(instrument) else ""
+        else:
+            # Whatever the adapter returned becomes plain JSON before it is stored or served.
+            payload = json.loads(json.dumps(answer.value or {}, default=str))
+            source = answer.provider.name
+        await self._store.put_fundamentals(instrument.id, kind, payload, source=source, fetched_at=self._now())
+        return payload
+
+    async def profile(self, symbol: str) -> dict[str, Any]:
+        return await self._fundamentals(symbol, "profile", Capability.PROFILE, _PROFILE_TTL)
+
+    async def financials(self, symbol: str) -> dict[str, Any]:
+        return await self._fundamentals(symbol, "financials", Capability.FINANCIALS, _FINANCIALS_TTL)
+
+    # ------------------------------------------------------------------ risk-free rate
+
+    async def _rates_ref(self) -> InstrumentRef:
+        if self._rates_instrument is None:
+            self._rates_instrument = await self._store.create_instrument(
+                NewInstrument(
+                    symbol=RATES_SYMBOL,
+                    name="US Treasury 3-month bill rate",
+                    exchange=INTERNAL_EXCHANGE,
+                    asset_class="index",
+                    tradable=False,
+                    shortable=False,
+                    fractionable=False,
+                    meta={"internal": "risk_free_rate"},
+                )
+            )
+        return self._rates_instrument
+
+    async def _load_rates(self) -> None:
+        """Fetches the observations since the last stored one (at most once per day) and loads the
+        whole history into memory."""
+        await self._ensure_mode()
+        now = self._now()
+        today = now.date()
+        holder = await self._rates_ref()
+        series = await self._store.get_series(holder.id, RATES_TIMEFRAME)
+        valid_until = datetime(today.year, today.month, today.day, tzinfo=UTC) + _DAY
+        chain = [provider for provider in self._chain(Capability.RATES) if provider.name != SYNTHETIC]
+        refreshed_today = series is not None and series.refreshed_at is not None and series.refreshed_at.date() == today
+        if chain and not refreshed_today:
+            start = self._backfill_start(today)
+            if series is not None and series.coverage_end is not None:
+                start = series.coverage_end + _DAY
+            answer = await self._first(Capability.RATES, chain, lambda provider: provider.rates(start, today))
+            if answer.provider is None:
+                valid_until = now + _RATES_RETRY
+            else:
+                rows = [
+                    (date_to_epoch(day), rate, rate, rate, rate, 0.0)
+                    for day, rate in answer.value or []
+                    if start <= day <= today and math.isfinite(rate) and -0.1 < rate < 1.0
+                ]
+                observations = BarData.from_rows(RATES_SYMBOL, rows, timeframe=RATES_TIMEFRAME)
+                await self._store.upsert_bars(holder.id, observations)
+                await self._store.set_series(
+                    holder.id,
+                    RATES_TIMEFRAME,
+                    source=answer.provider.name,
+                    coverage_start=series.coverage_start if series and series.coverage_start else start,
+                    coverage_end=observations.last_date or (series.coverage_end if series else None),
+                    refreshed_at=now,
+                )
+        history = await self._store.read_bars(holder.id, RATES_SYMBOL, timeframe=RATES_TIMEFRAME)
+        self._rates = (history.ts, history.close)
+        self._rates_valid_until = valid_until
+
+    async def risk_free_rate(self, on: date | None = None) -> float:
+        now = self._now()
+        if self._rates is None or self._rates_valid_until is None or now >= self._rates_valid_until:
+            await self._single(("rates",), self._load_rates)
+        if self._rates is None:
+            return 0.0
+        days, rates = self._rates
+        # Forward fill: the last observation on or before the day.
+        index = int(np.searchsorted(days, date_to_epoch(on or now.date()), side="right")) - 1
+        return float(rates[index]) if index >= 0 else 0.0
