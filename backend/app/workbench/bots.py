@@ -1,0 +1,643 @@
+"""Bots: deployments that bind a strategy version, symbols and parameters to a paper account.
+
+An active deployment holds the account's automation slot (kind ``bot``). The simulator calls
+:meth:`BotService.on_bar` after every completed bar of a world; each active deployment of that world is
+then evaluated once on the bars up to that bar, and the resulting order intents are submitted through
+the simulator's order service like anybody else's orders, tagged ``source = bot``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import logging
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Final, Literal
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.clock import day_start, utcnow
+from app.core.config import Settings
+from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
+from app.db.models.quant import Deployment, DeploymentRun
+from app.db.session import Database
+from app.engine import book
+from app.engine.types import InstrumentInfo
+from app.marketdata.symbols import normalize_symbol
+from app.marketdata.types import BarData, epoch_to_date
+from app.quant import Decision, OrderIntent, SpecError, StrategyRunner, portfolio_view, to_order_request
+from app.sim.automation import AutomationContext
+from app.sim.mapping import instrument_info, load_state
+from app.sim.market_view import WorldMarket
+from app.sim.orders import OrderRejected
+from app.sim.service import Simulator
+from app.sim.worlds import WorldView
+from app.workbench.common import spec_error
+from app.workbench.data import warmup_start
+from app.workbench.strategies import StrategyService
+
+__all__ = [
+    "AUTOMATION_KIND",
+    "MAX_CONSECUTIVE_FAILURES",
+    "BotService",
+    "DeploymentCreate",
+    "DeploymentUpdate",
+    "source_ref",
+]
+
+log = logging.getLogger(__name__)
+
+#: The automation kind bots claim accounts with.
+AUTOMATION_KIND: Final = "bot"
+MAX_CONSECUTIVE_FAILURES: Final = 3
+#: Bars of history a bot evaluates on, as a multiple of the strategy's warm-up and at least a year.
+_HISTORY_FACTOR: Final = 3
+_MIN_HISTORY_BARS: Final = 260
+_FUNDS_REJECTIONS: Final = frozenset({"insufficient_buying_power", "insufficient_funds"})
+_LOG_MAX: Final = 8000
+
+DeploymentStatus = Literal["active", "paused", "stopped"]
+Notify = Callable[[int, str, str, str, int], Awaitable[None]]
+
+
+def source_ref(deployment_id: int) -> str:
+    """The ``source_ref`` of every order a deployment places."""
+    return f"deployment:{deployment_id}"
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentCreate:
+    name: str
+    strategy_id: int
+    account_id: int
+    #: ``None`` = the strategy's current version.
+    version: int | None = None
+    #: Overrides the spec's universe when given.
+    symbols: Sequence[str] | None = None
+    params: Mapping[str, float] | None = None
+    #: Start trading at once (claims the account's automation slot); otherwise created paused.
+    active: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentUpdate:
+    """Fields to change; ``None`` leaves a field alone."""
+
+    name: str | None = None
+    status: DeploymentStatus | None = None
+    #: Rebind to this version of the deployment's strategy.
+    version: int | None = None
+    symbols: Sequence[str] | None = None
+    params: Mapping[str, float] | None = None
+    #: Cancel the bot's working orders (meaningful when pausing or stopping).
+    cancel_orders: bool = False
+
+
+class _BarsPending(Exception):
+    """The final daily bar of some symbol is not available yet (live world)."""
+
+    def __init__(self, symbols: list[str]) -> None:
+        super().__init__(", ".join(symbols))
+        self.symbols = symbols
+
+
+@dataclass(slots=True)
+class _Outcome:
+    status: str
+    signals: dict[str, Any]
+    order_ids: list[int]
+    log: list[str]
+    state: dict[str, Any] | None = None
+
+
+def _name(value: str) -> str:
+    name = " ".join(value.split())
+    if not 1 <= len(name) <= 100:
+        raise ValidationFailed("A bot name has 1 to 100 characters.", code="invalid_name")
+    return name
+
+
+def _symbols(values: Sequence[str] | None) -> list[str]:
+    out: list[str] = []
+    for raw in values or ():
+        symbol = normalize_symbol(str(raw))
+        if symbol and symbol not in out:
+            out.append(symbol)
+    return out
+
+
+class BotService:
+    """Deployments and the automation runner that evaluates them (mode ``sync``: the world waits)."""
+
+    def __init__(
+        self,
+        db: Database,
+        simulator: Simulator,
+        strategies: StrategyService,
+        settings_provider: Callable[[], Settings],
+        notify: Notify,
+        *,
+        live_retry_seconds: float = 300.0,
+        live_retry_window_seconds: float = 6 * 3600.0,
+    ) -> None:
+        self._db = db
+        self._sim = simulator
+        self._strategies = strategies
+        self._settings = settings_provider
+        self._notify = notify
+        self._retry_seconds = live_retry_seconds
+        self._retry_window = live_retry_window_seconds
+        self._locks: dict[int, asyncio.Lock] = {}
+        self._retries: dict[int, asyncio.Task[None]] = {}
+
+    @property
+    def mode(self) -> Literal["sync", "async"]:
+        return "sync"
+
+    async def stop(self) -> None:
+        """Cancel the pending live-world retries."""
+        tasks = list(self._retries.values())
+        self._retries.clear()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    # ------------------------------------------------------------------ reads
+
+    @staticmethod
+    async def _owned(session: AsyncSession, user_id: int, deployment_id: int) -> Deployment:
+        row = await session.get(Deployment, deployment_id)
+        if row is None or row.user_id != user_id:
+            raise NotFound("Bot not found.", code="deployment_not_found")
+        return row
+
+    async def get(self, user_id: int, deployment_id: int) -> Deployment:
+        async with self._db.read_session() as session:
+            return await self._owned(session, user_id, deployment_id)
+
+    async def list_deployments(
+        self,
+        user_id: int,
+        *,
+        account_id: int | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        before_id: int | None = None,
+    ) -> tuple[list[Deployment], int | None]:
+        """The user's bots, newest first."""
+        statement = select(Deployment).where(Deployment.user_id == user_id)
+        if account_id is not None:
+            statement = statement.where(Deployment.account_id == account_id)
+        if status is not None:
+            statement = statement.where(Deployment.status == status)
+        if before_id is not None:
+            statement = statement.where(Deployment.id < before_id)
+        async with self._db.read_session() as session:
+            rows = list(await session.scalars(statement.order_by(Deployment.id.desc()).limit(limit + 1)))
+        return rows[:limit], rows[limit - 1].id if len(rows) > limit else None
+
+    async def runs(
+        self,
+        user_id: int,
+        deployment_id: int,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+        before_id: int | None = None,
+    ) -> tuple[list[DeploymentRun], int | None]:
+        """The evaluation history of a bot, newest first."""
+        statement = select(DeploymentRun).where(DeploymentRun.deployment_id == deployment_id)
+        if status is not None:
+            statement = statement.where(DeploymentRun.status == status)
+        if before_id is not None:
+            statement = statement.where(DeploymentRun.id < before_id)
+        async with self._db.read_session() as session:
+            await self._owned(session, user_id, deployment_id)
+            rows = list(await session.scalars(statement.order_by(DeploymentRun.id.desc()).limit(limit + 1)))
+        return rows[:limit], rows[limit - 1].id if len(rows) > limit else None
+
+    # ------------------------------------------------------------------ writes
+
+    async def _check_binding(
+        self,
+        user_id: int,
+        account_id: int,
+        spec: Mapping[str, Any],
+        params: Mapping[str, float] | None,
+        symbols: Sequence[str] | None,
+    ) -> None:
+        """The spec must compile with these parameters, and the account's world must know its symbols."""
+        try:
+            runner = StrategyRunner(spec, params, symbols=symbols or None)
+        except SpecError as exc:
+            raise spec_error(exc) from None
+        except ValueError as exc:
+            raise ValidationFailed(str(exc), code="invalid_parameters") from None
+        account = await self._sim.accounts.get(user_id, account_id)
+        market = self._sim.market(await self._sim.worlds.view(user_id, account.world_id))
+        known = await market.resolve_many(list(runner.data_symbols))
+        unknown = [symbol for symbol in runner.data_symbols if symbol not in known]
+        if unknown:
+            raise ValidationFailed(
+                "This account's world has no data for: " + ", ".join(unknown),
+                code="unknown_symbol",
+                details={"symbols": unknown},
+            )
+
+    async def create(self, user_id: int, data: DeploymentCreate) -> Deployment:
+        """Create a bot. With ``data.active`` it claims the account's automation slot right away
+        (409 ``automation_active`` when another automation trades the account)."""
+        version = await self._strategies.version(user_id, data.strategy_id, data.version)
+        spec = dict(version.spec)
+        symbols = _symbols(data.symbols)
+        params = dict(data.params or {})
+        name = _name(data.name)
+        await self._check_binding(user_id, data.account_id, spec, params, symbols)
+        limit = self._settings().max_deployments_per_user
+        async with self._db.write_session() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(Deployment)
+                .where(Deployment.user_id == user_id, Deployment.status != "stopped")
+            )
+            if (count or 0) >= limit:
+                raise Conflict(
+                    f"You already have {limit} bots. Stop or delete one first.",
+                    code="deployment_limit_reached",
+                    details={"limit": limit},
+                )
+            row = Deployment(
+                user_id=user_id,
+                strategy_id=data.strategy_id,
+                strategy_version=version.version,
+                spec=spec,
+                account_id=data.account_id,
+                name=name,
+                symbols=symbols,
+                params=params,
+                status="paused",
+            )
+            session.add(row)
+            await session.flush()
+            deployment_id = row.id
+        if data.active:
+            try:
+                await self._sim.automation.claim(data.account_id, AUTOMATION_KIND, deployment_id, user_id=user_id)
+            except BaseException:
+                async with self._db.write_session() as session:
+                    await session.delete(await self._owned(session, user_id, deployment_id))
+                raise
+        return await self._set(user_id, deployment_id, {"status": "active"} if data.active else {})
+
+    async def _set(self, user_id: int, deployment_id: int, values: Mapping[str, Any]) -> Deployment:
+        async with self._db.write_session() as session:
+            row = await self._owned(session, user_id, deployment_id)
+            for name, value in values.items():
+                setattr(row, name, value)
+            await session.flush()
+            await session.refresh(row)
+            session.expunge(row)
+        return row
+
+    async def update(self, user_id: int, deployment_id: int, changes: DeploymentUpdate) -> Deployment:
+        """Rename, re-parameterize, rebind, or change the status of a bot.
+
+        Only an ``active`` bot holds the account's automation slot: activating claims it (409
+        ``automation_active`` when taken), pausing and stopping give it back. ``cancel_orders`` also
+        cancels the orders the bot still has working.
+        """
+        row = await self.get(user_id, deployment_id)
+        values: dict[str, Any] = {}
+        if changes.name is not None:
+            values["name"] = _name(changes.name)
+        spec = dict(row.spec)
+        if changes.version is not None:
+            if row.strategy_id is None:
+                raise Conflict("The bot's strategy was deleted; it cannot be rebound.", code="strategy_deleted")
+            version = await self._strategies.version(user_id, row.strategy_id, changes.version)
+            spec = dict(version.spec)
+            values.update(spec=spec, strategy_version=version.version, state={})
+        if changes.symbols is not None:
+            values["symbols"] = _symbols(changes.symbols)
+        if changes.params is not None:
+            values["params"] = dict(changes.params)
+        if {"spec", "symbols", "params"} & set(values):
+            await self._check_binding(
+                user_id,
+                row.account_id,
+                spec,
+                values.get("params", row.params),
+                values.get("symbols", row.symbols),
+            )
+        status = changes.status
+        if status == "active" and row.status != "active":
+            await self._sim.automation.claim(row.account_id, AUTOMATION_KIND, row.id, user_id=user_id)
+            values.update(status="active", consecutive_failures=0, error="")
+        elif status in ("paused", "stopped") and row.status != status:
+            await self._sim.automation.release(row.account_id, AUTOMATION_KIND, row.id)
+            self._drop_retry(row.id)
+            values["status"] = status
+        if changes.cancel_orders:
+            await self._sim.automation.cancel_automation_orders(
+                row.account_id, user_id=user_id, source_ref=source_ref(row.id)
+            )
+        return await self._set(user_id, deployment_id, values)
+
+    async def delete(self, user_id: int, deployment_id: int, *, cancel_orders: bool = True) -> None:
+        """Delete a bot and its run history, giving the account back."""
+        row = await self.get(user_id, deployment_id)
+        await self._sim.automation.release(row.account_id, AUTOMATION_KIND, row.id)
+        self._drop_retry(row.id)
+        if cancel_orders:
+            await self._sim.automation.cancel_automation_orders(
+                row.account_id, user_id=user_id, source_ref=source_ref(row.id)
+            )
+        async with self._db.write_session() as session:
+            await session.delete(await self._owned(session, user_id, deployment_id))
+        self._locks.pop(deployment_id, None)
+
+    def _drop_retry(self, deployment_id: int) -> None:
+        task = self._retries.pop(deployment_id, None)
+        if task is not None:
+            task.cancel()
+
+    # ------------------------------------------------------------------ running
+
+    async def run_now(self, user_id: int, deployment_id: int) -> DeploymentRun:
+        """Evaluate an active bot on the latest completed bar of its world, now.
+
+        Unlike the scheduled run this does not skip a bar that was already evaluated.
+        """
+        row = await self.get(user_id, deployment_id)
+        if row.status != "active":
+            raise Conflict("Only an active bot can be run.", code="deployment_not_active")
+        account = await self._sim.accounts.get(user_id, row.account_id)
+        view = await self._sim.worlds.view(None, account.world_id)
+        if view.last_session is None:
+            raise Conflict("The bot's world has no completed bar yet.", code="no_completed_bar")
+        run = await self._run(deployment_id, view, day_start(view.last_session), manual=True)
+        if run is None:
+            raise Conflict("The bot is no longer active.", code="deployment_not_active")
+        return run
+
+    async def on_bar(self, ctx: AutomationContext) -> None:
+        """Automation hook: evaluate every active bot of the world on the bar that just completed."""
+        if not ctx.account_ids:
+            return
+        async with self._db.read_session() as session:
+            ids = list(
+                await session.scalars(
+                    select(Deployment.id)
+                    .where(Deployment.account_id.in_(ctx.account_ids), Deployment.status == "active")
+                    .order_by(Deployment.id)
+                )
+            )
+        for deployment_id in ids:
+            try:
+                await self._run(deployment_id, ctx.world, ctx.bar_ts, manual=False)
+            except _BarsPending:
+                self._schedule_retry(deployment_id, ctx.world.id, ctx.bar_ts)
+
+    def _schedule_retry(self, deployment_id: int, world_id: int, bar_ts: datetime) -> None:
+        self._drop_retry(deployment_id)
+        task = asyncio.create_task(self._retry(deployment_id, world_id, bar_ts), name=f"bot-retry-{deployment_id}")
+        self._retries[deployment_id] = task
+        task.add_done_callback(lambda done: self._forget_retry(deployment_id, done))
+
+    def _forget_retry(self, deployment_id: int, task: asyncio.Task[None]) -> None:
+        if self._retries.get(deployment_id) is task:
+            del self._retries[deployment_id]
+        if not task.cancelled() and task.exception() is not None:
+            log.error("bot %s: the retry for late bars failed", deployment_id, exc_info=task.exception())
+
+    async def _retry(self, deployment_id: int, world_id: int, bar_ts: datetime) -> None:
+        """Live world: wait for the final daily bars, then run; give up after the retry window."""
+        deadline = asyncio.get_running_loop().time() + self._retry_window
+        while True:
+            await asyncio.sleep(self._retry_seconds)
+            view = await self._sim.worlds.view(None, world_id)
+            final = asyncio.get_running_loop().time() >= deadline
+            try:
+                await self._run(deployment_id, view, bar_ts, manual=False, give_up=final)
+                return
+            except _BarsPending:
+                continue
+
+    async def _run(
+        self, deployment_id: int, view: WorldView, bar_ts: datetime, *, manual: bool, give_up: bool = False
+    ) -> DeploymentRun | None:
+        """One evaluation. Returns the stored run, or ``None`` when there was nothing to do.
+
+        Raises :class:`_BarsPending` in the live world while the bar of ``bar_ts`` is incomplete, unless
+        ``manual`` or ``give_up`` (then the run is recorded as skipped).
+        """
+        lock = self._locks.setdefault(deployment_id, asyncio.Lock())
+        async with lock:
+            async with self._db.read_session() as session:
+                row = await session.get(Deployment, deployment_id)
+            if row is None or row.status != "active":
+                return None
+            if not manual and row.last_run_ts is not None and row.last_run_ts >= bar_ts:
+                return None  # a restarted step: this bar was evaluated already
+            started = utcnow()
+            failed = False
+            try:
+                outcome = await self._evaluate(
+                    row, view, bar_ts, started, manual=manual, wait_for_bars=not (manual or give_up)
+                )
+            except _BarsPending:
+                raise
+            except SpecError as exc:
+                failed, outcome = True, _Outcome("failed", {}, [], [spec_error(exc).message])
+            except AppError as exc:
+                failed, outcome = True, _Outcome("failed", {}, [], [f"{exc.code}: {exc.message}"])
+            except Exception as exc:
+                log.exception("bot %s failed on bar %s", deployment_id, bar_ts.date())
+                failed, outcome = True, _Outcome("failed", {}, [], [f"Internal error ({type(exc).__name__})."])
+            if manual:
+                outcome.signals["manual"] = True
+            run, errored = await self._record(deployment_id, bar_ts, started, outcome, failed=failed, manual=manual)
+        if errored:
+            await self._sim.automation.release(row.account_id, AUTOMATION_KIND, deployment_id)
+            await self._notify(
+                row.user_id,
+                "bot_error",
+                f"Bot {row.name} stopped after {MAX_CONSECUTIVE_FAILURES} failed runs",
+                outcome.log[-1] if outcome.log else "",
+                deployment_id,
+            )
+        return run
+
+    async def _record(
+        self,
+        deployment_id: int,
+        bar_ts: datetime,
+        started: datetime,
+        outcome: _Outcome,
+        *,
+        failed: bool,
+        manual: bool,
+    ) -> tuple[DeploymentRun | None, bool]:
+        """Store the run and the bot's new state. Returns the run and whether the bot went to ``error``."""
+        errored = False
+        async with self._db.write_session() as session:
+            row = await session.get(Deployment, deployment_id)
+            if row is None:
+                return None, False
+            run = DeploymentRun(
+                deployment_id=deployment_id,
+                world_ts=bar_ts,
+                status=outcome.status,
+                signals=outcome.signals,
+                order_ids=outcome.order_ids,
+                log="\n".join(outcome.log)[:_LOG_MAX],
+                started_at=started,
+                finished_at=utcnow(),
+            )
+            session.add(run)
+            if failed:
+                row.consecutive_failures += 1
+                row.error = outcome.log[-1][:2000] if outcome.log else "The run failed."
+                if row.consecutive_failures >= MAX_CONSECUTIVE_FAILURES and row.status == "active":
+                    row.status, errored = "error", True
+            else:
+                row.consecutive_failures, row.error = 0, ""
+                if outcome.state is not None:
+                    row.state = outcome.state
+                if not manual or row.last_run_ts is None or row.last_run_ts < bar_ts:
+                    row.last_run_ts = bar_ts
+            await session.flush()
+            session.expunge(run)
+        return run, errored
+
+    async def _bars(
+        self, market: WorldMarket, runner: StrategyRunner, bar_ts: datetime
+    ) -> tuple[dict[str, BarData], dict[str, InstrumentInfo]]:
+        """Bars up to the decision bar for every symbol the strategy reads, keyed like the spec."""
+        refs = await market.resolve_many(list(runner.data_symbols))
+        history = max(_HISTORY_FACTOR * runner.warmup_bars, _MIN_HISTORY_BARS)
+        start = warmup_start(bar_ts.date(), history)
+        bars: dict[str, BarData] = {}
+        instruments: dict[str, InstrumentInfo] = {}
+        for symbol in runner.data_symbols:
+            ref = refs.get(symbol)
+            if ref is None:
+                continue
+            series = await market.bars(ref.symbol, start=start, end=bar_ts.date())
+            if not series.is_empty:
+                bars[symbol] = series if series.symbol == symbol else dataclasses.replace(series, symbol=symbol)
+            if symbol in runner.traded_symbols:
+                instruments[symbol] = dataclasses.replace(instrument_info(ref), symbol=symbol)
+        return bars, instruments
+
+    async def _evaluate(
+        self,
+        row: Deployment,
+        view: WorldView,
+        bar_ts: datetime,
+        started: datetime,
+        *,
+        manual: bool,
+        wait_for_bars: bool,
+    ) -> _Outcome:
+        runner = StrategyRunner(row.spec, row.params or None, symbols=row.symbols or None)
+        market = self._sim.market(view)
+        bars, instruments = await self._bars(market, runner, bar_ts)
+        day = bar_ts.date()
+        if view.is_live:
+            late = sorted(
+                symbol for symbol in runner.traded_symbols if symbol in bars and (bars[symbol].last_date or day) < day
+            )
+            if late and wait_for_bars:
+                raise _BarsPending(late)
+            if late:
+                return _Outcome("skipped", {}, [], ["The final daily bar is not available for: " + ", ".join(late)])
+        prepared = runner.prepare(bars)
+        index = prepared.index_at_or_before(day)
+        if index < 0 or epoch_to_date(int(prepared.ts[index])) != day:
+            return _Outcome("skipped", {}, [], [f"No traded symbol has a bar on {day.isoformat()}."])
+
+        async with self._db.read_session() as session:
+            loaded = await load_state(session, row.account_id, user_id=row.user_id)
+        marks = await market.marks(loaded.state.positions) if loaded.state.positions else {}
+        portfolio = portfolio_view(loaded.state, book.valuation(loaded.state, marks))
+        decision = runner.decide(prepared, index, portfolio, row.state or None)
+
+        lines = [f"Bar {day.isoformat()}: equity {portfolio.equity:.2f}, {len(decision.intents)} order intent(s)."]
+        lines.extend(decision.notes)
+        order_ids: list[int] = []
+        rejections: list[dict[str, Any]] = []
+        # Scheduled runs are idempotent per bar; a manual run gets order ids of its own.
+        key = f"bot-{row.id}-{int(bar_ts.timestamp())}"
+        if manual:
+            key = f"{key}-m{int(started.timestamp())}"
+        accepted_sell = False
+        for number, intent in enumerate(decision.intents):
+            rejection = await self._submit(row, intent, instruments, loaded.state.settings, f"{key}-{number}")
+            if isinstance(rejection, int):
+                order_ids.append(rejection)
+                accepted_sell = accepted_sell or intent.side == "sell"
+                lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): order {rejection}.")
+            else:
+                rejections.append(rejection)
+                lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): rejected, {rejection['reason']}.")
+        state = _next_state(decision, row.state, rejections, accepted_sell)
+        if state.get("last_rebalance_ts") != decision.state.get("last_rebalance_ts"):
+            lines.append("The rebalance could not buy before its sales settle; it is repeated on the next bar.")
+        signals = {
+            "fired": {symbol: list(rules) for symbol, rules in decision.fired.items()},
+            "intents": [intent.to_dict() for intent in decision.intents],
+            "rejections": rejections,
+            "notes": list(decision.notes),
+        }
+        return _Outcome("done", signals, order_ids, lines, state)
+
+    async def _submit(
+        self,
+        row: Deployment,
+        intent: OrderIntent,
+        instruments: Mapping[str, InstrumentInfo],
+        settings: Any,
+        client_order_id: str,
+    ) -> int | dict[str, Any]:
+        """Submit one intent. Returns the order id, or a description of why there is no working order."""
+        described: dict[str, Any] = {"symbol": intent.symbol, "side": intent.side, "tag": intent.tag}
+        request = to_order_request(
+            intent,
+            instruments.get(intent.symbol) or InstrumentInfo(intent.symbol),
+            settings,
+            source="bot",
+            source_ref=source_ref(row.id),
+        )
+        if request is None:
+            return {**described, "reason": "quantity_rounds_to_zero", "order_id": None}
+        request.client_order_id = client_order_id
+        try:
+            result = await self._sim.orders.submit(row.user_id, row.account_id, request)
+        except OrderRejected as exc:
+            return {**described, "reason": exc.reason, "order_id": exc.order_id}
+        except (NotFound, ValidationFailed, Conflict) as exc:
+            return {**described, "reason": exc.code, "order_id": None}
+        return result.order.id
+
+
+def _next_state(
+    decision: Decision, previous: Mapping[str, Any], rejections: Sequence[Mapping[str, Any]], accepted_sell: bool
+) -> dict[str, Any]:
+    """The strategy state to persist.
+
+    A cash account cannot buy with the proceeds of sales that have not filled yet. When a rebalance sold
+    something and one of its buys was refused for lack of funds, the rebalance is not marked as done, so
+    the next bar repeats it with the proceeds available.
+    """
+    state = dict(decision.state)
+    starved = any(
+        item["tag"] == "rebalance" and item["side"] == "buy" and item["reason"] in _FUNDS_REJECTIONS
+        for item in rejections
+    )
+    if starved and accepted_sell:
+        state["last_rebalance_ts"] = previous.get("last_rebalance_ts")
+    return state

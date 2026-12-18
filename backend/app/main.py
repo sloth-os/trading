@@ -52,6 +52,7 @@ log = logging.getLogger(__name__)
 PLUGIN_MODULES: tuple[str, ...] = (
     "app.llm.factory",  # ctx.llm_factory: guarded HTTP client and LLM clients
     "app.sim.service",  # ctx.simulator (and ctx.market_data when no other package provided it)
+    "app.workbench.plugin",  # strategies, backtest and optimization jobs, bots (needs the simulator)
 )
 
 _SESSION_PURGE_INTERVAL_SECONDS = 6 * 3600.0
