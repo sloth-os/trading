@@ -1,0 +1,177 @@
+"""The Server-Sent Events endpoint, driven at the ASGI level (the HTTP test client buffers responses)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from types import TracebackType
+from typing import Any, Self
+
+from fastapi import FastAPI
+
+from app.api.routers.stream import MAX_STREAMS_PER_USER
+from app.api.state import AppContext
+from app.core.events import Event
+from tests.conftest import API, ApiClient
+
+
+class Stream:
+    """One open request against the application; chunks are read as they are sent."""
+
+    def __init__(self, app: FastAPI, headers: dict[str, str]) -> None:
+        self._app = app
+        self._headers = [(b"host", b"testserver"), *((k.lower().encode(), v.encode()) for k, v in headers.items())]
+        self._messages: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._disconnect = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+        self.status = 0
+        self.headers: dict[str, str] = {}
+
+    async def __aenter__(self) -> Self:
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": f"{API}/stream",
+            "raw_path": f"{API}/stream".encode(),
+            "query_string": b"",
+            "root_path": "",
+            "headers": self._headers,
+            "client": ("127.0.0.1", 50000),
+            "server": ("testserver", 80),
+            "state": {},
+        }
+        request_sent = False
+
+        async def receive() -> dict[str, Any]:
+            nonlocal request_sent
+            if not request_sent:
+                request_sent = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await self._disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            await self._messages.put(message)
+
+        self._task = asyncio.create_task(self._app(scope, receive, send))
+        start = await asyncio.wait_for(self._messages.get(), 5)
+        self.status = start["status"]
+        self.headers = {key.decode(): value.decode() for key, value in start["headers"]}
+        return self
+
+    async def chunk(self) -> str:
+        message = await asyncio.wait_for(self._messages.get(), 5)
+        assert message["type"] == "http.response.body"
+        return bytes(message.get("body", b"")).decode()
+
+    async def close(self) -> None:
+        self._disconnect.set()
+        if self._task is not None:
+            await asyncio.wait_for(self._task, 5)
+            self._task = None
+
+    async def __aexit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        await self.close()
+
+
+def _cookie(api_client: ApiClient) -> dict[str, str]:
+    return {"Cookie": f"sq_session={api_client.cookies['sq_session']}"}
+
+
+async def test_stream_delivers_only_the_users_own_events(
+    app: FastAPI, context: AppContext, user_client: ApiClient, other_client: ApiClient
+) -> None:
+    alice, bob = user_client.user["id"], other_client.user["id"]
+
+    async with Stream(app, _cookie(user_client)) as stream:
+        assert stream.status == 200
+        assert stream.headers["content-type"].startswith("text/event-stream")
+        assert stream.headers["cache-control"] == "no-store" and stream.headers["x-accel-buffering"] == "no"
+        assert await stream.chunk() == ": connected\n\n"
+        assert context.bus.subscriber_count(alice) == 1
+
+        context.bus.emit("order", bob, account_id=9, order_id=1, status="filled", symbol="MSFT")
+        context.bus.emit("order", alice, account_id=4, order_id=2, status="filled", symbol="AAPL")
+        await context.identity.notify(bob, "info", "For Bob only")
+        notification = await context.identity.notify(alice, "info", "Line one\nLine two")
+
+        first, second = await stream.chunk(), await stream.chunk()
+
+    assert first.startswith("event: order\ndata: ") and first.endswith("\n\n")
+    assert json.loads(first.split("data: ", 1)[1]) == {
+        "account_id": 4,
+        "order_id": 2,
+        "status": "filled",
+        "symbol": "AAPL",
+    }
+    assert second.startswith("event: notification\n")
+    assert second.count("\n") == 3  # a line break inside the payload cannot split the frame
+    assert json.loads(second.split("data: ", 1)[1]) == {
+        "id": notification.id,
+        "kind": "info",
+        "title": "Line one\nLine two",
+    }
+    assert "MSFT" not in first + second and "Bob" not in first + second
+    assert context.bus.subscriber_count() == 0  # the subscription ends with the connection
+
+
+async def test_broadcasts_pass_through_the_registered_filters(
+    app: FastAPI, context: AppContext, user_client: ApiClient
+) -> None:
+    context.broadcast_filters.append(lambda _user_id, event: event.data.get("symbol") == "AAPL")
+
+    async with Stream(app, _cookie(user_client)) as stream:
+        await stream.chunk()
+        context.bus.publish(Event("quote", {"symbol": "TSLA", "price": 1.0}))
+        context.bus.publish(Event("quote", {"symbol": "AAPL", "price": 2.0}))
+
+        received = await stream.chunk()
+
+    assert '"symbol":"AAPL"' in received
+
+
+async def test_stream_sends_heartbeats_and_closes_when_the_session_is_revoked(
+    app: FastAPI, context: AppContext, user_client: ApiClient, monkeypatch: Any
+) -> None:
+    context.stream_heartbeat_seconds = 0.02
+    monkeypatch.setattr("app.api.routers.stream.REVALIDATE_SECONDS", 0.05)
+
+    async with Stream(app, _cookie(user_client)) as stream:
+        assert await stream.chunk() == ": connected\n\n"
+        assert await stream.chunk() == ": ping\n\n"
+
+        await context.identity.revoke_all_sessions(user_client.user["id"])
+
+        while (chunk := await stream.chunk()) != "":  # the final empty body ends the response
+            assert chunk == ": ping\n\n"
+    assert context.bus.subscriber_count() == 0
+
+
+async def test_stream_requires_authentication_and_limits_connections(
+    app: FastAPI, context: AppContext, user_client: ApiClient, other_client: ApiClient
+) -> None:
+    async with Stream(app, {}) as anonymous:
+        assert anonymous.status == 401
+        assert json.loads(await anonymous.chunk())["error"]["code"] == "not_authenticated"
+
+    streams = [Stream(app, _cookie(user_client)) for _ in range(MAX_STREAMS_PER_USER)]
+    try:
+        for stream in streams:
+            await stream.__aenter__()
+            assert stream.status == 200
+            await stream.chunk()
+
+        async with Stream(app, _cookie(user_client)) as extra:
+            assert extra.status == 429
+            assert json.loads(await extra.chunk())["error"]["code"] == "too_many_streams"
+        async with Stream(app, _cookie(other_client)) as other:
+            assert other.status == 200  # the limit is per user
+    finally:
+        for stream in streams:
+            await stream.close()
+    assert context.bus.subscriber_count() == 0

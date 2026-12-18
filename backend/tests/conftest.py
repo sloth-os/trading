@@ -144,7 +144,9 @@ async def client_factory(app: FastAPI) -> AsyncIterator[Callable[..., Awaitable[
 
     async def make(**kwargs: Any) -> ApiClient:
         transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
-        api_client = ApiClient(transport=transport, base_url=BASE_URL, **kwargs)
+        # With a public HTTPS origin the session cookie is ``Secure``: talk to the app at that origin.
+        base_url = app.state.context.settings.public_url or BASE_URL
+        api_client = ApiClient(transport=transport, base_url=base_url, **kwargs)
         clients.append(api_client)
         return api_client
 
