@@ -1,0 +1,29 @@
+# SlothQuant as one container with SQLite in a named volume.
+#   cp .env.example .env    # set SQ_SECRET_KEY, SQ_PUBLIC_URL and SQ_REGISTRATION_MODE
+#   docker compose up -d
+# The service must stay at ONE replica and one process: schedulers and locks live in the application.
+name: slothquant
+
+services:
+  app:
+    build: .
+    image: slothquant:latest
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      SQ_DATA_DIR: /data
+      SQ_STATIC_DIR: /srv/slothquant/web
+    ports:
+      # Published on the loopback interface only: put a TLS-terminating reverse proxy in front.
+      - "127.0.0.1:${HOST_PORT:-8000}:8000"
+    volumes:
+      - slothquant-data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  slothquant-data:

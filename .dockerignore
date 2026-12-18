@@ -1,0 +1,25 @@
+# Everything is excluded; the image is built from the sources listed below only.
+*
+!backend/app
+!backend/alembic
+!backend/alembic.ini
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/README.md
+!backend/scripts/backup.py
+!frontend/index.html
+!frontend/package.json
+!frontend/pnpm-lock.yaml
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/public
+!frontend/src
+**/__pycache__
+**/*.py[cod]
+**/node_modules
+**/.env
+**/.env.*
+**/secret.key
+**/*.db
+**/*.db-wal
+**/*.db-shm

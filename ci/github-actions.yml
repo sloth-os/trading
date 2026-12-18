@@ -1,0 +1,75 @@
+# Install: copy this file to .github/workflows/ci.yml (it is kept under ci/ so that pushing it needs no workflow permission).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv python install 3.13
+      - run: uv sync --locked
+      - run: uv run ruff format --check app tests scripts
+      - run: uv run ruff check app tests scripts
+      - run: uv run mypy app
+      - run: uv run python scripts/export_openapi.py --check
+      - run: uv run python scripts/env_example.py --check
+      - run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+
+  image:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag slothquant:ci .
+      - name: The image starts in production mode and reports healthy
+        run: |
+          key=$(docker run --rm slothquant:ci python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+          docker run --detach --name slothquant -e SQ_SECRET_KEY="$key" -e SQ_PUBLIC_URL=https://ci.example.test \
+            -e SQ_REGISTRATION_MODE=closed -e SQ_MARKET_DATA_MODE=synthetic slothquant:ci
+          for attempt in $(seq 1 30); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' slothquant)
+            [ "$status" = healthy ] && exit 0
+            sleep 2
+          done
+          docker logs slothquant
+          exit 1
