@@ -44,6 +44,8 @@ FloatArray = NDArray[np.float64]
 KIND_EOD: Final = "eod"
 KIND_INTRADAY: Final = "intraday"
 _DAYS_PER_YEAR: Final = 365.25
+#: Annualizing a shorter history would only magnify noise.
+_MIN_CAGR_YEARS: Final = 30 / _DAYS_PER_YEAR
 _ZERO = Decimal("0")
 
 
@@ -159,8 +161,8 @@ def compute_metrics(
     curve = _growth(returns)
     total = float(curve[-1] - 1.0)
     cagr = None
-    if years > 0 and curve[-1] > 0:
-        cagr = float(curve[-1] ** (1.0 / years) - 1.0) if years >= 1.0 / _DAYS_PER_YEAR else None
+    if years >= _MIN_CAGR_YEARS and curve[-1] > 0:
+        cagr = float(curve[-1] ** (1.0 / years) - 1.0)
     peaks = np.maximum.accumulate(curve)
     drawdown = float(np.min(curve / peaks - 1.0))
 
