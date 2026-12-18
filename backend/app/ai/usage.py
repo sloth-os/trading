@@ -242,7 +242,7 @@ class UsageMeter:
                 )
 
     async def report(self, user_id: int, *, days: int = 30) -> UsageReport:
-        """The user's usage of the last ``days`` days (UTC), grouped by day, feature and model."""
+        """The user's usage of the last ``days`` days (UTC), grouped by day (newest first), feature and model."""
         days = max(1, min(days, MAX_REPORT_DAYS))
         now = self._clock()
         start = _day_start(now) - timedelta(days=days - 1)
@@ -285,8 +285,8 @@ class UsageMeter:
             group["cache_write_tokens"] += cache_write
             if shared:
                 group["shared_tokens"] += tokens_in + tokens_out + cache_read + cache_write
+        ordered = sorted(sorted(groups.items()), key=lambda item: item[0][0], reverse=True)
         buckets = [
-            UsageBucket(day=day, feature=feature, model=model, **values)
-            for (day, feature, model), values in sorted(groups.items(), key=lambda item: item[0], reverse=True)
+            UsageBucket(day=day, feature=feature, model=model, **values) for (day, feature, model), values in ordered
         ]
         return UsageReport(days=days, start=start, end=now, buckets=buckets, quota=await self.quota(user_id))
