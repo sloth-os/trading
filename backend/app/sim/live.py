@@ -123,6 +123,7 @@ class LiveCycle:
         self._loop_task: asyncio.Task[None] | None = None
         self._background: set[asyncio.Task[None]] = set()
         self._seen: dict[str, datetime] = {}
+        self._orders_seen: dict[str, datetime] = {}
         self._last_snapshot: datetime | None = None
         self._pending_splits: list[ActionData] = []
         self._holders: dict[str, frozenset[int]] = {}
@@ -219,17 +220,25 @@ class LiveCycle:
     async def tick(self) -> TickReport:
         """One pass of the live cycle (see the module documentation). Safe to call at any time."""
         async with self._tick_lock:
-            now = self._deps.clock()
-            hot = await self._read_hot(now)
-            symbols = self._register(hot, now)
+            hot = await self._read_hot(self._deps.clock())
+            symbols = self._register(hot, self._deps.clock())
             quotes = await self._fetch_quotes(hot, symbols)
+            # Everything booked by this tick is stamped after the quotes were fetched.
+            now = self._deps.clock()
             changed = self._publish_quotes(quotes)
             marks = {symbol: price for symbol, quote in quotes.items() if (price := to_price(quote.price))}
-            matched, fills = await self._match(hot, quotes, changed, marks, now)
+            matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, now)
             splits = await self._drain_splits()
             closed, more_splits = await self._maintain_sessions(now, marks)
             taken = await self._intraday(hot, marks, now)
             return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
+
+    def _new_order_symbols(self, hot: _Hot) -> set[str]:
+        """Symbols with a working order accepted since the previous tick: they are matched even when
+        their quote did not change, and the engine decides whether that quote is new enough."""
+        fresh = {symbol for symbol, accepted in hot.newest_order.items() if self._orders_seen.get(symbol) != accepted}
+        self._orders_seen = dict(hot.newest_order)
+        return fresh
 
     async def _read_hot(self, now: datetime) -> _Hot:
         hot = _Hot()
@@ -321,11 +330,12 @@ class LiveCycle:
         return self._deps.market_data.calendar(hot.calendars.get(symbol, "XNYS"))
 
     async def _match(
-        self, hot: _Hot, quotes: Mapping[str, QuoteData], changed: set[str], marks: Mapping[str, Decimal], now: datetime
+        self, hot: _Hot, quotes: Mapping[str, QuoteData], symbols: set[str], marks: Mapping[str, Decimal], now: datetime
     ) -> tuple[int, int]:
+        """Match the working orders on ``symbols`` (new quote or new order) account by account."""
         usable = {
             symbol: converted
-            for symbol in changed
+            for symbol in symbols & quotes.keys()
             if (converted := engine_quote(quotes[symbol], self._calendar(hot, symbol))).in_session
         }
         matched = fills = 0

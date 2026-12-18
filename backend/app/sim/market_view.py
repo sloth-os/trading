@@ -98,7 +98,7 @@ class WorldMarket:
 
     @property
     def benchmark_symbol(self) -> str:
-        return SYNTHETIC_BENCHMARK if self.view.synthetic else self._benchmark
+        return SYNTHETIC_BENCHMARK if self.view.synthetic_only else self._benchmark
 
     def clock(self) -> WorldClock:
         view = self.view
@@ -142,7 +142,7 @@ class WorldMarket:
     # ------------------------------------------------------------------ instruments
 
     def _check_visible(self, instrument: InstrumentRef) -> InstrumentRef:
-        if self.view.synthetic and not is_synthetic_symbol(instrument.symbol):
+        if self.view.synthetic_only and not is_synthetic_symbol(instrument.symbol):
             raise NotFound("Only generated instruments (SYN-...) exist in a synthetic world.", code="unknown_symbol")
         return instrument
 
@@ -153,12 +153,12 @@ class WorldMarket:
     async def resolve_many(self, symbols: Sequence[str]) -> dict[str, InstrumentRef]:
         """Instruments keyed by the symbol as given (upper-cased); unknown or invisible ones are omitted."""
         found = await self._md.resolve_many(symbols)
-        if not self.view.synthetic:
+        if not self.view.synthetic_only:
             return found
         return {key: ref for key, ref in found.items() if is_synthetic_symbol(ref.symbol)}
 
     async def search(self, query: str, *, limit: int = 12) -> list[SearchHit]:
-        if not self.view.synthetic:
+        if not self.view.synthetic_only:
             return await self._md.search(query, limit=limit)
         hits = await self._md.search(query, limit=max(limit * 4, 40))
         return [hit for hit in hits if is_synthetic_symbol(hit.symbol)][:limit]
@@ -308,7 +308,7 @@ class WorldMarket:
 
     async def news(self, symbol: str | None = None, *, limit: int = 20) -> list[NewsData]:
         """Headlines published before the world's present. A synthetic world has no news."""
-        if self.view.synthetic:
+        if self.view.synthetic_only:
             return []
         if symbol is not None:
             symbol = (await self.resolve(symbol)).symbol

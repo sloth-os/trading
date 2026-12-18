@@ -15,7 +15,7 @@ from app.db.models.sim import Order as OrderRow
 from app.engine.types import BracketLeg, OrderRequest, OrderType, Side, TimeInForce
 from app.sim.orders import OrderRejected, OrderReplace
 from app.sim.replay import ReplayService
-from tests.integration.sim.conftest import D0, assert_books_reconcile, open_account, replay_world
+from tests.integration.sim.support import D0, assert_books_reconcile, open_account, replay_world
 from tests.unit.sim.fakes import Harness, received
 
 D = Decimal

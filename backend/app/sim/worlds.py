@@ -133,8 +133,13 @@ class WorldView:
         return self.status == "finished"
 
     @property
-    def synthetic(self) -> bool:
-        return self.data_mode == "synthetic"
+    def synthetic_only(self) -> bool:
+        """A replay world on generated data: only generated instruments (``SYN-…``) exist in it.
+
+        The live world is not restricted: when the whole installation runs on generated data, its
+        stand-ins for real tickers are that installation's market.
+        """
+        return self.kind == "replay" and self.data_mode == "synthetic"
 
 
 @dataclass(frozen=True, slots=True)
