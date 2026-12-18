@@ -344,6 +344,8 @@ class _Lot:
     qty: Decimal
     cost: Decimal
     fees: Decimal
+    #: Average price of the opening fills.
+    price: Decimal
     entry_ts: int
     entry_index: int
 
@@ -421,8 +423,9 @@ class _Journal:
         lot = self._lots.get(fill.symbol)
         if lot is None or lot.long == buy:
             if lot is None:
-                self._lots[fill.symbol] = _Lot(buy, fill.qty, fill.notional, fill.commission, stamp, index)
+                self._lots[fill.symbol] = _Lot(buy, fill.qty, fill.notional, fill.commission, fill.price, stamp, index)
             else:
+                lot.price = div(mul(lot.price, lot.qty) + mul(fill.price, fill.qty), lot.qty + fill.qty)
                 lot.qty += fill.qty
                 lot.cost += fill.notional
                 lot.fees += fill.commission
@@ -442,7 +445,7 @@ class _Journal:
                 side="long" if lot.long else "short",
                 entry_ts=lot.entry_ts,
                 exit_ts=stamp,
-                entry_price=float(div(entry_cost, closing)),
+                entry_price=float(lot.price),
                 exit_price=float(fill.price),
                 qty=float(closing),
                 pnl=float(net),
@@ -460,7 +463,7 @@ class _Journal:
             rest = fill.qty - closing
             if rest > 0:  # the fill crossed through zero and opened the opposite position
                 self._lots[fill.symbol] = _Lot(
-                    buy, rest, fill.notional - exit_notional, fill.commission - exit_fee, stamp, index
+                    buy, rest, fill.notional - exit_notional, fill.commission - exit_fee, fill.price, stamp, index
                 )
 
     def open_trades(self, marks: Mapping[str, float], index: int, stamp: int) -> list[Trade]:
@@ -477,7 +480,7 @@ class _Journal:
                     side="long" if lot.long else "short",
                     entry_ts=lot.entry_ts,
                     exit_ts=stamp,
-                    entry_price=cost / qty if qty else 0.0,
+                    entry_price=float(lot.price),
                     exit_price=mark,
                     qty=qty,
                     pnl=net,
