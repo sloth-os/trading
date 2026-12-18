@@ -73,6 +73,7 @@ from app.marketdata.types import (
     ASSET_CLASSES,
     CALENDAR_24X7,
     CALENDAR_XNYS,
+    SECONDS_PER_DAY,
     TIMEFRAME_DAILY,
     TIMEFRAMES,
     ActionData,
@@ -253,11 +254,14 @@ def clean_bars(
 
     Rows without a positive, finite close are dropped, as are rows outside ``[first, last]`` and rows
     later than ``not_after``. A missing open, high or low is replaced by the close, and high and low are
-    widened to contain open and close. The result is ascending without duplicate keys.
+    widened to contain open and close. Daily keys are floored to midnight UTC. The result is ascending
+    without duplicate keys.
     """
     if bars.is_empty:
         return BarData(symbol=symbol, timeframe=bars.timeframe, source=source)
     ts = np.asarray(bars.ts, dtype=np.int64)
+    if bars.timeframe == TIMEFRAME_DAILY:
+        ts = ts - ts % SECONDS_PER_DAY  # a daily bar is keyed by its session date at 00:00 UTC
     # Ascending and unique; of duplicate keys the last row wins.
     _, last_seen = np.unique(ts[::-1], return_index=True)
     pick = len(ts) - 1 - last_seen

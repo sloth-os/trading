@@ -85,6 +85,17 @@ def clock() -> FakeClock:
     return FakeClock(MORNING)
 
 
+_created: list[MarketDataService] = []
+
+
+@pytest.fixture(autouse=True)
+async def stop_services(db: Database) -> AsyncIterator[None]:
+    """Stops every service a test built (background flushes included) before the database goes away."""
+    yield
+    while _created:
+        await _created.pop().stop()
+
+
 def make_service(
     db: Database, providers: Sequence[object], clock: FakeClock, *, mode: str = "live", **overrides: object
 ) -> MarketDataService:
@@ -98,7 +109,9 @@ def make_service(
     event_bus = overrides.pop("event_bus", None)
     values.update(overrides)
     settings = Settings(_env_file=None, **values)  # type: ignore[arg-type]
-    return MarketDataService(settings, db, providers, clock=clock, event_bus=event_bus)  # type: ignore[arg-type]
+    service = MarketDataService(settings, db, providers, clock=clock, event_bus=event_bus)  # type: ignore[arg-type]
+    _created.append(service)
+    return service
 
 
 def fake(name: str, clock: FakeClock, capabilities: Sequence[Capability] = ALL, **kwargs: object) -> FakeProvider:
@@ -137,7 +150,7 @@ def test_clean_bars_repairs_and_drops_rows() -> None:
     raw = BarData.from_rows(
         "x",
         [
-            (day, 10.0, 9.0, 11.0, 10.5, 100.0),  # high below the close, low above the open
+            (day + 3600, 10.0, 9.0, 11.0, 10.5, 100.0),  # high below the close, low above the open; off-key
             (day + 86_400, 0.0, float("nan"), 12.0, 12.0, -5.0),  # missing open and high, negative volume
             (day + 2 * 86_400, 10.0, 11.0, 9.0, 0.0, 1.0),  # no close: dropped
             (day + 3 * 86_400, 10.0, 11.0, 9.0, 10.0, 1.0),  # after the last allowed day: dropped
@@ -145,7 +158,7 @@ def test_clean_bars_repairs_and_drops_rows() -> None:
     )
     cleaned = clean_bars(raw, symbol="X", source="fake", last=date(2026, 12, 12))
     assert (cleaned.symbol, cleaned.source, len(cleaned)) == ("X", "fake", 2)
-    assert (cleaned.high[0], cleaned.low[0]) == (10.5, 10.0)
+    assert (int(cleaned.ts[0]), cleaned.high[0], cleaned.low[0]) == (day, 10.5, 10.0)
     assert (cleaned.open[1], cleaned.high[1], cleaned.volume[1]) == (12.0, 12.0, 0.0)
 
 
@@ -793,7 +806,9 @@ async def test_registry_builds_the_default_chain(
     assert unavailable == {"no_such_adapter": "adapter not installed"}
     assert "no_such_adapter" in caplog.text
 
+    await fetcher.aclose()
     service = registry.build_market_data(settings, db, EventBus())
+    _created.append(service)
     await service.start()
     assert service.mode == "synthetic" and not (await service.bars("MSFT")).is_empty
     status = {entry.name: entry for entry in await service.status()}
