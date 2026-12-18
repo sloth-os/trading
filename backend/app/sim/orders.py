@@ -216,8 +216,8 @@ def _page(limit: int) -> int:
 class OrderService:
     def __init__(self, deps: SimDeps) -> None:
         self._deps = deps
-        #: Called with the symbol after an order was accepted in the live world (wakes the live cycle).
-        self.on_live_order: Callable[[str], None] | None = None
+        #: Called after an order was accepted or replaced in the live world (wakes the live cycle).
+        self.on_live_order: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------ preparing a request
 
@@ -393,7 +393,7 @@ class OrderService:
         if row.status == OrderStatus.REJECTED.value:
             raise OrderRejected(row.reject_reason, order_id=row.id, data=reject_data)
         if context.world.is_live and self.on_live_order is not None:
-            self.on_live_order(row.symbol)
+            self.on_live_order()
         return OrderResult(order=row, legs=legs)
 
     # ------------------------------------------------------------------ replace and cancel
@@ -507,7 +507,7 @@ class OrderService:
             persisted = await persist(session, loaded, effects)
         await announce(deps, persisted)
         if context.world.is_live and self.on_live_order is not None:
-            self.on_live_order(persisted.orders[0].symbol)
+            self.on_live_order()
         return persisted.orders[0]
 
     @staticmethod
@@ -620,7 +620,7 @@ class OrderService:
         if row.status == OrderStatus.REJECTED.value:
             raise OrderRejected(row.reject_reason, order_id=row.id, data=reject_data)
         if context.world.is_live and self.on_live_order is not None:
-            self.on_live_order(row.symbol)
+            self.on_live_order()
         return OrderResult(order=row)
 
     # ------------------------------------------------------------------ reading

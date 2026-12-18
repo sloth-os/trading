@@ -40,6 +40,7 @@ __all__ = [
     "Persisted",
     "account_settings",
     "automation_claim",
+    "effects_empty",
     "instrument_info",
     "load_state",
     "order_from_row",
@@ -209,6 +210,20 @@ class Persisted:
     @property
     def empty(self) -> bool:
         return not (self.orders or self.fills or self.notices or self.account_changed)
+
+
+def effects_empty(effects: Effects) -> bool:
+    """True when an engine call changed nothing, so there is nothing to persist."""
+    return not (
+        effects.fills
+        or effects.cash
+        or effects.events
+        or effects.new_orders
+        or effects.touched_orders
+        or effects.touched_symbols
+        or effects.account_changed
+        or effects.notices
+    )
 
 
 async def load_state(session: AsyncSession, account_id: int, *, user_id: int | None = None) -> LoadedAccount:

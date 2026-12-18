@@ -1,0 +1,221 @@
+"""Automation hooks: strategy bots and LLM agents trading an account.
+
+Other packages register a *runner* per automation kind. After every completed bar of a replay world and
+after every session close of the live world, each runner is called once with the accounts of that world
+its kind has claimed. At most one automation may hold an account; the claim is stored on the account, so
+it survives restarts.
+
+A ``sync`` runner is awaited inline (strategy bots: the world waits for them). ``async`` runners run
+concurrently under a timeout while a replay world is ``settling`` (LLM agents). Orders they submit queue
+for the next bar or quote like anybody else's. A runner must not move the clock of the world it is
+called for.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Final, Literal, Protocol
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import Conflict
+from app.db.models.sim import Account
+from app.engine import book
+from app.engine.types import Effects
+from app.sim.access import account_row, announce, mutation
+from app.sim.deps import SimDeps
+from app.sim.events import account_event
+from app.sim.mapping import AUTOMATION_KEY, AutomationClaim, automation_claim, load_state, persist
+from app.sim.worlds import WorldView
+
+__all__ = ["AUTOMATION_SOURCES", "AutomationContext", "AutomationRunner", "AutomationService"]
+
+log = logging.getLogger(__name__)
+
+#: Order sources that mark an order as placed by an automation.
+AUTOMATION_SOURCES: Final = frozenset({"bot", "agent"})
+_MAX_KIND = 32
+_MAX_REF = 64
+
+
+@dataclass(frozen=True, slots=True)
+class AutomationContext:
+    #: The world right after the bar completed (``world.now`` is that bar's close).
+    world: WorldView
+    #: Key of the completed bar: its session date at 00:00 UTC.
+    bar_ts: datetime
+    #: Active accounts of this world claimed by the runner's kind, ascending.
+    account_ids: tuple[int, ...]
+
+
+class AutomationRunner(Protocol):
+    @property
+    def mode(self) -> Literal["sync", "async"]: ...
+
+    async def on_bar(self, ctx: AutomationContext) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _Registration:
+    kind: str
+    runner: AutomationRunner
+    timeout_seconds: float
+
+
+class AutomationService:
+    def __init__(
+        self, deps: SimDeps, *, sync_timeout_seconds: float = 60.0, async_timeout_seconds: float = 180.0
+    ) -> None:
+        self._deps = deps
+        self._runners: dict[str, _Registration] = {}
+        self._sync_timeout = sync_timeout_seconds
+        self._async_timeout = async_timeout_seconds
+
+    # ------------------------------------------------------------------ registry
+
+    def register(self, kind: str, runner: AutomationRunner, *, timeout_seconds: float | None = None) -> None:
+        """Register the runner of an automation kind (for example ``bot`` or ``agent``).
+
+        ``timeout_seconds`` bounds one ``on_bar`` call; the default depends on the runner's mode.
+        """
+        if not kind or len(kind) > _MAX_KIND:
+            raise ValueError("an automation kind needs 1 to 32 characters")
+        if kind in self._runners:
+            raise ValueError(f"automation kind {kind!r} is already registered")
+        if runner.mode not in ("sync", "async"):
+            raise ValueError("an automation runner's mode is 'sync' or 'async'")
+        default = self._sync_timeout if runner.mode == "sync" else self._async_timeout
+        self._runners[kind] = _Registration(kind, runner, timeout_seconds or default)
+
+    def kinds(self) -> tuple[str, ...]:
+        return tuple(self._runners)
+
+    # ------------------------------------------------------------------ claims
+
+    async def claim(
+        self, account_id: int, kind: str, ref_id: str | int, *, user_id: int | None = None
+    ) -> AutomationClaim:
+        """Reserve the account for one automation.
+
+        Idempotent for the same ``(kind, ref_id)``; raises ``Conflict(code="automation_active")`` when
+        another automation holds the account. With ``user_id`` the account must belong to that user.
+        """
+        wanted = AutomationClaim(kind=kind, ref_id=str(ref_id))
+        if not kind or len(kind) > _MAX_KIND or len(wanted.ref_id) > _MAX_REF:
+            raise ValueError("invalid automation claim")
+        deps = self._deps
+        async with deps.guard.account(account_id), deps.db.write_session() as session:
+            account = await account_row(session, user_id, account_id)
+            if account.status != "active":
+                raise Conflict("The account is closed.", code="account_closed")
+            current = automation_claim(account.settings)
+            if current == wanted:
+                return wanted
+            if current is not None:
+                raise Conflict(
+                    "Another automation is active on this account.",
+                    code="automation_active",
+                    details={"kind": current.kind, "ref_id": current.ref_id},
+                )
+            account.settings = {**account.settings, AUTOMATION_KEY: {"kind": wanted.kind, "ref_id": wanted.ref_id}}
+            account.version += 1
+            owner = account.user_id
+        deps.bus.publish(account_event(owner, account_id))
+        return wanted
+
+    async def release(self, account_id: int, kind: str, ref_id: str | int) -> bool:
+        """Give the account back. Returns False when this automation did not hold it."""
+        deps = self._deps
+        async with deps.guard.account(account_id), deps.db.write_session() as session:
+            account = await session.get(Account, account_id)
+            if account is None or automation_claim(account.settings) != AutomationClaim(kind, str(ref_id)):
+                return False
+            account.settings = {key: value for key, value in account.settings.items() if key != AUTOMATION_KEY}
+            account.version += 1
+            owner = account.user_id
+        deps.bus.publish(account_event(owner, account_id))
+        return True
+
+    async def holder(self, account_id: int, *, user_id: int | None = None) -> AutomationClaim | None:
+        async with self._deps.db.read_session() as session:
+            return automation_claim((await account_row(session, user_id, account_id)).settings)
+
+    async def cancel_automation_orders(
+        self, account_id: int, *, user_id: int | None = None, source_ref: str | None = None
+    ) -> int:
+        """Cancel the open orders an automation placed on the account (optionally only those of one
+        ``source_ref``). Returns the number of orders cancelled, bracket legs included."""
+        deps = self._deps
+        async with mutation(deps, user_id, account_id) as context, deps.db.write_session() as session:
+            loaded = await load_state(session, account_id, user_id=user_id)
+            effects = Effects()
+            for order in list(loaded.state.orders.values()):
+                if order.source not in AUTOMATION_SOURCES or not order.is_open:
+                    continue
+                if source_ref is not None and order.source_ref != source_ref:
+                    continue
+                book.cancel_order(loaded.state, order.id, context.world.now, effects, reason="automation_stopped")
+            persisted = await persist(session, loaded, effects)
+        await announce(deps, persisted)
+        return len(persisted.orders)
+
+    # ------------------------------------------------------------------ running
+
+    @staticmethod
+    async def claims_in(session: AsyncSession, world_id: int) -> dict[str, list[int]]:
+        """Active accounts of a world by the automation kind that holds them."""
+        rows = await session.execute(
+            select(Account.id, Account.settings)
+            .where(Account.world_id == world_id, Account.status == "active")
+            .order_by(Account.id)
+        )
+        claims: dict[str, list[int]] = {}
+        for account_id, settings in rows:
+            claim = automation_claim(settings)
+            if claim is not None:
+                claims.setdefault(claim.kind, []).append(account_id)
+        return claims
+
+    def has_work(self, claims: dict[str, list[int]]) -> bool:
+        return any(kind in self._runners for kind in claims)
+
+    async def _call(self, registration: _Registration, ctx: AutomationContext) -> None:
+        """One runner call. A failing or slow automation never stops the world."""
+        try:
+            await asyncio.wait_for(registration.runner.on_bar(ctx), timeout=registration.timeout_seconds)
+        except TimeoutError:
+            log.warning(
+                "automation %s timed out after %.0f s in world %s",
+                registration.kind,
+                registration.timeout_seconds,
+                ctx.world.id,
+            )
+        except Exception:
+            log.exception("automation %s failed in world %s", registration.kind, ctx.world.id)
+
+    async def run_bar(self, view: WorldView, bar_ts: datetime, claims: dict[str, list[int]] | None = None) -> None:
+        """Call every registered runner that has claimed accounts in ``view``'s world, once.
+
+        Sync runners first, one after the other in registration order; then the async runners
+        together. Returns when all of them have finished or timed out.
+        """
+        if claims is None:
+            async with self._deps.db.read_session() as session:
+                claims = await self.claims_in(session, view.id)
+        pending: list[tuple[_Registration, AutomationContext]] = [
+            (registration, AutomationContext(view, bar_ts, tuple(claims[kind])))
+            for kind, registration in self._runners.items()
+            if claims.get(kind)
+        ]
+        for registration, ctx in pending:
+            if registration.runner.mode == "sync":
+                await self._call(registration, ctx)
+        background = [
+            self._call(registration, ctx) for registration, ctx in pending if registration.runner.mode == "async"
+        ]
+        if background:
+            await asyncio.gather(*background)

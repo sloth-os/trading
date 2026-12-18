@@ -1,0 +1,151 @@
+"""The simulator: one object that owns the simulator services and their background tasks.
+
+Application code reaches everything through ``AppContext.simulator``:
+
+* ``simulator.worlds`` / ``.accounts`` / ``.orders`` — the user-facing services (every method takes the
+  acting user's id first; another user's resource answers 404);
+* ``simulator.replay`` — the clock of replay worlds; ``simulator.live`` — the live cycle;
+* ``simulator.automation`` — hooks and claims for bots and agents;
+* ``simulator.market(view)`` — market data as a world sees it.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from datetime import datetime
+from typing import TYPE_CHECKING, Final
+
+from app.core.clock import utcnow
+from app.core.config import Settings
+from app.core.events import EventBus
+from app.db.models.sim import LIVE_WORLD_ID
+from app.db.session import Database
+from app.marketdata.api import MarketData
+from app.sim.access import market_for
+from app.sim.accounts import AccountService
+from app.sim.automation import AutomationService
+from app.sim.deps import Notifier, SimDeps
+from app.sim.guard import Guard
+from app.sim.live import LiveCycle
+from app.sim.market_view import WorldMarket
+from app.sim.orders import OrderService
+from app.sim.replay import ReplayService
+from app.sim.worlds import WorldService, WorldView
+
+if TYPE_CHECKING:
+    from app.api.registry import Registry
+    from app.api.state import AppContext
+
+__all__ = ["Simulator", "register"]
+
+log = logging.getLogger(__name__)
+
+_OWNED_MARKET_DATA: Final = "sim.owned_market_data"
+
+
+class Simulator:
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        market_data: MarketData,
+        event_bus: EventBus,
+        *,
+        clock: Callable[[], datetime] = utcnow,
+        settings_provider: Callable[[], Settings] | None = None,
+        notifier: Notifier | None = None,
+    ) -> None:
+        """``settings_provider`` supplies the settings with run-time overrides (per-user limits);
+        ``clock`` is the live world's time; ``notifier`` delivers margin calls and similar notices."""
+        self._deps = SimDeps(
+            settings=settings_provider or (lambda: settings),
+            db=db,
+            market_data=market_data,
+            bus=event_bus,
+            guard=Guard(),
+            clock=clock,
+            notify=notifier,
+        )
+        self.worlds = WorldService(self._deps)
+        self.accounts = AccountService(self._deps)
+        self.orders = OrderService(self._deps)
+        self.automation = AutomationService(self._deps)
+        self.replay = ReplayService(self._deps, self.worlds, self.automation)
+        self.live = LiveCycle(self._deps, self.automation)
+        self.orders.on_live_order = self.live.kick
+        self._started = False
+
+    @property
+    def market_data(self) -> MarketData:
+        return self._deps.market_data
+
+    def set_notifier(self, notifier: Notifier | None) -> None:
+        self._deps.notify = notifier
+
+    def market(self, view: WorldView) -> WorldMarket:
+        """Market data clipped to ``view``'s clock."""
+        return market_for(self._deps, view)
+
+    async def market_for(self, user_id: int | None, world_id: int = LIVE_WORLD_ID) -> WorldMarket:
+        """The market of a world the user may read (404 for another user's replay world)."""
+        return self.market(await self.worlds.view(user_id, world_id))
+
+    async def start(self, *, live_loop: bool = True) -> None:
+        """Recover replay worlds and start the background tasks. ``live_loop=False`` leaves the live
+        cycle to explicit :meth:`LiveCycle.tick` calls (tests, one-shot tools)."""
+        if self._started:
+            return
+        self._started = True
+        await self.replay.start()
+        await self.live.start(run_loop=live_loop)
+
+    async def stop(self) -> None:
+        """Cancel every task the simulator started and wait for them to end."""
+        if not self._started:
+            return
+        self._started = False
+        await self.live.stop()
+        await self.replay.stop()
+
+
+async def _start(ctx: AppContext) -> None:
+    if ctx.market_data is None:
+        # No other package provided the market data facade: build the standard one.
+        from app.marketdata.registry import build_market_data
+
+        market_data = build_market_data(ctx.settings, ctx.db, ctx.bus)
+        await market_data.start()
+        ctx.market_data = market_data
+        ctx.data_mode = market_data.mode
+        ctx.services[_OWNED_MARKET_DATA] = market_data
+
+    async def notify(user_id: int, kind: str, title: str, body: str, account_id: int) -> None:
+        await ctx.identity.notify(user_id, kind, title, body, ref_type="account", ref_id=account_id)
+
+    simulator = Simulator(
+        ctx.settings,
+        ctx.db,
+        ctx.market_data,
+        ctx.bus,
+        settings_provider=lambda: ctx.effective_settings,
+        notifier=notify,
+    )
+    await simulator.start(live_loop=ctx.settings.scheduler_enabled)
+    ctx.simulator = simulator
+    ctx.broadcast_filters.append(simulator.live.accepts_event)
+    ctx.features["simulator"] = True
+
+
+async def _stop(ctx: AppContext) -> None:
+    simulator = ctx.simulator
+    if isinstance(simulator, Simulator):
+        await simulator.stop()
+    owned = ctx.services.pop(_OWNED_MARKET_DATA, None)
+    if owned is not None:
+        await owned.stop()
+
+
+def register(registry: Registry) -> None:
+    """Plug the simulator into the application (listed in ``app.main.PLUGIN_MODULES``)."""
+    registry.add_service("simulator", _start, _stop)

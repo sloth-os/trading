@@ -1,0 +1,568 @@
+"""The live cycle: quotes in, fills out, and the daily housekeeping of live accounts.
+
+:meth:`LiveCycle.tick` is idempotent and crash-safe. Quotes are fetched first; then each account is
+matched inside its guard in one short transaction, where the engine only lets a quote fill an order that
+is still working and was accepted before the quote was observed. Session-close maintenance records its
+progress per account (``accounts.last_bar_ts``) and for the world (``worlds.settings``), so a tick that
+dies half-way is simply completed by the next one.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Final
+
+from sqlalchemy import or_, select
+
+from app.core.clock import day_start, ensure_utc
+from app.core.errors import AppError
+from app.core.events import Event
+from app.db.models.market import Instrument
+from app.db.models.sim import LIVE_WORLD_ID, Account, Position, World
+from app.db.models.sim import Order as OrderRow
+from app.engine import book
+from app.engine.costs import to_price
+from app.engine.types import WORKING_STATUSES, Effects, Quote
+from app.marketdata.api import TradingCalendar
+from app.marketdata.types import ActionData, QuoteData
+from app.sim import corporate, snapshots
+from app.sim.access import announce, market_for
+from app.sim.automation import AutomationService
+from app.sim.deps import SimDeps
+from app.sim.events import quote_event
+from app.sim.mapping import effects_empty, load_state, persist
+from app.sim.worlds import build_view
+
+__all__ = ["LiveCycle", "TickReport", "engine_quote"]
+
+log = logging.getLogger(__name__)
+
+#: A margin call that persists this long leads to liquidation (or the next session open, if earlier).
+MARGIN_CALL_GRACE: Final = timedelta(minutes=60)
+_WORKING_VALUES: Final = tuple(status.value for status in WORKING_STATUSES)
+_MAINTAINED_KEY: Final = "maintained_session"
+_SPLITS_DONE_KEY: Final = "splits_done"
+_SPLITS_REMEMBERED: Final = 500
+#: Corporate actions are looked up this many days back at a session close (covers downtime).
+_ACTION_LOOKBACK_DAYS: Final = 10
+_KICK_DELAY_SECONDS: Final = 0.5
+_WATCH_TTL_SECONDS: Final = 180.0
+
+
+@dataclass(frozen=True, slots=True)
+class TickReport:
+    at: datetime
+    #: Hot symbols this tick asked quotes for.
+    symbols: int
+    #: Quotes with a new observation.
+    quotes: int
+    accounts_matched: int
+    fills: int
+    #: The session whose close maintenance ran in this tick.
+    session_closed: date | None
+    snapshots: int
+    splits: int
+
+
+@dataclass(slots=True)
+class _Hot:
+    """What the live accounts need prices for, read at the start of a tick."""
+
+    users: dict[int, int] = field(default_factory=dict)  # account id -> user id
+    working: dict[int, set[str]] = field(default_factory=dict)
+    holdings: dict[int, set[str]] = field(default_factory=dict)
+    #: Latest acceptance time among the working orders of a symbol.
+    newest_order: dict[str, datetime] = field(default_factory=dict)
+    #: Accounts with a working order that has reached its expiry.
+    expiring: set[int] = field(default_factory=set)
+    calendars: dict[str, str] = field(default_factory=dict)
+
+    def order_symbols(self) -> set[str]:
+        return set().union(*self.working.values()) if self.working else set()
+
+    def position_symbols(self) -> set[str]:
+        return set().union(*self.holdings.values()) if self.holdings else set()
+
+
+def engine_quote(quote: QuoteData, calendar: TradingCalendar) -> Quote:
+    """The engine's view of a quote.
+
+    A quote counts as in session only when the regular session is open at its observation *and* its
+    price was made in that session: a delayed feed still showing yesterday's close just after the open
+    must not fill anything.
+    """
+    session = calendar.session_at(quote.observed_at)
+    in_session = quote.market_state == "regular" and session is not None and quote.ts >= session.open
+    return Quote(
+        ts=quote.ts,
+        observed_at=quote.observed_at,
+        price=quote.price,
+        bid=quote.bid,
+        ask=quote.ask,
+        in_session=in_session,
+        session_open=quote.open if in_session else None,
+        session_start=session.open if in_session and session is not None else None,
+    )
+
+
+class LiveCycle:
+    def __init__(
+        self, deps: SimDeps, automation: AutomationService, *, snapshot_interval_seconds: float = 300.0
+    ) -> None:
+        self._deps = deps
+        self._automation = automation
+        self._snapshot_interval = timedelta(seconds=snapshot_interval_seconds)
+        self._tick_lock = asyncio.Lock()
+        self._wake = asyncio.Event()
+        self._loop_task: asyncio.Task[None] | None = None
+        self._background: set[asyncio.Task[None]] = set()
+        self._seen: dict[str, datetime] = {}
+        self._last_snapshot: datetime | None = None
+        self._pending_splits: list[ActionData] = []
+        self._holders: dict[str, frozenset[int]] = {}
+        self._subscribers: dict[str, dict[int | None, datetime]] = {}
+        self._listening = False
+
+    # ------------------------------------------------------------------ lifecycle
+
+    async def start(self, *, run_loop: bool = True) -> None:
+        """Subscribe to split announcements and, with ``run_loop``, start the periodic tick."""
+        if not self._listening:
+            add_listener = getattr(self._deps.market_data, "add_split_listener", None)
+            if callable(add_listener):
+                add_listener(self._on_split)
+            self._listening = True
+        if run_loop and self._loop_task is None:
+            self._loop_task = asyncio.create_task(self._run(), name="sim-live-cycle")
+
+    async def stop(self) -> None:
+        tasks = [task for task in (self._loop_task, *self._background) if task is not None]
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._loop_task = None
+        self._background.clear()
+
+    def kick(self) -> None:
+        """Ask for a tick soon (an order was accepted and should see a fresh quote)."""
+        self._wake.set()
+
+    async def _run(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("live tick failed")
+            interval = max(1.0, self._deps.settings().live_tick_seconds)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), timeout=interval)
+            if self._wake.is_set():
+                self._wake.clear()
+                await asyncio.sleep(_KICK_DELAY_SECONDS)  # let a burst of submissions share one tick
+
+    def _spawn(self, coro: Any, name: str) -> None:
+        task: asyncio.Task[None] = asyncio.create_task(coro, name=name)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def wait_background(self) -> None:
+        """Wait for work the cycle started in the background (automations after a session close)."""
+        while self._background:
+            await asyncio.gather(*tuple(self._background), return_exceptions=True)
+
+    # ------------------------------------------------------------------ interest in quotes
+
+    def watch(self, symbols: Iterable[str], *, user_id: int | None = None, ttl: float = _WATCH_TTL_SECONDS) -> None:
+        """Keep ``symbols`` among the polled ones for ``ttl`` seconds and, with ``user_id``, deliver
+        their ``quote`` events to that user."""
+        until = self._deps.clock() + timedelta(seconds=ttl)
+        for symbol in symbols:
+            self._subscribers.setdefault(symbol.strip().upper(), {})[user_id] = until
+
+    def interested_users(self, symbol: str) -> frozenset[int]:
+        """Users who hold the symbol, have a working order on it, or recently asked for it."""
+        now = self._deps.clock()
+        asked = {
+            user_id
+            for user_id, until in self._subscribers.get(symbol, {}).items()
+            if user_id is not None and until > now
+        }
+        return self._holders.get(symbol, frozenset()) | asked
+
+    def accepts_event(self, user_id: int, event: Event) -> bool:
+        """Broadcast filter for the event stream: ``quote`` events only reach interested users."""
+        if event.kind != "quote":
+            return True
+        return user_id in self.interested_users(str(event.data.get("symbol", "")))
+
+    def _subscribed(self, now: datetime) -> set[str]:
+        for symbol in list(self._subscribers):
+            alive = {user: until for user, until in self._subscribers[symbol].items() if until > now}
+            if alive:
+                self._subscribers[symbol] = alive
+            else:
+                del self._subscribers[symbol]
+        return set(self._subscribers)
+
+    # ------------------------------------------------------------------ the tick
+
+    async def tick(self) -> TickReport:
+        """One pass of the live cycle (see the module documentation). Safe to call at any time."""
+        async with self._tick_lock:
+            now = self._deps.clock()
+            hot = await self._read_hot(now)
+            symbols = self._register(hot, now)
+            quotes = await self._fetch_quotes(hot, symbols)
+            changed = self._publish_quotes(quotes)
+            marks = {symbol: price for symbol, quote in quotes.items() if (price := to_price(quote.price))}
+            matched, fills = await self._match(hot, quotes, changed, marks, now)
+            splits = await self._drain_splits()
+            closed, more_splits = await self._maintain_sessions(now, marks)
+            taken = await self._intraday(hot, marks, now)
+            return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
+
+    async def _read_hot(self, now: datetime) -> _Hot:
+        hot = _Hot()
+        live = (Account.world_id == LIVE_WORLD_ID, Account.status == "active")
+        async with self._deps.db.read_session() as session:
+            orders = await session.execute(
+                select(
+                    OrderRow.account_id, Account.user_id, OrderRow.symbol, OrderRow.submitted_ts, OrderRow.expires_ts
+                )
+                .join(Account, Account.id == OrderRow.account_id)
+                .where(*live, OrderRow.status.in_(_WORKING_VALUES))
+            )
+            for account_id, user_id, symbol, submitted_ts, expires_ts in orders:
+                hot.users[account_id] = user_id
+                hot.working.setdefault(account_id, set()).add(symbol)
+                if symbol not in hot.newest_order or submitted_ts > hot.newest_order[symbol]:
+                    hot.newest_order[symbol] = submitted_ts
+                if expires_ts is not None and expires_ts <= now:
+                    hot.expiring.add(account_id)
+            positions = await session.execute(
+                select(Position.account_id, Account.user_id, Position.symbol)
+                .join(Account, Account.id == Position.account_id)
+                .where(*live)
+            )
+            for account_id, user_id, symbol in positions:
+                hot.users[account_id] = user_id
+                hot.holdings.setdefault(account_id, set()).add(symbol)
+            wanted = hot.order_symbols() | hot.position_symbols()
+            if wanted:
+                rows = await session.execute(
+                    select(Instrument.symbol, Instrument.calendar).where(Instrument.symbol.in_(wanted))
+                )
+                hot.calendars = {symbol: calendar for symbol, calendar in rows}
+        return hot
+
+    def _register(self, hot: _Hot, now: datetime) -> list[str]:
+        """The hot symbols in priority order (working orders, positions, client subscriptions), capped,
+        and registered with the market data poller."""
+        holders: dict[str, set[int]] = {}
+        for by_account in (hot.working, hot.holdings):
+            for account_id, account_symbols in by_account.items():
+                for symbol in account_symbols:
+                    holders.setdefault(symbol, set()).add(hot.users[account_id])
+        self._holders = {symbol: frozenset(users) for symbol, users in holders.items()}
+
+        limit = max(1, self._deps.settings().market_max_hot_symbols)
+        ordered: list[str] = []
+        for group in (hot.order_symbols(), hot.position_symbols(), self._subscribed(now)):
+            ordered.extend(sorted(group - set(ordered)))
+        ordered = ordered[:limit]
+        own = [symbol for symbol in ordered if symbol in holders]
+        ttl = max(_WATCH_TTL_SECONDS, 3 * self._deps.settings().live_tick_seconds)
+        if own:
+            self._deps.market_data.watch(own, tier="hot", ttl=ttl)
+        others = [symbol for symbol in ordered if symbol not in holders]
+        if others:
+            self._deps.market_data.watch(others, tier="warm", ttl=ttl)
+        return ordered
+
+    async def _fetch_quotes(self, hot: _Hot, symbols: list[str]) -> dict[str, QuoteData]:
+        """Latest quotes of the hot symbols. A symbol whose newest working order is younger than the
+        cached quote needs a fresh observation, because only that can fill the order."""
+        md = self._deps.market_data
+        fresh: list[str] = []
+        for symbol in symbols:
+            accepted = hot.newest_order.get(symbol)
+            cached = md.cached_quote(symbol) if accepted is not None else None
+            if accepted is not None and (cached is None or cached.observed_at < accepted):
+                fresh.append(symbol)
+        rest = [symbol for symbol in symbols if symbol not in fresh]
+        quotes: dict[str, QuoteData] = {}
+        for batch, max_age in ((fresh, 0.0), (rest, None)):
+            if not batch:
+                continue
+            try:
+                quotes.update(await md.quotes(batch, max_age=max_age))
+            except AppError as exc:
+                log.warning("live quotes unavailable for %d symbols: %s", len(batch), exc.code)
+        return quotes
+
+    def _publish_quotes(self, quotes: Mapping[str, QuoteData]) -> set[str]:
+        changed = {symbol for symbol, quote in quotes.items() if self._seen.get(symbol) != quote.observed_at}
+        for symbol in sorted(changed):
+            self._deps.bus.publish(quote_event(quotes[symbol]))
+        self._seen = {symbol: quote.observed_at for symbol, quote in quotes.items()}
+        return changed
+
+    def _calendar(self, hot: _Hot, symbol: str) -> TradingCalendar:
+        return self._deps.market_data.calendar(hot.calendars.get(symbol, "XNYS"))
+
+    async def _match(
+        self, hot: _Hot, quotes: Mapping[str, QuoteData], changed: set[str], marks: Mapping[str, Decimal], now: datetime
+    ) -> tuple[int, int]:
+        usable = {
+            symbol: converted
+            for symbol in changed
+            if (converted := engine_quote(quotes[symbol], self._calendar(hot, symbol))).in_session
+        }
+        matched = fills = 0
+        for account_id in sorted(hot.working):
+            relevant = sorted(hot.working[account_id] & usable.keys())
+            if not relevant and account_id not in hot.expiring:
+                continue
+            deps = self._deps
+            async with deps.guard.account(account_id), deps.db.write_session() as session:
+                loaded = await load_state(session, account_id)
+                if not loaded.active:
+                    continue
+                effects = Effects()
+                book.expire_orders(loaded.state, now, effects)
+                for symbol in relevant:
+                    instrument = loaded.instruments.get(symbol)
+                    if instrument is not None:
+                        book.process_quote(loaded.state, instrument, usable[symbol], marks, now, effects)
+                if effects_empty(effects):
+                    continue
+                persisted = await persist(session, loaded, effects)
+            matched += 1
+            fills += len(persisted.fills)
+            await announce(deps, persisted)
+        return matched, fills
+
+    # ------------------------------------------------------------------ session close
+
+    async def _world_settings(self) -> dict[str, Any]:
+        async with self._deps.db.read_session() as session:
+            world = await session.get(World, LIVE_WORLD_ID)
+            return dict(world.settings) if world is not None else {}
+
+    async def _update_world_settings(self, **changes: Any) -> None:
+        async with self._deps.db.write_session() as session:
+            world = await session.get(World, LIVE_WORLD_ID)
+            if world is not None:
+                world.settings = {**world.settings, **changes}
+
+    @staticmethod
+    def _liquidation_due(since: datetime | None, now: datetime, calendar: TradingCalendar) -> bool:
+        """Whether a margin call has outlasted its grace: 60 minutes or the next session open."""
+        if since is None:
+            return False
+        return now - since >= MARGIN_CALL_GRACE or calendar.next_open(since) <= now
+
+    async def _maintain_sessions(self, now: datetime, marks: Mapping[str, Decimal]) -> tuple[date | None, int]:
+        """Run the close maintenance of the live world's last completed session, once."""
+        deps = self._deps
+        async with deps.db.read_session() as session:
+            world = await session.get(World, LIVE_WORLD_ID)
+        if world is None:
+            return None, 0
+        calendar = deps.market_data.calendar(world.calendar)
+        last = calendar.last_completed_session(now)
+        if last is None:
+            return None, 0
+        marker = world.settings.get(_MAINTAINED_KEY)
+        if marker is None:
+            # First run on this database: nothing happened before now.
+            await self._update_world_settings(**{_MAINTAINED_KEY: last.isoformat()})
+            return None, 0
+        if last <= date.fromisoformat(marker):
+            return None, 0
+        splits = await self._close_session(last, calendar, now, marks)
+        await self._update_world_settings(**{_MAINTAINED_KEY: last.isoformat()})
+        view = build_view(world, deps.market_data, now)
+        self._spawn(self._automation.run_bar(view, day_start(last)), f"sim-live-automation-{last.isoformat()}")
+        return last, splits
+
+    async def _close_session(
+        self, day: date, calendar: TradingCalendar, now: datetime, quote_marks: Mapping[str, Decimal]
+    ) -> int:
+        deps = self._deps
+        key = day_start(day)
+        next_day = calendar.next_session(day)
+        session_info = calendar.session(day)
+        close_ts = now if session_info is None else session_info.close
+        async with deps.db.read_session() as session:
+            account_ids = list(
+                await session.scalars(
+                    select(Account.id)
+                    .where(
+                        Account.world_id == LIVE_WORLD_ID,
+                        Account.status == "active",
+                        or_(Account.last_bar_ts.is_(None), Account.last_bar_ts < key),
+                    )
+                    .order_by(Account.id)
+                )
+            )
+            held: set[str] = set()
+            if account_ids:
+                held = set(
+                    await session.scalars(
+                        select(Position.symbol).where(Position.account_id.in_(account_ids)).distinct()
+                    )
+                )
+            world = await session.get(World, LIVE_WORLD_ID)
+        if world is None or not account_ids:
+            return 0
+
+        market = market_for(deps, build_view(world, deps.market_data, now))
+        marks = dict(quote_marks)
+        missing = held - marks.keys()
+        if missing:
+            marks.update(await market.marks(missing))
+        actions: dict[str, list[ActionData]] = {}
+        for symbol in sorted(held):
+            try:
+                actions[symbol] = await deps.market_data.actions(
+                    symbol, start=day - timedelta(days=_ACTION_LOOKBACK_DAYS), end=next_day
+                )
+            except AppError as exc:
+                log.warning("corporate actions of %s unavailable at the session close: %s", symbol, exc.code)
+        splits = 0
+        for symbol in sorted(actions):
+            for action in actions[symbol]:
+                if action.kind == "split":
+                    splits += await self.apply_split(action, marks.get(symbol))
+
+        for account_id in account_ids:
+            async with deps.guard.account(account_id), deps.db.write_session() as session:
+                loaded = await load_state(session, account_id)
+                account = loaded.account
+                if not loaded.active or (account.last_bar_ts is not None and account.last_bar_ts >= key):
+                    continue
+                # Ex-dates up to ``settled`` were handled by earlier closes (or precede the account).
+                settled = day
+                if account.last_bar_ts is not None:
+                    settled = calendar.next_session(ensure_utc(account.last_bar_ts).date())
+                state = loaded.state
+                effects = Effects()
+                book.expire_orders(state, now, effects)
+                corporate.apply_dividends(loaded, actions, after=settled, upto=next_day, ts=now, effects=effects)
+                book.accrue_financing(state, marks, (next_day - settled).days, now, effects)
+                due = self._liquidation_due(state.margin_call_since_ts, now, calendar)
+                book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
+                persisted = await persist(session, loaded, effects)
+                account.last_bar_ts = key
+                await snapshots.write_snapshot(session, account, book.valuation(state, marks), close_ts)
+            await announce(deps, persisted)
+        return splits
+
+    # ------------------------------------------------------------------ intraday snapshots and margin
+
+    async def _intraday(self, hot: _Hot, marks: Mapping[str, Decimal], now: datetime) -> int:
+        """Every five minutes: value the accounts with positions in an open market, check margin and
+        record an intraday snapshot."""
+        if self._last_snapshot is not None and now - self._last_snapshot < self._snapshot_interval:
+            return 0
+        self._last_snapshot = now
+        step = int(self._snapshot_interval.total_seconds())
+        stamp = datetime.fromtimestamp(int(now.timestamp()) // step * step, tz=now.tzinfo)
+        deps = self._deps
+        world_calendar = deps.market_data.calendar("XNYS")
+        taken = 0
+        for account_id in sorted(hot.holdings):
+            if not any(self._calendar(hot, symbol).is_open(now) for symbol in hot.holdings[account_id]):
+                continue
+            async with deps.guard.account(account_id), deps.db.write_session() as session:
+                loaded = await load_state(session, account_id)
+                if not loaded.active or not loaded.state.positions:
+                    continue
+                state = loaded.state
+                effects = Effects()
+                due = self._liquidation_due(state.margin_call_since_ts, now, world_calendar)
+                book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
+                persisted = None if effects_empty(effects) else await persist(session, loaded, effects)
+                await snapshots.write_snapshot(
+                    session, loaded.account, book.valuation(state, marks), stamp, snapshots.KIND_INTRADAY
+                )
+            taken += 1
+            if persisted is not None:
+                await announce(deps, persisted)
+        return taken
+
+    # ------------------------------------------------------------------ splits
+
+    def _on_split(self, action: ActionData) -> None:
+        """Split listener of the market data service: queue the split for the next tick."""
+        self._pending_splits.append(action)
+        self._wake.set()
+
+    async def _drain_splits(self) -> int:
+        applied = 0
+        while self._pending_splits:
+            action = self._pending_splits.pop(0)
+            applied += await self.apply_split(action)
+        return applied
+
+    async def apply_split(self, action: ActionData, post_split_price: Decimal | None = None) -> int:
+        """Apply a split to every live account with a position or open order in the instrument.
+
+        Idempotent: each account carries a ledger marker for the split, and the world remembers the
+        splits it has completed. Returns the number of accounts adjusted.
+        """
+        deps = self._deps
+        key = corporate.split_key(action.symbol, action.ex_date)
+        done = list((await self._world_settings()).get(_SPLITS_DONE_KEY, []))
+        if action.kind != "split" or action.value <= 0 or action.value == 1 or key in done:
+            return 0
+        instrument = await deps.market_data.resolve(action.symbol)
+        calendar = deps.market_data.calendar_for(instrument)
+        ex_session = calendar.session(calendar.session_on_or_after(action.ex_date))
+        ex_open = day_start(action.ex_date) if ex_session is None else ex_session.open
+        now = deps.clock()
+        if post_split_price is None:
+            cached = deps.market_data.cached_quote(action.symbol)
+            # Before the ex-date the latest price is still on the old basis.
+            if cached is not None and (price := to_price(cached.price)) is not None:
+                post_split_price = price if cached.ts >= ex_open else to_price(cached.price / action.value)
+        async with deps.db.read_session() as session:
+            live = (Account.world_id == LIVE_WORLD_ID, Account.status == "active")
+            holders = await session.scalars(
+                select(Position.account_id)
+                .join(Account, Account.id == Position.account_id)
+                .where(*live, Position.symbol == action.symbol)
+            )
+            with_orders = await session.scalars(
+                select(OrderRow.account_id)
+                .join(Account, Account.id == OrderRow.account_id)
+                .where(*live, OrderRow.symbol == action.symbol, OrderRow.status.in_(("held", *_WORKING_VALUES)))
+            )
+            account_ids = sorted(set(holders) | set(with_orders))
+        adjusted = 0
+        for account_id in account_ids:
+            async with deps.guard.account(account_id), deps.db.write_session() as session:
+                if await corporate.split_already_applied(session, account_id, key):
+                    continue
+                loaded = await load_state(session, account_id)
+                effects = Effects()
+                if not corporate.apply_split(
+                    loaded, action, ex_open=ex_open, ts=now, effects=effects, cash_in_lieu_price=post_split_price
+                ):
+                    continue
+                persisted = await persist(session, loaded, effects)
+            adjusted += 1
+            await announce(deps, persisted)
+        await self._update_world_settings(**{_SPLITS_DONE_KEY: [*done, key][-_SPLITS_REMEMBERED:]})
+        return adjusted

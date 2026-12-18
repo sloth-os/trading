@@ -251,7 +251,9 @@ class WorldService:
     def scenarios() -> tuple[Scenario, ...]:
         return SCENARIOS
 
-    async def _row(self, session: AsyncSession, user_id: int | None, world_id: int, *, control: bool = False) -> World:
+    async def authorize(
+        self, session: AsyncSession, user_id: int | None, world_id: int, *, control: bool = False
+    ) -> World:
         """The world row if ``user_id`` may read it (``control``: may move its clock or change it).
 
         ``user_id=None`` is the system itself (the stepper, the live cycle).
@@ -280,7 +282,7 @@ class WorldService:
     async def view(self, user_id: int | None, world_id: int) -> WorldView:
         """The world as of now. Another user's replay world answers 404."""
         async with self._deps.db.read_session() as session:
-            world = await self._row(session, user_id, world_id)
+            world = await self.authorize(session, user_id, world_id)
         return self._view(world)
 
     async def get(self, user_id: int, world_id: int) -> WorldView:
@@ -369,7 +371,7 @@ class WorldService:
 
     async def update(self, user_id: int, world_id: int, data: WorldUpdate) -> WorldView:
         async with self._deps.guard.clock(world_id), self._deps.db.write_session() as session:
-            world = await self._row(session, user_id, world_id, control=True)
+            world = await self.authorize(session, user_id, world_id, control=True)
             if data.name is not None:
                 name = _clean_name(data.name)
                 if not name:
@@ -400,7 +402,7 @@ class WorldService:
         """Delete a replay world together with its accounts. The clock must be stopped first."""
         guard = self._deps.guard
         async with guard.step(world_id), guard.clock(world_id), self._deps.db.write_session() as session:
-            world = await self._row(session, user_id, world_id, control=True)
+            world = await self.authorize(session, user_id, world_id, control=True)
             if world.status == "running":
                 raise Conflict("Pause the world before deleting it.", code="world_running")
             await session.delete(world)

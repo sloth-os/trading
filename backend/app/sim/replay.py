@@ -1,0 +1,505 @@
+"""The clock of replay worlds: step, play, pause, run to a date.
+
+One step is "the next day happens" (``docs/design/03-simulator.md`` §1): under the world's locks the
+next session's bars are loaded, every account processes that bar in its own transaction (corporate
+actions, matching, financing, margin, expiry, end-of-day snapshot), the cursor moves last, and then the
+automations run while the world is ``settling``.
+
+A step is restartable: each account records the bar it has processed (``accounts.last_bar_ts``), so a
+step that was interrupted between accounts is completed by the next call without processing anybody
+twice. The stepper is the only reader that looks one bar past the world clock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Final
+
+from sqlalchemy import or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.clock import day_start, ensure_utc
+from app.core.errors import Conflict, ValidationFailed
+from app.db.models.sim import Account, Position, World
+from app.db.models.sim import Order as OrderRow
+from app.engine import book
+from app.engine.costs import to_price
+from app.engine.types import OPEN_STATUSES, Bar, Effects
+from app.marketdata.api import TradingCalendar
+from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_datetime
+from app.sim import snapshots
+from app.sim.access import announce
+from app.sim.automation import AutomationService
+from app.sim.corporate import apply_dividends
+from app.sim.deps import SimDeps
+from app.sim.events import publish_world
+from app.sim.mapping import Persisted, load_state, persist
+from app.sim.worlds import MAX_SPEED, MIN_SPEED, WorldService, WorldView, build_view, session_close, world_user_ids
+
+__all__ = ["MAX_STEPS_PER_CALL", "ReplayService", "StepResult"]
+
+log = logging.getLogger(__name__)
+
+MAX_STEPS_PER_CALL: Final = 260
+#: Calendar days of bars loaded before the step's session, to find each symbol's previous close.
+_LOOKBACK_DAYS: Final = 30
+_RUN_TO_KEY: Final = "run_to"
+_OPEN_VALUES: Final = tuple(status.value for status in OPEN_STATUSES)
+
+
+@dataclass(frozen=True, slots=True)
+class StepResult:
+    world: WorldView
+    #: Sessions completed by this call.
+    steps: int
+    #: The world reached its end date.
+    finished: bool
+    #: The world reached the last completed session of the real market; it can continue later.
+    at_present: bool
+
+
+@dataclass(slots=True)
+class _Plan:
+    world_id: int
+    calendar: TradingCalendar
+    cursor_day: date
+    next_day: date
+    #: Fills at the open are stamped ``open_ts``; the session's close is the world's new present.
+    open_ts: datetime
+    close_ts: datetime
+    #: Calendar days of financing booked at this close (up to the following session).
+    carry_days: int
+    account_ids: list[int] = field(default_factory=list)
+    symbols: set[str] = field(default_factory=set)
+    held_symbols: set[str] = field(default_factory=set)
+    last_step: bool = False
+
+    @property
+    def bar_key(self) -> datetime:
+        return day_start(self.next_day)
+
+
+@dataclass(slots=True)
+class _MarketStep:
+    """The market data of one step, loaded before any account is touched."""
+
+    bars: dict[str, Bar] = field(default_factory=dict)
+    previous_closes: dict[str, Decimal] = field(default_factory=dict)
+    closes: dict[str, Decimal] = field(default_factory=dict)
+    dividends: dict[str, list[ActionData]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _Outcome:
+    advanced: bool
+    finished: bool = False
+    at_present: bool = False
+
+
+def _split_series(series: BarData, key: int) -> tuple[Bar | None, float | None]:
+    """The bar keyed ``key`` (if the instrument traded that session) and the close before it."""
+    if series.is_empty:
+        return None, None
+    last = len(series) - 1
+    if int(series.ts[last]) != key:
+        return None, float(series.close[last])
+    bar = Bar(
+        ts=epoch_to_datetime(key),
+        open=float(series.open[last]),
+        high=float(series.high[last]),
+        low=float(series.low[last]),
+        close=float(series.close[last]),
+        volume=float(series.volume[last]),
+    )
+    return bar, (float(series.close[last - 1]) if last > 0 else None)
+
+
+class ReplayService:
+    def __init__(self, deps: SimDeps, worlds: WorldService, automation: AutomationService) -> None:
+        self._deps = deps
+        self._worlds = worlds
+        self._automation = automation
+        self._tasks: dict[int, asyncio.Task[None]] = {}
+        self._wake: dict[int, asyncio.Event] = {}
+
+    # ------------------------------------------------------------------ public controls
+
+    async def step(self, user_id: int | None, world_id: int, n: int = 1) -> StepResult:
+        """Advance a paused replay world by up to ``n`` sessions (owner only; ``None`` = the system).
+
+        Returns after the automations of the last step have settled. Stops early at the world's end
+        date or at the last completed session of the real market.
+        """
+        if not 1 <= n <= MAX_STEPS_PER_CALL:
+            raise ValidationFailed(f"n must be between 1 and {MAX_STEPS_PER_CALL}.", code="invalid_steps")
+        await self._controlled(user_id, world_id, must_be_paused=True)
+        steps = 0
+        outcome = _Outcome(advanced=False)
+        for _ in range(n):
+            outcome = await self._advance(world_id)
+            if not outcome.advanced:
+                break
+            steps += 1
+        view = await self._worlds.view(None, world_id)
+        return StepResult(world=view, steps=steps, finished=view.finished, at_present=outcome.at_present)
+
+    async def play(self, user_id: int | None, world_id: int, *, speed: float | None = None) -> WorldView:
+        """Start auto-play: one step every ``1 / speed`` seconds until paused, finished or at present."""
+        if speed is not None and not MIN_SPEED <= speed <= MAX_SPEED:
+            raise ValidationFailed(
+                f"Speed must be between {MIN_SPEED} and {MAX_SPEED} bars per second.", code="invalid_speed"
+            )
+        return await self._set_running(user_id, world_id, speed=speed, target=None)
+
+    async def run_to(self, user_id: int | None, world_id: int, target: date) -> WorldView:
+        """Advance as fast as possible until the world's date reaches ``target``, then pause.
+
+        Runs in the background; :meth:`wait` returns when it is done.
+        """
+        return await self._set_running(user_id, world_id, speed=None, target=target)
+
+    async def pause(self, user_id: int | None, world_id: int) -> WorldView:
+        """Stop auto-play. The step in flight completes (including settling) before this returns."""
+        deps = self._deps
+        async with deps.db.write_session() as session:
+            world = await self._worlds.authorize(session, user_id, world_id, control=True)
+            changed = world.status == "running"
+            if changed:
+                world.status = "paused"
+            world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
+            users = await world_user_ids(session, world)
+        if changed:
+            publish_world(deps.bus, world, users)
+        event = self._wake.get(world_id)
+        if event is not None:
+            event.set()
+        await self.wait(world_id)
+        return await self._worlds.view(None, world_id)
+
+    async def wait(self, world_id: int) -> None:
+        """Wait until the auto-play task of a world has ended (returns at once when none is running)."""
+        task = self._tasks.get(world_id)
+        if task is not None and task is not asyncio.current_task():
+            await asyncio.shield(asyncio.wait({task}))
+
+    def is_playing(self, world_id: int) -> bool:
+        return world_id in self._tasks
+
+    async def start(self) -> None:
+        """After a restart: clear phases left over from an interrupted step and resume running worlds."""
+        async with self._deps.db.write_session() as session:
+            await session.execute(update(World).where(World.phase != "idle").values(phase="idle"))
+            running = list(
+                await session.scalars(select(World.id).where(World.kind == "replay", World.status == "running"))
+            )
+        for world_id in running:
+            self._spawn(world_id)
+
+    async def stop(self) -> None:
+        """Cancel every auto-play task. Running worlds keep their status and resume at the next start."""
+        tasks = list(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._tasks.clear()
+        self._wake.clear()
+
+    # ------------------------------------------------------------------ auto-play
+
+    async def _controlled(self, user_id: int | None, world_id: int, *, must_be_paused: bool = False) -> World:
+        async with self._deps.db.read_session() as session:
+            world = await self._worlds.authorize(session, user_id, world_id, control=True)
+        if world.status == "finished":
+            raise Conflict("This world has finished.", code="world_finished")
+        if must_be_paused and (world.status == "running" or world_id in self._tasks):
+            raise Conflict("Pause the world before stepping it manually.", code="world_running")
+        return world
+
+    async def _set_running(
+        self, user_id: int | None, world_id: int, *, speed: float | None, target: date | None
+    ) -> WorldView:
+        deps = self._deps
+        async with deps.db.write_session() as session:
+            world = await self._worlds.authorize(session, user_id, world_id, control=True)
+            if world.status == "finished":
+                raise Conflict("This world has finished.", code="world_finished")
+            if world.cursor_ts is None:
+                raise RuntimeError(f"replay world {world_id} has no cursor")
+            settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
+            if target is not None:
+                if target <= ensure_utc(world.cursor_ts).date():
+                    raise ValidationFailed("The target date must be after the world's date.", code="invalid_date")
+                settings[_RUN_TO_KEY] = target.isoformat()
+            world.settings = settings
+            if speed is not None:
+                world.speed = speed
+            world.status = "running"
+            users = await world_user_ids(session, world)
+        publish_world(deps.bus, world, users)
+        self._spawn(world_id)
+        return build_view(world, deps.market_data, deps.clock())
+
+    def _spawn(self, world_id: int) -> None:
+        if world_id in self._tasks:
+            wake = self._wake.get(world_id)
+            if wake is not None:
+                wake.set()
+            return
+        self._wake[world_id] = asyncio.Event()
+        task = asyncio.create_task(self._autoplay(world_id), name=f"sim-replay-{world_id}")
+        self._tasks[world_id] = task
+        task.add_done_callback(lambda done: self._forget(world_id, done))
+
+    def _forget(self, world_id: int, task: asyncio.Task[None]) -> None:
+        if self._tasks.get(world_id) is task:
+            del self._tasks[world_id]
+            self._wake.pop(world_id, None)
+
+    async def _stop_playing(self, world_id: int) -> None:
+        """Auto-play ends on its own: back to ``paused`` unless the world finished meanwhile."""
+        deps = self._deps
+        async with deps.db.write_session() as session:
+            world = await session.get(World, world_id)
+            if world is None:
+                return
+            if world.status == "running":
+                world.status = "paused"
+            world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
+            users = await world_user_ids(session, world)
+        publish_world(deps.bus, world, users)
+
+    async def _autoplay(self, world_id: int) -> None:
+        loop = asyncio.get_running_loop()
+        wake = self._wake[world_id]
+        try:
+            while True:
+                wake.clear()
+                async with self._deps.db.read_session() as session:
+                    world = await session.get(World, world_id)
+                if world is None or world.status != "running" or world.cursor_ts is None:
+                    return
+                target = world.settings.get(_RUN_TO_KEY)
+                if target is not None and ensure_utc(world.cursor_ts).date() >= date.fromisoformat(target):
+                    break
+                started = loop.time()
+                outcome = await self._advance(world_id)
+                if not outcome.advanced:
+                    if outcome.finished:
+                        return
+                    break
+                if target is None:
+                    delay = 1.0 / max(world.speed, MIN_SPEED) - (loop.time() - started)
+                    if delay > 0:
+                        with contextlib.suppress(TimeoutError):
+                            await asyncio.wait_for(wake.wait(), timeout=delay)
+                else:
+                    await asyncio.sleep(0)
+            await self._stop_playing(world_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("auto-play of world %s stopped after an error", world_id)
+            await self._stop_playing(world_id)
+
+    # ------------------------------------------------------------------ one step
+
+    async def _advance(self, world_id: int) -> _Outcome:
+        """Complete the next session of a replay world."""
+        deps = self._deps
+        async with deps.guard.step(world_id):
+            async with deps.guard.clock(world_id):
+                plan, outcome = await self._plan(world_id)
+                if plan is None:
+                    return outcome
+                market = await self._load_market(plan)
+                await self._set_phase(world_id, "stepping")
+                try:
+                    for account_id in plan.account_ids:
+                        async with deps.guard.account(account_id):
+                            persisted = await self._process_account(account_id, plan, market)
+                        if persisted is not None:
+                            await announce(deps, persisted)
+                    view, claims = await self._move_cursor(plan)
+                except Exception:
+                    # The cursor has not moved: the next call repeats the step for the accounts that
+                    # did not get to process this bar.
+                    await self._set_phase(world_id, "idle")
+                    raise
+            if self._automation.has_work(claims):
+                try:
+                    await self._automation.run_bar(view, plan.bar_key, claims)
+                finally:
+                    await self._set_phase(world_id, "idle", announce_change=True)
+            return _Outcome(advanced=True, finished=plan.last_step)
+
+    async def _finish(self, world_id: int) -> None:
+        deps = self._deps
+        async with deps.db.write_session() as session:
+            world = await self._world(session, world_id)
+            world.status = "finished"
+            world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
+            users = await world_user_ids(session, world)
+        publish_world(deps.bus, world, users)
+
+    async def _plan(self, world_id: int) -> tuple[_Plan | None, _Outcome]:
+        """What the next step has to do, or why there is none."""
+        deps = self._deps
+        async with deps.db.read_session() as session:
+            world = await session.get(World, world_id)
+            if world is None or world.kind != "replay" or world.cursor_ts is None:
+                raise Conflict("Only replay worlds can be stepped.", code="not_a_replay_world")
+            if world.status == "finished":
+                return None, _Outcome(advanced=False, finished=True)
+            calendar = deps.market_data.calendar(world.calendar)
+            cursor_day = ensure_utc(world.cursor_ts).date()
+            next_day = calendar.next_session(cursor_day)
+            end_day = None if world.end_ts is None else ensure_utc(world.end_ts).date()
+            last = calendar.last_completed_session(deps.clock())
+            if end_day is None or next_day <= end_day:
+                if last is None or next_day > last:
+                    return None, _Outcome(advanced=False, at_present=True)
+                plan = await self._build_plan(session, world_id, calendar, cursor_day, next_day, end_day)
+                return plan, _Outcome(advanced=True)
+        await self._finish(world_id)
+        return None, _Outcome(advanced=False, finished=True)
+
+    @staticmethod
+    async def _build_plan(
+        session: AsyncSession,
+        world_id: int,
+        calendar: TradingCalendar,
+        cursor_day: date,
+        next_day: date,
+        end_day: date | None,
+    ) -> _Plan:
+        session_info = calendar.session(next_day)
+        if session_info is None:
+            raise RuntimeError(f"{next_day} is not a session of calendar {calendar.name}")
+        following = calendar.next_session(next_day)
+        plan = _Plan(
+            world_id=world_id,
+            calendar=calendar,
+            cursor_day=cursor_day,
+            next_day=next_day,
+            open_ts=session_info.open,
+            close_ts=session_close(calendar, next_day),
+            carry_days=(following - next_day).days,
+            last_step=end_day is not None and following > end_day,
+        )
+        plan.account_ids = list(
+            await session.scalars(
+                select(Account.id)
+                .where(
+                    Account.world_id == world_id,
+                    Account.status == "active",
+                    or_(Account.last_bar_ts.is_(None), Account.last_bar_ts < plan.bar_key),
+                )
+                .order_by(Account.id)
+            )
+        )
+        if plan.account_ids:
+            plan.held_symbols = set(
+                await session.scalars(
+                    select(Position.symbol).where(Position.account_id.in_(plan.account_ids)).distinct()
+                )
+            )
+            working = await session.scalars(
+                select(OrderRow.symbol)
+                .where(OrderRow.account_id.in_(plan.account_ids), OrderRow.status.in_(_OPEN_VALUES))
+                .distinct()
+            )
+            plan.symbols = plan.held_symbols | set(working)
+        return plan
+
+    async def _load_market(self, plan: _Plan) -> _MarketStep:
+        """Bars of the step's session and dividends going ex on it, for every symbol in play."""
+        market = _MarketStep()
+        if not plan.symbols:
+            return market
+        md = self._deps.market_data
+        series = await md.bars_many(
+            sorted(plan.symbols), start=plan.next_day - timedelta(days=_LOOKBACK_DAYS), end=plan.next_day
+        )
+        key = date_to_epoch(plan.next_day)
+        for symbol, bars in series.items():
+            bar, previous = _split_series(bars, key)
+            previous_price = to_price(previous)
+            if previous_price is not None:
+                market.previous_closes[symbol] = previous_price
+            if bar is not None:
+                market.bars[symbol] = bar
+                close = to_price(bar.close)
+                if close is not None:
+                    market.closes[symbol] = close
+        held = sorted(plan.held_symbols)
+        first_ex = plan.cursor_day + timedelta(days=1)
+        actions = await asyncio.gather(
+            *(md.actions(symbol, start=first_ex, end=plan.next_day, kinds=("dividend",)) for symbol in held)
+        )
+        market.dividends = {symbol: found for symbol, found in zip(held, actions, strict=True) if found}
+        return market
+
+    async def _process_account(self, account_id: int, plan: _Plan, market: _MarketStep) -> Persisted | None:
+        """One account's share of the step, in one transaction. Skips accounts that already did it."""
+        async with self._deps.db.write_session() as session:
+            loaded = await load_state(session, account_id)
+            account = loaded.account
+            if not loaded.active or (account.last_bar_ts is not None and account.last_bar_ts >= plan.bar_key):
+                return None
+            state = loaded.state
+            effects = Effects()
+            apply_dividends(
+                loaded, market.dividends, after=plan.cursor_day, upto=plan.next_day, ts=plan.open_ts, effects=effects
+            )
+            bars = {symbol: market.bars[symbol] for symbol in loaded.symbols() if symbol in market.bars}
+            book.process_bar(
+                state, loaded.instruments, bars, market.previous_closes, plan.open_ts, plan.close_ts, effects
+            )
+            marks: Mapping[str, Decimal] = {**market.previous_closes, **market.closes}
+            book.accrue_financing(state, marks, plan.carry_days, plan.close_ts, effects)
+            book.evaluate_margin(state, loaded.instruments, marks, plan.close_ts, effects, liquidate=True)
+            book.end_of_bar(state, plan.close_ts, effects)
+            persisted = await persist(session, loaded, effects)
+            account.last_bar_ts = plan.bar_key
+            await snapshots.write_snapshot(session, account, book.valuation(state, marks), plan.close_ts)
+        return persisted
+
+    async def _move_cursor(self, plan: _Plan) -> tuple[WorldView, dict[str, list[int]]]:
+        """The step's last write: the cursor. Returns the new view and the automation claims."""
+        deps = self._deps
+        async with deps.db.write_session() as session:
+            world = await self._world(session, plan.world_id)
+            claims = await self._automation.claims_in(session, plan.world_id)
+            world.cursor_ts = plan.bar_key
+            world.last_advanced_at = deps.clock()
+            world.phase = "settling" if self._automation.has_work(claims) else "idle"
+            if plan.last_step:
+                world.status = "finished"
+                world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
+            users = await world_user_ids(session, world)
+        publish_world(deps.bus, world, users)
+        return build_view(world, deps.market_data, deps.clock()), claims
+
+    @staticmethod
+    async def _world(session: AsyncSession, world_id: int) -> World:
+        world = await session.get(World, world_id)
+        if world is None:
+            raise Conflict("The world was deleted.", code="world_not_found")
+        return world
+
+    async def _set_phase(self, world_id: int, phase: str, *, announce_change: bool = False) -> None:
+        deps = self._deps
+        async with deps.db.write_session() as session:
+            world = await self._world(session, world_id)
+            world.phase = phase
+            users = await world_user_ids(session, world) if announce_change else set()
+        if announce_change:
+            publish_world(deps.bus, world, users)
