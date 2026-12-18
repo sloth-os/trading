@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 
 import { errorMessage } from '@/lib/api'
 import { formatPrice } from '@/lib/format'
-import { useLocalSetting, useUser } from '@/lib/hooks'
+import { useLocalSetting, useSession } from '@/lib/hooks'
 import { Button, Callout, Card, Change, CloseIcon, DataTable, Dialog, DropdownMenu, EmptyState, Field, IconButton, Input, MoreIcon, PlusIcon, Select, SymbolInput, useConfirm, useToast, type Column } from '@/ui'
 
 import type { Watchlist } from '../trade/types'
@@ -51,7 +51,7 @@ export interface WatchlistPanelProps {
 }
 
 export function WatchlistPanel({ worldId, compact = false, className }: WatchlistPanelProps) {
-  const user = useUser()
+  const { user } = useSession()
   const lists = useWatchlists()
   const mutations = useWatchlistMutations()
   const confirm = useConfirm()

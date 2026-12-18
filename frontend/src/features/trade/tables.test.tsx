@@ -1,0 +1,120 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { renderRoutes } from '@/test/render'
+
+import { OrdersTable } from './OrdersTable'
+import { PositionsTable } from './PositionsTable'
+import { makeOrder, makeOrderDetail, makePosition, mockApi } from './testing'
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('PositionsTable', () => {
+  it('lists positions with signed, arrowed profit and closes one after confirmation', async () => {
+    const calls = mockApi((call) => {
+      if (call.path === '/accounts/12/positions' && call.method === 'GET') return { body: [makePosition(), makePosition({ symbol: 'MSFT', qty: '-5', market_value: '-2050.00', unrealized_pnl: '-40.25', mark: '410.00', avg_cost: '401.95' })] }
+      if (call.path === '/accounts/12/positions/MSFT/close') return { status: 201, body: makeOrder({ id: 400, symbol: 'MSFT', type: 'market' }) }
+      return undefined
+    })
+    const onTrade = vi.fn()
+    renderRoutes([{ path: '/', element: <PositionsTable accountId={12} onTrade={onTrade} /> }])
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: 'Positions' })
+    const apple = (await within(table).findByRole('link', { name: 'AAPL' })).closest('tr') as HTMLElement
+    expect(apple).toHaveTextContent('$187.50')
+    expect(apple).toHaveTextContent('$1,875.00')
+    // Sign and arrow, not colour alone.
+    expect(apple).toHaveTextContent('\u25B2')
+    expect(apple).toHaveTextContent('+$75.00')
+    const microsoft = within(table).getByRole('link', { name: 'MSFT' }).closest('tr') as HTMLElement
+    expect(microsoft).toHaveTextContent('Short')
+    expect(microsoft).toHaveTextContent('\u25BC')
+    expect(microsoft).toHaveTextContent('\u2212$40.25')
+
+    await user.click(within(apple).getByRole('button', { name: 'Trade AAPL' }))
+    expect(onTrade).toHaveBeenCalledWith('AAPL')
+
+    await user.click(within(microsoft).getByRole('button', { name: 'Close MSFT position' }))
+    const dialog = await screen.findByRole('alertdialog').catch(() => screen.findByRole('dialog'))
+    expect(dialog).toHaveTextContent('Close the MSFT position?')
+    expect(calls.some((call) => call.path.endsWith('/close'))).toBe(false)
+    await user.click(within(dialog).getByRole('button', { name: 'Close position' }))
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/accounts/12/positions/MSFT/close')).toBe(true))
+    expect(await screen.findByText('Closing order submitted')).toBeInTheDocument()
+  })
+
+  it('explains the empty state and shows a load failure with its code', async () => {
+    mockApi(() => ({ body: [] }))
+    const first = renderRoutes([{ path: '/', element: <PositionsTable accountId={12} /> }])
+    expect(await screen.findByText('No open positions')).toBeInTheDocument()
+    first.unmount()
+    mockApi(() => ({ status: 503, body: { error: { code: 'simulator_unavailable', message: 'The simulator is not running.' } } }))
+    renderRoutes([{ path: '/', element: <PositionsTable accountId={12} /> }])
+    expect(await screen.findByText('The simulator is not running.', {}, { timeout: 4000 })).toBeInTheDocument()
+  })
+})
+
+describe('OrdersTable', () => {
+  const working = makeOrder()
+  const rejected = makeOrder({ id: 346, symbol: 'MSFT', type: 'market', limit_price: null, status: 'rejected', reject_reason: 'insufficient_buying_power' })
+
+  it('filters by status, shows the timeline and cancels after confirmation', async () => {
+    const calls = mockApi((call) => {
+      if (call.path === '/accounts/12/orders' && call.method === 'GET') return { body: { items: call.query.get('status') === 'open' ? [working] : [working, rejected], next_cursor: null } }
+      if (call.path === '/accounts/12/orders/345' && call.method === 'GET') return { body: makeOrderDetail() }
+      if (call.path === '/accounts/12/orders/345' && call.method === 'DELETE') return { body: makeOrder({ status: 'canceled' }) }
+      return undefined
+    })
+    renderRoutes([{ path: '/', element: <OrdersTable accountId={12} /> }])
+    const user = userEvent.setup()
+    const table = await screen.findByRole('table', { name: 'Orders' })
+    const row = (await within(table).findByRole('link', { name: 'AAPL' })).closest('tr') as HTMLElement
+    expect(row).toHaveTextContent('Working')
+    expect(row).toHaveTextContent('Limit $187.50')
+    expect(calls[0]?.query.get('status')).toBe('open')
+
+    await user.click(screen.getByRole('radio', { name: 'All' }))
+    const other = (await within(table).findByRole('link', { name: 'MSFT' })).closest('tr') as HTMLElement
+    expect(other).toHaveTextContent('Rejected')
+    expect(other).toHaveTextContent('Insufficient buying power')
+
+    // Detail drawer with the status timeline.
+    await user.click(within(row).getByText('Working'))
+    const drawer = await screen.findByRole('dialog', { name: /Order #345/ })
+    const timeline = (await within(drawer).findByRole('heading', { name: 'Status timeline' })).parentElement?.querySelector('ol') as HTMLElement
+    expect(within(timeline).getAllByRole('listitem').map((item) => item.textContent)).toEqual([expect.stringContaining('Accepted'), expect.stringContaining('Fill')])
+    expect(drawer).toHaveTextContent('10 at $187.40')
+
+    // Cancel asks first.
+    await user.click(within(drawer).getByRole('button', { name: 'Cancel order' }))
+    const confirm = await screen.findByText('Cancel order #345?')
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(false)
+    const dialog = confirm.closest('[role=alertdialog],[role=dialog]') as HTMLElement
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel order' }))
+    await waitFor(() => expect(calls.some((call) => call.method === 'DELETE' && call.path === '/accounts/12/orders/345')).toBe(true))
+    expect(await screen.findByText('Order canceled')).toBeInTheDocument()
+  })
+
+  it('replaces a working order with only the changed fields', async () => {
+    const calls = mockApi((call) => {
+      if (call.path === '/accounts/12/orders' && call.method === 'GET') return { body: { items: [working], next_cursor: null } }
+      if (call.path === '/accounts/12/orders/345' && call.method === 'PATCH') return { body: makeOrder({ limit_price: '185.00' }) }
+      return undefined
+    })
+    renderRoutes([{ path: '/', element: <OrdersTable accountId={12} /> }])
+    const user = userEvent.setup()
+    await screen.findByRole('link', { name: 'AAPL' })
+    await user.click(screen.getByRole('button', { name: /Actions: order 345/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Replace' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Replace order #345' })
+    const submit = within(dialog).getByRole('button', { name: 'Replace order' })
+    expect(submit).toBeDisabled()
+    const limit = within(dialog).getByLabelText('Limit price')
+    await user.clear(limit)
+    await user.type(limit, '185.00')
+    await user.click(submit)
+    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ limit_price: '185.00' }))
+    expect(await screen.findByText('Order replaced')).toBeInTheDocument()
+  })
+})

@@ -1,0 +1,124 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { renderWithProviders } from '@/test/render'
+
+import { apiError, makeWorld, mockApi, type MockCall, type MockReply } from '../trade/testing'
+import type { World } from '../trade/types'
+import { WorldClockControls } from './WorldClockControls'
+
+afterEach(() => vi.unstubAllGlobals())
+
+/** A tiny world server: the clock controls change the world it answers with. */
+function worldServer(initial: World, extra?: (call: MockCall, world: World) => MockReply) {
+  let world = initial
+  const calls = mockApi((call) => {
+    const override = extra?.(call, world)
+    if (override) return override
+    if (call.path === '/worlds/2' && call.method === 'GET') return { body: world }
+    if (call.path === '/worlds/2/step') {
+      world = { ...world, now_ts: '2024-01-04T21:00:00Z', last_session: '2024-01-04' }
+      return { body: { world, steps: (call.body as { steps: number }).steps, finished: false, at_present: false } }
+    }
+    if (call.path === '/worlds/2/play') {
+      world = { ...world, status: 'running', speed: (call.body as { speed: number | null }).speed ?? world.speed }
+      return { body: world }
+    }
+    if (call.path === '/worlds/2/pause') {
+      world = { ...world, status: 'paused' }
+      return { body: world }
+    }
+    if (call.path === '/worlds/2/run-to') {
+      world = { ...world, status: 'running' }
+      return { body: world }
+    }
+    return undefined
+  })
+  return calls
+}
+
+describe('WorldClockControls', () => {
+  it('shows the simulated time and steps the world', async () => {
+    const calls = worldServer(makeWorld())
+    renderWithProviders(<WorldClockControls worldId={2} />)
+    const user = userEvent.setup()
+    const region = await screen.findByRole('region', { name: 'Clock of Time machine' })
+    expect(region).toHaveTextContent('Jan 3, 2024')
+    expect(region).toHaveTextContent('sim')
+    expect(region).toHaveTextContent('Paused')
+
+    await user.click(screen.getByRole('button', { name: 'Step 1 day' }))
+    await waitFor(() => expect(region).toHaveTextContent('Jan 4, 2024'))
+    expect(calls.find((call) => call.path === '/worlds/2/step')?.body).toEqual({ steps: 1 })
+
+    const days = screen.getByLabelText('Number of days to step')
+    await user.clear(days)
+    await user.type(days, '20')
+    await user.click(screen.getByRole('button', { name: 'Step 20 days' }))
+    await waitFor(() => expect(calls.filter((call) => call.path === '/worlds/2/step').at(-1)?.body).toEqual({ steps: 20 }))
+    await user.clear(days)
+    await user.type(days, '999')
+    expect(screen.getByRole('button', { name: /^Step\s+days$/ })).toBeDisabled()
+  })
+
+  it('plays at the chosen speed, pauses, and locks stepping while playing', async () => {
+    const calls = worldServer(makeWorld())
+    renderWithProviders(<WorldClockControls worldId={2} />)
+    const user = userEvent.setup()
+    await screen.findByRole('region', { name: 'Clock of Time machine' })
+    await user.selectOptions(screen.getByLabelText('Play speed'), '5')
+    await user.click(screen.getByRole('button', { name: 'Play' }))
+    const pause = await screen.findByRole('button', { name: 'Pause' })
+    expect(calls.find((call) => call.path === '/worlds/2/play')?.body).toEqual({ speed: 5 })
+    expect(screen.getByText('Playing')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Step 1 day' })).toBeDisabled()
+
+    await user.click(pause)
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeInTheDocument()
+    expect(calls.some((call) => call.path === '/worlds/2/pause' && call.method === 'POST')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Step 1 day' })).toBeEnabled()
+  })
+
+  it('runs to a later date only, and reports a refusal with its code', async () => {
+    const calls = worldServer(makeWorld(), (call) => (call.path === '/worlds/2/run-to' ? apiError(409, 'world_busy', 'The world is settling; try again in a moment.') : undefined))
+    renderWithProviders(<WorldClockControls worldId={2} />)
+    const user = userEvent.setup()
+    await screen.findByRole('region', { name: 'Clock of Time machine' })
+    const run = screen.getByRole('button', { name: 'Run to date' })
+    expect(run).toBeDisabled()
+    const date = screen.getByLabelText('Run to date')
+    await user.type(date, '2024-01-03')
+    expect(run).toBeDisabled()
+    await user.clear(date)
+    await user.type(date, '2024-03-01')
+    expect(run).toBeEnabled()
+    await user.click(run)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The world is settling; try again in a moment.')
+    expect(alert).toHaveTextContent('world_busy')
+    expect(calls.find((call) => call.path === '/worlds/2/run-to')?.body).toEqual({ date: '2024-03-01' })
+  })
+
+  it('has no controls for the live world, a finished world or a world owned by someone else', async () => {
+    const liveCalls = worldServer(makeWorld({ kind: 'live', name: 'Live market' }))
+    const live = renderWithProviders(<WorldClockControls worldId={2} />)
+    await waitFor(() => expect(liveCalls).toHaveLength(1))
+    await waitFor(() => expect(live.container.querySelector('.animate-pulse-soft')).toBeNull())
+    expect(screen.queryByRole('region', { name: /Clock of/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
+    live.unmount()
+
+    worldServer(makeWorld({ status: 'finished', end: '2024-01-03' }))
+    const finished = renderWithProviders(<WorldClockControls worldId={2} />)
+    expect(await screen.findByText(/This world reached its end/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Step 1 day' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
+    finished.unmount()
+
+    worldServer(makeWorld({ owned: false }))
+    renderWithProviders(<WorldClockControls worldId={2} />)
+    expect(await screen.findByText('This world is advanced by its owner.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
+  })
+})
