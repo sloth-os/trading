@@ -1,0 +1,284 @@
+/** Worlds: the live market and the user's replay worlds, with the clock controls of the selected one. */
+import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
+
+import { useMeta } from '@/app/meta'
+import { useSelection } from '@/app/selection'
+import { errorMessage, isApiError } from '@/lib/api'
+import { Badge, Button, Callout, Card, ConfirmDialog, DataTable, DateInput, Dialog, EmptyState, Field, Input, PlusIcon, SegmentedControl, Select, Time, useToast, type Column } from '@/ui'
+
+import type { World, WorldCreate } from '../trade/types'
+import { useAccounts, useCreateWorld, useDeleteWorld, useScenarios, useUpdateWorld, useWorlds } from './api'
+import { useSelect } from './useSelect'
+import { SPEED_OPTIONS, WorldClockControls } from './WorldClockControls'
+
+function Failure({ error, title }: { error: unknown; title: string }) {
+  if (!error) return null
+  const fields = isApiError(error) ? Object.values(error.fieldErrors) : []
+  return (
+    <Callout tone="danger" title={title}>
+      {fields.length > 0 ? fields.join(' ') : errorMessage(error)}
+      {isApiError(error) ? (
+        <span className="mt-1 block text-xs text-muted">
+          Code: <code>{error.code}</code>
+        </span>
+      ) : null}
+    </Callout>
+  )
+}
+
+export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (world: World) => void }) {
+  const meta = useMeta()
+  const scenarios = useScenarios()
+  const create = useCreateWorld()
+  const [source, setSource] = useState<'date' | 'scenario'>('date')
+  const [name, setName] = useState('')
+  const [start, setStart] = useState('')
+  const [end, setEnd] = useState('')
+  const [scenario, setScenario] = useState('')
+  const [dataMode, setDataMode] = useState<WorldCreate['data_mode']>(meta.data?.data_mode === 'synthetic' ? 'synthetic' : 'market')
+  const [calendar, setCalendar] = useState<WorldCreate['calendar']>('XNYS')
+  const [speed, setSpeed] = useState('1')
+  const [touched, setTouched] = useState(false)
+
+  const today = new Date().toISOString().slice(0, 10)
+  const chosen = scenarios.data?.find((item) => item.key === scenario)
+  const startError = source === 'date' ? (!start ? 'Choose the first day of the replay.' : start >= today ? 'The start date must be in the past.' : undefined) : undefined
+  const endError = source === 'date' && end && start && end <= start ? 'The end date must be after the start date.' : undefined
+  const scenarioError = source === 'scenario' && !scenario ? 'Choose a scenario.' : undefined
+  const valid = !startError && !endError && !scenarioError
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    setTouched(true)
+    if (!valid) return
+    const body: WorldCreate = { name: name.trim(), data_mode: dataMode, calendar, speed: Number(speed) }
+    if (source === 'scenario') body.scenario = scenario
+    else {
+      body.start = start
+      if (end) body.end = end
+    }
+    create.mutate(body, { onSuccess: onCreated })
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="New replay world"
+      description="A replay world starts in the past. Time moves only when you step or play it, and nothing after its clock is visible."
+      size="lg"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" form="create-world" loading={create.isPending}>
+            Create world
+          </Button>
+        </>
+      }
+    >
+      <form id="create-world" onSubmit={submit} className="flex flex-col gap-3" noValidate>
+        <Field label="Start from">
+          <SegmentedControl
+            value={source}
+            onValueChange={setSource}
+            options={[
+              { value: 'date', label: 'A start date' },
+              { value: 'scenario', label: 'A preset scenario' },
+            ]}
+          />
+        </Field>
+        {source === 'date' ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Start date" required error={touched ? startError : undefined}>
+              <DateInput value={start} onValueChange={setStart} max={today} />
+            </Field>
+            <Field label="End date" labelAside="optional" error={touched ? endError : undefined} hint="Without an end the world can run up to the present.">
+              <DateInput value={end} onValueChange={setEnd} min={start || undefined} max={today} />
+            </Field>
+          </div>
+        ) : (
+          <Field label="Scenario" required error={touched ? scenarioError : (scenarios.error ? errorMessage(scenarios.error) : undefined)} hint={chosen ? `${chosen.description} ${chosen.start} to ${chosen.end}.` : undefined}>
+            <Select value={scenario} onValueChange={setScenario} placeholder={scenarios.isPending ? 'Loading scenarios…' : 'Choose a scenario'} options={(scenarios.data ?? []).map((item) => ({ value: item.key, label: item.name }))} />
+          </Field>
+        )}
+        <Field label="Name" labelAside="optional" hint="Defaults to the scenario name or the start date.">
+          <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} placeholder="My time machine" />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Data" hint={dataMode === 'synthetic' ? 'A generated market: only the built-in SYN- instruments exist. Works offline.' : 'Real historical prices from the market data source.'}>
+            <Select
+              value={dataMode}
+              onValueChange={setDataMode}
+              options={[
+                { value: 'market', label: 'Real history' },
+                { value: 'synthetic', label: 'Synthetic market' },
+              ]}
+            />
+          </Field>
+          <Field label="Calendar">
+            <Select
+              value={calendar}
+              onValueChange={setCalendar}
+              options={[
+                { value: 'XNYS', label: 'New York Stock Exchange sessions' },
+                { value: '24x7', label: 'Every day (crypto)' },
+              ]}
+            />
+          </Field>
+          <Field label="Play speed">
+            <Select value={speed} onValueChange={setSpeed} options={SPEED_OPTIONS} />
+          </Field>
+        </div>
+        <Failure error={create.error} title="The world was not created" />
+      </form>
+    </Dialog>
+  )
+}
+
+function RenameDialog({ world, onClose }: { world: World; onClose: () => void }) {
+  const update = useUpdateWorld()
+  const [name, setName] = useState(world.name)
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (name.trim()) update.mutate({ worldId: world.id, body: { name: name.trim() } }, { onSuccess: onClose })
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="Rename world"
+      size="sm"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" form="rename-world" loading={update.isPending} disabled={!name.trim()}>
+            Save name
+          </Button>
+        </>
+      }
+    >
+      <form id="rename-world" onSubmit={submit} className="flex flex-col gap-3">
+        <Field label="Name" required>
+          <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} autoFocus />
+        </Field>
+        <Failure error={update.error} title="The world was not renamed" />
+      </form>
+    </Dialog>
+  )
+}
+
+type DialogState = { kind: 'create' } | { kind: 'rename' | 'delete'; world: World } | null
+
+export function WorldsPage() {
+  const selection = useSelection()
+  const worlds = useWorlds()
+  const accounts = useAccounts()
+  const remove = useDeleteWorld()
+  const toast = useToast()
+  const select = useSelect()
+  const [dialog, setDialog] = useState<DialogState>(null)
+  const accountCount = (worldId: number) => (accounts.data ?? []).filter((account) => account.world_id === worldId).length
+
+  const columns: Column<World>[] = [
+    {
+      id: 'name',
+      header: 'World',
+      cell: (row) => (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium">{row.name}</span>
+          {row.id === selection.worldId ? <Badge tone="accent">Selected</Badge> : null}
+        </span>
+      ),
+    },
+    { id: 'kind', header: 'Kind', cell: (row) => (row.kind === 'live' ? 'Live' : 'Replay') },
+    { id: 'data', header: 'Data', hideBelow: 'md', cell: (row) => (row.data_mode === 'synthetic' ? 'Synthetic market' : 'Real history') },
+    { id: 'now', header: 'World time', nowrap: true, cell: (row) => <Time value={row.now_ts} world={row.kind === 'replay'} /> },
+    { id: 'window', header: 'Window', hideBelow: 'lg', nowrap: true, cell: (row) => (row.kind === 'live' ? 'Follows the real clock' : `${row.start ?? '—'} to ${row.end ?? 'the present'}`) },
+    { id: 'status', header: 'Status', cell: (row) => <Badge tone={row.status === 'running' ? 'info' : row.status === 'finished' ? 'warning' : 'neutral'}>{row.kind === 'live' ? 'Live' : row.status === 'running' ? 'Playing' : row.status === 'finished' ? 'Finished' : 'Paused'}</Badge> },
+    { id: 'accounts', header: 'Accounts', align: 'right', hideBelow: 'md', cell: (row) => accountCount(row.id) },
+  ]
+
+  const selected = selection.world
+  return (
+    <div className="flex flex-col gap-4">
+      {selection.isReplay ? (
+        <>
+          <WorldClockControls worldId={selection.worldId} />
+          {selection.accounts.length === 0 && !selection.loading ? (
+            <Callout tone="info" title={`No account in ${selected?.name ?? 'this world'} yet`}>
+              Create a paper account in this world to trade in it.{' '}
+              <Link to="/simulator/accounts" className="font-medium text-accent-text underline">
+                Go to accounts
+              </Link>
+            </Callout>
+          ) : null}
+        </>
+      ) : (
+        <Callout tone="info" title="The live world is selected">
+          It follows the real clock, so it has no controls. Select or create a replay world to travel through history at your own pace.
+        </Callout>
+      )}
+
+      <Card
+        flush
+        title="Worlds"
+        description="Every account lives in one world. The world owns the clock and the prices."
+        actions={
+          <Button variant="primary" size="sm" leftIcon={<PlusIcon size={14} />} onClick={() => setDialog({ kind: 'create' })}>
+            New replay world
+          </Button>
+        }
+      >
+        <DataTable
+          caption="Worlds"
+          columns={columns}
+          rows={worlds.data}
+          rowKey={(row) => row.id}
+          loading={worlds.isPending}
+          refreshing={worlds.isFetching && !worlds.isPending}
+          error={worlds.error ?? undefined}
+          onRetry={() => void worlds.refetch()}
+          rowLabel={(row) => row.name}
+          rowActions={(row) => [
+            { label: 'Use this world', onSelect: () => select(row.id), disabled: row.id === selection.worldId },
+            ...(row.kind === 'replay' && row.owned
+              ? [
+                  { label: 'Rename', onSelect: () => setDialog({ kind: 'rename', world: row }) },
+                  { label: 'Delete world', tone: 'danger' as const, onSelect: () => setDialog({ kind: 'delete', world: row }) },
+                ]
+              : []),
+          ]}
+          empty={<EmptyState title="No worlds" description="The live world appears here once the simulator is running." />}
+        />
+      </Card>
+
+      {dialog?.kind === 'create' ? (
+        <CreateWorldDialog
+          onClose={() => setDialog(null)}
+          onCreated={(world) => {
+            toast.success('World created', `${world.name} is selected. Create an account in it to trade.`)
+            setDialog(null)
+            select(world.id)
+          }}
+        />
+      ) : null}
+      {dialog?.kind === 'rename' ? <RenameDialog world={dialog.world} onClose={() => setDialog(null)} /> : null}
+      {dialog?.kind === 'delete' ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setDialog(null)}
+          title={`Delete ${dialog.world.name}?`}
+          description={`The world, its ${accountCount(dialog.world.id)} account(s) and their orders and history are removed. This cannot be undone.`}
+          confirmLabel="Delete world"
+          tone="danger"
+          onConfirm={async () => {
+            await remove.mutateAsync(dialog.world.id)
+            toast.success('World deleted', dialog.world.name)
+            setDialog(null)
+          }}
+        />
+      ) : null}
+    </div>
+  )
+}

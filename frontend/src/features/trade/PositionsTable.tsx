@@ -1,0 +1,101 @@
+/** Open positions of an account, with a close button per position. */
+import { useMemo } from 'react'
+import { Link } from 'react-router'
+
+import { dec, formatMoney, formatPrice, formatQty } from '@/lib/format'
+import { Badge, Button, Change, DataTable, EmptyState, useConfirm, useToast, type Column } from '@/ui'
+
+import { useClosePosition, usePositions } from './api'
+import type { Position } from './types'
+
+export interface PositionsTableProps {
+  accountId: number | null
+  currency?: string
+  /** Fewer columns, no sorting controls (dashboard). */
+  compact?: boolean
+  /** Called when the user wants to trade a symbol (fills the ticket). */
+  onTrade?: (symbol: string) => void
+}
+
+export function PositionsTable({ accountId, currency = 'USD', compact = false, onTrade }: PositionsTableProps) {
+  const positions = usePositions(accountId)
+  const close = useClosePosition(accountId)
+  const confirm = useConfirm()
+  const toast = useToast()
+
+  const closePosition = async (position: Position) => {
+    const ok = await confirm({
+      title: `Close the ${position.symbol} position?`,
+      description: `A market order for ${formatQty(dec.abs(position.qty))} ${position.symbol} will be submitted to flatten the position.`,
+      confirmLabel: 'Close position',
+      tone: 'danger',
+    })
+    if (!ok) return
+    close.mutate(position.symbol, {
+      onSuccess: (order) => toast.success('Closing order submitted', `Order #${order.id} for ${order.symbol}.`),
+      onError: (error) => toast.error(`Could not close ${position.symbol}`, error),
+    })
+  }
+
+  const columns = useMemo<Column<Position>[]>(() => {
+    const all: Column<Position>[] = [
+      {
+        id: 'symbol',
+        header: 'Symbol',
+        sortValue: (row) => row.symbol,
+        cell: (row) => (
+          <span className="flex items-center gap-2">
+            <Link to={`/markets/${encodeURIComponent(row.symbol)}`} className="font-medium text-accent-text hover:underline">
+              {row.symbol}
+            </Link>
+            {dec.sign(row.qty) < 0 ? <Badge tone="warning">Short</Badge> : null}
+          </span>
+        ),
+      },
+      { id: 'qty', header: 'Quantity', align: 'right', sortValue: (row) => dec.toNumber(row.qty), cell: (row) => formatQty(row.qty) },
+      { id: 'avg_cost', header: 'Average cost', align: 'right', hideBelow: 'md', cell: (row) => formatPrice(row.avg_cost, { currency }) },
+      { id: 'mark', header: 'Price', align: 'right', cell: (row) => (row.mark === null ? <span title="No price available: valued at cost">—</span> : formatPrice(row.mark, { currency })) },
+      { id: 'value', header: 'Market value', align: 'right', sortValue: (row) => dec.toNumber(row.market_value), cell: (row) => formatMoney(row.market_value, { currency }) },
+      { id: 'unrealized', header: 'Unrealized P&L', headerLabel: 'Unrealized profit and loss', align: 'right', sortValue: (row) => dec.toNumber(row.unrealized_pnl), cell: (row) => <Change value={row.unrealized_pnl} kind="money" currency={currency} /> },
+      { id: 'realized', header: 'Realized P&L', headerLabel: 'Realized profit and loss', align: 'right', hideBelow: 'lg', cell: (row) => <Change value={row.realized_pnl} kind="money" currency={currency} /> },
+      {
+        id: 'actions',
+        header: <span className="sr-only">Actions</span>,
+        headerLabel: 'Actions',
+        align: 'right',
+        nowrap: true,
+        cell: (row) => (
+          <span className="inline-flex gap-1">
+            {onTrade ? (
+              <Button size="sm" variant="ghost" onClick={() => onTrade(row.symbol)} aria-label={`Trade ${row.symbol}`}>
+                Trade
+              </Button>
+            ) : null}
+            <Button size="sm" variant="danger-ghost" onClick={() => void closePosition(row)} aria-label={`Close ${row.symbol} position`} disabled={close.isPending}>
+              Close
+            </Button>
+          </span>
+        ),
+      },
+    ]
+    return compact ? all.filter((column) => !['avg_cost', 'realized'].includes(column.id)).map((column) => ({ ...column, sortValue: undefined })) : all
+    // closePosition changes every render; the columns only depend on what it closes over through `close`.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [currency, compact, onTrade, close.isPending])
+
+  return (
+    <DataTable
+      caption="Positions"
+      columns={columns}
+      rows={accountId === null ? [] : positions.data}
+      rowKey={(row) => row.symbol}
+      loading={positions.isPending && accountId !== null}
+      refreshing={positions.isFetching && !positions.isPending}
+      error={positions.error ?? undefined}
+      onRetry={() => void positions.refetch()}
+      dense={compact}
+      defaultSort={compact ? undefined : { columnId: 'value', direction: 'desc' }}
+      empty={<EmptyState compact title="No open positions" description="Positions appear here when an order fills." />}
+    />
+  )
+}

@@ -1,0 +1,378 @@
+/**
+ * The order ticket: every order type, quantity or amount, time in force and bracket exits. A valid ticket is
+ * previewed by the server (cost, fees, buying-power effect) before it can be submitted; a rejected order
+ * shows the simulator's reason from the error envelope.
+ */
+import { useQuery } from '@tanstack/react-query'
+import { useId, useMemo, useState, type FormEvent } from 'react'
+
+import { isApiError, type ApiError } from '@/lib/api'
+import { formatMoney, formatPrice, formatQty } from '@/lib/format'
+import { useDebounce } from '@/lib/hooks'
+import { Button, Callout, Card, Change, Checkbox, Field, Input, KeyValueList, NumberInput, SegmentedControl, Select, Spinner, Switch, SymbolInput, useToast, type KeyValueItem } from '@/ui'
+
+import { useQuote } from '../markets/api'
+import { previewOrder, tradeKeys, useSubmitOrder } from './api'
+import {
+  allowsImmediate,
+  allowsNotional,
+  buildOrderRequest,
+  EMPTY_TICKET,
+  needsLimit,
+  needsStop,
+  normalizeTicket,
+  REJECT_HINTS,
+  validateTicket,
+  type StopLossMode,
+  type TakeProfitMode,
+  type TicketErrors,
+  type TicketField,
+  type TicketState,
+} from './ticket'
+import { humanizeCode, ORDER_TYPE_LABELS, TIF_LABELS, type OrderPreview, type OrderType, type Position, type TimeInForce } from './types'
+
+export interface OrderTicketProps {
+  accountId: number | null
+  worldId: number | null
+  currency?: string
+  /** The symbol to trade; the ticket follows it when it changes. */
+  symbol?: string
+  onSymbolChange?: (symbol: string) => void
+  /** Open positions of the account, to show what is held in the symbol. */
+  positions?: readonly Position[]
+  className?: string
+}
+
+const EXECUTES: Record<OrderPreview['executes'], string> = {
+  next_quote: 'On the next quote',
+  next_session_open: 'At the next session open',
+  next_bar: 'On the next bar (the next step of this world)',
+}
+
+const TYPE_OPTIONS = (Object.keys(ORDER_TYPE_LABELS) as OrderType[]).map((value) => ({ value, label: ORDER_TYPE_LABELS[value] }))
+
+function newClientOrderId(): string {
+  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return `web-${random}`
+}
+
+/** The reason an order was refused, from the preview or from the error envelope. */
+function Rejection({ code, message, details, currency }: { code: string; message?: string; details: Record<string, unknown>; currency: string }) {
+  const required = typeof details.required === 'string' ? details.required : null
+  const available = typeof details.available === 'string' ? details.available : null
+  return (
+    <Callout tone="danger" title={`Order rejected: ${humanizeCode(code).toLowerCase()}`}>
+      <p>{message ?? REJECT_HINTS[code] ?? 'The simulator refused this order.'}</p>
+      {required && available ? (
+        <p className="tnum mt-1">
+          Needed {formatMoney(required, { currency })}, available {formatMoney(available, { currency })}.
+        </p>
+      ) : null}
+      <p className="mt-1 text-xs text-muted">
+        Code: <code>{code}</code>
+      </p>
+    </Callout>
+  )
+}
+
+function PreviewPanel({ preview, currency }: { preview: OrderPreview; currency: string }) {
+  const items: KeyValueItem[] = [
+    { label: 'Estimated price', value: <span className="tnum">{formatPrice(preview.est_price, { currency })}</span> },
+    { label: 'Estimated quantity', value: <span className="tnum">{formatQty(preview.est_qty)}</span> },
+    { label: 'Estimated value', value: <span className="tnum">{formatMoney(preview.est_notional, { currency })}</span> },
+    { label: 'Estimated commission', value: <span className="tnum">{formatMoney(preview.est_commission, { currency })}</span> },
+    { label: 'Cash effect', value: <Change value={preview.est_cash_effect} kind="money" currency={currency} noArrow className="!text-fg" /> },
+    {
+      label: 'Buying power',
+      value: (
+        <span className="tnum">
+          {formatMoney(preview.buying_power_before, { currency })} <span aria-hidden="true">→</span>
+          <span className="sr-only"> becomes </span> {formatMoney(preview.buying_power_after, { currency })}
+        </span>
+      ),
+    },
+    { label: 'Executes', value: EXECUTES[preview.executes] ?? preview.executes },
+  ]
+  return (
+    <section aria-label="Order preview" className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3">
+      <h3 className="text-xs font-semibold text-muted">Preview</h3>
+      <KeyValueList items={items} />
+      {preview.warnings.map((warning) => (
+        <Callout key={warning} tone="warning">
+          {warning}
+        </Callout>
+      ))}
+      {!preview.accepted ? <Rejection code={preview.reject_reason || 'rejected'} details={preview.reject_details} currency={currency} /> : null}
+    </section>
+  )
+}
+
+export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSymbolChange, positions, className }: OrderTicketProps) {
+  const [state, setState] = useState<TicketState>({ ...EMPTY_TICKET, symbol: symbol ?? '' })
+  const [touched, setTouched] = useState<Partial<Record<TicketField, boolean>>>({})
+  const [showAll, setShowAll] = useState(false)
+  const [rejection, setRejection] = useState<ApiError | null>(null)
+  const [clientOrderId, setClientOrderId] = useState(newClientOrderId)
+  const formId = useId()
+  const toast = useToast()
+  const submit = useSubmitOrder(accountId)
+
+  // Follow the page's symbol (a click on a position, the address bar).
+  const [followed, setFollowed] = useState(symbol ?? '')
+  if ((symbol ?? '') !== followed) {
+    setFollowed(symbol ?? '')
+    setState((current) => ({ ...current, symbol: symbol ?? '' }))
+  }
+
+  const update = (patch: Partial<TicketState>) => {
+    setState((current) => normalizeTicket({ ...current, ...patch }))
+    setRejection(null)
+  }
+  const touch = (field: TicketField) => setTouched((current) => (current[field] ? current : { ...current, [field]: true }))
+
+  const errors: TicketErrors = useMemo(() => validateTicket(state), [state])
+  const valid = Object.keys(errors).length === 0
+  const shown = (field: TicketField) => (showAll || touched[field] ? errors[field] : undefined)
+
+  const tradedSymbol = state.symbol.trim().toUpperCase()
+  const { quote } = useQuote(tradedSymbol || null, worldId)
+  const held = positions?.find((position) => position.symbol === tradedSymbol) ?? null
+
+  // The preview follows the ticket with a short delay; submitting needs a preview of exactly this ticket.
+  const request = useMemo(() => (valid ? buildOrderRequest(state) : null), [valid, state])
+  const requestKey = request ? JSON.stringify(request) : ''
+  const debouncedKey = useDebounce(requestKey, 350)
+  const preview = useQuery({
+    queryKey: [...tradeKeys.account(accountId ?? 0), 'preview', debouncedKey],
+    queryFn: ({ signal }) => previewOrder(accountId as number, JSON.parse(debouncedKey) as ReturnType<typeof buildOrderRequest>, signal),
+    enabled: accountId !== null && debouncedKey !== '',
+    retry: false,
+    staleTime: 5_000,
+    gcTime: 30_000,
+  })
+  const previewCurrent = requestKey !== '' && requestKey === debouncedKey
+  const previewData = previewCurrent ? preview.data : undefined
+  const previewError = previewCurrent && preview.error ? preview.error : null
+  const previewing = requestKey !== '' && (!previewCurrent || preview.isFetching)
+  const canSubmit = accountId !== null && valid && previewData?.accepted === true && !previewing
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    setShowAll(true)
+    if (!canSubmit || !request) return
+    setRejection(null)
+    submit.mutate(
+      { ...request, client_order_id: clientOrderId },
+      {
+        onSuccess: (order) => {
+          toast.success('Order submitted', `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.symbol}, ${ORDER_TYPE_LABELS[order.type].toLowerCase()} order #${order.id}.`)
+          setClientOrderId(newClientOrderId())
+          setState((current) => ({ ...current, qty: '', notional: '', note: '' }))
+          setTouched({})
+          setShowAll(false)
+        },
+        onError: (error) => {
+          // A rejected order was stored with its own id: the next attempt is a new order.
+          setClientOrderId(newClientOrderId())
+          if (isApiError(error)) setRejection(error)
+          else toast.error('Could not submit the order', error)
+        },
+      },
+    )
+  }
+
+  const tifOptions = (Object.keys(TIF_LABELS) as TimeInForce[]).map((value) => ({ value, label: TIF_LABELS[value], disabled: (value === 'ioc' || value === 'fok') && !allowsImmediate(state.type) }))
+  const sideLabel = state.side === 'buy' ? 'Buy' : 'Sell'
+
+  return (
+    <Card title="Order ticket" description="Simulated money. No real order is sent to any market." className={className}>
+      {accountId === null ? (
+        <Callout tone="info" title="No account selected">
+          Create a paper account under Simulator, or pick one in the header, to place orders.
+        </Callout>
+      ) : (
+        <form id={formId} onSubmit={onSubmit} noValidate className="flex flex-col gap-3" aria-label="Order ticket">
+          <Field label="Symbol" required error={shown('symbol')}>
+            <SymbolInput
+              value={state.symbol}
+              onValueChange={(value) => update({ symbol: value.toUpperCase() })}
+              onSelect={(hit) => {
+                update({ symbol: hit.symbol })
+                touch('symbol')
+                onSymbolChange?.(hit.symbol)
+              }}
+              worldId={worldId}
+              placeholder="Search a symbol"
+            />
+          </Field>
+          {tradedSymbol ? (
+            <p className="-mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted" aria-live="polite">
+              {quote ? (
+                <>
+                  <span>
+                    Last <span className="tnum font-medium text-fg">{formatPrice(quote.price, { currency })}</span>
+                  </span>
+                  <Change value={quote.change_pct} kind="percent" />
+                </>
+              ) : null}
+              {held ? (
+                <span>
+                  Position: <span className="tnum font-medium text-fg">{formatQty(held.qty)}</span>
+                </span>
+              ) : null}
+            </p>
+          ) : null}
+
+          <Field label="Side">
+            <SegmentedControl
+              value={state.side}
+              onValueChange={(side) => update({ side })}
+              options={[
+                { value: 'buy', label: 'Buy' },
+                { value: 'sell', label: 'Sell' },
+              ]}
+              className="w-full [&>button]:flex-1"
+            />
+          </Field>
+
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Order type">
+              <Select value={state.type} onValueChange={(type) => update({ type })} options={TYPE_OPTIONS} />
+            </Field>
+            <Field label="Time in force" error={shown('tif')}>
+              <Select value={state.tif} onValueChange={(tif) => update({ tif })} options={tifOptions} />
+            </Field>
+          </div>
+
+          <Field label="Size by">
+            <SegmentedControl
+              value={state.sizeMode}
+              onValueChange={(sizeMode) => update({ sizeMode })}
+              options={[
+                { value: 'qty', label: 'Quantity' },
+                { value: 'notional', label: `Amount (${currency})`, disabled: !allowsNotional(state.type), title: allowsNotional(state.type) ? undefined : 'Market orders only' },
+              ]}
+            />
+          </Field>
+          {state.sizeMode === 'qty' ? (
+            <Field label="Quantity" required error={shown('qty')}>
+              <NumberInput value={state.qty} onValueChange={(qty) => update({ qty })} onBlur={() => touch('qty')} maxDecimals={8} step="1" min="0" numeric placeholder="0" />
+            </Field>
+          ) : (
+            <Field label="Amount" required error={shown('notional')} hint="The quantity is derived from the fill price.">
+              <NumberInput value={state.notional} onValueChange={(notional) => update({ notional })} onBlur={() => touch('notional')} maxDecimals={2} step="100" min="0" numeric placeholder="0.00" suffix={currency} />
+            </Field>
+          )}
+
+          {needsStop(state.type) ? (
+            <Field label="Stop price" required error={shown('stopPrice')} hint="The order activates when the price reaches this level.">
+              <NumberInput value={state.stopPrice} onValueChange={(stopPrice) => update({ stopPrice })} onBlur={() => touch('stopPrice')} maxDecimals={4} step="0.01" min="0" numeric placeholder="0.00" />
+            </Field>
+          ) : null}
+          {needsLimit(state.type) ? (
+            <Field label="Limit price" required error={shown('limitPrice')}>
+              <NumberInput value={state.limitPrice} onValueChange={(limitPrice) => update({ limitPrice })} onBlur={() => touch('limitPrice')} maxDecimals={4} step="0.01" min="0" numeric placeholder="0.00" />
+            </Field>
+          ) : null}
+          {state.type === 'trailing_stop' ? (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Trail by">
+                <Select
+                  value={state.trailMode}
+                  onValueChange={(trailMode) => update({ trailMode })}
+                  options={[
+                    { value: 'percent', label: 'Percent' },
+                    { value: 'amount', label: `Amount (${currency})` },
+                  ]}
+                />
+              </Field>
+              <Field label={state.trailMode === 'percent' ? 'Trail percent' : 'Trail amount'} required error={shown('trailValue')}>
+                <NumberInput value={state.trailValue} onValueChange={(trailValue) => update({ trailValue })} onBlur={() => touch('trailValue')} maxDecimals={4} min="0" numeric suffix={state.trailMode === 'percent' ? '%' : currency} />
+              </Field>
+            </div>
+          ) : null}
+
+          <Checkbox checked={state.reduceOnly} onCheckedChange={(reduceOnly) => update({ reduceOnly })} label="Reduce only" description="The order may only shrink an existing position." />
+
+          <Switch checked={state.bracket} onCheckedChange={(bracket) => update({ bracket })} label="Bracket exits" description="Take-profit and stop-loss orders that wait until this order fills; one cancels the other." />
+          {state.bracket ? (
+            <fieldset className="flex flex-col gap-3 rounded-md border border-line p-3">
+              <legend className="px-1 text-xs font-medium text-muted">Bracket</legend>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Take-profit as">
+                  <Select<TakeProfitMode>
+                    value={state.takeProfitMode}
+                    onValueChange={(takeProfitMode) => update({ takeProfitMode })}
+                    options={[
+                      { value: 'pct', label: 'Percent from entry' },
+                      { value: 'price', label: 'Price' },
+                    ]}
+                  />
+                </Field>
+                <Field label="Take-profit" labelAside="optional" error={shown('takeProfit')}>
+                  <NumberInput value={state.takeProfit} onValueChange={(takeProfit) => update({ takeProfit })} onBlur={() => touch('takeProfit')} maxDecimals={4} min="0" numeric suffix={state.takeProfitMode === 'pct' ? '%' : currency} />
+                </Field>
+                <Field label="Stop-loss as">
+                  <Select<StopLossMode>
+                    value={state.stopLossMode}
+                    onValueChange={(stopLossMode) => update({ stopLossMode })}
+                    options={[
+                      { value: 'pct', label: 'Percent from entry' },
+                      { value: 'price', label: 'Price' },
+                      { value: 'trail_pct', label: 'Trailing percent' },
+                      { value: 'trail_amount', label: 'Trailing amount' },
+                    ]}
+                  />
+                </Field>
+                <Field label="Stop-loss" labelAside="optional" error={shown('stopLoss')}>
+                  <NumberInput
+                    value={state.stopLoss}
+                    onValueChange={(stopLoss) => update({ stopLoss })}
+                    onBlur={() => touch('stopLoss')}
+                    maxDecimals={4}
+                    min="0"
+                    numeric
+                    suffix={state.stopLossMode === 'pct' || state.stopLossMode === 'trail_pct' ? '%' : currency}
+                  />
+                </Field>
+              </div>
+              {shown('bracket') || (touched.takeProfit && touched.stopLoss && errors.bracket) ? (
+                <p role="alert" className="text-xs text-danger">
+                  {errors.bracket}
+                </p>
+              ) : null}
+            </fieldset>
+          ) : null}
+
+          <Field label="Note" labelAside="optional">
+            <Input value={state.note} onChange={(event) => update({ note: event.target.value })} maxLength={200} placeholder="Why this trade" />
+          </Field>
+
+          <div aria-live="polite" className="flex flex-col gap-2">
+            {previewing && valid ? (
+              <p className="flex items-center gap-2 text-xs text-muted">
+                <Spinner size={14} /> Checking the order with the simulator…
+              </p>
+            ) : null}
+            {previewData ? <PreviewPanel preview={previewData} currency={currency} /> : null}
+            {previewError ? (
+              isApiError(previewError) ? (
+                <Rejection code={previewError.code} message={previewError.message} details={previewError.details} currency={currency} />
+              ) : (
+                <Callout tone="danger" title="Could not preview the order">
+                  Check the connection and change a field to try again.
+                </Callout>
+              )
+            ) : null}
+            {!valid && !showAll ? <p className="text-xs text-muted">Fill in the ticket to see the estimated cost, fees and buying-power effect.</p> : null}
+            {rejection ? <Rejection code={rejection.code} message={rejection.message} details={rejection.details} currency={currency} /> : null}
+          </div>
+
+          <Button type="submit" variant="primary" size="lg" loading={submit.isPending} disabled={valid && !canSubmit && !submit.isPending}>
+            {sideLabel} {tradedSymbol || 'order'}
+          </Button>
+        </form>
+      )}
+    </Card>
+  )
+}
