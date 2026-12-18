@@ -7,9 +7,11 @@ import types
 from typing import Any
 
 import pytest
+from fastapi import APIRouter, FastAPI
 
 import app.main as main
 from app.api.registry import Registry
+from app.api.routers import include_routers
 from app.api.state import AppContext
 from app.core.config import Settings
 from app.jobs.runner import JobContext
@@ -84,3 +86,21 @@ def test_registry_rejects_duplicates() -> None:
         registry.add_service("a", hook)
     with pytest.raises(ValueError):
         registry.add_job_handler("k", handler)
+
+
+def test_operation_ids_must_be_unique_across_routers() -> None:
+    first, second = APIRouter(prefix="/a"), APIRouter(prefix="/b")
+
+    @first.get("/items")
+    async def list_items() -> list[int]:
+        return []
+
+    async def duplicate() -> list[int]:
+        return []
+
+    duplicate.__name__ = "list_items"
+    second.add_api_route("/items", duplicate, methods=["GET"])
+
+    include_routers(FastAPI(), [first])
+    with pytest.raises(RuntimeError, match="list_items"):
+        include_routers(FastAPI(), [first, second])

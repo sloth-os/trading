@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
 from sqlalchemy import func, select
 from starlette.responses import FileResponse, Response
 
@@ -194,18 +193,6 @@ def _install_static_client(app: FastAPI, static_dir: Path) -> None:
     app.add_api_route("/{full_path:path}", serve_client, methods=["GET"], include_in_schema=False)
 
 
-def _check_operation_ids(app: FastAPI) -> None:
-    seen: dict[str, str] = {}
-    for route in app.routes:
-        if isinstance(route, APIRoute) and route.include_in_schema:
-            if route.name in seen:
-                raise RuntimeError(
-                    f"operation id {route.name!r} is used by both {seen[route.name]} and {route.path}: "
-                    "endpoint function names must be unique"
-                )
-            seen[route.name] = route.path
-
-
 def create_app(settings: Settings | None = None, *, context_overrides: dict[str, Any] | None = None) -> FastAPI:
     """Build the application.
 
@@ -247,7 +234,6 @@ def create_app(settings: Settings | None = None, *, context_overrides: dict[str,
         RequestContextMiddleware, docs_paths=(docs_url,) if docs_url else (), hsts=settings.cookies_secure
     )
     include_routers(app)
-    _check_operation_ids(app)
     if settings.static_dir:
         static_dir = Path(settings.static_dir)
         if (static_dir / "index.html").is_file():
