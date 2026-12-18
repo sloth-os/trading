@@ -1,0 +1,138 @@
+"""Production start-up checks: unsafe configurations are refused before anything is started."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+from cryptography.fernet import Fernet
+
+from app.core.config import ConfigurationError, Settings, production_config_errors
+from app.main import create_app
+
+ADMIN_PASSWORD = "a-long-admin-password"
+
+
+def production_settings(data_dir: Path, **changes: Any) -> Settings:
+    fields: dict[str, Any] = {
+        "env": "prod",
+        "data_dir": data_dir,
+        "secret_key": Fernet.generate_key().decode("ascii"),
+        "public_url": "https://quant.example.test",
+        "registration_mode": "invite",
+        "market_data_mode": "synthetic",
+        "market_poller_enabled": False,
+        "scheduler_enabled": False,
+        "worker_processes": 1,
+    }
+    fields.update(changes)
+    return Settings(_env_file=None, **{name: value for name, value in fields.items() if value is not ...})
+
+
+def test_safe_production_configuration_has_no_errors(data_dir: Path) -> None:
+    assert production_config_errors(production_settings(data_dir), {}) == []
+
+
+@pytest.mark.parametrize("env", ["dev", "test"])
+def test_checks_apply_to_production_only(data_dir: Path, env: str) -> None:
+    settings = Settings(_env_file=None, env=env, data_dir=data_dir, cookie_secure=False)
+    assert production_config_errors(settings, {"WEB_CONCURRENCY": "4"}) == []
+
+
+@pytest.mark.parametrize(("value", "expected"), [("production", "prod"), ("Development", "dev"), ("prod", "prod")])
+def test_env_accepts_long_names(value: str, expected: str) -> None:
+    assert Settings(_env_file=None, env=value).env == expected
+
+
+@pytest.mark.parametrize(
+    ("changes", "environ", "setting"),
+    [
+        ({"secret_key": ...}, {}, "SQ_SECRET_KEY"),
+        ({"secret_key": "  "}, {}, "SQ_SECRET_KEY"),
+        ({"public_url": ...}, {}, "SQ_PUBLIC_URL"),
+        ({"public_url": "http://quant.example.test"}, {}, "SQ_PUBLIC_URL"),
+        ({"cookie_secure": False}, {}, "SQ_COOKIE_SECURE"),
+        ({"registration_mode": ...}, {}, "SQ_REGISTRATION_MODE"),
+        ({}, {"WEB_CONCURRENCY": "2"}, "WEB_CONCURRENCY"),
+    ],
+)
+def test_each_unsafe_setting_is_reported(
+    data_dir: Path, changes: dict[str, Any], environ: dict[str, str], setting: str
+) -> None:
+    errors = production_config_errors(production_settings(data_dir, **changes), environ)
+    assert len(errors) == 1
+    assert errors[0].startswith(setting)
+
+
+def test_explicit_open_registration_and_one_worker_are_accepted(data_dir: Path) -> None:
+    settings = production_settings(data_dir, registration_mode="open", cookie_secure=True)
+    assert production_config_errors(settings, {"WEB_CONCURRENCY": "1"}) == []
+
+
+def test_settings_from_the_environment_count_as_explicit(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SQ_ENV", "production")
+    monkeypatch.setenv("SQ_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("SQ_SECRET_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("SQ_PUBLIC_URL", "https://quant.example.test")
+    assert [error.split(" ")[0] for error in production_config_errors(Settings(_env_file=None), {})] == [
+        "SQ_REGISTRATION_MODE"
+    ]
+    monkeypatch.setenv("SQ_REGISTRATION_MODE", "open")
+    assert production_config_errors(Settings(_env_file=None), {}) == []
+
+
+async def test_start_up_refuses_an_unsafe_configuration_and_names_every_problem(data_dir: Path) -> None:
+    secret = "not-a-real-key"
+    settings = production_settings(data_dir, public_url=..., registration_mode=..., admin_password=secret)
+    application = create_app(settings)
+    with pytest.raises(ConfigurationError) as raised:
+        async with application.router.lifespan_context(application):
+            pytest.fail("the application started")
+    message = str(raised.value)
+    assert "SQ_PUBLIC_URL" in message and "SQ_REGISTRATION_MODE" in message
+    assert secret not in message
+    assert not (data_dir / "slothquant.db").exists(), "nothing may be created before the checks pass"
+
+
+async def test_start_up_refuses_more_than_one_worker(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WEB_CONCURRENCY", "3")
+    application = create_app(production_settings(data_dir))
+    with pytest.raises(ConfigurationError, match="WEB_CONCURRENCY=3"):
+        async with application.router.lifespan_context(application):
+            pytest.fail("the application started")
+
+
+async def test_second_server_process_on_the_same_data_directory_is_refused(data_dir: Path) -> None:
+    first = create_app(production_settings(data_dir))
+    second = create_app(production_settings(data_dir))
+    async with first.router.lifespan_context(first):
+        assert first.state.context is not None
+        with pytest.raises(ConfigurationError, match="exactly one process"):
+            async with second.router.lifespan_context(second):
+                pytest.fail("a second server started on the same data directory")
+    # The lock goes away with the first server.
+    async with second.router.lifespan_context(second):
+        assert second.state.context is not None
+
+
+async def test_production_application_serves_with_secure_cookies(data_dir: Path) -> None:
+    settings = production_settings(
+        data_dir, registration_mode="open", admin_username="root", admin_password=ADMIN_PASSWORD
+    )
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        transport = httpx2.ASGITransport(app=application)
+        async with httpx2.AsyncClient(transport=transport, base_url="https://quant.example.test") as client:
+            health = await client.get("/api/v1/health")
+            assert health.status_code == 200
+            assert "max-age" in health.headers["strict-transport-security"]
+            login = await client.post(
+                "/api/v1/auth/login",
+                json={"username": "root", "password": ADMIN_PASSWORD},
+                headers={"Origin": "https://quant.example.test"},
+            )
+            assert login.status_code == 200, login.text
+            cookie = login.headers["set-cookie"].lower()
+            assert "secure" in cookie and "httponly" in cookie

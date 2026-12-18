@@ -16,7 +16,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +31,7 @@ from app.api.registry import PeriodicRegistration, Registry, ServiceRegistration
 from app.api.routers import API_V1_PREFIX, include_routers
 from app.api.routers.system import product_version
 from app.api.state import AppContext
-from app.core.config import Settings, get_settings
+from app.core.config import ConfigurationError, Settings, get_settings, production_config_errors
 from app.core.errors import NotFound
 from app.core.events import EventBus
 from app.core.logging import setup_logging
@@ -57,6 +57,7 @@ PLUGIN_MODULES: tuple[str, ...] = (
 )
 
 _SESSION_PURGE_INTERVAL_SECONDS = 6 * 3600.0
+_LOCK_FILE_NAME = "server.lock"
 
 
 def build_registry(modules: tuple[str, ...] | None = None) -> Registry:
@@ -102,6 +103,42 @@ def _periodic(ctx: AppContext, task: PeriodicRegistration) -> Callable[[], Await
 
 def _prepare_data_dir(settings: Settings) -> None:
     Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
+
+
+def _check_production_config(settings: Settings) -> None:
+    errors = production_config_errors(settings)
+    if errors:
+        for error in errors:
+            log.error("unsafe production configuration: %s", error)
+        raise ConfigurationError("refusing to start with SQ_ENV=prod: " + "; ".join(errors))
+
+
+@contextlib.contextmanager
+def _single_server_process(settings: Settings) -> Iterator[None]:
+    """In production, hold an exclusive lock on the data directory for as long as the server runs.
+
+    Schedulers, rate limits and the event bus live in this process, so a second server process on the same
+    data (more workers, a second container on the volume) must not start.
+    """
+    if settings.env != "prod":
+        yield
+        return
+    import fcntl  # POSIX only; development on other systems never gets here
+
+    _prepare_data_dir(settings)
+    lock_path = Path(settings.data_dir) / _LOCK_FILE_NAME
+    with open(lock_path, "a", encoding="ascii") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ConfigurationError(
+                f"another server process already holds {lock_path}: run exactly one process (one worker, one "
+                "replica) per data directory"
+            ) from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 async def _build_context(settings: Settings) -> AppContext:
@@ -213,7 +250,10 @@ def create_app(settings: Settings | None = None, *, context_overrides: dict[str,
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if settings.env != "test":
             setup_logging(settings.log_level, settings.log_json)
-        async with _running_context(settings, registry, overrides) as ctx:
+        _check_production_config(settings)
+        async with contextlib.AsyncExitStack() as stack:
+            stack.enter_context(_single_server_process(settings))
+            ctx = await stack.enter_async_context(_running_context(settings, registry, overrides))
             application.state.context = ctx
             try:
                 yield
