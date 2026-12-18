@@ -12,7 +12,7 @@ import { usePreferences } from '@/lib/preferences'
 import { ChartFrame, limitRows, type LegendItem } from './ChartFrame'
 import { categoricalColor, MAX_CATEGORICAL_SERIES } from './palette'
 import { useChartTheme, type ChartTheme } from './theme'
-import { formatChartTime, isDailySeries, sortedUnique, tickLabel, timeToSeconds, toChartTime, type ChartTime } from './time'
+import { canDrawCanvas, formatChartTime, isDailySeries, sortedUnique, tickLabel, timeToSeconds, toChartTime, type ChartTime } from './time'
 
 export interface SeriesPoint {
   time: ChartTime

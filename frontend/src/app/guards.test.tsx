@@ -34,7 +34,7 @@ describe('route guards', () => {
 
   it('waits while the session is loading and offers a retry when the server is unreachable', () => {
     const loading = renderRoutes(routes, { path: '/trade', session: { status: 'loading', user: null } })
-    expect(screen.getByText('Loading your session')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Loading your session' })).toBeInTheDocument()
     expect(screen.queryByText('Trade page')).not.toBeInTheDocument()
     loading.unmount()
 

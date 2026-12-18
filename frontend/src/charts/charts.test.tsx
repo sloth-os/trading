@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { BarList } from './BarList'
@@ -152,7 +153,7 @@ describe('BarList', () => {
 
 describe('chart palette', () => {
   it('matches the CSS tokens of both themes', () => {
-    const css = readFileSync(new URL('../styles/tokens.css', import.meta.url), 'utf8')
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
     const dark = css.slice(css.indexOf("[data-theme='dark']"))
     const light = css.slice(0, css.indexOf("[data-theme='dark']"))
     for (const [block, palette] of [[light, CHART_PALETTES.light], [dark, CHART_PALETTES.dark]] as const) {

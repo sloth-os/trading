@@ -25,7 +25,7 @@ import { SegmentedControl } from '@/ui'
 import { ChartFrame, limitRows, type LegendItem } from './ChartFrame'
 import { MAX_OVERLAY_SERIES, overlayColor } from './palette'
 import { useChartTheme, type ChartTheme } from './theme'
-import { formatChartTime, isDailySeries, sortedUnique, tickLabel, timeToSeconds, toChartTime, type ChartTime } from './time'
+import { canDrawCanvas, formatChartTime, isDailySeries, sortedUnique, tickLabel, timeToSeconds, toChartTime, type ChartTime } from './time'
 
 export interface Candle {
   time: ChartTime
