@@ -28,7 +28,13 @@ from app.ai.copilot import SUMMARY_FEATURE
 from app.ai.prompts.analysis import FEATURE as ANALYSIS_FEATURE
 from app.ai.prompts.assistant import AGENT_FEATURE, COPILOT_FEATURE
 from app.ai.prompts.strategy import FEATURE as STRATEGY_FEATURE
-from app.llm.demo import DEMO_LABEL, DemoReply, mentioned_symbols, register_demo_handler
+from app.llm.demo import (
+    DEMO_LABEL,
+    DemoReply,
+    mentioned_symbols,
+    register_demo_handler,
+    unregister_demo_handler,
+)
 from app.llm.types import LLMRequest, Message, TextPart, ToolCallPart, ToolResultPart
 from app.quant.templates import get_template
 
@@ -39,6 +45,7 @@ __all__ = [
     "register_demo_brains",
     "strategy_brain",
     "summary_brain",
+    "unregister_demo_brains",
 ]
 
 ToolCall = tuple[str, Mapping[str, Any]]
@@ -260,7 +267,7 @@ def _adjust_params(key: str, spec: dict[str, Any], prompt: str) -> list[str]:
 
 def _apply_stop(spec: dict[str, Any], prompt: str) -> str | None:
     """A stop given as a percentage ("stop 5%") replaces the template's stop."""
-    match = re.search(r"stop(?:[- ]loss)?[^.\d%]{0,20}?(\d+(?:\.\d+)?)\s*(?:%|percent)", prompt, re.IGNORECASE)
+    match = re.search(r"stop(?:[- ]loss)?[^.,;\d%]{0,12}?(\d+(?:\.\d+)?)\s*(?:%|percent)", prompt, re.IGNORECASE)
     if match is None:
         match = re.search(r"(\d+(?:\.\d+)?)\s*(?:%|percent)\s+(?:trailing\s+)?stop", prompt, re.IGNORECASE)
     if match is None or spec.get("mode") == "rebalance":
@@ -808,10 +815,22 @@ def agent_brain(request: LLMRequest) -> DemoReply | None:
     return DemoReply(text=f"{_NOTE} Reporting.", tool_calls=closing)
 
 
+_BRAINS: Final = (
+    (STRATEGY_FEATURE, strategy_brain),
+    (ANALYSIS_FEATURE, analysis_brain),
+    (COPILOT_FEATURE, copilot_brain),
+    (AGENT_FEATURE, agent_brain),
+    (SUMMARY_FEATURE, summary_brain),
+)
+
+
 def register_demo_brains() -> None:
-    """Register the brains with the demo provider (idempotent; call at application start)."""
-    register_demo_handler(STRATEGY_FEATURE, strategy_brain)
-    register_demo_handler(ANALYSIS_FEATURE, analysis_brain)
-    register_demo_handler(COPILOT_FEATURE, copilot_brain)
-    register_demo_handler(AGENT_FEATURE, agent_brain)
-    register_demo_handler(SUMMARY_FEATURE, summary_brain)
+    """Register the brains with the demo provider (idempotent; called at application start)."""
+    for feature, brain in _BRAINS:
+        register_demo_handler(feature, brain)
+
+
+def unregister_demo_brains() -> None:
+    """Remove the brains again (application shutdown): the demo provider falls back to its defaults."""
+    for feature, _brain in _BRAINS:
+        unregister_demo_handler(feature)

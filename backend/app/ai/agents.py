@@ -492,11 +492,14 @@ class AgentService:
         return await self._sim.worlds.view(user_id, account.world_id)
 
     async def _check(self, user_id: int, account_id: int, data: AgentCreate | AgentUpdate) -> None:
-        """Symbols must exist in the account's world and a named provider must be usable (404 / 422)."""
+        """The account must be the user's, symbols must exist in its world and a named provider must be
+        usable (404 / 422)."""
+        view = await self._world_of(user_id, account_id)
         config = data.config
+        if config is not None and config.universe.mode == "list" and not config.universe.symbols:
+            raise ValidationFailed("Name at least one symbol, or set the universe mode to any.", code="empty_universe")
         if config is not None and config.universe.symbols:
-            market = self._sim.market(await self._world_of(user_id, account_id))
-            known = await market.resolve_many(list(config.universe.symbols))
+            known = await self._sim.market(view).resolve_many(list(config.universe.symbols))
             unknown = [symbol for symbol in config.universe.symbols if symbol not in known]
             if unknown:
                 raise ValidationFailed(
@@ -504,8 +507,6 @@ class AgentService:
                     code="unknown_symbol",
                     details={"symbols": unknown},
                 )
-        if config is not None and config.universe.mode == "list" and not config.universe.symbols:
-            raise ValidationFailed("Name at least one symbol, or set the universe mode to any.", code="empty_universe")
         default = isinstance(data, AgentUpdate) and data.default_provider
         if data.provider_id is not None and not default:
             await self._llm.providers.resolve(user_id, data.provider_id, model=data.model or None, strict=True)

@@ -16,7 +16,7 @@ from app.ai.agents import AgentService
 from app.ai.analyst import AnalystService
 from app.ai.builder import StrategyBuilder
 from app.ai.copilot import ChatService
-from app.ai.demo_handlers import register_demo_brains
+from app.ai.demo_handlers import register_demo_brains, unregister_demo_brains
 from app.ai.proposals import ProposalService
 from app.ai.providers import ProviderService
 from app.ai.schedules import AUTOMATION_KIND, AgentAutomation
@@ -81,6 +81,7 @@ async def _start(ctx: AppContext) -> None:
 
 
 async def _stop(ctx: AppContext) -> None:
+    unregister_demo_brains()
     agents = ctx.services.get("agents")
     if isinstance(agents, AgentService):
         await agents.shutdown()
