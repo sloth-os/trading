@@ -64,6 +64,7 @@ const STAGES: Record<string, string> = {
   calling_model: 'Asking the model',
   validating: 'Validating the draft',
   repairing: 'Repairing the draft',
+  checking_data: 'Checking the data of the symbols',
   drafting: 'Writing the draft',
   done: 'Done',
 }
@@ -76,16 +77,24 @@ export interface Draft {
   spec: StrategySpec
   explanation: string
   assumptions: string[]
+  /** Limits of the draft the model points out itself. */
+  caveats: string[]
+  /** Symbols the model proposes for the test. */
+  suggestedSymbols: string[]
   issues: Issue[]
 }
 
-function toDraft(data: { spec: unknown; explanation?: unknown; assumptions?: unknown; issues?: unknown }): Draft | null {
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
+
+function toDraft(data: { spec: unknown; explanation?: unknown; assumptions?: unknown; caveats?: unknown; suggested_symbols?: unknown; issues?: unknown }): Draft | null {
   if (typeof data.spec !== 'object' || data.spec === null || Array.isArray(data.spec)) return null
   const issues = Array.isArray(data.issues) ? data.issues : []
   return {
     spec: data.spec as StrategySpec,
     explanation: typeof data.explanation === 'string' ? data.explanation : '',
-    assumptions: Array.isArray(data.assumptions) ? data.assumptions.filter((item): item is string => typeof item === 'string') : [],
+    assumptions: strings(data.assumptions),
+    caveats: strings(data.caveats),
+    suggestedSymbols: strings(data.suggested_symbols),
     issues: issues.flatMap((issue): Issue[] => {
       if (typeof issue === 'string') return [{ level: 'warning', path: '$', message: issue }]
       if (typeof issue === 'object' && issue !== null && typeof (issue as Issue).message === 'string') {
@@ -249,6 +258,21 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
                   ))}
                 </ul>
               </section>
+            ) : null}
+            {draft.caveats.length > 0 ? (
+              <section aria-label="Caveats">
+                <h3 className="mb-1 text-sm font-semibold text-fg">Caveats</h3>
+                <ul className="list-disc space-y-1 pl-5 text-sm text-fg">
+                  {draft.caveats.map((caveat, index) => (
+                    <li key={index}>{caveat}</li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+            {draft.suggestedSymbols.length > 0 ? (
+              <p className="text-sm text-fg">
+                <span className="font-medium">Suggested symbols:</span> <span className="font-mono text-xs">{draft.suggestedSymbols.join(', ')}</span>
+              </p>
             ) : null}
             {draft.issues.length > 0 ? (
               <section aria-label="Issues">
