@@ -1,0 +1,67 @@
+{
+ "data": {
+  "asOf": "Thu, Dec 10, 2026",
+  "headers": {
+   "symbol": "SYMBOL",
+   "name": "COMPANY",
+   "ratio": "RATIO",
+   "executionDate": "EFFECTIVE DATE"
+  },
+  "rows": [
+   {
+    "symbol": "GLTR",
+    "name": "abrdn Physical Precious Metals Basket Shares ETF",
+    "ratio": "10 : 1",
+    "executionDate": "12/21/2026"
+   },
+   {
+    "symbol": "IGC",
+    "name": "IGC Pharma, Inc.",
+    "ratio": "1 : 10",
+    "executionDate": "12/15/2026"
+   },
+   {
+    "symbol": "COHX",
+    "name": "Investment Managers Series Trust II Tradr 2X Long COHR Daily E",
+    "ratio": "1 : 4",
+    "executionDate": "12/15/2026"
+   },
+   {
+    "symbol": "ONDU",
+    "name": "Investment Managers Series Trust II Tradr 2X Long ONDS Daily E",
+    "ratio": "1 : 4",
+    "executionDate": "12/15/2026"
+   },
+   {
+    "symbol": "PATX",
+    "name": "Investment Managers Series Trust II Tradr 2X Long PATH Daily E",
+    "ratio": "1 : 4",
+    "executionDate": "12/15/2026"
+   },
+   {
+    "symbol": "WDCX",
+    "name": "Investment Managers Series Trust II Tradr 2X Long WDC Daily ET",
+    "ratio": "1 : 4",
+    "executionDate": "12/15/2026"
+   },
+   {
+    "symbol": "WULX",
+    "name": "Investment Managers Series Trust II Tradr 2X Long WULF Daily E",
+    "ratio": "1 : 4",
+    "executionDate": "12/15/2026"
+   },
+   {
+    "symbol": "ARCX",
+    "name": "Tradr 2X Long ACHR Daily ETF",
+    "ratio": "1 : 4",
+    "executionDate": "12/15/2026"
+   }
+  ]
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

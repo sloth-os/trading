@@ -1,0 +1,70 @@
+{
+ "data": [
+  {
+   "symbol": "AAPL",
+   "companyName": "Apple Inc. Common Stock",
+   "lastSalePrice": "$349.28",
+   "netChange": "-2.99",
+   "percentageChange": "-0.85%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Dec 10, 2026 9:31 AM ET",
+   "lastTradeTimestampDateTime": "2026-12-10T09:31:11.7176607-05:00",
+   "volume": "1,359,170",
+   "assetClass": "STOCKS",
+   "previousClosePrice": 352.27,
+   "openingPrice": 341.9900,
+   "marketStatus": "Market Open"
+  },
+  {
+   "symbol": "MSFT",
+   "companyName": "Microsoft Corporation Common Stock",
+   "lastSalePrice": "$456.74",
+   "netChange": "-1.15",
+   "percentageChange": "-0.25%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Dec 10, 2026 9:31 AM ET",
+   "lastTradeTimestampDateTime": "2026-12-10T09:31:11.7176845-05:00",
+   "volume": "1,306,050",
+   "assetClass": "STOCKS",
+   "previousClosePrice": 457.89,
+   "openingPrice": 544.1100,
+   "marketStatus": "Market Open"
+  },
+  {
+   "symbol": "SPY",
+   "companyName": "State Street SPDR S&P 500 ETF Trust",
+   "lastSalePrice": "$720.35",
+   "netChange": "-4.40",
+   "percentageChange": "-0.61%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Dec 10, 2026 9:31 AM ET",
+   "lastTradeTimestampDateTime": "2026-12-10T09:31:11.7178557-05:00",
+   "volume": "3,886,963",
+   "assetClass": "ETF",
+   "previousClosePrice": 724.75,
+   "openingPrice": 763.0600,
+   "marketStatus": "Market Open"
+  },
+  {
+   "symbol": "COMP",
+   "companyName": "NASDAQ Composite Index",
+   "lastSalePrice": "24,063.38",
+   "netChange": "+37.27",
+   "percentageChange": "+0.16%",
+   "deltaIndicator": "up",
+   "lastTradeTimestamp": "Dec 9, 2026 5:16 PM ET",
+   "lastTradeTimestampDateTime": "2026-12-09T17:16:00",
+   "volume": "",
+   "assetClass": "INDEX",
+   "previousClosePrice": 24026.11,
+   "openingPrice": null,
+   "marketStatus": "Market Open"
+  }
+ ],
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

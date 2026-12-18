@@ -1,0 +1,50 @@
+{
+ "data": {
+  "ModuleTitle": {
+   "label": "Module Title",
+   "value": "Company Description"
+  },
+  "CompanyName": {
+   "label": "Company Name",
+   "value": "Apple Inc."
+  },
+  "Symbol": {
+   "label": "Symbol",
+   "value": "AAPL"
+  },
+  "Address": {
+   "label": "Address",
+   "value": null
+  },
+  "Phone": {
+   "label": "Phone",
+   "value": null
+  },
+  "Industry": {
+   "label": "Industry",
+   "value": "Computer Manufacturing"
+  },
+  "Sector": {
+   "label": "Sector",
+   "value": "Technology"
+  },
+  "Region": {
+   "label": "Region",
+   "value": "North America"
+  },
+  "CompanyDescription": {
+   "label": "Company Description",
+   "value": "Apple revolutionized personal technology with the introduction of the Macintosh in 1984. Today, Apple leads the world in innovation with iPhone, iPad, Mac, AirPods, Apple Watch, and Apple Vision Pro. Apple's six software platforms - iOS, iPadOS, macOS, watchOS, visionOS, and tvOS - provide seamless experiences across all Apple devices and empower people with breakthrough services including the App Store, Apple Music, Apple Pay, iCloud, and Apple TV. Apple's more than 150,000 employees are dedicated to making the best products on earth and to leaving the world better than we found it."
+  },
+  "CompanyUrl": {
+   "label": "Company Url",
+   "value": "https://www.apple.com"
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

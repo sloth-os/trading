@@ -1,0 +1,163 @@
+{
+ "data": {
+  "symbol": "AAPL",
+  "tabs": {
+   "incomeStatementTable": "Income Statement",
+   "balanceSheetTable": "Balance Sheet",
+   "cashFlowTable": "Cash Flow",
+   "financialRatiosTable": "Financial Ratios"
+  },
+  "incomeStatementTable": {
+   "asOf": null,
+   "headers": {
+    "value1": "Period Ending:",
+    "value2": "9/26/2026",
+    "value3": "9/27/2025",
+    "value4": "9/28/2024",
+    "value5": "9/30/2023"
+   },
+   "rows": [
+    {
+     "value1": "Total Revenue",
+     "value2": "$478,834,000",
+     "value3": "$416,161,000",
+     "value4": "$391,035,000",
+     "value5": "$383,285,000"
+    },
+    {
+     "value1": "Cost of Revenue",
+     "value2": "$245,232,000",
+     "value3": "$220,960,000",
+     "value4": "$210,352,000",
+     "value5": "$214,137,000"
+    },
+    {
+     "value1": "Gross Profit",
+     "value2": "$233,602,000",
+     "value3": "$195,201,000",
+     "value4": "$180,683,000",
+     "value5": "$169,148,000"
+    },
+    {
+     "value1": "Operating Expenses",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Research and Development",
+     "value2": "$45,765,000",
+     "value3": "$34,550,000",
+     "value4": "$31,370,000",
+     "value5": "$29,915,000"
+    },
+    {
+     "value1": "Sales, General and Admin.",
+     "value2": "$29,774,000",
+     "value3": "$27,601,000",
+     "value4": "$26,097,000",
+     "value5": "$24,932,000"
+    }
+   ]
+  },
+  "balanceSheetTable": {
+   "asOf": null,
+   "headers": {
+    "value1": "Period Ending:",
+    "value2": "9/26/2026",
+    "value3": "9/27/2025",
+    "value4": "9/28/2024",
+    "value5": "9/30/2023"
+   },
+   "rows": [
+    {
+     "value1": "Current Assets",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Cash and Cash Equivalents",
+     "value2": "$36,305,000",
+     "value3": "$35,934,000",
+     "value4": "$29,943,000",
+     "value5": "$29,965,000"
+    },
+    {
+     "value1": "Short-Term Investments",
+     "value2": "$20,417,000",
+     "value3": "$18,763,000",
+     "value4": "$35,228,000",
+     "value5": "$31,590,000"
+    }
+   ]
+  },
+  "cashFlowTable": {
+   "asOf": null,
+   "headers": {
+    "value1": "Period Ending:",
+    "value2": "9/26/2026",
+    "value3": "9/27/2025",
+    "value4": "9/28/2024",
+    "value5": "9/30/2023"
+   },
+   "rows": [
+    {
+     "value1": "Net Income",
+     "value2": "$132,175,000",
+     "value3": "$112,010,000",
+     "value4": "$93,736,000",
+     "value5": "$96,995,000"
+    },
+    {
+     "value1": "Cash Flows-Operating Activities",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    }
+   ]
+  },
+  "financialRatiosTable": {
+   "asOf": null,
+   "headers": {
+    "value1": "Period Ending:",
+    "value2": "9/26/2026",
+    "value3": "9/27/2025",
+    "value4": "9/28/2024",
+    "value5": "9/30/2023"
+   },
+   "rows": [
+    {
+     "value1": "Liquidity Ratios",
+     "value2": "",
+     "value3": "",
+     "value4": "",
+     "value5": ""
+    },
+    {
+     "value1": "Current Ratio",
+     "value2": "102.31998%",
+     "value3": "89.32929%",
+     "value4": "86.73126%",
+     "value5": "98.80117%"
+    },
+    {
+     "value1": "Quick Ratio",
+     "value2": "93.76218%",
+     "value3": "85.87704%",
+     "value4": "82.60068%",
+     "value5": "94.44422%"
+    }
+   ]
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

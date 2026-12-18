@@ -1,0 +1,70 @@
+{
+ "data": [
+  {
+   "symbol": "AAPL",
+   "companyName": "Apple Inc. Common Stock",
+   "lastSalePrice": "$348.68",
+   "netChange": "-3.59",
+   "percentageChange": "-1.02%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Dec 10, 2026 8:40 AM ET",
+   "lastTradeTimestampDateTime": "2026-12-10T08:40:26.7360412-05:00",
+   "volume": "31,715,296",
+   "assetClass": "STOCKS",
+   "previousClosePrice": 354.0500,
+   "openingPrice": 341.9900,
+   "marketStatus": "Pre Market"
+  },
+  {
+   "symbol": "MSFT",
+   "companyName": "Microsoft Corporation Common Stock",
+   "lastSalePrice": "$454.78",
+   "netChange": "-3.11",
+   "percentageChange": "-0.68%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Dec 10, 2026 8:40 AM ET",
+   "lastTradeTimestampDateTime": "2026-12-10T08:40:26.7361089-05:00",
+   "volume": "26,893,542",
+   "assetClass": "STOCKS",
+   "previousClosePrice": 476.8800,
+   "openingPrice": 544.1100,
+   "marketStatus": "Pre Market"
+  },
+  {
+   "symbol": "SPY",
+   "companyName": "State Street SPDR S&P 500 ETF Trust",
+   "lastSalePrice": "$718.9918",
+   "netChange": "-5.7582",
+   "percentageChange": "-0.79%",
+   "deltaIndicator": "down",
+   "lastTradeTimestamp": "Dec 10, 2026 8:40 AM ET",
+   "lastTradeTimestampDateTime": "2026-12-10T08:40:26.7364385-05:00",
+   "volume": "46,578,774",
+   "assetClass": "ETF",
+   "previousClosePrice": 724.3600,
+   "openingPrice": 763.0600,
+   "marketStatus": "Pre Market"
+  },
+  {
+   "symbol": "COMP",
+   "companyName": "NASDAQ Composite Index",
+   "lastSalePrice": "24,063.38",
+   "netChange": "+37.27",
+   "percentageChange": "+0.16%",
+   "deltaIndicator": "up",
+   "lastTradeTimestamp": "Dec 9, 2026",
+   "lastTradeTimestampDateTime": "2026-12-09T17:16:00",
+   "volume": "6,454,529,436",
+   "assetClass": "INDEX",
+   "previousClosePrice": 24026.11,
+   "openingPrice": null,
+   "marketStatus": "Pre Market"
+  }
+ ],
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}
