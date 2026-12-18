@@ -78,7 +78,12 @@ async def test_keys_are_write_only(stack: AIStack, alice: int) -> None:
     assert API_KEY not in row.api_key_enc
     resolved = await stack.providers.resolve(alice)
     assert resolved.endpoint.api_key == API_KEY
-    for text in (repr(view), repr(resolved), repr(resolved.endpoint), repr(ProviderCreate("n", "openai", api_key=API_KEY))):
+    for text in (
+        repr(view),
+        repr(resolved),
+        repr(resolved.endpoint),
+        repr(ProviderCreate("n", "openai", api_key=API_KEY)),
+    ):
         assert API_KEY not in text
     assert API_KEY not in repr(ProviderUpdate(api_key=API_KEY))
 
@@ -102,7 +107,9 @@ async def test_a_ciphertext_moved_to_another_row_is_useless(
 async def test_changing_the_host_clears_the_key_and_a_path_change_keeps_it(stack: AIStack, alice: int) -> None:
     provider_id = await stack.add_provider(alice)
     await stack.providers.record_learned(provider_id, {"streaming": False})
-    same_host = await stack.providers.update(alice, provider_id, ProviderUpdate(base_url="https://llm.example.com/api/v2"))
+    same_host = await stack.providers.update(
+        alice, provider_id, ProviderUpdate(base_url="https://llm.example.com/api/v2")
+    )
     assert same_host.has_key
     assert (await stack.providers.resolve(alice)).endpoint.api_key == API_KEY
     assert (await _row(stack.db, provider_id)).capabilities == {}, "learned flags belong to the old URL"
@@ -165,7 +172,9 @@ async def test_resolution_order(stack: AIStack, alice: int, bob: int) -> None:
     assert (await stack.providers.resolve(alice)).provider_id == own
     assert not (await stack.providers.resolve(alice)).metered
     explicit = await stack.providers.resolve(alice, second, model="model-z")
-    assert explicit.provider_id == second and explicit.model == "model-z" and explicit.endpoint.key == f"p{second}:model-z"
+    assert (
+        explicit.provider_id == second and explicit.model == "model-z" and explicit.endpoint.key == f"p{second}:model-z"
+    )
     assert (await stack.providers.resolve(alice, shared)).provider_id == shared
 
     # Another user's provider and an unshared system provider are never used: the call falls through.
@@ -217,7 +226,11 @@ async def test_bootstrap_creates_the_system_and_demo_providers_once(stack: AISta
     assert resolved.endpoint.api_key == "sk-ant-system-key-000111222" and resolved.model == "claude-test"
     # Ordinary users see that it exists, not where it points or what protects it.
     seen = {view.name: view for view in await stack.providers.list_for_user(alice)}
-    assert seen["House model"].base_url == "" and seen["House model"].api_key_hint == "" and not seen["House model"].editable
+    assert (
+        seen["House model"].base_url == ""
+        and seen["House model"].api_key_hint == ""
+        and not seen["House model"].editable
+    )
     assert seen[DEMO_PROVIDER_NAME].demo
     with pytest.raises(Conflict):
         await stack.providers.delete(None, next(view.id for view in system if view.demo))
@@ -241,7 +254,10 @@ async def test_connection_test_is_recorded_metered_and_redacted(
     for text in (bad.report.message, row.last_error, caplog.text):
         assert API_KEY not in text
     usage = await stack.usage_rows()
-    assert [(item.feature, item.status, item.error_code) for item in usage] == [("test", "ok", ""), ("test", "error", "auth")]
+    assert [(item.feature, item.status, item.error_code) for item in usage] == [
+        ("test", "ok", ""),
+        ("test", "error", "auth"),
+    ]
 
 
 async def test_probe_uses_the_stored_key_only_for_the_same_host(stack: AIStack, alice: int, bob: int) -> None:
@@ -253,7 +269,12 @@ async def test_probe_uses_the_stored_key_only_for_the_same_host(stack: AIStack, 
     assert same.report.ok and same.base_url == BASE_URL and stack.factory.endpoints[-1].api_key == API_KEY
     stack.factory.script("pong")
     await stack.providers.probe(
-        alice, protocol="openai", base_url="https://elsewhere.example.org/v1", model="m", owner_id=alice, provider_id=provider_id
+        alice,
+        protocol="openai",
+        base_url="https://elsewhere.example.org/v1",
+        model="m",
+        owner_id=alice,
+        provider_id=provider_id,
     )
     assert stack.factory.endpoints[-1].api_key == ""
     with pytest.raises(NotFound):

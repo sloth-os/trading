@@ -38,7 +38,9 @@ async def h(db: Database, settings: Settings) -> AsyncIterator[Harness]:
     harness = await make_harness(db, settings, WALL_NOW)
     for symbol in ("AAA", "SPY"):
         await harness.market.add_instrument(symbol)
-        harness.market.set_bars(symbol, HISTORY_START, [_price(i) * (1.0 if symbol == "AAA" else 0.9) for i in range(SESSIONS)])
+        harness.market.set_bars(
+            symbol, HISTORY_START, [_price(i) * (1.0 if symbol == "AAA" else 0.9) for i in range(SESSIONS)]
+        )
         harness.market.set_quote(symbol, _price(SESSIONS - 1))
     yield harness
     await harness.sim.stop()
@@ -78,20 +80,32 @@ def _broken() -> dict[str, Any]:
 async def test_a_valid_draft_is_returned_after_one_call(h: Harness, stack: AIStack, builder: StrategyBuilder) -> None:
     stack.factory.script(_draft(TREND))
     stages: list[str] = []
-    request = BuildRequest(prompt="Trend following on AAA", current_spec={"name": "old"}, backtest_metrics={"sharpe": 0.4})
+    request = BuildRequest(
+        prompt="Trend following on AAA", current_spec={"name": "old"}, backtest_metrics={"sharpe": 0.4}
+    )
     result = await builder.build(h.alice, request, on_status=stages.append)
     assert result.valid and result.stop_reason == "end_turn" and result.spec is not None
     assert result.spec["universe"] == ["AAA"] and result.spec["sizing"]["max_positions"] == 1
     assert result.suggested_symbols == ["AAA"] and result.explanation.startswith("Follows")
     assert not [issue for issue in result.issues if issue["level"] == "error"]
     assert stages == ["calling_model", "validating", "checking_data"]
-    assert result.model == "model-x" and result.provider["name"] == "Mine" and "api_key" not in json.dumps(result.provider)
+    assert (
+        result.model == "model-x" and result.provider["name"] == "Mine" and "api_key" not in json.dumps(result.provider)
+    )
     (sent,) = stack.factory.requests
     assert sent.system.startswith("[feature: strategy]\n") and "sma(x, n)" in sent.system
     assert "Trend following on AAA" in sent.messages[0].text and '"sharpe":0.4' in sent.messages[0].text
     assert not sent.tools, "the builder gets no tools"
     assert [(row.feature, row.status) for row in await stack.usage_rows()] == [("strategy", "ok")]
-    assert set(result.draft()) == {"spec", "explanation", "assumptions", "suggested_symbols", "caveats", "issues", "valid"}
+    assert set(result.draft()) == {
+        "spec",
+        "explanation",
+        "assumptions",
+        "suggested_symbols",
+        "caveats",
+        "issues",
+        "valid",
+    }
 
 
 async def test_validation_errors_go_back_to_the_model_for_repair(
@@ -113,7 +127,11 @@ async def test_after_two_repair_rounds_the_invalid_draft_is_returned_with_its_er
 ) -> None:
     stack.factory.script(_draft(_broken()), _draft(_broken()), _draft(_broken()), _draft(TREND))
     result = await builder.build(h.alice, BuildRequest(prompt="Trend following"))
-    assert not result.valid and result.spec is not None and result.spec["signals"]["long_entry"].endswith("no_such_indicator")
+    assert (
+        not result.valid
+        and result.spec is not None
+        and result.spec["signals"]["long_entry"].endswith("no_such_indicator")
+    )
     assert any(issue["level"] == "error" and issue["path"] == "$.signals.long_entry" for issue in result.issues)
     assert len(stack.factory.requests) == 3, "one call plus two repair rounds, never more"
     assert [row.status for row in await stack.usage_rows()] == ["ok", "ok", "error"]

@@ -85,7 +85,9 @@ class OrderArgs(ToolArgs):
             notional=_decimal(self.notional, 2),
             limit_price=_decimal(self.limit_price, _PRICE_PLACES),
             stop_price=_decimal(self.stop_price, _PRICE_PLACES),
-            trail_percent=None if self.trail_percent is None else Decimal(str(round(self.trail_percent, 4))) / Decimal(100),
+            trail_percent=None
+            if self.trail_percent is None
+            else Decimal(str(round(self.trail_percent, 4))) / Decimal(100),
             tif=TimeInForce(self.time_in_force or "day"),
             reduce_only=reduce_only,
             source=ctx.source,

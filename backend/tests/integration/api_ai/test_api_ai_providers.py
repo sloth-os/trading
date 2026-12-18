@@ -22,14 +22,26 @@ async def test_provider_crud_never_returns_the_key(user_client: ApiClient, other
     own, demo = listed.json()
     assert own["id"] == provider_id and demo["demo"] and demo["system"] and not demo["editable"]
 
-    patched = await user_client.patch(f"{API}/llm/providers/{provider_id}", json={"default_model": "model-y", "params": {"effort": "low"}})
+    patched = await user_client.patch(
+        f"{API}/llm/providers/{provider_id}", json={"default_model": "model-y", "params": {"effort": "low"}}
+    )
     assert patched.status_code == 200 and patched.json()["default_model"] == "model-y" and patched.json()["has_key"]
-    moved = await user_client.patch(f"{API}/llm/providers/{provider_id}", json={"base_url": "https://other.example.org/v1"})
+    moved = await user_client.patch(
+        f"{API}/llm/providers/{provider_id}", json={"base_url": "https://other.example.org/v1"}
+    )
     assert moved.status_code == 200 and not moved.json()["has_key"] and moved.json()["api_key_hint"] == ""
 
-    assert (await user_client.post(f"{API}/llm/providers", json={**PROVIDER, "name": "Two", "key": "x"})).status_code == 422
-    insecure = await user_client.post(f"{API}/llm/providers", json={**PROVIDER, "name": "Plain", "base_url": "http://llm.example.com/v1"})
-    assert insecure.status_code == 422 and insecure.json()["error"]["code"] == "invalid_base_url" and API_KEY not in insecure.text
+    assert (
+        await user_client.post(f"{API}/llm/providers", json={**PROVIDER, "name": "Two", "key": "x"})
+    ).status_code == 422
+    insecure = await user_client.post(
+        f"{API}/llm/providers", json={**PROVIDER, "name": "Plain", "base_url": "http://llm.example.com/v1"}
+    )
+    assert (
+        insecure.status_code == 422
+        and insecure.json()["error"]["code"] == "invalid_base_url"
+        and API_KEY not in insecure.text
+    )
     duplicate = await user_client.post(f"{API}/llm/providers", json=PROVIDER)
     assert duplicate.status_code == 409 and duplicate.json()["error"]["code"] == "already_exists"
 
@@ -62,7 +74,9 @@ async def test_api_tokens_never_reach_provider_routes(
         await bearer.delete(f"{API}/llm/providers/{provider_id}"),
         await bearer.post(f"{API}/llm/providers/{provider_id}/test"),
         await bearer.get(f"{API}/llm/providers/{provider_id}/models"),
-        await bearer.post(f"{API}/llm/providers/probe", json={"protocol": "openai", "base_url": "https://x.example.com"}),
+        await bearer.post(
+            f"{API}/llm/providers/probe", json={"protocol": "openai", "base_url": "https://x.example.com"}
+        ),
         await bearer.get(f"{API}/admin/llm/providers"),
     ):
         assert response.status_code == 403, response.text
@@ -74,7 +88,12 @@ async def test_api_tokens_never_reach_provider_routes(
 
 
 async def test_a_private_address_is_refused_by_the_egress_guard(user_client: ApiClient, context: AppContext) -> None:
-    for address in ("https://10.0.0.5/v1", "https://127.0.0.1:8443/v1", "https://[::1]/v1", "https://169.254.169.254/v1"):
+    for address in (
+        "https://10.0.0.5/v1",
+        "https://127.0.0.1:8443/v1",
+        "https://[::1]/v1",
+        "https://169.254.169.254/v1",
+    ):
         probe = await user_client.post(
             f"{API}/llm/providers/probe",
             json={"protocol": "openai", "base_url": address, "api_key": API_KEY, "model": "m"},
@@ -84,7 +103,8 @@ async def test_a_private_address_is_refused_by_the_egress_guard(user_client: Api
         assert not body["ok"] and body["error_kind"] == "egress_blocked" and body["hint"], address
         assert API_KEY not in probe.text
     listing = await user_client.post(
-        f"{API}/llm/providers/probe", json={"protocol": "anthropic", "base_url": "https://192.168.1.10", "api_key": API_KEY}
+        f"{API}/llm/providers/probe",
+        json={"protocol": "anthropic", "base_url": "https://192.168.1.10", "api_key": API_KEY},
     )
     assert listing.status_code == 200 and listing.json()["error_kind"] == "egress_blocked"
     plain = await user_client.post(
@@ -122,9 +142,13 @@ async def test_administrators_manage_system_providers(
     # Users may use it, see that it exists, and learn nothing else about it.
     seen = {item["name"]: item for item in (await user_client.get(f"{API}/llm/providers")).json()}
     house = seen["House model"]
-    assert house["base_url"] == "" and house["request_url"] == "" and house["api_key_hint"] == "" and not house["editable"]
+    assert (
+        house["base_url"] == "" and house["request_url"] == "" and house["api_key_hint"] == "" and not house["editable"]
+    )
     for response in (
-        await user_client.patch(f"{API}/llm/providers/{system['id']}", json={"base_url": "https://evil.example.net/v1"}),
+        await user_client.patch(
+            f"{API}/llm/providers/{system['id']}", json={"base_url": "https://evil.example.net/v1"}
+        ),
         await user_client.delete(f"{API}/llm/providers/{system['id']}"),
         await user_client.post(f"{API}/llm/providers/{system['id']}/test"),
     ):

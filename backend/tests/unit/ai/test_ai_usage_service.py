@@ -73,7 +73,9 @@ async def test_failures_refusals_and_learned_flags_are_recorded(stack: AIStack, 
         await stack.llm.complete(call, _request())
     assert llm_app_error(failed.value).status_code == 502 and llm_app_error(failed.value).code == "llm_upstream_error"
 
-    stack.factory.script(ScriptStep(text="I can't help with that.", stop=StopReason.REFUSAL, learned={"streaming": False}))
+    stack.factory.script(
+        ScriptStep(text="I can't help with that.", stop=StopReason.REFUSAL, learned={"streaming": False})
+    )
     outcome, _result = await stack.llm.structured(await stack.llm.begin(alice, "analysis"), _request(), Answer)
     assert isinstance(outcome, Refused)
 
@@ -138,7 +140,9 @@ async def test_yesterdays_usage_does_not_count(stack: AIStack, alice: int, db: D
         user_id=alice, feature="chat", protocol="openai", model="m", shared=True, usage=Usage(input_tokens=400)
     )
     await old.record([record])
-    await today.record([record, UsageRecord(user_id=alice, feature="agent", protocol="openai", model="m", status="error")])
+    await today.record(
+        [record, UsageRecord(user_id=alice, feature="agent", protocol="openai", model="m", status="error")]
+    )
     status = await today.quota(alice)
     assert status.used == 400 and status.resets_at == datetime(2025, 3, 11, tzinfo=UTC)
     report = await today.report(alice, days=7)
@@ -184,7 +188,11 @@ async def test_concurrent_calls_of_one_user_are_capped(stack: AIStack, alice: in
 @pytest.mark.settings(llm_default_daily_token_limit=500)
 async def test_tool_loop_is_metered_per_request_and_bounded_by_the_allowance(stack: AIStack, alice: int) -> None:
     await stack.add_provider(None, name="Shared", shared=True)
-    tool = ToolSpec(name="ping", description="ping", input_schema={"type": "object", "properties": {}, "required": [], "additionalProperties": False})
+    tool = ToolSpec(
+        name="ping",
+        description="ping",
+        input_schema={"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+    )
     heavy = Usage(input_tokens=300, output_tokens=300)
     stack.factory.script(
         ScriptStep(tool_calls=[("ping", {})], usage=heavy),
