@@ -49,7 +49,9 @@ __all__ = ["PLUGIN_MODULES", "build_registry", "create_app"]
 log = logging.getLogger(__name__)
 
 #: Modules exposing ``register(registry: Registry) -> None``, in start-up order. One line per package.
-PLUGIN_MODULES: tuple[str, ...] = ()
+PLUGIN_MODULES: tuple[str, ...] = (
+    "app.llm.factory",  # ctx.llm_factory: guarded HTTP client and LLM clients
+)
 
 _SESSION_PURGE_INTERVAL_SECONDS = 6 * 3600.0
 
