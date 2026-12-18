@@ -56,6 +56,14 @@ class VirtualTime:
             await self._tick.wait()
 
 
+async def wait_until(condition: Callable[[], bool], limit: float = 5.0) -> None:
+    """Yields to the event loop until ``condition`` holds (work that involves real I/O, such as a
+    database read, needs more than a few loop iterations). Fails after ``limit`` seconds."""
+    async with asyncio.timeout(limit):
+        while not condition():  # noqa: ASYNC110 - the condition is arbitrary state, not an event
+            await asyncio.sleep(0.001)
+
+
 async def settle(rounds: int = 20) -> None:
     """Lets every ready task run."""
     for _ in range(rounds):
@@ -138,6 +146,9 @@ class FakeProvider(BaseProvider):
         self.divisor = 1.0
         #: Sessions after this date are not published yet (``None`` = everything up to the clock).
         self.published_until: date | None = None
+        #: Return bars up to the clock's date even when the caller asked for less (a source that
+        #: already shows the session in progress).
+        self.overshoot = False
         self.quote_overrides: dict[str, dict[str, Any]] = {}
         self.split_list: list[ActionData] = []
         self.dividend_list: list[ActionData] = []
@@ -207,6 +218,8 @@ class FakeProvider(BaseProvider):
             return BarData(symbol=instrument.symbol, source=self.name)
         today = self.clock().date()
         last = min(end, today if self.published_until is None else self.published_until)
+        if self.overshoot:
+            last = today
         return synthetic_history(
             instrument.symbol,
             start,

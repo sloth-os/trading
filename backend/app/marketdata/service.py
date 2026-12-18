@@ -105,6 +105,8 @@ RATES_TIMEFRAME: Final = "rate"
 OVERLAP_SESSIONS: Final = 10
 #: Stored and fresh closes within this relative distance are the same price (vendors round differently).
 PRICE_TOLERANCE: Final = 0.02
+#: How far the per-session ratios of a rewritten history may spread and still be one common ratio.
+RATIO_TOLERANCE: Final = 0.003
 #: Smallest relative change of a whole history that is treated as a split (a 3 % stock dividend).
 MIN_SPLIT_CHANGE: Final = 0.03
 
@@ -208,7 +210,10 @@ def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
         return OverlapCheck(VERDICT_MISMATCH)
     head = ratios[:rewritten]
     ratio = float(np.median(head))
-    common = bool(np.all(np.abs(head / ratio - 1.0) <= PRICE_TOLERANCE))
+    # One source rewrites all sessions by exactly the same factor; only rounding to cents on both
+    # sides may blur it, which matters more the lower the price is.
+    lower = np.minimum(stored.close[in_stored], fresh.close[in_fresh])[:rewritten]
+    common = bool(np.all(np.abs(head / ratio - 1.0) <= np.maximum(RATIO_TOLERANCE, 0.011 / lower)))
     if not common or not math.isfinite(ratio) or ratio <= 0 or abs(math.log(ratio)) < math.log1p(MIN_SPLIT_CHANGE):
         return OverlapCheck(VERDICT_MISMATCH)
     ex_date = epoch_to_date(int(stored.ts[in_stored[rewritten]])) if rewritten < len(same) else None
