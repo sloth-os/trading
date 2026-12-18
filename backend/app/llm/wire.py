@@ -102,9 +102,8 @@ _TOOL_CHOICE_INSTRUCTIONS = {
 class StreamAccumulator(Protocol):
     """What the attempt loop needs from a protocol's accumulator."""
 
+    #: Chunks, events or bodies fed so far; zero after a streamed request means a non-SSE body.
     received: int
-    model: str
-    saw_output: bool
 
     def feed(self, chunk: Mapping[str, Any]) -> list[StreamEvent]: ...
 
