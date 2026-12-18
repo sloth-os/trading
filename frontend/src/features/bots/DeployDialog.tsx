@@ -53,6 +53,11 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
+  // The header's account may arrive after the dialog opened (a direct link): adopt it while nothing is chosen.
+  useEffect(() => {
+    if (open && accountId) setAccount((current) => (current === '' ? String(accountId) : current))
+  }, [open, accountId])
+
   const accountOptions = useMemo(() => {
     const worldName = new Map((worlds.data ?? []).map((world) => [world.id, world.kind === 'live' ? 'Live world' : world.name]))
     return (accounts.data ?? []).map((item) => ({ value: String(item.id), label: `${item.name} · ${worldName.get(item.world_id) ?? `World ${item.world_id}`}`, disabled: item.automation !== null && item.automation !== undefined }))

@@ -89,7 +89,7 @@ export function AppShell({ registry }: { registry: Registry }) {
             <aside className="hidden w-14 shrink-0 overflow-y-auto border-r border-line bg-surface md:block lg:w-52">
               <SidebarNav entries={registry.nav} variant="rail" />
             </aside>
-            <main id="main" ref={main} tabIndex={-1} className="flex min-w-0 flex-1 flex-col overflow-y-auto outline-none">
+            <main id="main" ref={main} tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col overflow-y-auto outline-none">
               <div className="mx-auto w-full max-w-[90rem] flex-1 p-4 lg:p-6">
                 <ErrorBoundary resetKey={location.key}>
                   <Outlet />

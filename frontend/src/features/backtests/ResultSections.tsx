@@ -151,6 +151,7 @@ export function TradesTable({ trades, currency = 'USD', loading, error, onRetry,
     {
       id: 'symbol',
       header: 'Symbol',
+      nowrap: true,
       sortValue: (row) => row.symbol,
       cell: (row) =>
         onSelectSymbol ? (
@@ -278,7 +279,7 @@ export function TradesSection({ trades, series, start, end, currency = 'USD', lo
 export function ContributionSection({ rows, currency = 'USD', loading, error, onRetry }: { rows: readonly SymbolResult[] | null | undefined; currency?: string; loading?: boolean; error?: unknown; onRetry?: () => void }) {
   const sorted = useMemo(() => [...(rows ?? [])].sort((a, b) => b.contribution - a.contribution), [rows])
   const columns: Column<SymbolResult>[] = [
-    { id: 'symbol', header: 'Symbol', cell: (row) => <span className="font-mono">{row.symbol}</span> },
+    { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <span className="font-mono">{row.symbol}</span> },
     { id: 'trades', header: 'Trades', align: 'right', cell: (row) => formatNumber(row.trades, { decimals: 0 }) },
     { id: 'win', header: 'Win rate', align: 'right', cell: (row) => (row.win_rate === null ? '—' : formatPercent(row.win_rate, { decimals: 0 })) },
     { id: 'pnl', header: 'Profit / loss', align: 'right', cell: (row) => <Change value={row.pnl} kind="money" currency={currency} /> },

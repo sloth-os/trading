@@ -49,6 +49,8 @@ const period = (range: readonly [string, string] | null | undefined) => (range ?
 export function CandidatesTable({ rows, objective, inSample, outOfSample, benchmark, onApply }: CandidatesTableProps) {
   if (rows.length === 0) return <EmptyState compact title="No candidate" description="No parameter set made enough trades to be ranked. Lower the minimum number of trades or widen the period." />
   const objectiveText = (value: number | null) => (value === null ? '—' : isPercentObjective(objective) ? formatPercent(value, { sign: 'always' }) : formatNumber(value, { decimals: 2 }))
+  // Sharpe and total return already have a column in each sample: a separate objective column would repeat it.
+  const showObjective = objective !== 'sharpe' && objective !== 'total_return'
   const hasBenchmark = typeof benchmark?.in_sample === 'number' || typeof benchmark?.out_of_sample === 'number'
   return (
     <Table>
@@ -61,9 +63,11 @@ export function CandidatesTable({ rows, objective, inSample, outOfSample, benchm
           <Th rowSpan={2} scope="col">
             Parameters
           </Th>
-          <Th rowSpan={2} scope="col" align="right">
-            {objectiveLabel(objective)} (in sample)
-          </Th>
+          {showObjective ? (
+            <Th rowSpan={2} scope="col" align="right">
+              {objectiveLabel(objective)} (in sample)
+            </Th>
+          ) : null}
           <Th colSpan={4} scope="colgroup" align="center" className="border-l border-line">
             In sample <span className="font-normal text-subtle">{period(inSample)}</span>
           </Th>
@@ -102,7 +106,7 @@ export function CandidatesTable({ rows, objective, inSample, outOfSample, benchm
               ) : null}
               {!trial.eligible ? <Badge className="ml-2">Too few trades</Badge> : null}
             </Td>
-            <Td align="right">{objectiveText(trial.objective)}</Td>
+            {showObjective ? <Td align="right">{objectiveText(trial.objective)}</Td> : null}
             <SampleCells stats={trial.in_sample} lead />
             <SampleCells stats={trial.out_of_sample} lead />
             {onApply ? (
@@ -116,7 +120,7 @@ export function CandidatesTable({ rows, objective, inSample, outOfSample, benchm
         ))}
         {hasBenchmark ? (
           <Tr>
-            <Td colSpan={3} className="text-muted">
+            <Td colSpan={showObjective ? 3 : 2} className="text-muted">
               Benchmark, bought and held
             </Td>
             <Td align="right" className="border-l border-line">

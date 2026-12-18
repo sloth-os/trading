@@ -154,6 +154,8 @@ function summaryOf(run: DeploymentRun): string {
 
 function ConfigurationCard({ bot, accountName }: { bot: Deployment; accountName: string }) {
   const params = Object.entries(bot.params ?? {})
+  const universe = (bot.spec as { universe?: unknown }).universe
+  const symbols = bot.symbols.length > 0 ? bot.symbols : Array.isArray(universe) ? (universe as string[]) : []
   return (
     <Card title="Configuration">
       <KeyValueList
@@ -171,7 +173,7 @@ function ConfigurationCard({ bot, accountName }: { bot: Deployment; accountName:
               ),
           },
           { label: 'Account', value: accountName },
-          { label: 'Symbols', value: <span className="font-mono text-xs break-words">{bot.symbols.join(', ') || '—'}</span> },
+          { label: 'Symbols', value: <span className="font-mono text-xs break-words">{symbols.join(', ') || '—'}</span>, hint: bot.symbols.length === 0 && symbols.length > 0 ? 'The strategy’s universe' : undefined },
           { label: 'Parameter overrides', value: params.length > 0 ? <span className="font-mono text-xs">{params.map(([name, value]) => `${name} = ${String(value)}`).join(', ')}</span> : 'None' },
           { label: 'Last evaluated bar', value: bot.last_run_ts ? <Time value={bot.last_run_ts} /> : 'Not yet' },
           { label: 'Deployed', value: <Time value={bot.created_at} /> },
