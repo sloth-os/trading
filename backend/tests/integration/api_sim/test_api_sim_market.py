@@ -1,0 +1,234 @@
+"""Market data routes and watchlists over HTTP: world-aware reads without look-ahead."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from typing import Any
+
+import numpy as np
+
+from app.api.routers.market import dividend_adjusted
+from app.api.routers.worlds import get_simulator
+from app.api.state import AppContext
+from app.marketdata.types import ActionData, BarData
+from tests.conftest import API, ApiClient
+from tests.integration.api_sim.support import SYMBOL, create_world, step
+
+MARKET = f"{API}/market"
+WORLD_CLOSE = datetime(2023, 3, 1, 21, tzinfo=UTC)
+
+
+def bar_dates(payload: dict[str, Any]) -> list[date]:
+    return [datetime.fromtimestamp(bar["t"], UTC).date() for bar in payload["bars"]]
+
+
+async def test_search_and_instrument_detail_follow_the_world(user_client: ApiClient) -> None:
+    world = await create_world(user_client)
+    params = {"world_id": world["id"]}
+
+    hits = (await user_client.get(f"{MARKET}/search", params={"q": "syn", "limit": 3, **params})).json()
+    assert len(hits) == 3 and all(hit["symbol"].startswith("SYN-") for hit in hits)
+    assert {"symbol", "name", "exchange", "asset_class", "currency", "known"} <= set(hits[0])
+    assert (await user_client.get(f"{MARKET}/search", params={"q": ""})).status_code == 422
+
+    detail = (await user_client.get(f"{MARKET}/instruments/syn-alfa", params=params)).json()
+    assert detail["symbol"] == SYMBOL and detail["synthetic"] and detail["world_id"] == world["id"]
+    assert detail["coverage"]["last_date"] == "2023-03-01" and detail["coverage"]["bars"] > 250
+    live = (await user_client.get(f"{MARKET}/instruments/{SYMBOL}")).json()
+    assert live["world_id"] == 1 and live["coverage"]["last_date"] > "2023-03-01"
+
+    outside = await user_client.get(f"{MARKET}/instruments/AAPL", params=params)
+    assert outside.status_code == 404 and outside.json()["error"]["code"] == "unknown_symbol"
+
+
+async def test_quotes_report_missing_symbols_and_cap_the_request(user_client: ApiClient) -> None:
+    world = await create_world(user_client)
+    params = {"symbols": "syn-alfa, AAPL,SYN-MKTX,syn-alfa", "world_id": world["id"]}
+
+    body = (await user_client.get(f"{MARKET}/quotes", params=params)).json()
+    assert [quote["symbol"] for quote in body["quotes"]] == [SYMBOL, "SYN-MKTX"] and body["missing"] == ["AAPL"]
+    quote = body["quotes"][0]
+    assert (
+        quote["ts"] == "2023-03-01T21:00:00Z" and quote["market_state"] == "closed" and quote["source"] == "synthetic"
+    )
+    assert isinstance(quote["price"], float) and quote["bid"] is None
+
+    too_many = ",".join(f"SYN-{index:04d}" for index in range(51))
+    rejected = await user_client.get(f"{MARKET}/quotes", params={"symbols": too_many})
+    assert rejected.status_code == 422 and rejected.json()["error"]["code"] == "too_many_symbols"
+    empty = await user_client.get(f"{MARKET}/quotes", params={"symbols": " , "})
+    assert empty.status_code == 422 and empty.json()["error"]["code"] == "invalid_symbols"
+
+
+async def test_live_quotes_register_the_callers_interest(user_client: ApiClient, context: AppContext) -> None:
+    world = await create_world(user_client)
+    watched: list[tuple[list[str], int]] = []
+    live = get_simulator(context).live
+    original = live.watch
+
+    def record(symbols: Any, *, user_id: int) -> Any:
+        watched.append((list(symbols), user_id))
+        return original(symbols, user_id=user_id)
+
+    live.watch = record
+    try:
+        await user_client.get(f"{MARKET}/quotes", params={"symbols": SYMBOL, "world_id": world["id"]})
+        assert watched == []
+        body = (await user_client.get(f"{MARKET}/quotes", params={"symbols": "syn-mktx,SYN-ALFA"})).json()
+    finally:
+        live.watch = original
+    assert body["world_id"] == 1 and len(body["quotes"]) == 2
+    assert watched == [([SYMBOL, "SYN-MKTX"], user_client.user["id"])]
+
+
+async def test_market_reads_in_a_replay_world_never_look_ahead(user_client: ApiClient) -> None:
+    world = await create_world(user_client)
+    params = {"symbol": SYMBOL, "world_id": world["id"]}
+
+    asked_beyond = (await user_client.get(f"{MARKET}/bars", params={**params, "end": "2023-04-20", "limit": 5})).json()
+    assert bar_dates(asked_beyond)[-1] == date(2023, 3, 1) and len(asked_beyond["bars"]) == 5
+    future_only = (await user_client.get(f"{MARKET}/bars", params={**params, "start": "2023-03-02"})).json()
+    assert future_only["bars"] == []
+    live_bars = (await user_client.get(f"{MARKET}/bars", params={"symbol": SYMBOL, "limit": 5})).json()
+    assert bar_dates(live_bars)[-1] > date(2023, 4, 28)
+
+    overlay = {"name": "fast", "expr": "sma(close, 3)"}
+    indicators = (
+        await user_client.post(
+            f"{MARKET}/indicators",
+            json={
+                "symbol": SYMBOL,
+                "world_id": world["id"],
+                "end": "2023-04-20",
+                "limit": 10,
+                "expressions": [overlay],
+            },
+        )
+    ).json()
+    assert datetime.fromtimestamp(indicators["t"][-1], UTC).date() == date(2023, 3, 1)
+    closes = [bar["c"] for bar in asked_beyond["bars"]]
+    assert abs(indicators["series"][0]["values"][-1] - sum(closes[-3:]) / 3) < 1e-9
+
+    quote = (await user_client.get(f"{MARKET}/quotes", params={"symbols": SYMBOL, "world_id": world["id"]})).json()
+    assert quote["quotes"][0]["price"] == closes[-1]
+    assert datetime.fromisoformat(quote["quotes"][0]["ts"]) <= WORLD_CLOSE
+    clock = (await user_client.get(f"{MARKET}/clock", params={"world_id": world["id"]})).json()
+    assert (clock["kind"], clock["now_ts"], clock["last_session"]) == ("replay", "2023-03-01T21:00:00Z", "2023-03-01")
+    assert clock["next_open_ts"] == "2023-03-02T14:30:00Z" and clock["status"] == "paused"
+    assert (await user_client.get(f"{MARKET}/news", params={"world_id": world["id"]})).json() == []
+    fundamentals = (await user_client.get(f"{MARKET}/fundamentals/{SYMBOL}", params={"world_id": world["id"]})).json()
+    assert fundamentals["financials"] == {} and fundamentals["withheld"]
+    assert "beta" not in fundamentals["profile"]
+
+    await step(user_client, world["id"])
+    after = (await user_client.get(f"{MARKET}/bars", params={**params, "limit": 2})).json()
+    assert bar_dates(after) == [date(2023, 3, 1), date(2023, 3, 2)]
+    assert after["bars"][0]["c"] == closes[-1]
+
+
+async def test_bars_validate_their_window_and_basis(user_client: ApiClient) -> None:
+    world = await create_world(user_client)
+    params = {"symbol": SYMBOL, "world_id": world["id"], "limit": 30}
+
+    split = (await user_client.get(f"{MARKET}/bars", params=params)).json()
+    total = (await user_client.get(f"{MARKET}/bars", params={**params, "basis": "total"})).json()
+    assert (split["basis"], total["basis"]) == ("split", "total") and len(total["bars"]) == 30
+    assert total["bars"][-1] == split["bars"][-1]
+    assert all(adjusted["c"] <= raw["c"] for adjusted, raw in zip(total["bars"], split["bars"], strict=True))
+    assert split["bars"] == sorted(split["bars"], key=lambda bar: bar["t"])
+
+    for bad in ({"timeframe": "1h"}, {"basis": "raw"}, {"limit": 0}):
+        assert (await user_client.get(f"{MARKET}/bars", params={**params, **bad})).status_code == 422
+    reversed_range = await user_client.get(
+        f"{MARKET}/bars", params={**params, "start": "2023-02-01", "end": "2023-01-01"}
+    )
+    assert reversed_range.status_code == 422
+
+
+def test_dividend_adjustment_scales_the_bars_before_the_ex_date() -> None:
+    days = [date(2024, 1, day) for day in (2, 3, 4, 5)]
+    ts = np.asarray([int(datetime(d.year, d.month, d.day, tzinfo=UTC).timestamp()) for d in days], dtype=np.int64)
+    close = np.asarray([100.0, 100.0, 98.0, 99.0])
+    bars = BarData(symbol="XYZ", timeframe="1d", ts=ts, open=close, high=close, low=close, close=close, volume=close)
+    dividend = ActionData(symbol="XYZ", ex_date=days[2], kind="dividend", value=2.0)
+
+    adjusted = dividend_adjusted(bars, [dividend])
+
+    assert adjusted.close.tolist() == [98.0, 98.0, 98.0, 99.0]
+    assert adjusted.volume.tolist() == close.tolist()
+    before_history = ActionData(symbol="XYZ", ex_date=date(2023, 12, 1), kind="dividend", value=2.0)
+    assert dividend_adjusted(bars, [before_history]).close.tolist() == close.tolist()
+
+
+async def test_indicators_report_errors_per_expression(user_client: ApiClient) -> None:
+    world = await create_world(user_client)
+    expressions = [
+        {"name": "trend", "expr": "sma(close, n)"},
+        {"name": "broken", "expr": "sma(close"},
+        {"name": "signal", "expr": "close > sma(close, 3)"},
+        {"name": "unknown", "expr": "nope(close)"},
+    ]
+    request = {"symbol": SYMBOL, "world_id": world["id"], "limit": 4, "expressions": expressions, "params": {"n": 5}}
+
+    response = await user_client.post(f"{MARKET}/indicators", json=request)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    trend, broken, signal, unknown = body["series"]
+    assert len(body["t"]) == 4 and body["symbol"] == SYMBOL
+    assert trend["ok"] and trend["type"] == "series" and trend["warmup"] == 4 and len(trend["values"]) == 4
+    assert all(isinstance(value, float) for value in trend["values"])
+    assert not broken["ok"] and broken["values"] is None and isinstance(broken["error"]["position"], int)
+    assert signal["ok"] and signal["type"] == "bool" and set(signal["values"]) <= {0.0, 1.0}
+    assert not unknown["ok"] and "nope" in unknown["error"]["message"]
+
+    nine = [{"name": f"e{index}", "expr": "close"} for index in range(9)]
+    assert (await user_client.post(f"{MARKET}/indicators", json={**request, "expressions": nine})).status_code == 422
+    assert (await user_client.post(f"{MARKET}/indicators", json={**request, "expressions": []})).status_code == 422
+
+
+async def test_watchlists_crud_and_overview_movers(user_client: ApiClient) -> None:
+    lists = f"{API}/watchlists"
+    created = await user_client.post(lists, json={"name": " Tech ", "symbols": ["syn-alfa", "SYN-MKTX"]})
+    assert created.status_code == 201, created.text
+    tech = created.json()
+    assert tech["name"] == "Tech" and [item["symbol"] for item in tech["items"]] == [SYMBOL, "SYN-MKTX"]
+    assert tech["items"][0]["name"] and tech["items"][0]["added_at"].endswith("Z")
+
+    duplicate = await user_client.post(lists, json={"name": "Tech"})
+    assert duplicate.status_code == 409 and duplicate.json()["error"]["code"] == "already_exists"
+    unknown = await user_client.post(lists, json={"name": "Other", "symbols": ["??"]})
+    assert unknown.status_code == 404 and unknown.json()["error"]["code"] == "unknown_symbol"
+    second = (await user_client.post(lists, json={"name": "Second"})).json()
+
+    added = await user_client.put(f"{lists}/{tech['id']}/items/syn-byte")
+    assert added.status_code == 200 and [item["symbol"] for item in added.json()["items"]][-1] == "SYN-BYTE"
+    again = await user_client.put(f"{lists}/{tech['id']}/items/SYN-BYTE")
+    assert len(again.json()["items"]) == 3
+    removed = await user_client.delete(f"{lists}/{tech['id']}/items/SYN-MKTX")
+    assert [item["symbol"] for item in removed.json()["items"]] == [SYMBOL, "SYN-BYTE"]
+    absent = await user_client.delete(f"{lists}/{tech['id']}/items/SYN-MKTX")
+    assert absent.status_code == 404 and absent.json()["error"]["code"] == "watchlist_item_not_found"
+
+    reordered = await user_client.patch(
+        f"{lists}/{tech['id']}", json={"name": "Core", "symbols": ["SYN-BYTE", "SYN-ALFA"], "position": 1}
+    )
+    assert reordered.status_code == 200, reordered.text
+    assert [item["symbol"] for item in reordered.json()["items"]] == ["SYN-BYTE", SYMBOL]
+    listed = (await user_client.get(lists)).json()["items"]
+    assert [(row["name"], row["position"]) for row in listed] == [("Second", 0), ("Core", 1)]
+    taken = await user_client.patch(f"{lists}/{second['id']}", json={"name": "Core"})
+    assert taken.status_code == 409
+
+    world = await create_world(user_client)
+    quotes = {"symbols": "SYN-BYTE,SYN-ALFA,SYN-MKTX", "world_id": world["id"]}
+    await user_client.get(f"{MARKET}/quotes", params=quotes)
+    overview = (await user_client.get(f"{MARKET}/overview", params={"world_id": world["id"]})).json()
+    assert overview["now_ts"] == "2023-03-01T21:00:00Z"
+    assert [mover["symbol"] for mover in overview["indices"]] == ["SYN-MKTX"]
+    movers = overview["watchlist"]
+    assert {mover["symbol"] for mover in movers} == {"SYN-BYTE", SYMBOL}
+    assert abs(movers[0]["change_pct"]) >= abs(movers[1]["change_pct"])
+
+    deleted = await user_client.delete(f"{lists}/{second['id']}")
+    assert deleted.status_code == 200
+    assert [row["name"] for row in (await user_client.get(lists)).json()["items"]] == ["Core"]

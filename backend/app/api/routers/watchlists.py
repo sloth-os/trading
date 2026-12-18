@@ -71,6 +71,20 @@ async def _check_name_free(session: AsyncSession, user_id: int, name: str, *, ex
         raise Conflict("You already have a watchlist with this name.", code="already_exists")
 
 
+async def _move(session: AsyncSession, user_id: int, row: Watchlist, position: int) -> None:
+    """Put ``row`` at ``position`` among the user's lists and renumber them without gaps."""
+    others = [
+        other
+        for other in await session.scalars(
+            select(Watchlist).where(Watchlist.user_id == user_id).order_by(Watchlist.position, Watchlist.id)
+        )
+        if other.id != row.id
+    ]
+    others.insert(min(position, len(others)), row)
+    for index, other in enumerate(others):
+        other.position = index
+
+
 def _clean_name(name: str) -> str:
     cleaned = " ".join(name.split())
     if not cleaned:
@@ -177,7 +191,7 @@ async def update_watchlist(
             await _check_name_free(session, user.id, name, except_id=row.id)
             row.name = name
         if body.position is not None:
-            row.position = body.position
+            await _move(session, user.id, row, body.position)
         if instruments is not None:
             existing = {
                 item.instrument_id: item

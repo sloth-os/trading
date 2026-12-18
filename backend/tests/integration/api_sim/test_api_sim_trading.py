@@ -27,7 +27,11 @@ async def test_a_full_trading_session_in_a_replay_world(user_client: ApiClient) 
 
     world = await create_world(user_client)
     assert world["kind"] == "replay" and world["owned"] and world["status"] == "paused"
-    assert world["last_session"] == "2023-03-01" and world["now_ts"].startswith("2023-03-01T") and world["now_ts"][-1] == "Z"
+    assert (
+        world["last_session"] == "2023-03-01"
+        and world["now_ts"].startswith("2023-03-01T")
+        and world["now_ts"][-1] == "Z"
+    )
     account = await create_account(user_client, world["id"])
     account_id = account["id"]
     assert account["world_kind"] == "replay" and account["positions"] == [] and account["cash"] == "100000.00"
@@ -199,7 +203,9 @@ async def test_lists_are_paginated_newest_first(user_client: ApiClient) -> None:
     first = (await user_client.get(fills, params={"limit": 3})).json()
     second = (await user_client.get(fills, params={"limit": 3, "cursor": first["next_cursor"]})).json()
     assert len(first["items"]) == 3 and len(second["items"]) == 2 and second["next_cursor"] is None
-    ledger = (await user_client.get(f"{API}/accounts/{account['id']}/ledger", params={"limit": 4, "kind": "trade"})).json()
+    ledger = (
+        await user_client.get(f"{API}/accounts/{account['id']}/ledger", params={"limit": 4, "kind": "trade"})
+    ).json()
     assert len(ledger["items"]) == 4 and ledger["next_cursor"] is not None
 
     assert (await user_client.get(orders, params={"limit": 500})).status_code == 422
@@ -212,7 +218,11 @@ async def test_account_lifecycle_cash_reset_and_close(user_client: ApiClient) ->
     base = f"{API}/accounts/{account['id']}"
 
     funded = await user_client.post(f"{base}/cash", json={"action": "deposit", "amount": "2500.50", "memo": "top up"})
-    assert funded.status_code == 200 and funded.json()["cash"] == "102500.50" and funded.json()["net_deposits"] == "102500.50"
+    assert (
+        funded.status_code == 200
+        and funded.json()["cash"] == "102500.50"
+        and funded.json()["net_deposits"] == "102500.50"
+    )
     renamed = await user_client.patch(base, json={"name": "Renamed", "settings": {"allow_fractional": False}})
     assert renamed.json()["name"] == "Renamed" and renamed.json()["settings"]["allow_fractional"] is False
     public = await user_client.patch(base, json={"is_public": True})
