@@ -157,15 +157,15 @@ export class EventStreamClient {
 
   /** Deliver an event to subscribers and rules. Public so tests and optimistic code can inject events. */
   dispatch<K extends ServerEventKind>(kind: K, data: ServerEventMap[K]): void {
-    for (const handler of [...(this.handlers.get(kind) ?? [])]) {
+    for (const handler of Array.from((this.handlers.get(kind) ?? []))) {
       safely(() => (handler as ServerEventHandler<K>)(data))
     }
-    for (const handler of [...this.anyHandlers]) {
+    for (const handler of Array.from(this.anyHandlers)) {
       safely(() => handler(kind, data))
     }
     const client = this.queryClient
     if (!client) return
-    for (const rule of [...(this.rules.get(kind) ?? [])]) {
+    for (const rule of Array.from((this.rules.get(kind) ?? []))) {
       safely(() => {
         const keys = (rule as InvalidationRule<K>)(data)
         for (const queryKey of keys ?? []) void client.invalidateQueries({ queryKey })
@@ -225,7 +225,7 @@ export class EventStreamClient {
   private setStatus(status: StreamStatus): void {
     if (status === this.currentStatus) return
     this.currentStatus = status
-    for (const listener of [...this.statusListeners]) safely(() => listener(status))
+    for (const listener of Array.from(this.statusListeners)) safely(() => listener(status))
   }
 }
 

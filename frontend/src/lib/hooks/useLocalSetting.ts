@@ -38,7 +38,7 @@ export function writeSetting(fullKey: string, raw: string | null): void {
   } catch {
     // Storage is full or blocked: the in-memory copy keeps the setting for this tab.
   }
-  for (const listener of [...(listeners.get(fullKey) ?? [])]) listener()
+  for (const listener of Array.from((listeners.get(fullKey) ?? []))) listener()
 }
 
 function subscribe(fullKey: string, listener: () => void): () => void {
