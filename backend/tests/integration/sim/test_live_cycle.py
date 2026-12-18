@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
+import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import Event
 from app.db.models.sim import EquitySnapshot, Fill, World
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.marketdata.types import ActionData
+from app.sim import live as live_module
 from app.sim.automation import AutomationContext
 from tests.integration.sim.support import assert_books_reconcile, open_account
 from tests.unit.sim.fakes import Harness, received
@@ -270,3 +274,30 @@ async def assert_books_reconcile_except_split(h: Harness, account_id: int) -> De
         assert row.balance_after == balance
     assert (await h.sim.accounts.get(h.alice, account_id)).cash == balance
     return balance
+
+
+async def test_a_failing_account_does_not_stop_the_tick_for_the_others(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    await listed(h)
+    broken = (await open_account(h, h.alice, LIVE, name="broken")).account.id
+    healthy = (await open_account(h, h.bob, LIVE, name="healthy")).account.id
+    await h.sim.orders.submit(h.alice, broken, market_buy(1))
+    await h.sim.orders.submit(h.bob, healthy, market_buy(1))
+
+    original = live_module.load_state
+
+    async def failing_load(session: AsyncSession, account_id: int, **kwargs: Any) -> Any:
+        if account_id == broken:
+            raise RuntimeError("corrupt books")
+        return await original(session, account_id, **kwargs)
+
+    monkeypatch.setattr(live_module, "load_state", failing_load)
+    h.clock.advance(1)
+    with caplog.at_level(logging.ERROR, logger="app.sim.live"):
+        report = await h.sim.live.tick()
+    assert (report.accounts_matched, report.fills) == (1, 1)
+    assert "matching failed for account" in caplog.text
+    monkeypatch.undo()
+    h.clock.advance(1)
+    assert (await h.sim.live.tick()).fills == 1  # the other account catches up once it works again

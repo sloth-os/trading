@@ -21,7 +21,7 @@ async def test_simulator_is_registered_and_trades_generated_instruments(
 ) -> None:
     simulator = context.simulator
     assert isinstance(simulator, Simulator) and context.market_data is simulator.market_data
-    assert context.features["simulator"] and simulator.live.accepts_event in context.broadcast_filters
+    assert context.features["simulator"]
     user_id = int(user_client.user["id"])
 
     world = await simulator.worlds.create(

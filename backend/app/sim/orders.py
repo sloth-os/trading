@@ -366,8 +366,9 @@ class OrderService:
     async def submit(self, user_id: int, account_id: int, request: OrderRequest) -> OrderResult:
         """Submit an order (with optional bracket legs on the request).
 
-        Idempotent on ``client_order_id``: a repeated submission returns the original order. A rejected
-        order is stored with its reason and raises :class:`OrderRejected` (HTTP 422, ``code`` = reason).
+        Idempotent on ``client_order_id``: a repeated submission returns the original order (or raises
+        its rejection again). A rejected order is stored with its reason and raises
+        :class:`OrderRejected` (HTTP 422, ``code`` = reason).
         Unknown symbols raise ``NotFound(code="unknown_symbol")`` and store nothing.
         """
         deps = self._deps
@@ -378,16 +379,20 @@ class OrderService:
 
         async with mutation(deps, user_id, account_id, prepare=prepare) as context:
             item = prepared[0]
+            earlier: OrderResult | None = None
             async with deps.db.write_session() as session:
                 if request.client_order_id is not None:
                     earlier = await self._by_client_id(session, account_id, request.client_order_id)
-                    if earlier is not None:
-                        return earlier
-                loaded = await load_state(session, account_id, user_id=user_id)
-                effects = Effects()
-                order = self._engine_submit(loaded, item, context, effects)
-                reject_data = self._reject_data(effects, order)
-                persisted = await persist(session, loaded, effects)
+                if earlier is None:
+                    loaded = await load_state(session, account_id, user_id=user_id)
+                    effects = Effects()
+                    order = self._engine_submit(loaded, item, context, effects)
+                    reject_data = self._reject_data(effects, order)
+                    persisted = await persist(session, loaded, effects)
+        if earlier is not None:
+            if earlier.order.status == OrderStatus.REJECTED.value:
+                raise OrderRejected(earlier.order.reject_reason, order_id=earlier.order.id)
+            return earlier
         await announce(deps, persisted)
         row, legs = persisted.new_orders[0], persisted.new_orders[1:]
         if row.status == OrderStatus.REJECTED.value:

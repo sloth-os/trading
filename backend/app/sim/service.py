@@ -133,7 +133,6 @@ async def _start(ctx: AppContext) -> None:
     )
     await simulator.start(live_loop=ctx.settings.scheduler_enabled)
     ctx.simulator = simulator
-    ctx.broadcast_filters.append(simulator.live.accepts_event)
     ctx.features["simulator"] = True
 
 

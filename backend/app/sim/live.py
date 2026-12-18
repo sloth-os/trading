@@ -11,14 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
 from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import AppError
@@ -36,7 +38,7 @@ from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
-from app.sim.mapping import effects_empty, load_state, persist
+from app.sim.mapping import Persisted, effects_empty, load_state, persist
 from app.sim.worlds import build_view
 
 __all__ = ["LiveCycle", "TickReport", "engine_quote"]
@@ -124,6 +126,7 @@ class LiveCycle:
         self._background: set[asyncio.Task[None]] = set()
         self._seen: dict[str, datetime] = {}
         self._orders_seen: dict[str, datetime] = {}
+        self._retry: set[int] = set()
         self._last_snapshot: datetime | None = None
         self._pending_splits: list[ActionData] = []
         self._holders: dict[str, frozenset[int]] = {}
@@ -201,7 +204,8 @@ class LiveCycle:
         return self._holders.get(symbol, frozenset()) | asked
 
     def accepts_event(self, user_id: int, event: Event) -> bool:
-        """Broadcast filter for the event stream: ``quote`` events only reach interested users."""
+        """A broadcast filter for ``AppContext.broadcast_filters``: ``quote`` events only reach
+        interested users. The HTTP layer installs it together with its own notion of interest."""
         if event.kind != "quote":
             return True
         return user_id in self.interested_users(str(event.data.get("symbol", "")))
@@ -335,32 +339,64 @@ class LiveCycle:
         """Match the working orders on ``symbols`` (new quote or new order) account by account."""
         usable = {
             symbol: converted
-            for symbol in symbols & quotes.keys()
+            for symbol in quotes
             if (converted := engine_quote(quotes[symbol], self._calendar(hot, symbol))).in_session
         }
+
+        async def match(session: AsyncSession, account_id: int, relevant: list[str]) -> Persisted | None:
+            loaded = await load_state(session, account_id)
+            if not loaded.active:
+                return None
+            effects = Effects()
+            book.expire_orders(loaded.state, now, effects)
+            for symbol in relevant:
+                instrument = loaded.instruments.get(symbol)
+                if instrument is not None:
+                    book.process_quote(loaded.state, instrument, usable[symbol], marks, now, effects)
+            return None if effects_empty(effects) else await persist(session, loaded, effects)
+
         matched = fills = 0
         for account_id in sorted(hot.working):
-            relevant = sorted(hot.working[account_id] & usable.keys())
+            # An account whose last matching failed is matched on everything it has working.
+            wanted = usable.keys() if account_id in self._retry else symbols & usable.keys()
+            relevant = sorted(hot.working[account_id] & wanted)
             if not relevant and account_id not in hot.expiring:
                 continue
-            deps = self._deps
-            async with deps.guard.account(account_id), deps.db.write_session() as session:
-                loaded = await load_state(session, account_id)
-                if not loaded.active:
-                    continue
-                effects = Effects()
-                book.expire_orders(loaded.state, now, effects)
-                for symbol in relevant:
-                    instrument = loaded.instruments.get(symbol)
-                    if instrument is not None:
-                        book.process_quote(loaded.state, instrument, usable[symbol], marks, now, effects)
-                if effects_empty(effects):
-                    continue
-                persisted = await persist(session, loaded, effects)
-            matched += 1
-            fills += len(persisted.fills)
-            await announce(deps, persisted)
+            work = functools.partial(match, account_id=account_id, relevant=relevant)
+            persisted = await self._in_account(account_id, work, "matching", retry=self._retry)
+            if persisted is not None:
+                matched += 1
+                fills += len(persisted.fills)
+        self._retry &= hot.working.keys()
         return matched, fills
+
+    async def _in_account(
+        self,
+        account_id: int,
+        work: Callable[[AsyncSession], Awaitable[Persisted | None]],
+        what: str,
+        *,
+        retry: set[int] | None = None,
+    ) -> Persisted | None:
+        """Run one account's share of the tick inside its guard, in one transaction, and announce it.
+
+        A failure is logged and confined to that account: the tick goes on with the others. With
+        ``retry`` the account is noted there until its work succeeds again.
+        """
+        deps = self._deps
+        try:
+            async with deps.guard.account(account_id), deps.db.write_session() as session:
+                persisted = await work(session)
+        except Exception:
+            log.exception("live %s failed for account %s", what, account_id)
+            if retry is not None:
+                retry.add(account_id)
+            return None
+        if retry is not None:
+            retry.discard(account_id)
+        if persisted is not None:
+            await announce(deps, persisted)
+        return persisted
 
     # ------------------------------------------------------------------ session close
 
@@ -456,27 +492,29 @@ class LiveCycle:
                 if action.kind == "split":
                     splits += await self.apply_split(action, marks.get(symbol))
 
+        async def close(session: AsyncSession, account_id: int) -> Persisted | None:
+            loaded = await load_state(session, account_id)
+            account = loaded.account
+            if not loaded.active or (account.last_bar_ts is not None and account.last_bar_ts >= key):
+                return None
+            # Ex-dates up to ``settled`` were handled by earlier closes (or precede the account).
+            settled = day
+            if account.last_bar_ts is not None:
+                settled = calendar.next_session(ensure_utc(account.last_bar_ts).date())
+            state = loaded.state
+            effects = Effects()
+            book.expire_orders(state, now, effects)
+            corporate.apply_dividends(loaded, actions, after=settled, upto=next_day, ts=now, effects=effects)
+            book.accrue_financing(state, marks, (next_day - settled).days, now, effects)
+            due = self._liquidation_due(state.margin_call_since_ts, now, calendar)
+            book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
+            persisted = await persist(session, loaded, effects)
+            account.last_bar_ts = key
+            await snapshots.write_snapshot(session, account, book.valuation(state, marks), close_ts)
+            return persisted
+
         for account_id in account_ids:
-            async with deps.guard.account(account_id), deps.db.write_session() as session:
-                loaded = await load_state(session, account_id)
-                account = loaded.account
-                if not loaded.active or (account.last_bar_ts is not None and account.last_bar_ts >= key):
-                    continue
-                # Ex-dates up to ``settled`` were handled by earlier closes (or precede the account).
-                settled = day
-                if account.last_bar_ts is not None:
-                    settled = calendar.next_session(ensure_utc(account.last_bar_ts).date())
-                state = loaded.state
-                effects = Effects()
-                book.expire_orders(state, now, effects)
-                corporate.apply_dividends(loaded, actions, after=settled, upto=next_day, ts=now, effects=effects)
-                book.accrue_financing(state, marks, (next_day - settled).days, now, effects)
-                due = self._liquidation_due(state.margin_call_since_ts, now, calendar)
-                book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
-                persisted = await persist(session, loaded, effects)
-                account.last_bar_ts = key
-                await snapshots.write_snapshot(session, account, book.valuation(state, marks), close_ts)
-            await announce(deps, persisted)
+            await self._in_account(account_id, functools.partial(close, account_id=account_id), "session close")
         return splits
 
     # ------------------------------------------------------------------ intraday snapshots and margin
@@ -492,24 +530,26 @@ class LiveCycle:
         deps = self._deps
         world_calendar = deps.market_data.calendar("XNYS")
         taken = 0
-        for account_id in sorted(hot.holdings):
-            if not any(self._calendar(hot, symbol).is_open(now) for symbol in hot.holdings[account_id]):
-                continue
-            async with deps.guard.account(account_id), deps.db.write_session() as session:
-                loaded = await load_state(session, account_id)
-                if not loaded.active or not loaded.state.positions:
-                    continue
-                state = loaded.state
-                effects = Effects()
-                due = self._liquidation_due(state.margin_call_since_ts, now, world_calendar)
-                book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
-                persisted = None if effects_empty(effects) else await persist(session, loaded, effects)
-                await snapshots.write_snapshot(
-                    session, loaded.account, book.valuation(state, marks), stamp, snapshots.KIND_INTRADAY
-                )
+
+        async def snapshot(session: AsyncSession, account_id: int) -> Persisted | None:
+            nonlocal taken
+            loaded = await load_state(session, account_id)
+            if not loaded.active or not loaded.state.positions:
+                return None
+            state = loaded.state
+            effects = Effects()
+            due = self._liquidation_due(state.margin_call_since_ts, now, world_calendar)
+            book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
+            persisted = None if effects_empty(effects) else await persist(session, loaded, effects)
+            await snapshots.write_snapshot(
+                session, loaded.account, book.valuation(state, marks), stamp, snapshots.KIND_INTRADAY
+            )
             taken += 1
-            if persisted is not None:
-                await announce(deps, persisted)
+            return persisted
+
+        for account_id in sorted(hot.holdings):
+            if any(self._calendar(hot, symbol).is_open(now) for symbol in hot.holdings[account_id]):
+                await self._in_account(account_id, functools.partial(snapshot, account_id=account_id), "valuation")
         return taken
 
     # ------------------------------------------------------------------ splits
@@ -523,7 +563,10 @@ class LiveCycle:
         applied = 0
         while self._pending_splits:
             action = self._pending_splits.pop(0)
-            applied += await self.apply_split(action)
+            try:
+                applied += await self.apply_split(action)
+            except AppError as exc:
+                log.warning("split of %s on %s could not be applied: %s", action.symbol, action.ex_date, exc.code)
         return applied
 
     async def apply_split(self, action: ActionData, post_split_price: Decimal | None = None) -> int:

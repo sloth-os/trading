@@ -109,8 +109,12 @@ async def test_client_order_id_is_idempotent(h: Harness) -> None:
     first = await h.sim.orders.submit(h.alice, account_id, buy(1, client_order_id="bot-1"))
     again = await h.sim.orders.submit(h.alice, account_id, buy(1, client_order_id="bot-1"))
     assert again.order.id == first.order.id and again.duplicate and not first.duplicate
+    for _ in range(2):  # a rejected attempt is not retried either: the same rejection comes back
+        with pytest.raises(OrderRejected) as rejected:
+            await h.sim.orders.submit(h.alice, account_id, buy(1000, client_order_id="bot-2"))
+        assert rejected.value.code == "insufficient_buying_power"
     async with h.db.read_session() as session:
-        assert await session.scalar(select(func.count()).select_from(OrderRow)) == 1
+        assert await session.scalar(select(func.count()).select_from(OrderRow)) == 2
 
 
 async def test_rejected_order_is_stored_with_its_reason(h: Harness) -> None:
