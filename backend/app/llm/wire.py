@@ -25,7 +25,8 @@ import random
 import re
 import time
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol
 
@@ -449,12 +450,15 @@ class WireClient[A: StreamAccumulator](ABC):
             state.attempts += 1
             pending: list[StreamEvent] = []
             try:
-                async for event in self._attempt(plan, capabilities, state, deadline):
-                    if buffered:
-                        pending.append(event)
-                    else:
-                        emitted = emitted or event.type in _OUTPUT_EVENTS
-                        yield event
+                # ``aclosing``: when the consumer stops early, the upstream response is closed at once,
+                # which cancels generation on the provider's side.
+                async with aclosing(self._attempt(plan, capabilities, state, deadline)) as attempt:
+                    async for event in attempt:
+                        if buffered:
+                            pending.append(event)
+                        else:
+                            emitted = emitted or event.type in _OUTPUT_EVENTS
+                            yield event
             except LLMError as error:
                 if isinstance(error, _EmptyStream) and streaming:
                     without_stream = True
@@ -487,6 +491,8 @@ class WireClient[A: StreamAccumulator](ABC):
         """Parameter degradation: True when a flag was learned and the request should be sent again."""
         if not isinstance(error, ProviderError) or len(state.degraded) >= MAX_DEGRADATIONS:
             return False
+        if error.kind not in (LLMErrorKind.INVALID_REQUEST, LLMErrorKind.NOT_FOUND):
+            return False  # a context-length or key problem that happens to mention a parameter name
         candidates = plan.sent - removed
         param = offending_param(error.status, error.provider_message, candidates, error.param)
         if param == "tools":
@@ -511,7 +517,7 @@ class WireClient[A: StreamAccumulator](ABC):
 
     async def _attempt(
         self, plan: RequestPlan, capabilities: Capabilities, state: _CallState, deadline: float
-    ) -> AsyncIterator[StreamEvent]:
+    ) -> AsyncGenerator[StreamEvent]:
         accumulator = self._accumulator(plan, capabilities)
         try:
             if plan.stream:

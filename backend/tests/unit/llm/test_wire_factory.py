@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import types
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx2
@@ -117,6 +119,30 @@ async def test_stream_retries_before_output_and_async_sinks_are_awaited(settings
     with pytest.raises(LLMError) as empty:
         await client.complete(LLMRequest(messages=[]))
     assert empty.value.kind is LLMErrorKind.INVALID_REQUEST
+
+
+async def test_stopping_early_closes_the_upstream_response(settings: Settings) -> None:
+    closed: list[bool] = []
+
+    class Body(httpx2.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for number in range(1000):
+                piece = {"choices": [{"index": 0, "delta": {"content": f"token {number} "}, "finish_reason": None}]}
+                yield f"data: {json.dumps(piece)}\n\n".encode()
+
+        async def aclose(self) -> None:
+            closed.append(True)
+
+    def endless(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=Body())
+
+    factory = LLMFactory(settings, transport=httpx2.MockTransport(endless))
+    stream = factory.client_for(openai_endpoint()).stream(ASK)
+    first = await anext(stream)
+    assert first.type == "text" and not closed
+    await stream.aclose()  # type: ignore[attr-defined]
+    assert closed == [True]
+    await factory.aclose()
 
 
 def test_history_repair_and_safe_ids() -> None:

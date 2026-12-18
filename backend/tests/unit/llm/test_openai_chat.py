@@ -241,6 +241,16 @@ async def test_degradation_retries_once_per_named_parameter_and_learns(settings:
         await client_for(settings, stubborn).complete(LLMRequest(messages=ASK.messages, temperature=0.5))
     assert caught.value.kind is LLMErrorKind.INVALID_REQUEST and len(stubborn.requests) == 3
 
+    # A context-length error that mentions the limit parameter is not a parameter problem.
+    too_long = Upstream(
+        json_reply(
+            400, {"error": {"message": "This model's maximum context length is 8192 tokens; reduce max_tokens."}}
+        )
+    )
+    with pytest.raises(LLMError) as overflow:
+        await client_for(settings, too_long).complete(ASK)
+    assert overflow.value.kind is LLMErrorKind.CONTEXT_LENGTH and len(too_long.requests) == 1
+
     # An error that names nothing we sent is not retried.
     unnamed = Upstream(json_reply(400, {"error": {"message": "messages: something is wrong"}}))
     with pytest.raises(LLMError):
