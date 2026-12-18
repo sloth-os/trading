@@ -1,0 +1,103 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { renderRoutes } from '@/test/render'
+
+import { mockApi } from '../trade/testing'
+import { STARTER_SPEC } from './spec'
+import { StrategyEditor } from './StrategyEditorPage'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const reference = { language: { functions: [{ name: 'sma', signature: 'sma(series, n)', description: 'Simple moving average.', category: 'Trend' }], series: ['close'], operators: [] }, spec_schema: {}, limits: {} }
+
+function mockEditorApi(issuesFor: (spec: Record<string, unknown>) => unknown[] = () => []) {
+  return mockApi((call) => {
+    if (call.path === '/quant/reference') return { body: reference }
+    if (call.path.endsWith('/openapi.json')) return { body: { paths: {} } }
+    if (call.path === '/quant/validate') return { body: { valid: true, issues: issuesFor((call.body as { spec: Record<string, unknown> }).spec), normalized: null } }
+    return undefined
+  })
+}
+
+const renderEditor = () => renderRoutes([{ path: '/', element: <StrategyEditor strategy={null} initialSpec={{ ...STARTER_SPEC, universe: ['AAPL'] }} /> }])
+
+describe('StrategyEditor', () => {
+  it('keeps the form and the JSON text in step, in both directions', async () => {
+    mockEditorApi()
+    renderEditor()
+    const user = userEvent.setup()
+    const name = await screen.findByRole('textbox', { name: 'Name' })
+    await user.clear(name)
+    await user.type(name, 'Trend follower')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Trend follower')
+
+    await user.click(screen.getByRole('tab', { name: 'JSON' }))
+    const text = await screen.findByRole('textbox', { name: 'Strategy JSON' })
+    const document = JSON.parse((text as HTMLTextAreaElement).value) as Record<string, unknown>
+    expect(document.name).toBe('Trend follower')
+
+    fireEvent.change(text, { target: { value: JSON.stringify({ ...document, name: 'Edited as text', universe: ['AAPL', 'MSFT'] }, null, 2) } })
+    await user.click(screen.getByRole('tab', { name: 'Form' }))
+    expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Edited as text')
+    expect(within(screen.getByRole('list', { name: 'Universe symbols' })).getByText('MSFT')).toBeInTheDocument()
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
+  })
+
+  it('reports a syntax error of the JSON text and holds the form until it is fixed', async () => {
+    const calls = mockEditorApi()
+    renderEditor()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'JSON' }))
+    const text = await screen.findByRole('textbox', { name: 'Strategy JSON' })
+    await waitFor(() => expect(calls.some((call) => call.path === '/quant/validate')).toBe(true))
+    const before = calls.filter((call) => call.path === '/quant/validate').length
+    fireEvent.change(text, { target: { value: '{ "name": "Broken", ' } })
+    expect(await screen.findByText(/The text is not a valid strategy document/)).toBeInTheDocument()
+    expect(text).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('JSON does not parse')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save strategy' })).toBeDisabled()
+
+    await user.click(screen.getByRole('tab', { name: 'Form' }))
+    expect(await screen.findByText('The JSON text has a syntax error')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled()
+    // Text that does not parse is never sent to the validator.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(calls.filter((call) => call.path === '/quant/validate').length).toBe(before)
+  })
+
+  it('shows validation issues in the summary and under the field their path names, and moves the focus there', async () => {
+    mockEditorApi((spec) =>
+      spec.name === 'Bad'
+        ? [
+            { level: 'error', path: '$.sizing.value', message: 'The size must be between 0 and 1.', code: 'out_of_range' },
+            { level: 'warning', path: '$.universe', message: 'One symbol gives little evidence.', code: 'small_universe' },
+          ]
+        : [],
+    )
+    renderEditor()
+    const user = userEvent.setup()
+    const panel = await screen.findByRole('region', { name: 'Validation' })
+    expect(await within(panel).findByText('Valid', {}, { timeout: 3000 })).toBeInTheDocument()
+
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    await user.clear(name)
+    await user.type(name, 'Bad')
+    expect(await within(panel).findByText('1 error', {}, { timeout: 3000 })).toBeInTheDocument()
+    const issues = within(panel).getByRole('list', { name: 'Validation issues' })
+    expect(issues).toHaveTextContent('The size must be between 0 and 1.')
+    expect(issues).toHaveTextContent('Sizing')
+    expect(issues).toHaveTextContent('One symbol gives little evidence.')
+
+    // The same messages sit beside the fields.
+    const sizing = document.querySelector('[data-spec-path="$.sizing.value"]') as HTMLElement
+    expect(sizing).toHaveTextContent('The size must be between 0 and 1.')
+    const control = sizing.querySelector('input') as HTMLInputElement
+    expect(control).toHaveAttribute('aria-invalid', 'true')
+    expect(document.querySelector('[data-spec-path="$.universe"]')).toHaveTextContent('One symbol gives little evidence.')
+
+    await user.click(within(issues).getByRole('button', { name: /Go to sizing/ }))
+    await waitFor(() => expect(control).toHaveFocus())
+  })
+})
