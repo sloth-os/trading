@@ -42,6 +42,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, o
       {
         id: 'symbol',
         header: 'Symbol',
+        nowrap: true,
         sortValue: (row) => row.symbol,
         cell: (row) => (
           <span className="flex items-center gap-2">

@@ -35,12 +35,19 @@ function isExpressionList(value: unknown): value is IndicatorExpression[] {
   return Array.isArray(value) && value.length <= MAX_INDICATORS && value.every((item) => typeof item === 'object' && item !== null && typeof (item as IndicatorExpression).name === 'string' && typeof (item as IndicatorExpression).expr === 'string')
 }
 
-/** True when a line lives in the price range, so it may share the price axis (never a second axis). */
-function onPriceScale(values: readonly number[], low: number, high: number): boolean {
-  if (values.length === 0) return false
-  const sorted = [...values].sort((a, b) => a - b)
-  const median = sorted[Math.floor(sorted.length / 2)] as number
-  return median >= low * 0.5 && median <= high * 1.5
+/**
+ * True when a line stays near the price, so it may share the price axis. Anything else (an oscillator such as
+ * RSI) gets a chart of its own: a second axis on the price chart is never used.
+ */
+export function onPriceScale(points: readonly { time: number; value: number }[], closeByTime: ReadonlyMap<number, number>): boolean {
+  const distances: number[] = []
+  for (const point of points) {
+    const close = closeByTime.get(point.time)
+    if (close !== undefined && close !== 0) distances.push(Math.abs(point.value / close - 1))
+  }
+  if (distances.length === 0) return false
+  distances.sort((x, y) => x - y)
+  return (distances[Math.floor(distances.length / 2)] as number) < 0.35
 }
 
 function IndicatorEditor({ expressions, results, error, onChange }: { expressions: readonly IndicatorExpression[]; results: readonly IndicatorResult[] | undefined; error: unknown; onChange: (next: IndicatorExpression[]) => void }) {
@@ -288,12 +295,10 @@ export function SymbolPage() {
     const off: OverlaySeries[] = []
     const data = indicators.data
     if (!data || candles.length === 0) return { overlays: onChart, separate: off }
-    let low = Infinity
-    let high = -Infinity
-    for (const candle of candles) {
-      low = Math.min(low, candle.low)
-      high = Math.max(high, candle.high)
-    }
+    const closeByTime = new Map(candles.map((candle) => [candle.time as number, candle.close]))
+    const days = DEFAULT_RANGES.find((range) => range.key === rangeKey)?.days
+    const lastTime = candles[candles.length - 1]?.time as number
+    const cutoff = days === undefined ? -Infinity : lastTime - days * 86_400
     for (const series of data.series) {
       if (!series.ok || series.type !== 'series' || !series.values) continue
       const points: { time: number; value: number }[] = []
@@ -302,11 +307,12 @@ export function SymbolPage() {
         if (typeof value === 'number' && Number.isFinite(value) && typeof time === 'number') points.push({ time, value })
       })
       if (points.length === 0) continue
-      const target = onPriceScale(points.map((point) => point.value), low, high) ? onChart : off
-      target.push({ id: series.name, name: series.name, data: points })
+      const target = onPriceScale(points, closeByTime) ? onChart : off
+      // An indicator on its own chart shows the same window as the price chart.
+      target.push({ id: series.name, name: series.name, data: target === off ? points.filter((point) => point.time >= cutoff) : points })
     }
     return { overlays: onChart, separate: off }
-  }, [indicators.data, candles])
+  }, [indicators.data, candles, rangeKey])
 
   const notFound = isApiError(instrument.error) && (instrument.error.status === 404 || instrument.error.code === 'unknown_symbol')
   if (notFound) {

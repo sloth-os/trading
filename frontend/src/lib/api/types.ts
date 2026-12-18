@@ -77,6 +77,8 @@ export interface WorldSummary {
   data_mode?: string
   /** World time of the last completed bar (replay worlds). */
   cursor_ts?: string | null
+  /** The world's clock as `GET /worlds` reports it. */
+  now_ts?: string | null
 }
 
 export interface AccountSummary {

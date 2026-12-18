@@ -1,0 +1,69 @@
+/** The opt-in ranking of live accounts by time-weighted return. */
+import { useState } from 'react'
+
+import { formatNumber } from '@/lib/format'
+import { Badge, Callout, Card, Change, DataTable, EmptyState, SegmentedControl, Time, type Column } from '@/ui'
+
+import type { LeaderboardEntry, LeaderboardPeriod } from '../trade/types'
+import { useLeaderboard } from './api'
+
+const PERIODS: { value: LeaderboardPeriod; label: string }[] = [
+  { value: '1m', label: '1 month' },
+  { value: '3m', label: '3 months' },
+  { value: 'ytd', label: 'Year to date' },
+  { value: 'all', label: 'Since inception' },
+]
+
+export function LeaderboardPage() {
+  const [period, setPeriod] = useState<LeaderboardPeriod>('all')
+  const board = useLeaderboard(period)
+  const data = board.data
+  const columns: Column<LeaderboardEntry>[] = [
+    { id: 'rank', header: 'Rank', align: 'right', width: '4rem', cell: (row) => row.rank },
+    {
+      id: 'trader',
+      header: 'Trader',
+      cell: (row) => (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium break-all">{row.trader}</span>
+          {row.is_mine ? <Badge tone="accent">You</Badge> : null}
+        </span>
+      ),
+    },
+    { id: 'account', header: 'Account', hideBelow: 'md', cell: (row) => <span className="break-all text-muted">{row.account_name}</span> },
+    { id: 'return', header: 'Return', align: 'right', cell: (row) => <Change value={row.return_pct} kind="percent" /> },
+    { id: 'drawdown', header: 'Maximum drawdown', align: 'right', cell: (row) => <Change value={row.max_drawdown} kind="percent" /> },
+    { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', cell: (row) => (row.sharpe === null ? '—' : formatNumber(row.sharpe, { decimals: 2 })) },
+    { id: 'sessions', header: 'Sessions', align: 'right', hideBelow: 'lg', cell: (row) => row.sessions },
+    { id: 'resets', header: 'Resets', align: 'right', hideBelow: 'lg', cell: (row) => (row.reset_count > 0 ? <Badge tone="warning">{row.reset_count}</Badge> : 0) },
+    { id: 'since', header: 'Since', hideBelow: 'xl', nowrap: true, cell: (row) => <Time value={row.since_ts} format="date" /> },
+  ]
+  return (
+    <div className="flex flex-col gap-4">
+      {data && data.pending_account_ids.length > 0 ? (
+        <Callout tone="info" title="Your public account is not ranked yet">
+          An account appears after {data.min_sessions} completed sessions in the selected period.
+        </Callout>
+      ) : null}
+      <Card
+        flush
+        title="Leaderboard"
+        description="Live-world accounts whose owners opted in, ranked by time-weighted return. Simulated results; not a record of real trading."
+        actions={<SegmentedControl aria-label="Period" size="sm" value={period} onValueChange={setPeriod} options={PERIODS} />}
+        footer={data ? <span className="text-xs text-muted">Updated <Time value={data.generated_at} format="relative" />. Accounts need at least {data.min_sessions} sessions; resets are shown.</span> : undefined}
+      >
+        <DataTable
+          caption="Leaderboard"
+          columns={columns}
+          rows={data?.entries}
+          rowKey={(row) => row.account_id}
+          loading={board.isPending}
+          refreshing={board.isFetching && !board.isPending}
+          error={board.error ?? undefined}
+          onRetry={() => void board.refetch()}
+          empty={<EmptyState title="Nobody is ranked yet" description="To take part, turn on “Show on the public leaderboard” in the settings of a live-world account. It is ranked after 5 completed sessions." />}
+        />
+      </Card>
+    </div>
+  )
+}

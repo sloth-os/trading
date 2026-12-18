@@ -78,6 +78,9 @@ function chartOptions(theme: ChartTheme, daily: boolean, timeZone: string, forma
     rightPriceScale: { borderColor: theme.axis },
     timeScale: {
       borderColor: theme.axis,
+      // Keep the first and last tick labels inside the plot instead of clipping them at the edges.
+      fixLeftEdge: true,
+      fixRightEdge: true,
       timeVisible: !daily,
       secondsVisible: false,
       tickMarkFormatter: (time: Time, tickType: number) => tickLabel(time, tickType, daily, timeZone),

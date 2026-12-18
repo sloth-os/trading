@@ -321,6 +321,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
       {
         id: 'symbol',
         header: 'Symbol',
+        nowrap: true,
         cell: (row) => (
           <Link to={`/markets/${encodeURIComponent(row.symbol)}`} className="font-medium text-accent-text hover:underline" onClick={(event) => event.stopPropagation()}>
             {row.symbol}

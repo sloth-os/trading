@@ -1,4 +1,5 @@
 /** Headline figures of an account as stat tiles. */
+import { cn } from '@/lib/cn'
 import { dec, formatMoney } from '@/lib/format'
 import { Callout, Change, ErrorState, StatTile } from '@/ui'
 
@@ -6,10 +7,14 @@ import { useAccountDetail } from './api'
 
 export interface AccountSummaryProps {
   accountId: number | null
+  /** Change of equity since the previous close (from the equity curve); replaces the since-inception figure. */
+  dayChange?: { amount: number; ratio: number | null } | null
+  /** The tiles sit beside another column: two per row until the screen is very wide. */
+  narrow?: boolean
   className?: string
 }
 
-export function AccountSummary({ accountId, className }: AccountSummaryProps) {
+export function AccountSummary({ accountId, dayChange, narrow = false, className }: AccountSummaryProps) {
   const detail = useAccountDetail(accountId)
   const account = detail.data
   const loading = detail.isPending && accountId !== null
@@ -17,13 +22,26 @@ export function AccountSummary({ accountId, className }: AccountSummaryProps) {
   if (detail.error) return <ErrorState error={detail.error} title="Could not load the account" onRetry={() => void detail.refetch()} compact className={className} />
   return (
     <div className={className}>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className={cn('grid grid-cols-2 gap-3', narrow ? '2xl:grid-cols-4' : 'lg:grid-cols-4')}>
         <StatTile
           label="Equity"
           loading={loading}
           value={formatMoney(account?.equity, { currency })}
-          delta={account ? <Change value={account.net_pnl} kind="money" currency={currency} /> : undefined}
-          deltaLabel="since inception"
+          delta={
+            !account ? undefined : dayChange ? (
+              <>
+                <Change value={dayChange.amount} kind="money" currency={currency} />
+                {dayChange.ratio !== null ? (
+                  <span>
+                    (<Change value={dayChange.ratio} kind="percent" noArrow />)
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              <Change value={account.net_pnl} kind="money" currency={currency} />
+            )
+          }
+          deltaLabel={dayChange ? 'since the previous close' : 'since inception'}
         />
         <StatTile label="Cash" loading={loading} value={formatMoney(account?.cash, { currency })} hint={account && !dec.isZero(account.reserved) ? `${formatMoney(account.reserved, { currency })} reserved for orders` : undefined} />
         <StatTile label="Buying power" loading={loading} value={formatMoney(account?.buying_power, { currency })} hint={account ? (account.kind === 'margin' ? 'Margin account' : 'Cash account') : undefined} />

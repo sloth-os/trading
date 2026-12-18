@@ -60,8 +60,8 @@ export function ReplayBanner() {
       <span className="font-semibold text-warning">Replay world</span>
       <span className="font-medium">{world.name}</span>
       <span className="text-muted">
-        Simulated time{world.cursor_ts ? ': ' : ''}
-        {world.cursor_ts ? <WorldClock value={world.cursor_ts} /> : ' has not started'}. Prices, orders and fills follow this world&apos;s clock, not today&apos;s market.
+        Simulated time{(world.now_ts ?? world.cursor_ts) ? ': ' : ''}
+        {(world.now_ts ?? world.cursor_ts) ? <WorldClock value={(world.now_ts ?? world.cursor_ts) as string} /> : ' has not started'}. Prices, orders and fills follow this world&apos;s clock, not today&apos;s market.
       </span>
     </div>
   )
@@ -71,7 +71,7 @@ function WorldClock({ value }: { value: string }) {
   const date = new Date(value)
   const text = Number.isNaN(date.getTime())
     ? value
-    : new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/New_York', timeZoneName: 'short' }).format(date)
+    : new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/New_York', timeZoneName: 'short' }).format(date)
   return (
     <time dateTime={value} className="tnum font-medium text-fg">
       {text}

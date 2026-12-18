@@ -30,7 +30,7 @@ export function FillsTable({ accountId, currency = 'USD', worldTime = false, com
   const fills = useFills(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<Fill>[] = [
     { id: 'ts', header: 'Time', nowrap: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
-    { id: 'symbol', header: 'Symbol', cell: (row) => <SymbolLink symbol={row.symbol} /> },
+    { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <SymbolLink symbol={row.symbol} /> },
     { id: 'side', header: 'Side', cell: (row) => (row.side === 'buy' ? 'Buy' : 'Sell') },
     { id: 'qty', header: 'Quantity', align: 'right', cell: (row) => formatQty(row.qty) },
     { id: 'price', header: 'Price', align: 'right', cell: (row) => formatPrice(row.price, { currency }) },
@@ -99,7 +99,7 @@ export function RoundTripsTable({ accountId, currency = 'USD', worldTime = false
   const pager = useCursorPagination(25)
   const trades = useRoundTrips(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<RoundTrip>[] = [
-    { id: 'symbol', header: 'Symbol', cell: (row) => <SymbolLink symbol={row.symbol} /> },
+    { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <SymbolLink symbol={row.symbol} /> },
     { id: 'direction', header: 'Direction', cell: (row) => (row.direction === 'long' ? 'Long' : 'Short') },
     { id: 'qty', header: 'Quantity', align: 'right', cell: (row) => formatQty(row.qty) },
     { id: 'entry', header: 'Entry', align: 'right', cell: (row) => formatPrice(row.entry_price, { currency }) },

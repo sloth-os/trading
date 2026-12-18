@@ -304,7 +304,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
                     value={state.takeProfitMode}
                     onValueChange={(takeProfitMode) => update({ takeProfitMode })}
                     options={[
-                      { value: 'pct', label: 'Percent from entry' },
+                      { value: 'pct', label: 'Percent' },
                       { value: 'price', label: 'Price' },
                     ]}
                   />
@@ -317,9 +317,9 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
                     value={state.stopLossMode}
                     onValueChange={(stopLossMode) => update({ stopLossMode })}
                     options={[
-                      { value: 'pct', label: 'Percent from entry' },
+                      { value: 'pct', label: 'Percent' },
                       { value: 'price', label: 'Price' },
-                      { value: 'trail_pct', label: 'Trailing percent' },
+                      { value: 'trail_pct', label: 'Trailing %' },
                       { value: 'trail_amount', label: 'Trailing amount' },
                     ]}
                   />
@@ -336,6 +336,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
                   />
                 </Field>
               </div>
+              <p className="text-xs text-muted">Percentages are measured from the entry fill price.</p>
               {shown('bracket') || (touched.takeProfit && touched.stopLoss && errors.bracket) ? (
                 <p role="alert" className="text-xs text-danger">
                   {errors.bracket}

@@ -81,6 +81,7 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
     {
       id: 'symbol',
       header: 'Symbol',
+      nowrap: true,
       cell: (row) => (
         <Link to={`/markets/${encodeURIComponent(row.symbol)}`} className="font-medium text-accent-text hover:underline">
           {row.symbol}
