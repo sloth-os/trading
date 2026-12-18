@@ -239,7 +239,7 @@ class _Analyzer:
         if all(typed.value is not None for typed in operands):
             value = all(
                 ops.compare(op, float(_known(left.value)), float(_known(right.value)))
-                for op, left, right in zip(node.ops, operands, operands[1:], strict=True)
+                for op, left, right in zip(node.ops, operands[:-1], operands[1:], strict=True)
             )
         return _Typed(ExprType.BOOL, max(typed.warmup for typed in operands), value)
 

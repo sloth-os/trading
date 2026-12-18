@@ -106,9 +106,7 @@ def vwma(volume: Series, x: Series, n: int) -> Series:
     out = []
     for i in range(len(x)):
         values, weights = window(x, i, n), window(volume, i, n)
-        if values is None or weights is None:
-            out.append(NAN)
-        elif sum(weights) == 0:
+        if values is None or weights is None or sum(weights) == 0:
             out.append(NAN)
         elif is_flat(values):
             out.append(values[0])
