@@ -1,0 +1,177 @@
+/** Queries and mutations of one paper account: detail, positions, orders, fills, ledger and round trips. */
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+
+import { api, unwrap } from '@/lib/api/client'
+import { accountKeys } from '@/lib/query'
+
+import type { AccountDetail, EquityCurve, EquityRange, Fill, LedgerEntry, Order, OrderDetail, OrderPreview, OrderReplace, OrderRequest, Page, Performance, Position, RoundTrip } from './types'
+
+/**
+ * Everything about one account lives under `['accounts', 'of', id]`, so an `account` event (which
+ * invalidates the `accounts` prefix) or an `order` / `fill` event refreshes exactly what is on screen.
+ */
+export const tradeKeys = {
+  account: (accountId: number) => accountKeys.scope('of', accountId),
+  detail: (accountId: number) => accountKeys.scope('of', accountId, 'detail'),
+  positions: (accountId: number) => accountKeys.scope('of', accountId, 'positions'),
+  orders: (accountId: number, params?: object) => (params ? accountKeys.scope('of', accountId, 'orders', params) : accountKeys.scope('of', accountId, 'orders')),
+  order: (accountId: number, orderId: number) => accountKeys.scope('of', accountId, 'order', orderId),
+  fills: (accountId: number, params?: object) => accountKeys.scope('of', accountId, 'fills', params ?? {}),
+  ledger: (accountId: number, params?: object) => accountKeys.scope('of', accountId, 'ledger', params ?? {}),
+  trades: (accountId: number, params?: object) => accountKeys.scope('of', accountId, 'trades', params ?? {}),
+  equity: (accountId: number, range: EquityRange) => accountKeys.scope('of', accountId, 'equity', range),
+  performance: (accountId: number) => accountKeys.scope('of', accountId, 'performance'),
+}
+
+export function invalidateAccount(queryClient: QueryClient, accountId: number): void {
+  void queryClient.invalidateQueries({ queryKey: tradeKeys.account(accountId) })
+  void queryClient.invalidateQueries({ queryKey: accountKeys.lists() })
+}
+
+export interface PageParams {
+  cursor?: string
+  limit?: number
+}
+
+const path = (accountId: number) => ({ account_id: accountId })
+
+export function useAccountDetail(accountId: number | null) {
+  return useQuery({
+    queryKey: tradeKeys.detail(accountId ?? 0),
+    queryFn: (): Promise<AccountDetail> => unwrap(api.GET('/api/v1/accounts/{account_id}', { params: { path: path(accountId as number) } })),
+    enabled: accountId !== null,
+  })
+}
+
+export function usePositions(accountId: number | null) {
+  return useQuery({
+    queryKey: tradeKeys.positions(accountId ?? 0),
+    queryFn: (): Promise<Position[]> => unwrap(api.GET('/api/v1/accounts/{account_id}/positions', { params: { path: path(accountId as number) } })),
+    enabled: accountId !== null,
+  })
+}
+
+export function useOrders(accountId: number | null, params: PageParams & { status: 'open' | 'closed' | 'all' }) {
+  return useQuery({
+    queryKey: tradeKeys.orders(accountId ?? 0, params),
+    queryFn: (): Promise<Page<Order>> =>
+      unwrap(api.GET('/api/v1/accounts/{account_id}/orders', { params: { path: path(accountId as number), query: { status: params.status, limit: params.limit ?? 50, cursor: params.cursor } } })),
+    enabled: accountId !== null,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useOrderDetail(accountId: number | null, orderId: number | null) {
+  return useQuery({
+    queryKey: tradeKeys.order(accountId ?? 0, orderId ?? 0),
+    queryFn: (): Promise<OrderDetail> =>
+      unwrap(api.GET('/api/v1/accounts/{account_id}/orders/{order_id}', { params: { path: { account_id: accountId as number, order_id: orderId as number } } })),
+    enabled: accountId !== null && orderId !== null,
+  })
+}
+
+export function useFills(accountId: number | null, params: PageParams = {}) {
+  return useQuery({
+    queryKey: tradeKeys.fills(accountId ?? 0, params),
+    queryFn: (): Promise<Page<Fill>> =>
+      unwrap(api.GET('/api/v1/accounts/{account_id}/fills', { params: { path: path(accountId as number), query: { limit: params.limit ?? 50, cursor: params.cursor } } })),
+    enabled: accountId !== null,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useLedger(accountId: number | null, params: PageParams = {}) {
+  return useQuery({
+    queryKey: tradeKeys.ledger(accountId ?? 0, params),
+    queryFn: (): Promise<Page<LedgerEntry>> =>
+      unwrap(api.GET('/api/v1/accounts/{account_id}/ledger', { params: { path: path(accountId as number), query: { limit: params.limit ?? 50, cursor: params.cursor } } })),
+    enabled: accountId !== null,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useRoundTrips(accountId: number | null, params: PageParams = {}) {
+  return useQuery({
+    queryKey: tradeKeys.trades(accountId ?? 0, params),
+    queryFn: (): Promise<Page<RoundTrip>> =>
+      unwrap(api.GET('/api/v1/accounts/{account_id}/trades', { params: { path: path(accountId as number), query: { limit: params.limit ?? 50, cursor: params.cursor } } })),
+    enabled: accountId !== null,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useEquityCurve(accountId: number | null, range: EquityRange) {
+  return useQuery({
+    queryKey: tradeKeys.equity(accountId ?? 0, range),
+    queryFn: (): Promise<EquityCurve> => unwrap(api.GET('/api/v1/accounts/{account_id}/equity', { params: { path: path(accountId as number), query: { range } } })),
+    enabled: accountId !== null,
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function usePerformance(accountId: number | null) {
+  return useQuery({
+    queryKey: tradeKeys.performance(accountId ?? 0),
+    queryFn: (): Promise<Performance> => unwrap(api.GET('/api/v1/accounts/{account_id}/performance', { params: { path: path(accountId as number) } })),
+    enabled: accountId !== null,
+    staleTime: 60_000,
+  })
+}
+
+export function previewOrder(accountId: number, body: OrderRequest, signal?: AbortSignal): Promise<OrderPreview> {
+  return unwrap(api.POST('/api/v1/accounts/{account_id}/orders/preview', { params: { path: path(accountId) }, body, signal }))
+}
+
+export function useSubmitOrder(accountId: number | null) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: OrderRequest): Promise<Order> => unwrap(api.POST('/api/v1/accounts/{account_id}/orders', { params: { path: path(accountId as number) }, body })),
+    // A rejected order is stored too, so the lists are refreshed on failure as well.
+    onSettled: () => {
+      if (accountId !== null) invalidateAccount(queryClient, accountId)
+    },
+  })
+}
+
+export function useCancelOrder(accountId: number | null) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (orderId: number): Promise<Order> =>
+      unwrap(api.DELETE('/api/v1/accounts/{account_id}/orders/{order_id}', { params: { path: { account_id: accountId as number, order_id: orderId } } })),
+    onSettled: () => {
+      if (accountId !== null) invalidateAccount(queryClient, accountId)
+    },
+  })
+}
+
+export function useCancelAllOrders(accountId: number | null) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (): Promise<{ canceled: number }> => unwrap(api.DELETE('/api/v1/accounts/{account_id}/orders', { params: { path: path(accountId as number) } })),
+    onSettled: () => {
+      if (accountId !== null) invalidateAccount(queryClient, accountId)
+    },
+  })
+}
+
+export function useReplaceOrder(accountId: number | null) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ orderId, body }: { orderId: number; body: OrderReplace }): Promise<Order> =>
+      unwrap(api.PATCH('/api/v1/accounts/{account_id}/orders/{order_id}', { params: { path: { account_id: accountId as number, order_id: orderId } }, body })),
+    onSettled: () => {
+      if (accountId !== null) invalidateAccount(queryClient, accountId)
+    },
+  })
+}
+
+export function useClosePosition(accountId: number | null) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (symbol: string): Promise<Order> =>
+      unwrap(api.POST('/api/v1/accounts/{account_id}/positions/{symbol}/close', { params: { path: { account_id: accountId as number, symbol } }, body: { note: '' } })),
+    onSettled: () => {
+      if (accountId !== null) invalidateAccount(queryClient, accountId)
+    },
+  })
+}

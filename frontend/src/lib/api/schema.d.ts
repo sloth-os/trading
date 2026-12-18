@@ -4,6 +4,322 @@
  */
 
 export interface paths {
+    "/api/v1/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Accounts
+         * @description The caller's accounts with their current valuation, oldest first.
+         */
+        get: operations["list_accounts"];
+        put?: never;
+        /**
+         * Create Account
+         * @description Open a paper account in the live world or in one of the caller's replay worlds.
+         */
+        post: operations["create_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Account
+         * @description Cash, equity, buying power, margin state, profit and loss, and the open positions.
+         */
+        get: operations["get_account"];
+        put?: never;
+        post?: never;
+        /**
+         * Close Account
+         * @description Close the account: open orders are cancelled and the books are frozen (history stays readable).
+         */
+        delete: operations["close_account"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Account
+         * @description Rename the account, change its trading rules, or opt in to / out of the public leaderboard.
+         */
+        patch: operations["update_account"];
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/cash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Account Cash
+         * @description Deposit or withdraw virtual cash. Time-weighted performance is not affected by either.
+         */
+        post: operations["move_account_cash"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/equity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Equity Curve
+         * @description The equity curve, oldest first: end-of-day points, plus intraday ones for `1d` and `1w`.
+         */
+        get: operations["get_equity_curve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/fills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Fills
+         * @description Executions, newest first.
+         */
+        get: operations["list_fills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ledger
+         * @description The cash ledger, newest first. `balance_after` of the newest entry is the account's cash.
+         */
+        get: operations["list_ledger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Orders
+         * @description Orders, newest first. Bracket legs are listed as orders of their own (`parent_order_id`).
+         */
+        get: operations["list_orders"];
+        put?: never;
+        /**
+         * Submit Order
+         * @description Submit an order, optionally with bracket legs.
+         *
+         *     Nothing fills at submission: live orders fill on the next quote, replay orders on the next bar. A
+         *     rejected order answers 422 with the simulator's reject reason as `error.code` and is stored with
+         *     status `rejected`. Repeating a `client_order_id` answers 200 with the original order.
+         */
+        post: operations["submit_order"];
+        /**
+         * Cancel All Orders
+         * @description Cancel every open order of the account (or only those on `symbol`).
+         */
+        delete: operations["cancel_all_orders"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/orders/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Order
+         * @description Validate an order and estimate its price, fee and effect on cash and buying power. Nothing is stored.
+         *
+         *     A would-be rejection answers 200 with `accepted: false` and the simulator's `reject_reason`.
+         */
+        post: operations["preview_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/orders/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Order
+         * @description One order with its bracket legs, its event history and its executions.
+         */
+        get: operations["get_order"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel Order
+         * @description Cancel an open order (and with it the bracket legs that wait for it).
+         */
+        delete: operations["cancel_order"];
+        options?: never;
+        head?: never;
+        /**
+         * Replace Order
+         * @description Change the quantity or prices of a working order. The order keeps its id.
+         */
+        patch: operations["replace_order"];
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/performance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Performance
+         * @description Time-weighted return, risk metrics and trade statistics with the world's benchmark alongside.
+         */
+        get: operations["get_performance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/positions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Positions
+         * @description Open positions marked at the latest price visible in the account's world.
+         */
+        get: operations["list_positions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/positions/{symbol}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Position
+         * @description Flatten a position (or part of it) with a reduce-only market order.
+         *
+         *     Closing the whole position first cancels the other open orders on the symbol.
+         */
+        post: operations["close_position"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Account
+         * @description Start over: orders, fills, positions, ledger and equity history are erased; the reset is counted.
+         */
+        post: operations["reset_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounts/{account_id}/trades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Trades
+         * @description Round trips reconstructed from the executions, most recently opened first.
+         */
+        get: operations["list_trades"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/audit": {
         parameters: {
             query?: never;
@@ -451,6 +767,217 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Leaderboard Standings
+         * @description Public live-world accounts ranked by time-weighted return over `period`.
+         *
+         *     Only accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions since
+         *     they were opened or last reset. The caller's own entries are always included, even below `limit`.
+         */
+        get: operations["get_leaderboard_standings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/bars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Bars
+         * @description Completed OHLCV bars, oldest first, never later than the world's clock.
+         *
+         *     Without `start` and `limit` the last 500 bars are returned; a response holds at most 5000.
+         */
+        get: operations["get_bars"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/clock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Market Clock
+         * @description Session state of the world's calendar, the next open and close, and the world's clock.
+         */
+        get: operations["get_market_clock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/fundamentals/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fundamentals
+         * @description Profile and key financial figures. Replay worlds withhold what is not stored point in time.
+         */
+        get: operations["get_fundamentals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/indicators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Evaluate Indicators
+         * @description Evaluate up to 8 strategy-language expressions on a symbol's bars, for chart overlays.
+         *
+         *     Each expression is reported on its own: a malformed one carries `error` and does not fail the others.
+         *     Values are aligned with `t`; history before the visible window is used to warm the indicators up.
+         */
+        post: operations["evaluate_indicators"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/instruments/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Instrument
+         * @description Instrument details and the daily history visible in the world.
+         */
+        get: operations["get_instrument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List News
+         * @description Headlines, newest first, published before the world's present (market-wide without `symbol`).
+         */
+        get: operations["list_news"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Market Overview
+         * @description Broad-market proxies and the biggest moves on the caller's watchlists, from cached data only.
+         */
+        get: operations["get_market_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Quotes
+         * @description Latest prices. In a replay world: the close of the last completed session.
+         *
+         *     Asking for a live quote also subscribes the caller to `quote` events of these symbols on the event
+         *     stream for the next few minutes.
+         */
+        get: operations["get_quotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Instruments
+         * @description Instrument search: the local catalogue first, then the data providers.
+         */
+        get: operations["search_instruments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meta": {
         parameters: {
             query?: never;
@@ -532,14 +1059,554 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/watchlists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Watchlists
+         * @description The caller's watchlists in their own order, each with its symbols.
+         */
+        get: operations["list_watchlists"];
+        put?: never;
+        /**
+         * Create Watchlist
+         * @description Create a watchlist, optionally with its first symbols.
+         */
+        post: operations["create_watchlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/watchlists/{watchlist_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Watchlist */
+        delete: operations["delete_watchlist"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Watchlist
+         * @description Rename a watchlist, move it among the caller's lists, or replace its symbols in a new order.
+         */
+        patch: operations["update_watchlist"];
+        trace?: never;
+    };
+    "/api/v1/watchlists/{watchlist_id}/items/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add Watchlist Item
+         * @description Add a symbol at the end of the list. Adding a symbol that is already listed changes nothing.
+         */
+        put: operations["add_watchlist_item"];
+        post?: never;
+        /**
+         * Remove Watchlist Item
+         * @description Remove a symbol from the list (404 `watchlist_item_not_found` when it is not on it).
+         */
+        delete: operations["remove_watchlist_item"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worlds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Worlds
+         * @description The live world first, then the caller's replay worlds (owned or joined).
+         */
+        get: operations["list_worlds"];
+        put?: never;
+        /**
+         * Create World
+         * @description Create a replay world. Its present is the close of the session on or before `start`.
+         */
+        post: operations["create_world"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worlds/scenarios": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List World Scenarios
+         * @description Preset historical windows for new replay worlds.
+         */
+        get: operations["list_world_scenarios"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worlds/{world_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get World */
+        get: operations["get_world"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete World
+         * @description Delete a paused replay world together with its accounts.
+         */
+        delete: operations["delete_world"];
+        options?: never;
+        head?: never;
+        /**
+         * Update World
+         * @description Rename a replay world, change its play speed or move its end date (`"end": null` removes it).
+         */
+        patch: operations["update_world"];
+        trace?: never;
+    };
+    "/api/v1/worlds/{world_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause World
+         * @description Stop auto-play; answers after the step in flight has completed.
+         */
+        post: operations["pause_world"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worlds/{world_id}/play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Play World
+         * @description Start auto-play at the world's speed (or the given one) until paused, finished or at present.
+         */
+        post: operations["play_world"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worlds/{world_id}/run-to": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run World To
+         * @description Advance in the background until the world's date reaches `date`; progress arrives as `world` events.
+         */
+        post: operations["run_world_to"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/worlds/{world_id}/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step World
+         * @description Advance a paused replay world by up to `steps` sessions and wait until its automations settled.
+         */
+        post: operations["step_world"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountCreateIn */
+        AccountCreateIn: {
+            /**
+             * Is Public
+             * @default false
+             */
+            is_public: boolean;
+            /**
+             * Kind
+             * @default cash
+             * @enum {string}
+             */
+            kind: "cash" | "margin";
+            /** Name */
+            name: string;
+            /** Settings */
+            settings?: {
+                [key: string]: unknown;
+            } | null;
+            /** Starting Cash */
+            starting_cash?: string | null;
+            /**
+             * World Id
+             * @default 1
+             */
+            world_id: number;
+        };
         /** AccountDeletion */
         AccountDeletion: {
             /** Password */
             password: string;
+        };
+        /** AccountDetailOut */
+        AccountDetailOut: {
+            automation: components["schemas"]["AutomationOut"] | null;
+            /** Blown Up Count */
+            blown_up_count: number;
+            /**
+             * Buying Power
+             * @example 1250.00
+             */
+            buying_power: string;
+            /**
+             * Cash
+             * @example 1250.00
+             */
+            cash: string;
+            /** Competition Id */
+            competition_id: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Dividends
+             * @example 1250.00
+             */
+            dividends: string;
+            /**
+             * Equity
+             * @example 1250.00
+             */
+            equity: string;
+            /**
+             * Fees Paid
+             * @example 1250.00
+             */
+            fees_paid: string;
+            /**
+             * Financing
+             * @example 1250.00
+             */
+            financing: string;
+            /** Id */
+            id: number;
+            /**
+             * Initial Requirement
+             * @example 1250.00
+             */
+            initial_requirement: string;
+            /** Is Public */
+            is_public: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cash" | "margin";
+            /**
+             * Long Value
+             * @example 1250.00
+             */
+            long_value: string;
+            /**
+             * Maintenance Requirement
+             * @example 1250.00
+             */
+            maintenance_requirement: string;
+            /** Margin Call */
+            margin_call: boolean;
+            /** Margin Call Since Ts */
+            margin_call_since_ts: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Net Deposits
+             * @example 1250.00
+             */
+            net_deposits: string;
+            /**
+             * Net Pnl
+             * @example 1250.00
+             */
+            net_pnl: string;
+            /** Open Orders */
+            open_orders: number;
+            /** Positions */
+            positions: components["schemas"]["PositionOut"][];
+            /** Positions Count */
+            positions_count: number;
+            /**
+             * Realized Pnl
+             * @example 1250.00
+             */
+            realized_pnl: string;
+            /**
+             * Reserved
+             * @example 1250.00
+             */
+            reserved: string;
+            /** Reset Count */
+            reset_count: number;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /**
+             * Short Value
+             * @example 1250.00
+             */
+            short_value: string;
+            /** Stale Symbols */
+            stale_symbols: string[];
+            /**
+             * Starting Cash
+             * @example 1250.00
+             */
+            starting_cash: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "closed";
+            /** Total Return */
+            total_return: number | null;
+            /**
+             * Unrealized Pnl
+             * @example 1250.00
+             */
+            unrealized_pnl: string;
+            /** World Id */
+            world_id: number;
+            /**
+             * World Kind
+             * @enum {string}
+             */
+            world_kind: "live" | "replay";
+            /**
+             * World Now Ts
+             * Format: date-time
+             */
+            world_now_ts: string;
+        };
+        /** AccountOut */
+        AccountOut: {
+            automation: components["schemas"]["AutomationOut"] | null;
+            /** Blown Up Count */
+            blown_up_count: number;
+            /**
+             * Buying Power
+             * @example 1250.00
+             */
+            buying_power: string;
+            /**
+             * Cash
+             * @example 1250.00
+             */
+            cash: string;
+            /** Competition Id */
+            competition_id: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Dividends
+             * @example 1250.00
+             */
+            dividends: string;
+            /**
+             * Equity
+             * @example 1250.00
+             */
+            equity: string;
+            /**
+             * Fees Paid
+             * @example 1250.00
+             */
+            fees_paid: string;
+            /**
+             * Financing
+             * @example 1250.00
+             */
+            financing: string;
+            /** Id */
+            id: number;
+            /**
+             * Initial Requirement
+             * @example 1250.00
+             */
+            initial_requirement: string;
+            /** Is Public */
+            is_public: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cash" | "margin";
+            /**
+             * Long Value
+             * @example 1250.00
+             */
+            long_value: string;
+            /**
+             * Maintenance Requirement
+             * @example 1250.00
+             */
+            maintenance_requirement: string;
+            /** Margin Call */
+            margin_call: boolean;
+            /** Margin Call Since Ts */
+            margin_call_since_ts: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Net Deposits
+             * @example 1250.00
+             */
+            net_deposits: string;
+            /**
+             * Net Pnl
+             * @example 1250.00
+             */
+            net_pnl: string;
+            /** Open Orders */
+            open_orders: number;
+            /** Positions Count */
+            positions_count: number;
+            /**
+             * Realized Pnl
+             * @example 1250.00
+             */
+            realized_pnl: string;
+            /**
+             * Reserved
+             * @example 1250.00
+             */
+            reserved: string;
+            /** Reset Count */
+            reset_count: number;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /**
+             * Short Value
+             * @example 1250.00
+             */
+            short_value: string;
+            /** Stale Symbols */
+            stale_symbols: string[];
+            /**
+             * Starting Cash
+             * @example 1250.00
+             */
+            starting_cash: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "closed";
+            /** Total Return */
+            total_return: number | null;
+            /**
+             * Unrealized Pnl
+             * @example 1250.00
+             */
+            unrealized_pnl: string;
+            /** World Id */
+            world_id: number;
+            /**
+             * World Kind
+             * @enum {string}
+             */
+            world_kind: "live" | "replay";
+            /**
+             * World Now Ts
+             * Format: date-time
+             */
+            world_now_ts: string;
+        };
+        /** AccountUpdateIn */
+        AccountUpdateIn: {
+            /** Is Public */
+            is_public?: boolean | null;
+            /** Name */
+            name?: string | null;
+            /** Settings */
+            settings?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** AdminJobOut */
         AdminJobOut: {
@@ -663,6 +1730,198 @@ export interface components {
             scopes: string[];
             user: components["schemas"]["UserOut"];
         };
+        /** AutomationOut */
+        AutomationOut: {
+            /** Kind */
+            kind: string;
+            /** Ref Id */
+            ref_id: string;
+        };
+        /** BarOut */
+        BarOut: {
+            /** C */
+            c: number;
+            /** H */
+            h: number;
+            /** L */
+            l: number;
+            /** O */
+            o: number;
+            /** T */
+            t: number;
+            /** V */
+            v: number;
+        };
+        /** BarsOut */
+        BarsOut: {
+            /** Bars */
+            bars: components["schemas"]["BarOut"][];
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "split" | "total";
+            /** Source */
+            source: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Timeframe
+             * @enum {string}
+             */
+            timeframe: "1d" | "5m" | "1m";
+            /** World Id */
+            world_id: number;
+        };
+        /** BenchmarkOut */
+        BenchmarkOut: {
+            /** Beta */
+            beta: number | null;
+            /** Correlation */
+            correlation: number | null;
+            /** Curve */
+            curve: number[];
+            /** Excess Return */
+            excess_return: number;
+            metrics: components["schemas"]["MetricsOut"];
+            /** Symbol */
+            symbol: string;
+        };
+        /** BracketIn */
+        BracketIn: {
+            stop_loss?: components["schemas"]["BracketLegIn"] | null;
+            take_profit?: components["schemas"]["BracketLegIn"] | null;
+            trailing_stop?: components["schemas"]["TrailIn"] | null;
+        };
+        /**
+         * BracketLegIn
+         * @description An exit at an absolute ``price`` or at a ``pct`` distance from the entry fill (0.05 = 5 %).
+         */
+        BracketLegIn: {
+            /** Pct */
+            pct?: string | null;
+            /** Price */
+            price?: string | null;
+        };
+        /** CanceledOut */
+        CanceledOut: {
+            /** Canceled */
+            canceled: number;
+        };
+        /** CashIn */
+        CashIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "deposit" | "withdraw";
+            /**
+             * Amount
+             * @example 1250.00
+             */
+            amount: string;
+            /**
+             * Memo
+             * @default
+             */
+            memo: string;
+        };
+        /** ClockOut */
+        ClockOut: {
+            /** Calendar */
+            calendar: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "live" | "replay";
+            /** Last Session */
+            last_session: string | null;
+            /** Next Close Ts */
+            next_close_ts: string | null;
+            /** Next Open Ts */
+            next_open_ts: string | null;
+            /**
+             * Now Ts
+             * Format: date-time
+             */
+            now_ts: string;
+            /** Phase */
+            phase: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pre" | "regular" | "post" | "closed";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "paused" | "finished";
+            /** World Id */
+            world_id: number;
+        };
+        /** ClosePositionIn */
+        ClosePositionIn: {
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Qty */
+            qty?: string | null;
+        };
+        /**
+         * CoverageOut
+         * @description The daily history visible in the world.
+         */
+        CoverageOut: {
+            /** Bars */
+            bars: number;
+            /** First Date */
+            first_date: string | null;
+            /** Last Date */
+            last_date: string | null;
+            /** Source */
+            source: string;
+            /**
+             * Timeframe
+             * @enum {string}
+             */
+            timeframe: "1d" | "5m" | "1m";
+        };
+        /** EquityCurveOut */
+        EquityCurveOut: {
+            /** Account Id */
+            account_id: number;
+            /** Points */
+            points: components["schemas"]["EquityPointOut"][];
+            /** Range */
+            range: string;
+        };
+        /** EquityPointOut */
+        EquityPointOut: {
+            /** Cash */
+            cash: number;
+            /** Equity */
+            equity: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "eod" | "intraday";
+            /** Long Value */
+            long_value: number;
+            /** Net Flow */
+            net_flow: number;
+            /** Short Value */
+            short_value: number;
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+        };
         /** ErrorBody */
         ErrorBody: {
             /** Code */
@@ -677,6 +1936,78 @@ export interface components {
         /** ErrorEnvelope */
         ErrorEnvelope: {
             error: components["schemas"]["ErrorBody"];
+        };
+        /** ExpressionErrorOut */
+        ExpressionErrorOut: {
+            /** Message */
+            message: string;
+            /** Position */
+            position: number | null;
+        };
+        /** FillOut */
+        FillOut: {
+            /** Account Id */
+            account_id: number;
+            /**
+             * Commission
+             * @example 1250.00
+             */
+            commission: string;
+            /** Id */
+            id: number;
+            /** Market Ts */
+            market_ts: string | null;
+            /**
+             * Notional
+             * @example 1250.00
+             */
+            notional: string;
+            /** Order Id */
+            order_id: number;
+            /**
+             * Price
+             * @example 1250.00
+             */
+            price: string;
+            /**
+             * Qty
+             * @example 1250.00
+             */
+            qty: string;
+            /**
+             * Realized Pnl
+             * @example 1250.00
+             */
+            realized_pnl: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Symbol */
+            symbol: string;
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+        };
+        /** FundamentalsOut */
+        FundamentalsOut: {
+            /** Financials */
+            financials: {
+                [key: string]: unknown;
+            };
+            /** Profile */
+            profile: {
+                [key: string]: unknown;
+            };
+            /** Symbol */
+            symbol: string;
+            /** Withheld */
+            withheld: string[];
+            /** World Id */
+            world_id: number;
         };
         /** HealthOut */
         HealthOut: {
@@ -695,6 +2026,104 @@ export interface components {
              * Format: date-time
              */
             time: string;
+        };
+        /** IndicatorIn */
+        IndicatorIn: {
+            /** Expr */
+            expr: string;
+            /** Name */
+            name: string;
+        };
+        /** IndicatorOut */
+        IndicatorOut: {
+            error?: components["schemas"]["ExpressionErrorOut"] | null;
+            /** Expr */
+            expr: string;
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean;
+            /** Type */
+            type?: ("series" | "bool" | "number") | null;
+            /** Values */
+            values?: (number | null)[] | null;
+            /** Warmup */
+            warmup?: number | null;
+        };
+        /** IndicatorsIn */
+        IndicatorsIn: {
+            /** End */
+            end?: string | null;
+            /** Expressions */
+            expressions: components["schemas"]["IndicatorIn"][];
+            /**
+             * Limit
+             * @default 500
+             */
+            limit: number;
+            /** Params */
+            params?: {
+                [key: string]: number;
+            };
+            /** Start */
+            start?: string | null;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Timeframe
+             * @default 1d
+             * @enum {string}
+             */
+            timeframe: "1d" | "5m" | "1m";
+            /**
+             * World Id
+             * @default 1
+             */
+            world_id: number;
+        };
+        /** IndicatorsOut */
+        IndicatorsOut: {
+            /** Series */
+            series: components["schemas"]["IndicatorOut"][];
+            /** Symbol */
+            symbol: string;
+            /** T */
+            t: number[];
+            /**
+             * Timeframe
+             * @enum {string}
+             */
+            timeframe: "1d" | "5m" | "1m";
+            /** World Id */
+            world_id: number;
+        };
+        /** InstrumentOut */
+        InstrumentOut: {
+            /** Asset Class */
+            asset_class: string;
+            /** Calendar */
+            calendar: string;
+            coverage: components["schemas"]["CoverageOut"] | null;
+            /** Currency */
+            currency: string;
+            /** Exchange */
+            exchange: string;
+            /** Fractionable */
+            fractionable: boolean;
+            /** Name */
+            name: string;
+            /** Shortable */
+            shortable: boolean;
+            /** Symbol */
+            symbol: string;
+            /** Synthetic */
+            synthetic: boolean;
+            /** Timezone */
+            timezone: string;
+            /** Tradable */
+            tradable: boolean;
+            /** World Id */
+            world_id: number;
         };
         /** InviteCreate */
         InviteCreate: {
@@ -792,12 +2221,102 @@ export interface components {
              */
             status: "queued" | "running" | "done" | "failed" | "canceled";
         };
+        /** LeaderboardEntryOut */
+        LeaderboardEntryOut: {
+            /** Account Id */
+            account_id: number;
+            /** Account Name */
+            account_name: string;
+            /** Age Sessions */
+            age_sessions: number;
+            /** Is Mine */
+            is_mine: boolean;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Rank */
+            rank: number;
+            /** Reset Count */
+            reset_count: number;
+            /** Return Pct */
+            return_pct: number;
+            /** Sessions */
+            sessions: number;
+            /** Sharpe */
+            sharpe: number | null;
+            /**
+             * Since Ts
+             * Format: date-time
+             */
+            since_ts: string;
+            /** Trader */
+            trader: string;
+        };
+        /** LeaderboardOut */
+        LeaderboardOut: {
+            /** Entries */
+            entries: components["schemas"]["LeaderboardEntryOut"][];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Min Sessions */
+            min_sessions: number;
+            /** Pending Account Ids */
+            pending_account_ids: number[];
+            /**
+             * Period
+             * @enum {string}
+             */
+            period: "1m" | "3m" | "ytd" | "all";
+        };
+        /** LedgerEntryOut */
+        LedgerEntryOut: {
+            /** Account Id */
+            account_id: number;
+            /**
+             * Amount
+             * @example 1250.00
+             */
+            amount: string;
+            /**
+             * Balance After
+             * @example 1250.00
+             */
+            balance_after: string;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Memo */
+            memo: string;
+            /** Ref Id */
+            ref_id: string;
+            /** Ref Type */
+            ref_type: string;
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Password */
             password: string;
             /** Username */
             username: string;
+        };
+        /**
+         * Message
+         * @description A bare acknowledgement.
+         */
+        Message: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
         };
         /** MetaOut */
         MetaOut: {
@@ -823,6 +2342,27 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** MetricsOut */
+        MetricsOut: {
+            /** Best Period */
+            best_period: number | null;
+            /** Cagr */
+            cagr: number | null;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Periods */
+            periods: number;
+            /** Sharpe */
+            sharpe: number | null;
+            /** Sortino */
+            sortino: number | null;
+            /** Total Return */
+            total_return: number;
+            /** Volatility */
+            volatility: number | null;
+            /** Worst Period */
+            worst_period: number | null;
+        };
         /** ModelUsageStats */
         ModelUsageStats: {
             /** Input Tokens 24H */
@@ -833,6 +2373,42 @@ export interface components {
             requests_24h: number;
             /** Requests Total */
             requests_total: number;
+        };
+        /** MoverOut */
+        MoverOut: {
+            /** Change Pct */
+            change_pct: number | null;
+            /** Name */
+            name: string;
+            /** Price */
+            price: number;
+            /** Symbol */
+            symbol: string;
+            /** Ts */
+            ts: string | null;
+        };
+        /**
+         * NewsOut
+         * @description A headline from an external source; the text is untrusted and must be rendered as plain text.
+         */
+        NewsOut: {
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /** Source */
+            source: string;
+            /** Summary */
+            summary: string;
+            /** Symbol */
+            symbol: string;
+            /** Title */
+            title: string;
+            /** Uid */
+            uid: string;
+            /** Url */
+            url: string;
         };
         /** NotificationOut */
         NotificationOut: {
@@ -868,6 +2444,381 @@ export interface components {
             /** Updated */
             updated: number;
         };
+        /** OrderDetailOut */
+        OrderDetailOut: {
+            /** Account Id */
+            account_id: number;
+            /** Avg Fill Price */
+            avg_fill_price: string | null;
+            /** Client Order Id */
+            client_order_id: string | null;
+            /** Closed Ts */
+            closed_ts: string | null;
+            /** Events */
+            events: components["schemas"]["OrderEventOut"][];
+            /** Expires Ts */
+            expires_ts: string | null;
+            /**
+             * Filled Qty
+             * @example 1250.00
+             */
+            filled_qty: string;
+            /** Fills */
+            fills: components["schemas"]["FillOut"][];
+            /** Id */
+            id: number;
+            /** Legs */
+            legs?: components["schemas"]["OrderLegOut"][];
+            /** Limit Price */
+            limit_price: string | null;
+            /** Note */
+            note: string;
+            /** Notional */
+            notional: string | null;
+            /** Oco Group */
+            oco_group: string | null;
+            /** Parent Order Id */
+            parent_order_id: number | null;
+            /** Qty */
+            qty: string | null;
+            /** Reduce Only */
+            reduce_only: boolean;
+            /** Ref Price */
+            ref_price: string | null;
+            /** Reject Reason */
+            reject_reason: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Source */
+            source: string;
+            /** Source Ref */
+            source_ref: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "held" | "new" | "partially_filled" | "filled" | "canceled" | "expired" | "rejected";
+            /** Stop Price */
+            stop_price: string | null;
+            /**
+             * Submitted Ts
+             * Format: date-time
+             */
+            submitted_ts: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Tif
+             * @enum {string}
+             */
+            tif: "day" | "gtc" | "ioc" | "fok";
+            /** Trail Amount */
+            trail_amount: string | null;
+            /** Trail Percent */
+            trail_percent: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "market" | "limit" | "stop" | "stop_limit" | "trailing_stop";
+        };
+        /** OrderEventOut */
+        OrderEventOut: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+        };
+        /** OrderIn */
+        OrderIn: {
+            bracket?: components["schemas"]["BracketIn"] | null;
+            /** Client Order Id */
+            client_order_id?: string | null;
+            /** Limit Price */
+            limit_price?: string | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Notional */
+            notional?: string | null;
+            /** Qty */
+            qty?: string | null;
+            /**
+             * Reduce Only
+             * @default false
+             */
+            reduce_only: boolean;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Stop Price */
+            stop_price?: string | null;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Tif
+             * @default day
+             * @enum {string}
+             */
+            tif: "day" | "gtc" | "ioc" | "fok";
+            /** Trail Amount */
+            trail_amount?: string | null;
+            /** Trail Percent */
+            trail_percent?: string | null;
+            /**
+             * Type
+             * @default market
+             * @enum {string}
+             */
+            type: "market" | "limit" | "stop" | "stop_limit" | "trailing_stop";
+        };
+        /**
+         * OrderLegOut
+         * @description An order without its bracket legs.
+         */
+        OrderLegOut: {
+            /** Account Id */
+            account_id: number;
+            /** Avg Fill Price */
+            avg_fill_price: string | null;
+            /** Client Order Id */
+            client_order_id: string | null;
+            /** Closed Ts */
+            closed_ts: string | null;
+            /** Expires Ts */
+            expires_ts: string | null;
+            /**
+             * Filled Qty
+             * @example 1250.00
+             */
+            filled_qty: string;
+            /** Id */
+            id: number;
+            /** Limit Price */
+            limit_price: string | null;
+            /** Note */
+            note: string;
+            /** Notional */
+            notional: string | null;
+            /** Oco Group */
+            oco_group: string | null;
+            /** Parent Order Id */
+            parent_order_id: number | null;
+            /** Qty */
+            qty: string | null;
+            /** Reduce Only */
+            reduce_only: boolean;
+            /** Ref Price */
+            ref_price: string | null;
+            /** Reject Reason */
+            reject_reason: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Source */
+            source: string;
+            /** Source Ref */
+            source_ref: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "held" | "new" | "partially_filled" | "filled" | "canceled" | "expired" | "rejected";
+            /** Stop Price */
+            stop_price: string | null;
+            /**
+             * Submitted Ts
+             * Format: date-time
+             */
+            submitted_ts: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Tif
+             * @enum {string}
+             */
+            tif: "day" | "gtc" | "ioc" | "fok";
+            /** Trail Amount */
+            trail_amount: string | null;
+            /** Trail Percent */
+            trail_percent: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "market" | "limit" | "stop" | "stop_limit" | "trailing_stop";
+        };
+        /** OrderOut */
+        OrderOut: {
+            /** Account Id */
+            account_id: number;
+            /** Avg Fill Price */
+            avg_fill_price: string | null;
+            /** Client Order Id */
+            client_order_id: string | null;
+            /** Closed Ts */
+            closed_ts: string | null;
+            /** Expires Ts */
+            expires_ts: string | null;
+            /**
+             * Filled Qty
+             * @example 1250.00
+             */
+            filled_qty: string;
+            /** Id */
+            id: number;
+            /** Legs */
+            legs?: components["schemas"]["OrderLegOut"][];
+            /** Limit Price */
+            limit_price: string | null;
+            /** Note */
+            note: string;
+            /** Notional */
+            notional: string | null;
+            /** Oco Group */
+            oco_group: string | null;
+            /** Parent Order Id */
+            parent_order_id: number | null;
+            /** Qty */
+            qty: string | null;
+            /** Reduce Only */
+            reduce_only: boolean;
+            /** Ref Price */
+            ref_price: string | null;
+            /** Reject Reason */
+            reject_reason: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Source */
+            source: string;
+            /** Source Ref */
+            source_ref: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "held" | "new" | "partially_filled" | "filled" | "canceled" | "expired" | "rejected";
+            /** Stop Price */
+            stop_price: string | null;
+            /**
+             * Submitted Ts
+             * Format: date-time
+             */
+            submitted_ts: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Tif
+             * @enum {string}
+             */
+            tif: "day" | "gtc" | "ioc" | "fok";
+            /** Trail Amount */
+            trail_amount: string | null;
+            /** Trail Percent */
+            trail_percent: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "market" | "limit" | "stop" | "stop_limit" | "trailing_stop";
+        };
+        /** OrderPreviewOut */
+        OrderPreviewOut: {
+            /** Accepted */
+            accepted: boolean;
+            /**
+             * Buying Power After
+             * @example 1250.00
+             */
+            buying_power_after: string;
+            /**
+             * Buying Power Before
+             * @example 1250.00
+             */
+            buying_power_before: string;
+            /** Est Cash Effect */
+            est_cash_effect: string | null;
+            /** Est Commission */
+            est_commission: string | null;
+            /** Est Notional */
+            est_notional: string | null;
+            /** Est Price */
+            est_price: string | null;
+            /** Est Qty */
+            est_qty: string | null;
+            /**
+             * Executes
+             * @enum {string}
+             */
+            executes: "next_quote" | "next_session_open" | "next_bar";
+            /** Ref Price */
+            ref_price: string | null;
+            /** Reject Details */
+            reject_details: {
+                [key: string]: unknown;
+            };
+            /** Reject Reason */
+            reject_reason: string;
+            /** Symbol */
+            symbol: string;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** OrderReplaceIn */
+        OrderReplaceIn: {
+            /** Limit Price */
+            limit_price?: string | null;
+            /** Qty */
+            qty?: string | null;
+            /** Stop Price */
+            stop_price?: string | null;
+            /** Trail Amount */
+            trail_amount?: string | null;
+            /** Trail Percent */
+            trail_percent?: string | null;
+        };
+        /** OverviewOut */
+        OverviewOut: {
+            /** Indices */
+            indices: components["schemas"]["MoverOut"][];
+            /**
+             * Now Ts
+             * Format: date-time
+             */
+            now_ts: string;
+            /** Watchlist */
+            watchlist: components["schemas"]["MoverOut"][];
+            /** World Id */
+            world_id: number;
+        };
+        /** Page[AccountOut] */
+        Page_AccountOut_: {
+            /** Items */
+            items: components["schemas"]["AccountOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[AdminJobOut] */
         Page_AdminJobOut_: {
             /** Items */
@@ -889,6 +2840,13 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** Page[FillOut] */
+        Page_FillOut_: {
+            /** Items */
+            items: components["schemas"]["FillOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[InviteOut] */
         Page_InviteOut_: {
             /** Items */
@@ -903,10 +2861,45 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** Page[LedgerEntryOut] */
+        Page_LedgerEntryOut_: {
+            /** Items */
+            items: components["schemas"]["LedgerEntryOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[NotificationOut] */
         Page_NotificationOut_: {
             /** Items */
             items: components["schemas"]["NotificationOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[OrderOut] */
+        Page_OrderOut_: {
+            /** Items */
+            items: components["schemas"]["OrderOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[TradeOut] */
+        Page_TradeOut_: {
+            /** Items */
+            items: components["schemas"]["TradeOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[WatchlistOut] */
+        Page_WatchlistOut_: {
+            /** Items */
+            items: components["schemas"]["WatchlistOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[WorldOut] */
+        Page_WorldOut_: {
+            /** Items */
+            items: components["schemas"]["WorldOut"][];
             /** Next Cursor */
             next_cursor?: string | null;
         };
@@ -916,6 +2909,75 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /** PerformanceOut */
+        PerformanceOut: {
+            /** Account Id */
+            account_id: number;
+            benchmark: components["schemas"]["BenchmarkOut"] | null;
+            /** Curve */
+            curve: number[];
+            /** End Equity */
+            end_equity: number | null;
+            /** End Ts */
+            end_ts: string | null;
+            metrics: components["schemas"]["MetricsOut"];
+            /** Net Flow */
+            net_flow: number;
+            /** Start Equity */
+            start_equity: number | null;
+            /** Start Ts */
+            start_ts: string | null;
+            /** Timestamps */
+            timestamps: string[];
+            trades: components["schemas"]["TradeStatsOut"];
+        };
+        /** PlayIn */
+        PlayIn: {
+            /** Speed */
+            speed?: number | null;
+        };
+        /** PositionOut */
+        PositionOut: {
+            /**
+             * Avg Cost
+             * @example 1250.00
+             */
+            avg_cost: string;
+            /**
+             * Cost Basis
+             * @example 1250.00
+             */
+            cost_basis: string;
+            /** Mark */
+            mark: string | null;
+            /**
+             * Market Value
+             * @example 1250.00
+             */
+            market_value: string;
+            /**
+             * Opened Ts
+             * Format: date-time
+             */
+            opened_ts: string;
+            /**
+             * Qty
+             * @example 1250.00
+             */
+            qty: string;
+            /**
+             * Realized Pnl
+             * @example 1250.00
+             */
+            realized_pnl: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Unrealized Pnl
+             * @example 1250.00
+             */
+            unrealized_pnl: string;
         };
         /** ProfileUpdate */
         ProfileUpdate: {
@@ -929,6 +2991,59 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** QuoteOut */
+        QuoteOut: {
+            /** Ask */
+            ask: number | null;
+            /** Bid */
+            bid: number | null;
+            /** Change */
+            change: number | null;
+            /** Change Pct */
+            change_pct: number | null;
+            /** Delayed */
+            delayed: boolean;
+            /** High */
+            high: number | null;
+            /** Low */
+            low: number | null;
+            /**
+             * Market State
+             * @enum {string}
+             */
+            market_state: "pre" | "regular" | "post" | "closed";
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Open */
+            open: number | null;
+            /** Prev Close */
+            prev_close: number | null;
+            /** Price */
+            price: number;
+            /** Source */
+            source: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+            /** Volume */
+            volume: number | null;
+        };
+        /** QuotesOut */
+        QuotesOut: {
+            /** Missing */
+            missing: string[];
+            /** Quotes */
+            quotes: components["schemas"]["QuoteOut"][];
+            /** World Id */
+            world_id: number;
         };
         /** RegisterRequest */
         RegisterRequest: {
@@ -946,10 +3061,23 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** ResetIn */
+        ResetIn: {
+            /** Starting Cash */
+            starting_cash?: string | null;
+        };
         /** RevokedSessions */
         RevokedSessions: {
             /** Revoked */
             revoked: number;
+        };
+        /** RunToIn */
+        RunToIn: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
         };
         /** RuntimeSettingsOut */
         RuntimeSettingsOut: {
@@ -1014,6 +3142,40 @@ export interface components {
             /** Registration Mode */
             registration_mode?: ("open" | "invite" | "closed") | null;
         };
+        /** ScenarioOut */
+        ScenarioOut: {
+            /** Description */
+            description: string;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /** SearchHitOut */
+        SearchHitOut: {
+            /** Asset Class */
+            asset_class: string;
+            /** Currency */
+            currency: string;
+            /** Exchange */
+            exchange: string;
+            /** Known */
+            known: boolean;
+            /** Name */
+            name: string;
+            /** Symbol */
+            symbol: string;
+        };
         /** SessionOut */
         SessionOut: {
             /**
@@ -1056,6 +3218,24 @@ export interface components {
             /** Orders */
             orders: number;
             users: components["schemas"]["UserStats"];
+        };
+        /** StepIn */
+        StepIn: {
+            /**
+             * Steps
+             * @default 1
+             */
+            steps: number;
+        };
+        /** StepOut */
+        StepOut: {
+            /** At Present */
+            at_present: boolean;
+            /** Finished */
+            finished: boolean;
+            /** Steps */
+            steps: number;
+            world: components["schemas"]["WorldOut"];
         };
         /** TokenCreate */
         TokenCreate: {
@@ -1113,6 +3293,85 @@ export interface components {
             /** Scopes */
             scopes: string[];
         };
+        /**
+         * TradeOut
+         * @description A round trip: from opening a position in one direction until it is flat again.
+         */
+        TradeOut: {
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "long" | "short";
+            /**
+             * Entry Price
+             * @example 1250.00
+             */
+            entry_price: string;
+            /**
+             * Entry Ts
+             * Format: date-time
+             */
+            entry_ts: string;
+            /** Exit Price */
+            exit_price: string | null;
+            /** Exit Ts */
+            exit_ts: string | null;
+            /**
+             * Fees
+             * @example 1250.00
+             */
+            fees: string;
+            /** Holding Seconds */
+            holding_seconds: number | null;
+            /** Is Open */
+            is_open: boolean;
+            /**
+             * Net Pnl
+             * @example 1250.00
+             */
+            net_pnl: string;
+            /**
+             * Qty
+             * @example 1250.00
+             */
+            qty: string;
+            /**
+             * Realized Pnl
+             * @example 1250.00
+             */
+            realized_pnl: string;
+            /** Symbol */
+            symbol: string;
+        };
+        /** TradeStatsOut */
+        TradeStatsOut: {
+            /** Average Holding Days */
+            average_holding_days: number | null;
+            /** Average Loss */
+            average_loss: number | null;
+            /** Average Win */
+            average_win: number | null;
+            /** Closed */
+            closed: number;
+            /** Losses */
+            losses: number;
+            /** Open */
+            open: number;
+            /** Profit Factor */
+            profit_factor: number | null;
+            /** Win Rate */
+            win_rate: number | null;
+            /** Wins */
+            wins: number;
+        };
+        /** TrailIn */
+        TrailIn: {
+            /** Amount */
+            amount?: string | null;
+            /** Percent */
+            percent?: string | null;
+        };
         /** UserOut */
         UserOut: {
             /**
@@ -1153,6 +3412,137 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** WatchlistCreateIn */
+        WatchlistCreateIn: {
+            /** Name */
+            name: string;
+            /** Symbols */
+            symbols?: string[];
+        };
+        /** WatchlistItemOut */
+        WatchlistItemOut: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Asset Class */
+            asset_class: string;
+            /** Name */
+            name: string;
+            /** Position */
+            position: number;
+            /** Symbol */
+            symbol: string;
+        };
+        /** WatchlistOut */
+        WatchlistOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            /** Items */
+            items: components["schemas"]["WatchlistItemOut"][];
+            /** Name */
+            name: string;
+            /** Position */
+            position: number;
+        };
+        /** WatchlistUpdateIn */
+        WatchlistUpdateIn: {
+            /** Name */
+            name?: string | null;
+            /** Position */
+            position?: number | null;
+            /** Symbols */
+            symbols?: string[] | null;
+        };
+        /** WorldCreateIn */
+        WorldCreateIn: {
+            /**
+             * Calendar
+             * @default XNYS
+             * @enum {string}
+             */
+            calendar: "XNYS" | "24x7";
+            /**
+             * Data Mode
+             * @default market
+             * @enum {string}
+             */
+            data_mode: "market" | "synthetic";
+            /** End */
+            end?: string | null;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Scenario */
+            scenario?: string | null;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /** Start */
+            start?: string | null;
+        };
+        /** WorldOut */
+        WorldOut: {
+            /** Calendar */
+            calendar: string;
+            /** Created At */
+            created_at: string | null;
+            /**
+             * Data Mode
+             * @enum {string}
+             */
+            data_mode: "market" | "synthetic";
+            /** End */
+            end: string | null;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "live" | "replay";
+            /** Last Session */
+            last_session: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Now Ts
+             * Format: date-time
+             */
+            now_ts: string;
+            /** Owned */
+            owned: boolean;
+            /** Phase */
+            phase: string;
+            /** Speed */
+            speed: number;
+            /** Start */
+            start: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "paused" | "finished";
+        };
+        /** WorldUpdateIn */
+        WorldUpdateIn: {
+            /** End */
+            end?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Speed */
+            speed?: number | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -1162,6 +3552,920 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_accounts: {
+        parameters: {
+            query?: {
+                /** @description Only accounts of this world. */
+                world_id?: number | null;
+                include_closed?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AccountOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    close_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    move_account_cash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CashIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_equity_curve: {
+        parameters: {
+            query?: {
+                range?: "1d" | "1w" | "1m" | "3m" | "6m" | "ytd" | "1y" | "all";
+            };
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EquityCurveOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_fills: {
+        parameters: {
+            query?: {
+                symbol?: string | null;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FillOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_ledger: {
+        parameters: {
+            query?: {
+                kind?: ("deposit" | "withdrawal" | "trade" | "commission" | "dividend" | "interest" | "borrow_fee" | "adjustment" | "reset") | null;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_LedgerEntryOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_orders: {
+        parameters: {
+            query?: {
+                status?: "open" | "closed" | "all";
+                symbol?: string | null;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_OrderOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    submit_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderIn"];
+            };
+        };
+        responses: {
+            /** @description The order of an earlier request with this client_order_id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancel_all_orders: {
+        parameters: {
+            query?: {
+                symbol?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanceledOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    preview_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderPreviewOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+                order_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancel_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+                order_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    replace_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+                order_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderReplaceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_performance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerformanceOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_positions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PositionOut"][];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    close_position: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ClosePositionIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reset_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_trades: {
+        parameters: {
+            query?: {
+                symbol?: string | null;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TradeOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_audit: {
         parameters: {
             query?: {
@@ -2262,6 +5566,438 @@ export interface operations {
             };
         };
     };
+    get_leaderboard_standings: {
+        parameters: {
+            query?: {
+                period?: "1m" | "3m" | "ytd" | "all";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaderboardOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_bars: {
+        parameters: {
+            query: {
+                symbol: string;
+                timeframe?: "1d" | "5m" | "1m";
+                /** @description First session date (inclusive). */
+                start?: string | null;
+                /** @description Last session date (inclusive); never after the world clock. */
+                end?: string | null;
+                /** @description Return the last `limit` bars. */
+                limit?: number | null;
+                /** @description `split`: split-adjusted prices; `total`: also dividends. */
+                basis?: "split" | "total";
+                /** @description The world whose clock applies (default: the live world). */
+                world_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BarsOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_market_clock: {
+        parameters: {
+            query?: {
+                /** @description The world whose clock applies (default: the live world). */
+                world_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClockOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_fundamentals: {
+        parameters: {
+            query?: {
+                /** @description The world whose clock applies (default: the live world). */
+                world_id?: number;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundamentalsOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    evaluate_indicators: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndicatorsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndicatorsOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_instrument: {
+        parameters: {
+            query?: {
+                /** @description The world whose clock applies (default: the live world). */
+                world_id?: number;
+            };
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstrumentOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_news: {
+        parameters: {
+            query?: {
+                symbol?: string | null;
+                limit?: number;
+                /** @description The world whose clock applies (default: the live world). */
+                world_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsOut"][];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_market_overview: {
+        parameters: {
+            query?: {
+                /** @description The world whose clock applies (default: the live world). */
+                world_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_quotes: {
+        parameters: {
+            query: {
+                /** @description Comma-separated, at most 50. */
+                symbols: string;
+                /** @description The world whose clock applies (default: the live world). */
+                world_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotesOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    search_instruments: {
+        parameters: {
+            query: {
+                /** @description Symbol or part of a name. */
+                q: string;
+                limit?: number;
+                /** @description The world whose clock applies (default: the live world). */
+                world_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchHitOut"][];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_meta: {
         parameters: {
             query?: never;
@@ -2403,6 +6139,666 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_watchlists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WatchlistOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchlistCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_watchlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchlistUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_watchlist_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: number;
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_watchlist_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: number;
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_worlds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorldOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_world: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorldCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_world_scenarios: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScenarioOut"][];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_world: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_world: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_world: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorldUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pause_world: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    play_world: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PlayIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    run_world_to: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunToIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    step_world: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StepIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */
