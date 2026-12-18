@@ -497,7 +497,7 @@ class StrategyRunner:
             target = min(target, equity * sizing.max_position_pct)
         notional = min(target, available)
         if notional <= 0 or notional < target * MIN_ENTRY_SHARE:
-            return None, f"buying power {available:.2f} is too small for an intended position of {target:.2f}"
+            return None, f"not enough buying power (available {available:.2f}, intended position {target:.2f})"
         # A fixed share count stays a quantity order unless a cap or buying power reduced it.
         whole_qty = intended_qty is not None and notional >= intended_qty * price
 

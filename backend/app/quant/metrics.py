@@ -163,6 +163,23 @@ def probabilistic_sharpe_ratio(returns: ArrayLike, benchmark_sharpe: float = 0.0
     the skewness and kurtosis of the returns:
     ``Φ((SR - SR*) * sqrt(n - 1) / sqrt(1 - γ3 * SR + (γ4 - 1) / 4 * SR²))``.
     """
+    moments = sharpe_moments(returns)
+    return None if moments is None else psr_from_moments(moments, benchmark_sharpe)
+
+
+@dataclass(frozen=True, slots=True)
+class SharpeMoments:
+    """What the Probabilistic Sharpe Ratio needs to know about a return series."""
+
+    #: Per-bar Sharpe ratio (mean over sample standard deviation).
+    sharpe: float
+    count: int
+    skew: float
+    #: Kurtosis (3 for a normal distribution).
+    kurtosis: float
+
+
+def sharpe_moments(returns: ArrayLike) -> SharpeMoments | None:
     values = _floats(returns)
     count = len(values)
     if count < 3:
@@ -171,15 +188,23 @@ def probabilistic_sharpe_ratio(returns: ArrayLike, benchmark_sharpe: float = 0.0
     if deviation <= 1e-12:
         return None
     mean = float(np.mean(values))
-    observed = mean / deviation
     centered = values - mean
     spread = float(np.sqrt(np.mean(centered**2)))
-    skew = float(np.mean(centered**3)) / spread**3
-    kurtosis = float(np.mean(centered**4)) / spread**4
-    variance_term = 1.0 - skew * observed + (kurtosis - 1.0) / 4.0 * observed**2
+    return SharpeMoments(
+        sharpe=mean / deviation,
+        count=count,
+        skew=float(np.mean(centered**3)) / spread**3,
+        kurtosis=float(np.mean(centered**4)) / spread**4,
+    )
+
+
+def psr_from_moments(moments: SharpeMoments, benchmark_sharpe: float = 0.0) -> float | None:
+    observed = moments.sharpe
+    variance_term = 1.0 - moments.skew * observed + (moments.kurtosis - 1.0) / 4.0 * observed**2
     if variance_term <= 0:
         return None
-    return _finite(_NORMAL.cdf((observed - benchmark_sharpe) * math.sqrt(count - 1) / math.sqrt(variance_term)))
+    z = (observed - benchmark_sharpe) * math.sqrt(moments.count - 1) / math.sqrt(variance_term)
+    return _finite(_NORMAL.cdf(z))
 
 
 def expected_max_sharpe(trials: int, sharpe_variance: float) -> float:
@@ -195,14 +220,6 @@ def expected_max_sharpe(trials: int, sharpe_variance: float) -> float:
 def deflated_sharpe_ratio(returns: ArrayLike, trials: int, sharpe_variance: float) -> float | None:
     """The Probabilistic Sharpe Ratio against the best Sharpe expected from ``trials`` tries by luck."""
     return probabilistic_sharpe_ratio(returns, expected_max_sharpe(trials, sharpe_variance))
-
-
-def per_bar_sharpe(returns: ArrayLike) -> float | None:
-    values = _floats(returns)
-    if len(values) < 2:
-        return None
-    deviation = float(np.std(values, ddof=1))
-    return None if deviation <= 1e-12 else _finite(float(np.mean(values)) / deviation)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -314,8 +331,8 @@ def monthly_returns(ts: ArrayLike, equity: ArrayLike) -> list[dict[str, Any]]:
         row = rows.setdefault(year, {"year": year, "months": [None] * 12, "total": None})
         year_start.setdefault(year, previous)
         current = float(values[index])
-        row["months"][slot] = _finite(current / previous - 1.0) if previous > 0 else None
-        row["total"] = _finite(current / year_start[year] - 1.0) if year_start[year] > 0 else None
+        row["months"][slot] = round(current / previous - 1.0, 6) if previous > 0 else None
+        row["total"] = round(current / year_start[year] - 1.0, 6) if year_start[year] > 0 else None
         previous = current
     return [rows[year] for year in sorted(rows)]
 
