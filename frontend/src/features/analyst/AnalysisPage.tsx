@@ -1,0 +1,150 @@
+/** One analysis: job progress while it runs, then the signal, the report and the data the model saw. */
+import { Link, useNavigate, useParams } from 'react-router'
+
+import { useProvidePageContext } from '@/app/pageContext'
+import { isApiError } from '@/lib/api'
+import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, Markdown, PageHeader, SkeletonText, Spinner, Time, useConfirm, useToast } from '@/ui'
+
+import { AiPage } from '../copilot/AiNav'
+import { horizonLabel, isRunning, useAnalysis, useAnalysisJob, useAnalysisMutations } from './api'
+import { DataPack } from './DataPack'
+import { parseSignal } from './signal'
+import { SignalCard } from './SignalCard'
+import { AnalysisStatusBadge, isDemoAnalysis } from './Status'
+
+function count(value: unknown): string {
+  return typeof value === 'number' ? value.toLocaleString('en-US') : '0'
+}
+
+export function AnalysisPage() {
+  const params = useParams()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const parsed = Number(params.analysisId)
+  const analysisId = Number.isInteger(parsed) && parsed > 0 ? parsed : null
+  const analysis = useAnalysis(analysisId)
+  const data = analysis.data
+  const running = isRunning(data)
+  const job = useAnalysisJob(data?.job_id ?? null, running)
+  const { remove, cancel } = useAnalysisMutations()
+  useProvidePageContext({ page: 'Analysis', symbol: data?.symbol })
+
+  if (analysisId === null || (isApiError(analysis.error) && analysis.error.status === 404)) {
+    return (
+      <AiPage>
+        <EmptyState title="This analysis does not exist" description="It may have been deleted." action={<Button asChild><Link to="/ai/analyst">Back to the analyst</Link></Button>} />
+      </AiPage>
+    )
+  }
+  if (analysis.isPending) {
+    return (
+      <AiPage>
+        <Card>
+          <SkeletonText lines={6} />
+        </Card>
+      </AiPage>
+    )
+  }
+  if (analysis.error || !data) {
+    return (
+      <AiPage>
+        <ErrorState error={analysis.error} onRetry={() => void analysis.refetch()} />
+      </AiPage>
+    )
+  }
+
+  const signal = parseSignal(data.signal)
+  const demo = isDemoAnalysis(data)
+  const usage = data.usage as Record<string, unknown>
+  const progress = Math.round(Math.min(1, Math.max(0, job.data?.progress ?? (data.status === 'running' ? 0.1 : 0))) * 100)
+
+  const onDelete = async () => {
+    const ok = await confirm({ title: `Delete the ${data.symbol} analysis?`, description: 'The report, its signal and its data pack are deleted.', confirmLabel: 'Delete analysis', tone: 'danger' })
+    if (!ok) return
+    remove.mutate(data.id, { onSuccess: () => void navigate('/ai/analyst'), onError: (error) => toast.error('Could not delete the analysis', error) })
+  }
+
+  return (
+    <AiPage>
+      <PageHeader
+        eyebrow={<Link to="/ai/analyst" className="text-accent-text hover:underline">Analyst</Link>}
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            {data.symbol} analysis <AnalysisStatusBadge status={data.status} />
+          </span>
+        }
+        description={`${horizonLabel(data.horizon)} horizon. Data as of the time shown below; later prices are not part of this report.`}
+        actions={
+          <>
+            <Button asChild>
+              <Link to={`/ai/analyst?symbol=${encodeURIComponent(data.symbol)}`}>Analyze again</Link>
+            </Button>
+            <Button variant="danger-ghost" onClick={() => void onDelete()} disabled={running}>
+              Delete
+            </Button>
+          </>
+        }
+      />
+      {running ? (
+        <Card title="The analysis is running">
+          <div className="flex flex-col gap-3" role="status">
+            <p className="flex items-center gap-2 text-sm">
+              <Spinner size={16} /> {job.data?.message || (data.status === 'queued' ? 'Waiting for a free worker.' : 'Preparing the data pack and asking the model.')}
+            </p>
+            <div role="progressbar" aria-label="Progress of the analysis" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} className="h-1.5 w-full max-w-md overflow-hidden rounded-full bg-surface-3">
+              <div className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none" style={{ width: `${Math.max(progress, 4)}%` }} />
+            </div>
+            <p className="text-xs text-muted">You can leave this page: the report is kept and listed in the history.</p>
+            {data.job_id !== null ? (
+              <div>
+                <Button size="sm" onClick={() => cancel.mutate(data.job_id as number, { onError: (error) => toast.error('Could not cancel the analysis', error) })} loading={cancel.isPending}>
+                  Cancel
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </Card>
+      ) : null}
+      {data.status === 'failed' ? (
+        <Callout tone="danger" title="The analysis failed">
+          {data.error || 'The model request did not succeed.'} Check the model provider in Settings, then analyze again.
+        </Callout>
+      ) : null}
+      {data.status === 'refused' ? (
+        <Callout tone="warning" title="The model declined this request">
+          {data.error || 'No report was written. The request was not rephrased or retried.'}
+        </Callout>
+      ) : null}
+      {signal ? <SignalCard signal={signal} symbol={data.symbol} demo={demo} /> : null}
+      {data.report_md ? (
+        <Card
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              Report <Badge tone="info">AI-generated</Badge>
+              {demo ? <Badge tone="warning">Demo output</Badge> : null}
+            </span>
+          }
+          description="Written by a model from the data pack. It can be wrong or incomplete; it is not investment advice."
+        >
+          <Markdown className="text-sm">{data.report_md}</Markdown>
+        </Card>
+      ) : null}
+      <Card title="About this analysis">
+        <KeyValueList
+          layout="grid"
+          items={[
+            { label: 'Data as of', value: <Time value={data.as_of} /> },
+            { label: 'Requested', value: <Time value={data.created_at} /> },
+            { label: 'Finished', value: data.finished_at ? <Time value={data.finished_at} /> : 'Not yet' },
+            { label: 'Model', value: demo ? 'Demo model (not an LLM)' : data.model || 'Provider default' },
+            { label: 'Tokens', value: `${count(usage.input_tokens)} in, ${count(usage.output_tokens)} out${usage.estimated === true ? ' (estimated)' : ''}` },
+          ]}
+        />
+      </Card>
+      <Card title="Data used" description="The data pack the platform computed and sent to the model. Every number in the report should trace back to it.">
+        <DataPack pack={data.data_pack} />
+      </Card>
+    </AiPage>
+  )
+}
