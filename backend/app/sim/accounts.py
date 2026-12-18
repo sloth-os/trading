@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -338,7 +339,11 @@ class AccountService:
         starting_cash = _checked_cash(data.starting_cash, limits.default_starting_cash)
         settings = validate_settings(data.settings, kind=data.kind, limits=limits)
 
-        async with deps.db.write_session() as session:
+        async with contextlib.AsyncExitStack() as stack:
+            if data.world_id != LIVE_WORLD_ID:
+                # A replay world must not move while an account is opened at its present.
+                await stack.enter_async_context(deps.guard.clock(data.world_id))
+            session = await stack.enter_async_context(deps.db.write_session())
             view = await world_view(deps, session, data.world_id)
             if view.is_replay and view.owner_user_id != user_id:
                 await self._require_membership(session, user_id, view)

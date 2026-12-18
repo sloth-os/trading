@@ -127,6 +127,7 @@ class ReplayService:
         self._automation = automation
         self._tasks: dict[int, asyncio.Task[None]] = {}
         self._wake: dict[int, asyncio.Event] = {}
+        self._respawn: set[int] = set()
 
     # ------------------------------------------------------------------ public controls
 
@@ -203,6 +204,7 @@ class ReplayService:
 
     async def stop(self) -> None:
         """Cancel every auto-play task. Running worlds keep their status and resume at the next start."""
+        self._respawn.clear()
         tasks = list(self._tasks.values())
         for task in tasks:
             task.cancel()
@@ -248,7 +250,10 @@ class ReplayService:
         return build_view(world, deps.market_data, deps.clock())
 
     def _spawn(self, world_id: int) -> None:
+        """Make sure an auto-play task serves the world."""
         if world_id in self._tasks:
+            # The task may be about to end; it is started again in that case (see ``_forget``).
+            self._respawn.add(world_id)
             wake = self._wake.get(world_id)
             if wake is not None:
                 wake.set()
@@ -262,6 +267,9 @@ class ReplayService:
         if self._tasks.get(world_id) is task:
             del self._tasks[world_id]
             self._wake.pop(world_id, None)
+            if world_id in self._respawn:
+                self._respawn.discard(world_id)
+                self._spawn(world_id)  # ends at once unless the world is running again
 
     async def _stop_playing(self, world_id: int) -> None:
         """Auto-play ends on its own: back to ``paused`` unless the world finished meanwhile."""
@@ -282,6 +290,7 @@ class ReplayService:
         try:
             while True:
                 wake.clear()
+                self._respawn.discard(world_id)  # requests made up to here are seen by the read below
                 async with self._deps.db.read_session() as session:
                     world = await session.get(World, world_id)
                 if world is None or world.status != "running" or world.cursor_ts is None:
