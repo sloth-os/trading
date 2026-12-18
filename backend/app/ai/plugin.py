@@ -2,8 +2,9 @@
 
 Listed in ``app.main.PLUGIN_MODULES`` after the LLM factory, the simulator and the workbench. Services:
 ``ctx.services["llm_meter"]`` (:class:`UsageMeter`), ``["llm_providers"]`` (:class:`ProviderService`),
-``["ai_llm"]`` (:class:`LLMService`, the entry point for model calls), ``["strategy_builder"]`` and
-``["analyst"]``.
+``["ai_llm"]`` (:class:`LLMService`, the entry point for model calls), ``["strategy_builder"]``,
+``["analyst"]``, ``["chat"]`` (:class:`ChatService`), ``["proposals"]`` (:class:`ProposalService`),
+``["agents"]`` (:class:`AgentService`) and ``["agent_automation"]`` (:class:`AgentAutomation`).
 """
 
 from __future__ import annotations
@@ -11,9 +12,14 @@ from __future__ import annotations
 from typing import Any
 
 from app.ai import analyst
+from app.ai.agents import AgentService
 from app.ai.analyst import AnalystService
 from app.ai.builder import StrategyBuilder
+from app.ai.copilot import ChatService
+from app.ai.demo_handlers import register_demo_brains
+from app.ai.proposals import ProposalService
 from app.ai.providers import ProviderService
+from app.ai.schedules import AUTOMATION_KIND, AgentAutomation
 from app.ai.service import LLMService
 from app.ai.usage import UsageMeter
 from app.api.registry import Registry
@@ -24,6 +30,11 @@ from app.sim.market_view import WorldMarket
 from app.sim.service import Simulator
 
 __all__ = ["register"]
+
+#: How often live-world agent schedules are evaluated.
+_AGENT_TICK_SECONDS = 30.0
+#: Backstop for one bar of a replay world; each agent run has its own, shorter time budget.
+_AGENT_BAR_TIMEOUT_SECONDS = 660.0
 
 
 async def _start(ctx: AppContext) -> None:
@@ -51,7 +62,34 @@ async def _start(ctx: AppContext) -> None:
     ctx.services["ai_llm"] = llm
     ctx.services["strategy_builder"] = StrategyBuilder(llm, live_market)
     ctx.services["analyst"] = AnalystService(ctx.db, ctx.jobs, llm, simulator.market_for)
+
+    async def notify_owner(user_id: int, kind: str, title: str, body: str, agent_id: int) -> None:
+        await ctx.identity.notify(user_id, kind, title, body, ref_type="agent", ref_id=agent_id)
+
+    proposals = ProposalService(ctx.db, simulator, ctx.bus)
+    agents = AgentService(ctx.db, llm, simulator, proposals, ctx.bus, settings, notify_owner)
+    proposals.set_agent_risk(agents.agent_risk)
+    automation = AgentAutomation(agents, ctx.db, proposals=proposals)
+    simulator.automation.register(AUTOMATION_KIND, automation, timeout_seconds=_AGENT_BAR_TIMEOUT_SECONDS)
+    await agents.recover()
+    ctx.services["proposals"] = proposals
+    ctx.services["chat"] = ChatService(ctx.db, llm, simulator, proposals, strategies=ctx.services.get("strategies"))
+    ctx.services["agents"] = agents
+    ctx.services["agent_automation"] = automation
+    register_demo_brains()
     ctx.features["ai"] = True
+
+
+async def _stop(ctx: AppContext) -> None:
+    agents = ctx.services.get("agents")
+    if isinstance(agents, AgentService):
+        await agents.shutdown()
+
+
+async def _agent_schedules(ctx: AppContext) -> None:
+    automation = ctx.services.get("agent_automation")
+    if isinstance(automation, AgentAutomation):
+        await automation.tick()
 
 
 async def _run_analysis(job: JobContext) -> dict[str, Any] | None:
@@ -60,5 +98,6 @@ async def _run_analysis(job: JobContext) -> dict[str, Any] | None:
 
 
 def register(registry: Registry) -> None:
-    registry.add_service("ai", _start)
+    registry.add_service("ai", _start, _stop)
+    registry.add_periodic("agent_schedules", _agent_schedules, interval_seconds=_AGENT_TICK_SECONDS)
     registry.add_job_handler(analyst.JOB_KIND, _run_analysis)

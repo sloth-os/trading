@@ -10,16 +10,27 @@ from typing import Any, Literal
 
 from pydantic import Field, SecretStr
 
+from app.ai.agents import MAX_INSTRUCTION_CHARS, AgentConfig
+from app.ai.copilot import MAX_MESSAGE_CHARS, ThreadContext
 from app.api.schemas.common import ApiModel, RequestModel, UtcDateTime
 
 __all__ = [
+    "AgentIn",
+    "AgentMemoryOut",
+    "AgentOut",
+    "AgentPatch",
+    "AgentRunDetailOut",
+    "AgentRunOut",
     "AnalysisIn",
     "AnalysisOut",
     "CapabilityProbeOut",
+    "ChatMessageIn",
+    "ChatMessageOut",
     "ConnectionOut",
     "ModelsOut",
     "PresetOut",
     "ProbeIn",
+    "ProposalOut",
     "ProviderIn",
     "ProviderOut",
     "ProviderPatch",
@@ -27,6 +38,10 @@ __all__ = [
     "StrategyBuildIn",
     "SystemProviderIn",
     "SystemProviderPatch",
+    "ThreadDetailOut",
+    "ThreadIn",
+    "ThreadOut",
+    "ThreadPatch",
     "UsageBucketOut",
     "UsageOut",
 ]
@@ -220,3 +235,175 @@ class AnalysisOut(ApiModel):
     job_id: int | None
     created_at: UtcDateTime
     finished_at: UtcDateTime | None
+
+
+# --------------------------------------------------------------------------------------------------
+# Copilot threads
+# --------------------------------------------------------------------------------------------------
+
+TradePermissionName = Literal["none", "propose"]
+
+
+class ThreadIn(RequestModel):
+    title: str = Field(default="", max_length=200)
+    #: What the user is looking at: world, account (binds the thread's tools to it), symbol, strategy.
+    context: ThreadContext = Field(default_factory=ThreadContext)
+    provider_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    #: `none`: trade tools refuse. `propose`: they create trade proposals the user approves or rejects.
+    trade_permission: TradePermissionName = "none"
+
+
+class ThreadPatch(RequestModel):
+    title: str | None = Field(default=None, max_length=200)
+    archived: bool | None = None
+    context: ThreadContext | None = None
+    trade_permission: TradePermissionName | None = None
+    provider_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    #: Go back to the caller's default provider.
+    default_provider: bool = False
+
+
+class ThreadOut(ApiModel):
+    id: int
+    title: str
+    context: ThreadContext
+    trade_permission: TradePermissionName
+    provider_id: int | None
+    model: str
+    archived: bool
+    #: Older messages were replaced by a summary in what the model is sent (they are still listed).
+    compacted: bool
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
+
+
+class ChatMessageOut(ApiModel):
+    id: int
+    seq: int
+    role: Literal["user", "assistant", "tool"]
+    #: The message text without the platform's context block.
+    text: str
+    #: Normalized parts: `text`, `reasoning`, `tool_call`, `tool_result` (long results are shortened).
+    parts: list[dict[str, Any]]
+    #: Assistant turns: `tool_use`, `end_turn`, `max_tokens`, `refusal`, `tool_budget`, `timeout`,
+    #: `canceled` or `error`.
+    stop_reason: str
+    usage: dict[str, Any]
+    error: str
+    created_at: UtcDateTime
+
+
+class ThreadDetailOut(ThreadOut):
+    #: The rolling summary that replaces the messages up to `summary_upto_seq` in model requests.
+    summary: str
+    summary_upto_seq: int
+    messages: list[ChatMessageOut]
+
+
+class ChatMessageIn(RequestModel):
+    text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+    #: The user's current selection; omit to keep the thread's.
+    context: ThreadContext | None = None
+
+
+# --------------------------------------------------------------------------------------------------
+# Trade proposals
+# --------------------------------------------------------------------------------------------------
+
+
+class ProposalOut(ApiModel):
+    id: int
+    account_id: int
+    #: `chat` or `agent`.
+    source_type: str
+    #: `thread:<id>` or `agent:<id>:run:<run id>`.
+    source_id: str
+    #: Entries with `action` `submit` (symbol, side, type, qty or notional, prices as strings) or `cancel`.
+    orders: list[dict[str, Any]]
+    rationale: str
+    status: Literal["pending", "approved", "rejected", "expired", "executed", "failed"]
+    #: After approval: `entries` (the outcome of each order) and `order_ids`.
+    result: dict[str, Any]
+    world_ts: UtcDateTime | None
+    expires_at: UtcDateTime | None
+    decided_at: UtcDateTime | None
+    created_at: UtcDateTime
+
+
+# --------------------------------------------------------------------------------------------------
+# Trading agents
+# --------------------------------------------------------------------------------------------------
+
+
+class AgentIn(RequestModel):
+    name: str = Field(min_length=1, max_length=100)
+    account_id: int
+    #: The owner's strategy or persona in prose. It cannot lift the risk limits.
+    instructions: str = Field(default="", max_length=MAX_INSTRUCTION_CHARS)
+    provider_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    config: AgentConfig = Field(default_factory=AgentConfig)
+
+
+class AgentPatch(RequestModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    instructions: str | None = Field(default=None, max_length=MAX_INSTRUCTION_CHARS)
+    provider_id: int | None = None
+    model: str | None = Field(default=None, max_length=128)
+    default_provider: bool = False
+    config: AgentConfig | None = None
+
+
+class AgentOut(ApiModel):
+    id: int
+    account_id: int
+    name: str
+    instructions: str
+    provider_id: int | None
+    model: str
+    config: AgentConfig
+    #: `active` (holds the account's automation slot), `paused`, `stopped` or `error` (paused by the
+    #: platform; `error` says why).
+    status: Literal["active", "paused", "stopped", "error"]
+    next_run_at: UtcDateTime | None
+    last_run_at: UtcDateTime | None
+    last_world_ts: UtcDateTime | None
+    peak_equity: float | None
+    consecutive_failures: int
+    error: str
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
+
+
+class AgentRunOut(ApiModel):
+    id: int
+    agent_id: int
+    account_id: int
+    trigger: Literal["schedule", "manual", "replay"]
+    world_ts: UtcDateTime
+    status: Literal["running", "done", "failed", "refused", "skipped", "canceled"]
+    summary: str
+    #: The decision record: summary, market view, actions, confidence, order and proposal ids, trades the
+    #: risk limits refused.
+    decision: dict[str, Any]
+    order_ids: list[int]
+    usage: dict[str, Any]
+    steps: int
+    error: str
+    started_at: UtcDateTime
+    finished_at: UtcDateTime | None
+
+
+class AgentRunDetailOut(AgentRunOut):
+    #: The run's conversation: system prompt, context snapshot, assistant turns and tool results.
+    transcript: list[dict[str, Any]]
+
+
+class AgentMemoryOut(ApiModel):
+    id: int
+    world_ts: UtcDateTime
+    kind: str
+    content: str
+    created_at: UtcDateTime
