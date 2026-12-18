@@ -542,39 +542,58 @@ class StrategyRunner:
         weights = self._target_weights(prepared, index, rebalance, decision.notes)
         state["last_rebalance_ts"] = int(prepared.ts[index])
 
-        sells: list[OrderIntent] = []
-        buys: list[OrderIntent] = []
+        # (symbol, held quantity, closing price, target value − current value)
+        gaps: list[tuple[str, float, float, float]] = []
         for symbol in prepared.traded:
-            data = prepared.data[symbol]
-            mark = float(data.mark[index])
+            mark = float(prepared.data[symbol].mark[index])
             position = portfolio.positions.get(symbol)
             held = position.qty if position is not None else 0.0
             if held < 0:
                 decision.notes.append(f"{symbol}: short position left alone (rebalance mode is long-only)")
+            elif math.isfinite(mark) and mark > 0:
+                gaps.append((symbol, held, mark, equity * weights.get(symbol, 0.0) - held * mark))
+
+        # A holding that lost its target is always sold; otherwise the largest drift decides.
+        dropped = any(held > 0 and weights.get(symbol, 0.0) <= 0 for symbol, held, _mark, _gap in gaps)
+        drift = max((abs(gap) for _symbol, _held, _mark, gap in gaps), default=0.0) / equity
+        if not dropped and drift < rebalance.drift_threshold:
+            decision.notes.append(
+                f"rebalance skipped, every weight is within the drift threshold "
+                f"(largest drift {drift:.2%}, threshold {rebalance.drift_threshold:.2%})"
+            )
+            return
+
+        smallest = equity * MIN_REBALANCE_FRACTION
+        sells: list[OrderIntent] = []
+        funds = max(0.0, portfolio.buying_power)
+        for symbol, held, mark, gap in gaps:
+            position = portfolio.positions.get(symbol)
+            if position is None or held <= 0:
                 continue
-            if not math.isfinite(mark) or mark <= 0:
-                continue
-            target = equity * weights.get(symbol, 0.0)
-            current = held * mark
-            difference = target - current
-            if target <= 0 and held > 0 and position is not None:
-                sells.append(_close_intent(symbol, position, data, index, TAG_REBALANCE))
-            elif abs(difference) < equity * max(MIN_REBALANCE_FRACTION, rebalance.drift_threshold):
-                continue
-            elif difference < 0:
+            if weights.get(symbol, 0.0) <= 0:
+                sells.append(_close_intent(symbol, position, prepared.data[symbol], index, TAG_REBALANCE))
+                funds += held * mark
+            elif gap <= -smallest:
                 sells.append(
-                    OrderIntent(
-                        symbol, "sell", qty=-difference / mark, reduce_only=True, tag=TAG_REBALANCE, ref_price=mark
-                    )
+                    OrderIntent(symbol, "sell", qty=-gap / mark, reduce_only=True, tag=TAG_REBALANCE, ref_price=mark)
                 )
-            elif data.has_bar[index]:
-                buys.append(
-                    OrderIntent(symbol, "buy", notional=round(difference, 2), tag=TAG_REBALANCE, ref_price=mark)
-                )
-            else:
+                funds -= gap
+        buys: list[OrderIntent] = []
+        funds *= BUYING_POWER_HEADROOM
+        for symbol, _held, mark, gap in gaps:
+            if gap < smallest:
+                continue
+            if not prepared.data[symbol].has_bar[index]:
                 decision.notes.append(f"{symbol}: no bar on this date, the buy is left for the next rebalance")
                 continue
-            decision.fired[symbol] = [TAG_REBALANCE]
+            notional = min(gap, funds)
+            if notional < smallest:
+                decision.notes.append(f"{symbol}: rebalance buy skipped, not enough buying power")
+                continue
+            buys.append(OrderIntent(symbol, "buy", notional=round(notional, 2), tag=TAG_REBALANCE, ref_price=mark))
+            funds -= notional
+        for intent in (*sells, *buys):
+            decision.fired[intent.symbol] = [TAG_REBALANCE]
         decision.intents.extend([*sells, *buys])
 
     def _target_weights(

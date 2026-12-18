@@ -370,7 +370,8 @@ class _Journal:
         for text in notes:
             # "AAPL: long_entry skipped, … (available 1.00, …)" → count the message without the symbol
             # and without the figures in parentheses.
-            message = text.split(": ", 1)[1] if ": " in text[:40] else text
+            prefix, separator, rest = text.partition(": ")
+            message = rest if separator and " " not in prefix else text
             self.notes[message.split(" (", 1)[0]] += 1
 
     def record(self, effects: Effects, index: int, stamp: int) -> None:
