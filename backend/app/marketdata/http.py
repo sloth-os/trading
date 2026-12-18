@@ -201,7 +201,7 @@ class HttpFetcher:
         group: str,
         params: Mapping[str, str | int | float] | None = None,
         headers: Mapping[str, str] | None = None,
-        timeout: float | None = None,  # noqa: ASYNC109 - the name is fixed by the Fetcher protocol
+        timeout: float | None = None,
         priority: str = PRIORITY_INTERACTIVE,
         encoding: str | None = None,
     ) -> str:
@@ -216,7 +216,7 @@ class HttpFetcher:
         group: str,
         params: Mapping[str, str | int | float] | None = None,
         headers: Mapping[str, str] | None = None,
-        timeout: float | None = None,  # noqa: ASYNC109 - the name is fixed by the Fetcher protocol
+        timeout: float | None = None,
         priority: str = PRIORITY_INTERACTIVE,
     ) -> Any:
         return await self._get(_Request(url, group, params, headers, timeout, priority, None), _parse_json)
