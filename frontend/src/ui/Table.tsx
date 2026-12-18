@@ -1,0 +1,383 @@
+/** Table primitives, DataTable (sorting, cursor pagination, row actions, states) and Pagination. */
+import { useCallback, useMemo, useState, type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from 'react'
+
+import type { Page } from '@/lib/api/types'
+import { cn } from '@/lib/cn'
+
+import { Button, IconButton } from './Button'
+import { EmptyState, ErrorState, Skeleton } from './Display'
+import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, MoreIcon } from './icons'
+import { Select } from './Input'
+import { DropdownMenu, type MenuItem } from './Overlays'
+
+export type Align = 'left' | 'right' | 'center'
+const ALIGN: Record<Align, string> = { left: 'text-left', right: 'text-right', center: 'text-center' }
+
+export function Table({ className, children, ...rest }: HTMLAttributes<HTMLTableElement>) {
+  return (
+    <div className="w-full min-w-0 overflow-x-auto">
+      <table className={cn('w-full border-collapse text-sm', className)} {...rest}>
+        {children}
+      </table>
+    </div>
+  )
+}
+export function THead({ className, ...rest }: HTMLAttributes<HTMLTableSectionElement>) {
+  return <thead className={cn('bg-surface-2 text-xs text-muted', className)} {...rest} />
+}
+export function TBody(props: HTMLAttributes<HTMLTableSectionElement>) {
+  return <tbody {...props} />
+}
+export function Tr({ className, ...rest }: HTMLAttributes<HTMLTableRowElement>) {
+  return <tr className={cn('border-b border-line last:border-b-0', className)} {...rest} />
+}
+export function Th({ align = 'left', className, scope = 'col', ...rest }: ThHTMLAttributes<HTMLTableCellElement> & { align?: Align }) {
+  return <th scope={scope} className={cn('h-8 px-3 font-medium whitespace-nowrap', ALIGN[align], className)} {...rest} />
+}
+export function Td({ align = 'left', className, ...rest }: TdHTMLAttributes<HTMLTableCellElement> & { align?: Align }) {
+  return <td className={cn('px-3 py-2 align-middle', ALIGN[align], align === 'right' && 'tnum', className)} {...rest} />
+}
+
+export type SortDirection = 'asc' | 'desc'
+export interface SortState {
+  columnId: string
+  direction: SortDirection
+}
+
+export interface Column<T> {
+  id: string
+  header: ReactNode
+  /** Plain-text name when `header` is not text (used for the sort button's label). */
+  headerLabel?: string
+  cell: (row: T, index: number) => ReactNode
+  align?: Align
+  /** Client-side sorting: return the value to compare. Makes the column sortable. */
+  sortValue?: (row: T) => string | number | bigint | boolean | null | undefined
+  /** Server-side sorting: mark sortable without `sortValue` and handle `onSortChange`. */
+  sortable?: boolean
+  /** CSS width, for example `8rem`. */
+  width?: string
+  /** Hide the column on narrow screens. */
+  hideBelow?: 'md' | 'lg' | 'xl'
+  /** Do not wrap the cell content. */
+  nowrap?: boolean
+}
+
+export interface RowAction {
+  label: string
+  icon?: ReactNode
+  onSelect: () => void
+  tone?: 'default' | 'danger'
+  disabled?: boolean
+}
+
+export interface PaginationProps {
+  hasPrevious: boolean
+  hasNext: boolean
+  onPrevious: () => void
+  onNext: () => void
+  /** 1-based page number, when known. */
+  page?: number
+  pageSize?: number
+  pageSizeOptions?: readonly number[]
+  onPageSizeChange?: (size: number) => void
+  /** Rows on the current page, for the summary. */
+  count?: number
+  busy?: boolean
+  className?: string
+}
+
+/** Previous / next for the API's cursor pagination (total counts are not available by design). */
+export function Pagination({ hasPrevious, hasNext, onPrevious, onNext, page, pageSize, pageSizeOptions = [25, 50, 100, 200], onPageSizeChange, count, busy = false, className }: PaginationProps) {
+  return (
+    <nav aria-label="Pagination" className={cn('flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted', className)}>
+      <div className="flex items-center gap-3">
+        {page !== undefined ? (
+          <span aria-live="polite">
+            Page {page}
+            {count !== undefined ? ` · ${count} ${count === 1 ? 'row' : 'rows'}` : ''}
+          </span>
+        ) : null}
+        {onPageSizeChange && pageSize !== undefined ? (
+          <label className="flex items-center gap-1.5">
+            <span>Rows per page</span>
+            <Select
+              className="w-20"
+              controlSize="sm"
+              value={String(pageSize)}
+              onValueChange={(value) => onPageSizeChange(Number(value))}
+              options={pageSizeOptions.map((size) => ({ value: String(size), label: String(size) }))}
+            />
+          </label>
+        ) : null}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button size="sm" onClick={onPrevious} disabled={!hasPrevious || busy} leftIcon={<ChevronLeftIcon size={14} />}>
+          Previous
+        </Button>
+        <Button size="sm" onClick={onNext} disabled={!hasNext || busy} rightIcon={<ChevronRightIcon size={14} />}>
+          Next
+        </Button>
+      </div>
+    </nav>
+  )
+}
+
+export interface CursorPager {
+  /** Cursor of the page to request (undefined for the first page). */
+  cursor: string | undefined
+  limit: number
+  /** 1-based. */
+  page: number
+  setLimit: (limit: number) => void
+  /** Back to the first page (call when filters change). */
+  reset: () => void
+  /** Props for `Pagination` / `DataTable`, given the page that was loaded. */
+  bind: (loaded: Pick<Page<unknown>, 'next_cursor' | 'items'> | undefined, busy?: boolean) => PaginationProps
+}
+
+/**
+ * State for the API's cursor envelope (`{items, next_cursor}`): remembers the cursors already visited so
+ * "Previous" works.
+ *
+ *   const pager = useCursorPagination(50)
+ *   const query = useQuery({ queryKey: keys.list({ cursor: pager.cursor, limit: pager.limit }), ... })
+ *   <DataTable rows={query.data?.items} pagination={pager.bind(query.data, query.isFetching)} ... />
+ */
+export function useCursorPagination(initialLimit = 50): CursorPager {
+  const [limit, setLimitState] = useState(initialLimit)
+  const [stack, setStack] = useState<string[]>([])
+  const reset = useCallback(() => setStack([]), [])
+  const setLimit = useCallback((next: number) => {
+    setLimitState(next)
+    setStack([])
+  }, [])
+  return useMemo(
+    () => ({
+      cursor: stack[stack.length - 1],
+      limit,
+      page: stack.length + 1,
+      setLimit,
+      reset,
+      bind: (loaded, busy = false) => ({
+        hasPrevious: stack.length > 0,
+        hasNext: Boolean(loaded?.next_cursor),
+        onPrevious: () => setStack((current) => current.slice(0, -1)),
+        onNext: () => {
+          const next = loaded?.next_cursor
+          if (next) setStack((current) => [...current, next])
+        },
+        page: stack.length + 1,
+        pageSize: limit,
+        onPageSizeChange: setLimit,
+        count: loaded?.items.length,
+        busy,
+      }),
+    }),
+    [stack, limit, setLimit, reset],
+  )
+}
+
+function compareValues(a: unknown, b: unknown): number {
+  const emptyA = a === null || a === undefined || a === ''
+  const emptyB = b === null || b === undefined || b === ''
+  if (emptyA || emptyB) return emptyA === emptyB ? 0 : emptyA ? 1 : -1
+  if (typeof a === 'string' && typeof b === 'string') return a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' })
+  if (a === b) return 0
+  return (a as number) < (b as number) ? -1 : 1
+}
+
+const HIDE: Record<NonNullable<Column<unknown>['hideBelow']>, string> = { md: 'hidden md:table-cell', lg: 'hidden lg:table-cell', xl: 'hidden xl:table-cell' }
+
+export interface DataTableProps<T> {
+  columns: readonly Column<T>[]
+  /** Undefined while the first load is in flight. */
+  rows: readonly T[] | undefined
+  rowKey: (row: T, index: number) => string | number
+  /** Names the table for assistive technology (rendered as a visually hidden caption). */
+  caption: string
+  loading?: boolean
+  /** Shown instead of the rows; pass the query error. */
+  error?: unknown
+  onRetry?: () => void
+  /** Shown when there are no rows: explain what to do next. */
+  empty?: ReactNode
+  /** Controlled sorting (server-side): pair with `onSortChange`. */
+  sort?: SortState | null
+  onSortChange?: (sort: SortState | null) => void
+  /** Initial sort when uncontrolled (client-side). */
+  defaultSort?: SortState
+  /** Per-row actions, shown in a menu at the end of the row. */
+  rowActions?: (row: T) => readonly RowAction[]
+  /** Makes rows clickable (also reachable with the keyboard). */
+  onRowClick?: (row: T) => void
+  /** How a row is announced when it is clickable: "Open order 345". */
+  rowLabel?: (row: T) => string
+  pagination?: PaginationProps
+  dense?: boolean
+  /** Dim the rows while a background refetch runs (keeps the frame, no skeleton flash). */
+  refreshing?: boolean
+  skeletonRows?: number
+  className?: string
+}
+
+export function DataTable<T>({
+  columns,
+  rows,
+  rowKey,
+  caption,
+  loading = false,
+  error,
+  onRetry,
+  empty,
+  sort,
+  onSortChange,
+  defaultSort,
+  rowActions,
+  onRowClick,
+  rowLabel,
+  pagination,
+  dense = false,
+  refreshing = false,
+  skeletonRows = 5,
+  className,
+}: DataTableProps<T>) {
+  const controlled = sort !== undefined
+  const [localSort, setLocalSort] = useState<SortState | null>(defaultSort ?? null)
+  const activeSort = controlled ? sort : localSort
+
+  const toggleSort = (column: Column<T>) => {
+    const current = activeSort?.columnId === column.id ? activeSort.direction : null
+    const next: SortState | null = current === null ? { columnId: column.id, direction: 'asc' } : current === 'asc' ? { columnId: column.id, direction: 'desc' } : null
+    if (!controlled) setLocalSort(next)
+    onSortChange?.(next)
+  }
+
+  const sortedRows = useMemo(() => {
+    if (!rows) return rows
+    // Controlled sorting means the server already ordered the rows.
+    if (controlled || !activeSort) return rows
+    const column = columns.find((candidate) => candidate.id === activeSort.columnId)
+    if (!column?.sortValue) return rows
+    const factor = activeSort.direction === 'asc' ? 1 : -1
+    const accessor = column.sortValue
+    return rows
+      .map((row, index) => ({ row, index }))
+      .sort((a, b) => compareValues(accessor(a.row), accessor(b.row)) * factor || a.index - b.index)
+      .map((entry) => entry.row)
+  }, [rows, columns, activeSort, controlled])
+
+  const showSkeleton = (loading || rows === undefined) && !error && (rows === undefined || rows.length === 0)
+  const isEmpty = !showSkeleton && !error && sortedRows !== undefined && sortedRows.length === 0
+  const cellPad = dense ? 'px-2.5 py-1' : 'px-3 py-2'
+  const columnCount = columns.length + (rowActions ? 1 : 0)
+
+  return (
+    <div className={cn('min-w-0', className)}>
+      <div className="w-full overflow-x-auto">
+        <table className="w-full border-collapse text-sm" aria-busy={loading || refreshing || undefined}>
+          <caption className="sr-only">{caption}</caption>
+          <thead className="bg-surface-2 text-xs text-muted">
+            <tr className="border-b border-line">
+              {columns.map((column) => {
+                const sortable = Boolean(column.sortValue) || column.sortable === true
+                const direction = activeSort?.columnId === column.id ? activeSort.direction : null
+                const align = column.align ?? 'left'
+                return (
+                  <th
+                    key={column.id}
+                    scope="col"
+                    aria-sort={sortable ? (direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none') : undefined}
+                    style={column.width ? { width: column.width } : undefined}
+                    className={cn('h-8 font-medium whitespace-nowrap', dense ? 'px-2.5' : 'px-3', ALIGN[align], column.hideBelow && HIDE[column.hideBelow])}
+                  >
+                    {sortable ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleSort(column)}
+                        className={cn('inline-flex items-center gap-1 rounded-xs font-medium hover:text-fg', align === 'right' && 'flex-row-reverse', direction && 'text-fg')}
+                      >
+                        <span>{column.header}</span>
+                        {direction === 'asc' ? <ArrowUpIcon size={12} /> : direction === 'desc' ? <ArrowDownIcon size={12} /> : <ChevronsUpDownIcon size={12} className="opacity-60" />}
+                        <span className="sr-only">{direction === 'asc' ? ', sorted ascending' : direction === 'desc' ? ', sorted descending' : ', not sorted'}</span>
+                      </button>
+                    ) : (
+                      column.header
+                    )}
+                  </th>
+                )
+              })}
+              {rowActions ? (
+                <th scope="col" className="h-8 w-10 px-2">
+                  <span className="sr-only">Actions</span>
+                </th>
+              ) : null}
+            </tr>
+          </thead>
+          <tbody className={cn(refreshing && 'opacity-60 transition-opacity')}>
+            {showSkeleton
+              ? Array.from({ length: skeletonRows }, (_, rowIndex) => (
+                  <tr key={`s${rowIndex}`} className="border-b border-line last:border-b-0" data-testid="skeleton-row">
+                    {Array.from({ length: columnCount }, (_, cellIndex) => (
+                      <td key={cellIndex} className={cellPad}>
+                        <Skeleton className="h-3.5" style={{ width: `${55 + ((rowIndex * 7 + cellIndex * 13) % 40)}%` }} />
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              : null}
+            {!showSkeleton && !error
+              ? sortedRows?.map((row, index) => {
+                  const actions = rowActions?.(row) ?? []
+                  const clickable = Boolean(onRowClick)
+                  return (
+                    <tr
+                      key={rowKey(row, index)}
+                      className={cn('border-b border-line last:border-b-0', clickable && 'cursor-pointer hover:bg-surface-2')}
+                      onClick={clickable ? () => onRowClick?.(row) : undefined}
+                      onKeyDown={
+                        clickable
+                          ? (event) => {
+                              if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                                event.preventDefault()
+                                onRowClick?.(row)
+                              }
+                            }
+                          : undefined
+                      }
+                      tabIndex={clickable ? 0 : undefined}
+                      aria-label={clickable ? rowLabel?.(row) : undefined}
+                    >
+                      {columns.map((column) => {
+                        const align = column.align ?? 'left'
+                        return (
+                          <td key={column.id} className={cn(cellPad, 'align-middle', ALIGN[align], align === 'right' && 'tnum', column.nowrap && 'whitespace-nowrap', column.hideBelow && HIDE[column.hideBelow])}>
+                            {column.cell(row, index)}
+                          </td>
+                        )
+                      })}
+                      {rowActions ? (
+                        <td className={cn(dense ? 'px-1.5 py-0.5' : 'px-2 py-1', 'text-right')} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                          {actions.length > 0 ? (
+                            <DropdownMenu
+                              trigger={<IconButton label={rowLabel ? `Actions: ${rowLabel(row)}` : 'Row actions'} icon={<MoreIcon size={16} />} size="sm" />}
+                              items={actions.map<MenuItem>((action) => ({ label: action.label, icon: action.icon, onSelect: action.onSelect, tone: action.tone, disabled: action.disabled }))}
+                            />
+                          ) : null}
+                        </td>
+                      ) : null}
+                    </tr>
+                  )
+                })
+              : null}
+          </tbody>
+        </table>
+      </div>
+      {error ? <ErrorState error={error} onRetry={onRetry} title={`Could not load ${caption.toLowerCase()}`} compact /> : null}
+      {isEmpty ? (empty ?? <EmptyState title="Nothing here yet" compact />) : null}
+      {pagination && !error && (pagination.hasNext || pagination.hasPrevious || pagination.onPageSizeChange) ? (
+        <Pagination {...pagination} className={cn('border-t border-line px-3 py-2', pagination.className)} />
+      ) : null}
+    </div>
+  )
+}

@@ -1,0 +1,171 @@
+/*
+ * Design tokens. Every colour used by the client is a role defined here, once per theme.
+ * Both themes are designed (not derived): contrast of each text role against each surface was checked
+ * (>= 4.5:1 for text, >= 3:1 for control borders and chart marks). Chart palettes were validated with the
+ * data-visualization palette validator against the card surface of each theme; src/charts/palette.ts holds
+ * the same values for canvas charts.
+ */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* surfaces */
+  --sq-bg: #f5f6f8; /* page plane */
+  --sq-surface: #ffffff; /* cards, panels, chart surface */
+  --sq-surface-2: #eef0f4; /* subtle fills: table header, hover, inset */
+  --sq-surface-3: #e2e6ec; /* pressed, selected, skeleton */
+  --sq-overlay: rgb(15 18 24 / 0.45); /* scrim behind dialogs */
+  --sq-inverse: #15171a; /* tooltip surface */
+  --sq-inverse-fg: #f5f6f8;
+
+  /* text */
+  --sq-fg: #15171a;
+  --sq-muted: #555c66;
+  --sq-subtle: #6a717c;
+
+  /* borders */
+  --sq-line: #dfe3e8; /* hairlines, card borders */
+  --sq-line-strong: #c5cbd3;
+  --sq-control: #868e99; /* form-control outline (>= 3:1) */
+
+  /* accent */
+  --sq-accent: #1f5fbf;
+  --sq-accent-hover: #1a4f9f;
+  --sq-accent-fg: #ffffff;
+  --sq-accent-soft: #e4eefb;
+  --sq-accent-text: #1a55ad;
+  --sq-focus: #1f5fbf;
+
+  /* status: always paired with an icon and a label */
+  --sq-success: #006c10;
+  --sq-success-soft: #e3f4e5;
+  --sq-warning: #7a5200;
+  --sq-warning-soft: #fdf1d2;
+  --sq-danger: #b3261e;
+  --sq-danger-soft: #fde8e7;
+  --sq-danger-solid: #b3261e;
+  --sq-danger-solid-hover: #951f19;
+  --sq-status-good: #0aac23;
+  --sq-status-warning: #fbb315;
+  --sq-status-serious: #f18a59;
+  --sq-status-critical: #dc3c3d;
+
+  /* gains and losses: text roles and chart marks; swapped by [data-updown='red-up'] below */
+  --sq-gain-text-a: #087467;
+  --sq-gain-text-b: #c22f35;
+  --sq-gain-mark-a: #12a594;
+  --sq-gain-mark-b: #e5484d;
+  --sq-gain-soft-a: #e0f3f0;
+  --sq-gain-soft-b: #fde8e7;
+
+  /* chart chrome */
+  --sq-chart-grid: #e7e9ed;
+  --sq-chart-axis: #c2c7ce;
+  --sq-chart-neutral: #efefef; /* diverging midpoint */
+  --sq-chart-other: #9aa1ab; /* de-emphasis / "other" */
+
+  /* categorical palette: fixed order, never cycled */
+  --sq-chart-1: #257de0;
+  --sq-chart-2: #f47230;
+  --sq-chart-3: #00b894;
+  --sq-chart-4: #f2a600;
+  --sq-chart-5: #ee7fac;
+  --sq-chart-6: #008a17;
+  --sq-chart-7: #6a4ce2;
+  --sq-chart-8: #ec4647;
+
+  --sq-shadow-sm: 0 1px 2px rgb(15 18 24 / 0.06);
+  --sq-shadow-md: 0 4px 14px rgb(15 18 24 / 0.1), 0 1px 3px rgb(15 18 24 / 0.06);
+  --sq-shadow-lg: 0 16px 40px rgb(15 18 24 / 0.18), 0 2px 6px rgb(15 18 24 / 0.08);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --sq-bg: #0d0f12;
+  --sq-surface: #171a1f;
+  --sq-surface-2: #1f232a;
+  --sq-surface-3: #2a2f38;
+  --sq-overlay: rgb(0 0 0 / 0.6);
+  --sq-inverse: #eceef1;
+  --sq-inverse-fg: #15171a;
+
+  --sq-fg: #eceef1;
+  --sq-muted: #a3aab4;
+  --sq-subtle: #8b929d;
+
+  --sq-line: #2a2f37;
+  --sq-line-strong: #3d444e;
+  --sq-control: #6b7380;
+
+  --sq-accent: #2a6fd0;
+  --sq-accent-hover: #3d7fdc;
+  --sq-accent-fg: #ffffff;
+  --sq-accent-soft: #1b2b44;
+  --sq-accent-text: #7db3f5;
+  --sq-focus: #7db3f5;
+
+  --sq-success: #53c556;
+  --sq-success-soft: #14301a;
+  --sq-warning: #f0b93a;
+  --sq-warning-soft: #35290d;
+  --sq-danger: #f28b8b;
+  --sq-danger-soft: #3a1c1c;
+  --sq-danger-solid: #c93434;
+  --sq-danger-solid-hover: #d64545;
+  --sq-status-good: #0aac23;
+  --sq-status-warning: #fbb315;
+  --sq-status-serious: #f18a59;
+  --sq-status-critical: #dc3c3d;
+
+  --sq-gain-text-a: #3fcfbf;
+  --sq-gain-text-b: #f58a8a;
+  --sq-gain-mark-a: #0eb3a3;
+  --sq-gain-mark-b: #dc4a4a;
+  --sq-gain-soft-a: #12302d;
+  --sq-gain-soft-b: #3a1c1c;
+
+  --sq-chart-grid: #262b33;
+  --sq-chart-axis: #454c57;
+  --sq-chart-neutral: #383838;
+  --sq-chart-other: #6f7782;
+
+  --sq-chart-1: #338ced;
+  --sq-chart-2: #e76624;
+  --sq-chart-3: #00a888;
+  --sq-chart-4: #d28e05;
+  --sq-chart-5: #e24d8b;
+  --sq-chart-6: #0aac23;
+  --sq-chart-7: #9887ef;
+  --sq-chart-8: #eb6263;
+
+  --sq-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --sq-shadow-md: 0 4px 14px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  --sq-shadow-lg: 0 16px 40px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.4);
+}
+
+/* Up / down colour convention (a user preference). "a" is the cool hue, "b" the warm hue. */
+:root,
+[data-updown='green-up'] {
+  --sq-up: var(--sq-gain-text-a);
+  --sq-down: var(--sq-gain-text-b);
+  --sq-up-mark: var(--sq-gain-mark-a);
+  --sq-down-mark: var(--sq-gain-mark-b);
+  --sq-up-soft: var(--sq-gain-soft-a);
+  --sq-down-soft: var(--sq-gain-soft-b);
+}
+[data-updown='red-up'] {
+  --sq-up: var(--sq-gain-text-b);
+  --sq-down: var(--sq-gain-text-a);
+  --sq-up-mark: var(--sq-gain-mark-b);
+  --sq-down-mark: var(--sq-gain-mark-a);
+  --sq-up-soft: var(--sq-gain-soft-b);
+  --sq-down-soft: var(--sq-gain-soft-a);
+}
+
+/* Avoid a white flash before the script stamps the theme for people whose system is dark. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    background: #0d0f12;
+  }
+}

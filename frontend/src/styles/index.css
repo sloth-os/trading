@@ -1,0 +1,192 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+/* Map the design tokens to utilities: bg-surface, text-muted, border-line, text-up, fill-chart-1 ... */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  --color-bg: var(--sq-bg);
+  --color-surface: var(--sq-surface);
+  --color-surface-2: var(--sq-surface-2);
+  --color-surface-3: var(--sq-surface-3);
+  --color-overlay: var(--sq-overlay);
+  --color-inverse: var(--sq-inverse);
+  --color-inverse-fg: var(--sq-inverse-fg);
+
+  --color-fg: var(--sq-fg);
+  --color-muted: var(--sq-muted);
+  --color-subtle: var(--sq-subtle);
+
+  --color-line: var(--sq-line);
+  --color-line-strong: var(--sq-line-strong);
+  --color-control: var(--sq-control);
+
+  --color-accent: var(--sq-accent);
+  --color-accent-hover: var(--sq-accent-hover);
+  --color-accent-fg: var(--sq-accent-fg);
+  --color-accent-soft: var(--sq-accent-soft);
+  --color-accent-text: var(--sq-accent-text);
+  --color-focus: var(--sq-focus);
+
+  --color-success: var(--sq-success);
+  --color-success-soft: var(--sq-success-soft);
+  --color-warning: var(--sq-warning);
+  --color-warning-soft: var(--sq-warning-soft);
+  --color-danger: var(--sq-danger);
+  --color-danger-soft: var(--sq-danger-soft);
+  --color-danger-solid: var(--sq-danger-solid);
+  --color-danger-solid-hover: var(--sq-danger-solid-hover);
+  --color-status-good: var(--sq-status-good);
+  --color-status-warning: var(--sq-status-warning);
+  --color-status-serious: var(--sq-status-serious);
+  --color-status-critical: var(--sq-status-critical);
+
+  --color-up: var(--sq-up);
+  --color-down: var(--sq-down);
+  --color-up-mark: var(--sq-up-mark);
+  --color-down-mark: var(--sq-down-mark);
+  --color-up-soft: var(--sq-up-soft);
+  --color-down-soft: var(--sq-down-soft);
+
+  --color-chart-grid: var(--sq-chart-grid);
+  --color-chart-axis: var(--sq-chart-axis);
+  --color-chart-neutral: var(--sq-chart-neutral);
+  --color-chart-other: var(--sq-chart-other);
+  --color-chart-1: var(--sq-chart-1);
+  --color-chart-2: var(--sq-chart-2);
+  --color-chart-3: var(--sq-chart-3);
+  --color-chart-4: var(--sq-chart-4);
+  --color-chart-5: var(--sq-chart-5);
+  --color-chart-6: var(--sq-chart-6);
+  --color-chart-7: var(--sq-chart-7);
+  --color-chart-8: var(--sq-chart-8);
+
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+
+  --shadow-sm: var(--sq-shadow-sm);
+  --shadow-md: var(--sq-shadow-md);
+  --shadow-lg: var(--sq-shadow-lg);
+
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+
+  --animate-fade-in: sq-fade-in 120ms ease-out;
+  --animate-pop-in: sq-pop-in 140ms ease-out;
+  --animate-slide-in-right: sq-slide-in-right 180ms ease-out;
+  --animate-slide-in-left: sq-slide-in-left 180ms ease-out;
+  --animate-pulse-soft: sq-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes sq-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sq-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes sq-slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes sq-slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes sq-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background: var(--sq-bg);
+    color: var(--sq-fg);
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    min-height: 100dvh;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    background: var(--sq-bg);
+    color: var(--sq-fg);
+  }
+  #root {
+    min-height: 100dvh;
+  }
+  *,
+  ::before,
+  ::after {
+    border-color: var(--sq-line);
+  }
+  :focus-visible {
+    outline: 2px solid var(--sq-focus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--sq-accent-soft);
+    color: var(--sq-fg);
+  }
+  button,
+  [role='button'],
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+  button:disabled,
+  [aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+  /* Figures that must align in columns. Large standalone numbers keep proportional figures. */
+  table,
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@utility sr-only-focusable {
+  &:not(:focus):not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

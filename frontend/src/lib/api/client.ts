@@ -1,0 +1,140 @@
+/**
+ * The API client. One fetch core (`apiFetch`) carries the rules of the HTTP API for every request:
+ * cookies are sent, unsafe methods carry `X-CSRF-Token`, failures become `ApiError`, and a `401` that means
+ * "your session is gone" signs the user out. The typed `api` client (openapi-fetch) and the untyped `http`
+ * helpers both go through it.
+ */
+import createClient from 'openapi-fetch'
+
+import { ApiError, errorFromResponse, networkError } from './errors'
+import type { paths } from './schema'
+
+export const API_BASE = '/api/v1'
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+/** 401 codes that describe the request (wrong password), not the session. */
+const CREDENTIAL_CODES = new Set(['invalid_credentials'])
+
+type UnauthorizedHandler = (error: ApiError) => void
+
+let csrfToken: string | null = null
+let unauthorizedHandler: UnauthorizedHandler | null = null
+
+/** Set by the session provider from `GET /auth/me`; cleared on sign-out. Kept in memory only. */
+export function setCsrfToken(token: string | null): void {
+  csrfToken = token
+}
+export function getCsrfToken(): string | null {
+  return csrfToken
+}
+/** Called when the server says the session is no longer valid. Returns a function that removes the handler. */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): () => void {
+  unauthorizedHandler = handler
+  return () => {
+    if (unauthorizedHandler === handler) unauthorizedHandler = null
+  }
+}
+
+function withCsrf(request: Request): Request {
+  if (csrfToken && !SAFE_METHODS.has(request.method.toUpperCase()) && !request.headers.has('X-CSRF-Token')) {
+    request.headers.set('X-CSRF-Token', csrfToken)
+  }
+  return request
+}
+
+/** Headers for a hand-built request (the streaming helper uses this). */
+export function apiHeaders(method: string, extra?: HeadersInit): Headers {
+  const headers = new Headers(extra)
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+  if (csrfToken && !SAFE_METHODS.has(method.toUpperCase())) headers.set('X-CSRF-Token', csrfToken)
+  return headers
+}
+
+/** Turn a failed response into a thrown ApiError and apply the sign-out rule. */
+export async function failFromResponse(response: Response): Promise<never> {
+  const error = await errorFromResponse(response)
+  if (error.status === 401 && !CREDENTIAL_CODES.has(error.code)) unauthorizedHandler?.(error)
+  throw error
+}
+
+/** The fetch core. Resolves with a successful response or throws an ApiError. */
+export async function apiFetch(request: Request): Promise<Response> {
+  let response: Response
+  try {
+    response = await fetch(withCsrf(request))
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === 'AbortError') throw cause
+    throw networkError(cause)
+  }
+  if (!response.ok) return failFromResponse(response)
+  return response
+}
+
+/** Typed client for the routes described in `schema.d.ts`. Errors are thrown, so `data` is set on return. */
+export const api = createClient<paths>({
+  baseUrl: API_BASE,
+  credentials: 'same-origin',
+  headers: { Accept: 'application/json' },
+  fetch: apiFetch,
+})
+
+/** Unwrap an openapi-fetch result: `const me = await unwrap(api.GET('/auth/me'))`. */
+export async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
+  const { data } = await call
+  return data as T
+}
+
+export type QueryParams = Record<string, string | number | boolean | null | undefined | readonly (string | number)[]>
+
+export interface HttpOptions {
+  query?: QueryParams
+  body?: unknown
+  signal?: AbortSignal
+  headers?: HeadersInit
+}
+
+export function buildUrl(path: string, query?: QueryParams): string {
+  const url = path.startsWith('/api/') ? path : `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`
+  if (!query) return url
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === null || value === undefined || value === '') continue
+    if (Array.isArray(value)) search.set(key, value.join(','))
+    else search.set(key, String(value))
+  }
+  const text = search.toString()
+  return text ? `${url}?${text}` : url
+}
+
+async function send<T>(method: string, path: string, options: HttpOptions = {}): Promise<T> {
+  const headers = new Headers(options.headers)
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+  let body: BodyInit | undefined
+  if (options.body !== undefined) {
+    headers.set('Content-Type', 'application/json')
+    body = JSON.stringify(options.body)
+  }
+  const request = new Request(new URL(buildUrl(path, options.query), window.location.origin), {
+    method,
+    headers,
+    body,
+    credentials: 'same-origin',
+    signal: options.signal,
+  })
+  const response = await apiFetch(request)
+  if (response.status === 204 || response.headers.get('Content-Length') === '0') return undefined as T
+  const text = await response.text()
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+/**
+ * Untyped helpers for routes that are not in `schema.d.ts` yet. Paths are relative to `/api/v1`.
+ * `const page = await http.get<Page<Order>>('/accounts/12/orders', { query: { status: 'open' } })`
+ */
+export const http = {
+  get: <T>(path: string, options?: Omit<HttpOptions, 'body'>) => send<T>('GET', path, options),
+  post: <T>(path: string, body?: unknown, options?: Omit<HttpOptions, 'body'>) => send<T>('POST', path, { ...options, body }),
+  put: <T>(path: string, body?: unknown, options?: Omit<HttpOptions, 'body'>) => send<T>('PUT', path, { ...options, body }),
+  patch: <T>(path: string, body?: unknown, options?: Omit<HttpOptions, 'body'>) => send<T>('PATCH', path, { ...options, body }),
+  delete: <T = void>(path: string, options?: HttpOptions) => send<T>('DELETE', path, options),
+}

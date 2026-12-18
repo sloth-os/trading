@@ -1,0 +1,70 @@
+/**
+ * Server state: one QueryClient and one query-key factory per resource.
+ *
+ * Convention: every resource has a factory made with `createKeys('<resource>')`. All of its keys start with
+ * the resource name, so `queryClient.invalidateQueries({ queryKey: accountKeys.all })` refreshes everything
+ * about that resource and the event stream can invalidate by prefix.
+ *
+ *   export const orderKeys = createKeys('orders')
+ *   useQuery({ queryKey: orderKeys.list({ accountId, status }), queryFn: ... })
+ *   useQuery({ queryKey: orderKeys.detail(orderId), queryFn: ... })
+ */
+import { QueryClient, type QueryKey } from '@tanstack/react-query'
+
+import { ApiError } from './api/errors'
+
+export interface ResourceKeys<Name extends string> {
+  /** Prefix of every key of the resource. */
+  all: readonly [Name]
+  lists: () => readonly [Name, 'list']
+  list: (params?: object) => readonly [Name, 'list', object]
+  details: () => readonly [Name, 'detail']
+  detail: (id: string | number, ...rest: readonly unknown[]) => readonly [Name, 'detail', string | number, ...unknown[]]
+  /** Any other sub-resource: `keys.scope('equity', accountId, range)`. */
+  scope: (...parts: readonly unknown[]) => readonly [Name, ...unknown[]]
+}
+
+export function createKeys<Name extends string>(name: Name): ResourceKeys<Name> {
+  return {
+    all: [name] as const,
+    lists: () => [name, 'list'] as const,
+    list: (params = {}) => [name, 'list', params] as const,
+    details: () => [name, 'detail'] as const,
+    detail: (id, ...rest) => [name, 'detail', id, ...rest] as const,
+    scope: (...parts) => [name, ...parts] as const,
+  }
+}
+
+/** Keys owned by the foundation slice. */
+export const metaKeys = createKeys('meta')
+export const authKeys = createKeys('auth')
+export const notificationKeys = createKeys('notifications')
+export const marketKeys = createKeys('market')
+export const worldKeys = createKeys('worlds')
+export const accountKeys = createKeys('accounts')
+
+function shouldRetry(failureCount: number, error: unknown): boolean {
+  if (error instanceof ApiError) {
+    // Client errors will not change on retry; network and upstream failures may.
+    if (error.status >= 400 && error.status < 500) return false
+    return failureCount < 2
+  }
+  return failureCount < 1
+}
+
+export function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 15_000,
+        gcTime: 5 * 60_000,
+        retry: shouldRetry,
+        refetchOnWindowFocus: true,
+        refetchOnReconnect: true,
+      },
+      mutations: { retry: false },
+    },
+  })
+}
+
+export type { QueryKey }
