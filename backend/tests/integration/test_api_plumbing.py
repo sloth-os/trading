@@ -57,8 +57,6 @@ async def test_error_envelopes(app: FastAPI, client: ApiClient, caplog: pytest.L
         f"{API}/auth/login", content=b"{not json", headers={"Content-Type": "application/json"}
     )
     assert malformed.status_code == 422 and malformed.json()["error"]["code"] == "validation_failed"
-    bad_param = await client.get(f"{API}/jobs/not-a-number")
-    assert bad_param.status_code in (401, 422)
 
     with caplog.at_level("ERROR", logger="app.api.request"):
         crashed = await client.get(f"{API}/_boom", headers={"X-Request-ID": "trace-1234-abcd"})

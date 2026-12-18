@@ -13,22 +13,26 @@ from app.jobs.scheduler import Scheduler
 async def test_tasks_run_periodically_and_failures_do_not_spread() -> None:
     scheduler = Scheduler()
     ticks: list[str] = []
+    enough = asyncio.Event()
+
+    def record(name: str) -> None:
+        ticks.append(name)
+        if ticks.count("good") >= 3 and ticks.count("bad") >= 3:
+            enough.set()
 
     async def good() -> None:
-        ticks.append("good")
+        record("good")
 
     async def bad() -> None:
-        ticks.append("bad")
+        record("bad")
         raise RuntimeError("boom")
 
     scheduler.add("good", good, interval_seconds=0.02, jitter_seconds=0.01)
     scheduler.add("bad", bad, interval_seconds=0.02, run_immediately=True)
     await scheduler.start()
-    await asyncio.sleep(0.25)
+    await asyncio.wait_for(enough.wait(), 10)
     await scheduler.stop()
 
-    assert ticks.count("good") >= 3
-    assert ticks.count("bad") >= 3
     status = {task.name: task for task in scheduler.status()}
     assert status["bad"].failures == status["bad"].runs >= 3
     assert status["bad"].last_error == "RuntimeError"
@@ -71,9 +75,12 @@ async def test_duplicate_names_and_bad_intervals_are_rejected() -> None:
 async def test_only_one_scheduler_per_database_runs_tasks(db: Database) -> None:
     first, second = Scheduler(db=db), Scheduler(db=db)
     ran: list[str] = []
+    enough = asyncio.Event()
 
     async def from_first() -> None:
         ran.append("first")
+        if len(ran) >= 3:
+            enough.set()
 
     async def from_second() -> None:
         ran.append("second")
@@ -82,7 +89,7 @@ async def test_only_one_scheduler_per_database_runs_tasks(db: Database) -> None:
     second.add("tick", from_second, interval_seconds=0.02)
     await first.start()
     await second.start()
-    await asyncio.sleep(0.15)
+    await asyncio.wait_for(enough.wait(), 10)
     assert first.is_leader and not second.is_leader
     await second.stop()
     await first.stop()

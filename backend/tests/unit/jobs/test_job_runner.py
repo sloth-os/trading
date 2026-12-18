@@ -170,13 +170,15 @@ async def test_per_user_limit_queues_extra_jobs_without_blocking_other_users(
 ) -> None:
     other = await _user(db, "other")
     runner = JobRunner(db, bus, settings, max_concurrent=8, per_user_limit=lambda: 1, poll_seconds=0.05)
-    release = asyncio.Event()
+    release, both_running = asyncio.Event(), asyncio.Event()
     running: dict[int | None, int] = {}
     peak: dict[int | None, int] = {}
 
     async def gated(ctx: JobContext) -> None:
         running[ctx.user_id] = running.get(ctx.user_id, 0) + 1
         peak[ctx.user_id] = max(peak.get(ctx.user_id, 0), running[ctx.user_id])
+        if sum(running.values()) == 2:
+            both_running.set()
         await release.wait()
         running[ctx.user_id] -= 1
 
@@ -185,7 +187,8 @@ async def test_per_user_limit_queues_extra_jobs_without_blocking_other_users(
     try:
         jobs = [await runner.enqueue("gated", owner) for _ in range(3)]
         foreign = await runner.enqueue("gated", other)
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(both_running.wait(), 10)
+        await asyncio.sleep(0.15)  # several dispatch rounds: nothing else may start
 
         assert runner.running_count(owner) == 1
         assert runner.running_count(other) == 1
