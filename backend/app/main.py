@@ -53,6 +53,7 @@ PLUGIN_MODULES: tuple[str, ...] = (
     "app.llm.factory",  # ctx.llm_factory: guarded HTTP client and LLM clients
     "app.sim.service",  # ctx.simulator (and ctx.market_data when no other package provided it)
     "app.workbench.plugin",  # strategies, backtest and optimization jobs, bots (needs the simulator)
+    "app.ai.plugin",  # LLM providers, usage metering, strategy builder, analyst (needs all of the above)
 )
 
 _SESSION_PURGE_INTERVAL_SECONDS = 6 * 3600.0

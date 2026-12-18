@@ -15,11 +15,13 @@ from app.api.errors import ERROR_RESPONSES
 from app.api.routers import (
     accounts,
     admin,
+    ai,
     auth,
     backtests,
     deployments,
     jobs,
     leaderboard,
+    llm,
     market,
     notifications,
     optimizations,
@@ -53,8 +55,11 @@ ROUTERS: list[APIRouter] = [
     backtests.router,
     optimizations.router,
     deployments.router,
+    llm.router,
+    ai.router,
     stream.router,
     admin.router,
+    llm.admin_router,
 ]
 
 
