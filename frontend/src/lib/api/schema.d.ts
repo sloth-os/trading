@@ -555,6 +555,218 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agents
+         * @description The caller's agents, newest first.
+         */
+        get: operations["list_agents"];
+        put?: never;
+        /**
+         * Create Agent
+         * @description Create an agent for one of the caller's accounts. It starts `paused`; `POST /agents/{id}/start`
+         *     activates it. 409 `agent_limit_reached`, 422 `unknown_symbol` / `empty_universe`.
+         */
+        post: operations["create_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent */
+        get: operations["get_agent"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Agent
+         * @description Delete an agent with its runs and journal; its working orders are cancelled.
+         */
+        delete: operations["delete_agent"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Agent
+         * @description Change an agent's name, instructions, provider or configuration (the whole `config` object is
+         *     replaced). A run in flight keeps the settings it started with.
+         */
+        patch: operations["update_agent"];
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Memories
+         * @description The agent's journal, newest first.
+         */
+        get: operations["list_agent_memories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Agent Memory */
+        delete: operations["delete_agent_memory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause Agent
+         * @description Stop scheduling runs and free the account's automation slot. A run in flight finishes.
+         */
+        post: operations["pause_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Agent
+         * @description Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling
+         *     `GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in
+         *     flight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by
+         *     another automation.
+         */
+        post: operations["run_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Runs
+         * @description The agent's runs, newest first (without transcripts).
+         */
+        get: operations["list_agent_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Run
+         * @description One run with its decision record and transcript.
+         */
+        get: operations["get_agent_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Agent
+         * @description Activate the agent. It claims its account's automation slot: 409 `automation_active` when a bot
+         *     or another agent already trades the account.
+         */
+        post: operations["start_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Agent
+         * @description Retire the agent: its run in flight and its working orders are cancelled.
+         */
+        post: operations["stop_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/analyses": {
         parameters: {
             query?: never;
@@ -901,6 +1113,85 @@ export interface paths {
          * @description Ask a queued or running backtest to stop. A finished backtest is returned unchanged.
          */
         post: operations["cancel_backtest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Chat Threads
+         * @description The caller's copilot threads, newest first.
+         */
+        get: operations["list_chat_threads"];
+        put?: never;
+        /**
+         * Create Chat Thread
+         * @description Start a thread. Its system prompt and tool list are fixed from here on; the selection and the
+         *     trade permission can be changed later.
+         */
+        post: operations["create_chat_thread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat/threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chat Thread
+         * @description A thread with all its messages in order.
+         */
+        get: operations["get_chat_thread"];
+        put?: never;
+        post?: never;
+        /** Delete Chat Thread */
+        delete: operations["delete_chat_thread"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Chat Thread
+         * @description Rename or archive a thread, change what it looks at, its provider or its trade permission.
+         */
+        patch: operations["update_chat_thread"];
+        trace?: never;
+    };
+    "/api/v1/chat/threads/{thread_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Chat Message
+         * @description Send a message and stream the assistant's turn as Server-Sent Events: `message.start`
+         *     `{message_id, thread_id, provider, model}`, `status` `{stage}` (`compacting`, `calling_model`),
+         *     `text.delta` `{text}`, `tool.start` `{call_id, name, arguments}`, `tool.end` `{call_id, name, ok,
+         *     summary}`, `proposal.created` (the trade proposal), `usage`, `message.end` `{stop_reason,
+         *     message_id, model}` with `stop_reason` `end_turn`, `max_tokens`, `refusal`, `tool_budget`,
+         *     `timeout` or `canceled`; or `error` with the standard error object, after which the stream ends.
+         *
+         *     Problems known before the model is called (unknown thread, thread busy, no provider, quota used
+         *     up) answer with a normal JSON error. Closing the connection cancels the model request; tool rounds
+         *     that were completed stay in the thread.
+         */
+        post: operations["send_chat_message"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1610,6 +1901,70 @@ export interface paths {
          * @description Ask a queued or running optimization to stop. A finished one is returned unchanged.
          */
         post: operations["cancel_optimization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Proposals
+         * @description The caller's trade proposals, newest first. Proposals whose time is over are expired first.
+         */
+        get: operations["list_proposals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Proposal
+         * @description Approve a pending proposal. Its orders are checked again against the account as it is now (the
+         *     simulator's rules and the risk limits) and submitted in the proposal's world with source `copilot`
+         *     or `agent`. The answer is the proposal in status `executed` (at least one order went through) or
+         *     `failed`, with the outcome of every entry in `result.entries`. 409 `proposal_expired` /
+         *     `proposal_not_pending` when it can no longer be decided.
+         */
+        post: operations["approve_proposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Proposal
+         * @description Decline a pending proposal; nothing is traded.
+         */
+        post: operations["reject_proposal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2441,6 +2796,271 @@ export interface components {
             /** Status */
             status?: ("active" | "disabled") | null;
         };
+        /** AgentConfig */
+        AgentConfig: {
+            /**
+             * Autonomy
+             * @default propose
+             * @enum {string}
+             */
+            autonomy: "propose" | "execute";
+            budgets?: components["schemas"]["Budgets"];
+            risk?: components["schemas"]["AgentRisk"];
+            schedule?: components["schemas"]["Schedule"];
+            universe?: components["schemas"]["Universe"];
+        };
+        /** AgentIn */
+        AgentIn: {
+            /** Account Id */
+            account_id: number;
+            config?: components["schemas"]["AgentConfig"];
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
+            /** Model */
+            model?: string | null;
+            /** Name */
+            name: string;
+            /** Provider Id */
+            provider_id?: number | null;
+        };
+        /** AgentMemoryOut */
+        AgentMemoryOut: {
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /**
+             * World Ts
+             * Format: date-time
+             */
+            world_ts: string;
+        };
+        /** AgentOut */
+        AgentOut: {
+            /** Account Id */
+            account_id: number;
+            config: components["schemas"]["AgentConfig"];
+            /** Consecutive Failures */
+            consecutive_failures: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string;
+            /** Id */
+            id: number;
+            /** Instructions */
+            instructions: string;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Last World Ts */
+            last_world_ts: string | null;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Next Run At */
+            next_run_at: string | null;
+            /** Peak Equity */
+            peak_equity: number | null;
+            /** Provider Id */
+            provider_id: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "paused" | "stopped" | "error";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** AgentPatch */
+        AgentPatch: {
+            config?: components["schemas"]["AgentConfig"] | null;
+            /**
+             * Default Provider
+             * @default false
+             */
+            default_provider: boolean;
+            /** Instructions */
+            instructions?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Provider Id */
+            provider_id?: number | null;
+        };
+        /**
+         * AgentRisk
+         * @description The hard limits of :class:`app.ai.context.RiskLimits` an owner can set (the universe supplies
+         *     the allowed symbols).
+         */
+        AgentRisk: {
+            /**
+             * Allow Short
+             * @default false
+             */
+            allow_short: boolean;
+            /**
+             * Allowed Order Types
+             * @default [
+             *       "market",
+             *       "limit",
+             *       "stop",
+             *       "stop_limit",
+             *       "trailing_stop"
+             *     ]
+             */
+            allowed_order_types: ("market" | "limit" | "stop" | "stop_limit" | "trailing_stop")[];
+            /**
+             * Daily Loss Limit Pct
+             * @default 0.05
+             */
+            daily_loss_limit_pct: number;
+            /**
+             * Max Drawdown Pct
+             * @default 0.25
+             */
+            max_drawdown_pct: number;
+            /**
+             * Max Gross Leverage
+             * @default 1
+             */
+            max_gross_leverage: number;
+            /**
+             * Max Order Pct
+             * @default 0.1
+             */
+            max_order_pct: number;
+            /**
+             * Max Orders Per Day
+             * @default 20
+             */
+            max_orders_per_day: number;
+            /**
+             * Max Orders Per Run
+             * @default 5
+             */
+            max_orders_per_run: number;
+            /**
+             * Max Position Pct
+             * @default 0.25
+             */
+            max_position_pct: number;
+        };
+        /** AgentRunDetailOut */
+        AgentRunDetailOut: {
+            /** Account Id */
+            account_id: number;
+            /** Agent Id */
+            agent_id: number;
+            /** Decision */
+            decision: {
+                [key: string]: unknown;
+            };
+            /** Error */
+            error: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: number;
+            /** Order Ids */
+            order_ids: number[];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "failed" | "refused" | "skipped" | "canceled";
+            /** Steps */
+            steps: number;
+            /** Summary */
+            summary: string;
+            /** Transcript */
+            transcript: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "schedule" | "manual" | "replay";
+            /** Usage */
+            usage: {
+                [key: string]: unknown;
+            };
+            /**
+             * World Ts
+             * Format: date-time
+             */
+            world_ts: string;
+        };
+        /** AgentRunOut */
+        AgentRunOut: {
+            /** Account Id */
+            account_id: number;
+            /** Agent Id */
+            agent_id: number;
+            /** Decision */
+            decision: {
+                [key: string]: unknown;
+            };
+            /** Error */
+            error: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: number;
+            /** Order Ids */
+            order_ids: number[];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "failed" | "refused" | "skipped" | "canceled";
+            /** Steps */
+            steps: number;
+            /** Summary */
+            summary: string;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "schedule" | "manual" | "replay";
+            /** Usage */
+            usage: {
+                [key: string]: unknown;
+            };
+            /**
+             * World Ts
+             * Format: date-time
+             */
+            world_ts: string;
+        };
         /** AnalysisIn */
         AnalysisIn: {
             /**
@@ -2772,6 +3392,24 @@ export interface components {
             /** Price */
             price?: string | null;
         };
+        /** Budgets */
+        Budgets: {
+            /**
+             * Max Seconds
+             * @default 180
+             */
+            max_seconds: number;
+            /**
+             * Max Steps
+             * @default 12
+             */
+            max_steps: number;
+            /**
+             * Max Tokens Per Run
+             * @default 200000
+             */
+            max_tokens_per_run: number;
+        };
         /** CanceledOut */
         CanceledOut: {
             /** Canceled */
@@ -2807,6 +3445,43 @@ export interface components {
              * @default
              */
             memo: string;
+        };
+        /** ChatMessageIn */
+        ChatMessageIn: {
+            context?: components["schemas"]["ThreadContext"] | null;
+            /** Text */
+            text: string;
+        };
+        /** ChatMessageOut */
+        ChatMessageOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string;
+            /** Id */
+            id: number;
+            /** Parts */
+            parts: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant" | "tool";
+            /** Seq */
+            seq: number;
+            /** Stop Reason */
+            stop_reason: string;
+            /** Text */
+            text: string;
+            /** Usage */
+            usage: {
+                [key: string]: unknown;
+            };
         };
         /** ClockOut */
         ClockOut: {
@@ -4170,6 +4845,27 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** Page[AgentMemoryOut] */
+        Page_AgentMemoryOut_: {
+            /** Items */
+            items: components["schemas"]["AgentMemoryOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[AgentOut] */
+        Page_AgentOut_: {
+            /** Items */
+            items: components["schemas"]["AgentOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[AgentRunOut] */
+        Page_AgentRunOut_: {
+            /** Items */
+            items: components["schemas"]["AgentRunOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[AnalysisOut] */
         Page_AnalysisOut_: {
             /** Items */
@@ -4261,6 +4957,13 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** Page[ProposalOut] */
+        Page_ProposalOut_: {
+            /** Items */
+            items: components["schemas"]["ProposalOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[StrategyOut] */
         Page_StrategyOut_: {
             /** Items */
@@ -4272,6 +4975,13 @@ export interface components {
         Page_StrategyVersionOut_: {
             /** Items */
             items: components["schemas"]["StrategyVersionOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[ThreadOut] */
+        Page_ThreadOut_: {
+            /** Items */
+            items: components["schemas"]["ThreadOut"][];
             /** Next Cursor */
             next_cursor?: string | null;
         };
@@ -4438,6 +5148,43 @@ export interface components {
             settings?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ProposalOut */
+        ProposalOut: {
+            /** Account Id */
+            account_id: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Id */
+            id: number;
+            /** Orders */
+            orders: {
+                [key: string]: unknown;
+            }[];
+            /** Rationale */
+            rationale: string;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            };
+            /** Source Id */
+            source_id: string;
+            /** Source Type */
+            source_type: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
+            /** World Ts */
+            world_ts: string | null;
         };
         /** ProviderIn */
         ProviderIn: {
@@ -4764,6 +5511,44 @@ export interface components {
              */
             start: string;
         };
+        /**
+         * Schedule
+         * @description When an agent runs.
+         *
+         *     In the live world ``kind`` decides: ``after_close`` (once after each session close),
+         *     ``market_open`` (``minutes`` after the open), ``market_close`` (``minutes`` before the close),
+         *     ``interval`` (every ``minutes``, by default only while the regular session is open) and ``daily``
+         *     (at ``time``, ``HH:MM`` UTC, every calendar day). In a replay world an agent runs after every
+         *     ``every_bars``-th completed bar, whatever the kind.
+         */
+        Schedule: {
+            /**
+             * Every Bars
+             * @default 1
+             */
+            every_bars: number;
+            /**
+             * Kind
+             * @default after_close
+             * @enum {string}
+             */
+            kind: "after_close" | "market_open" | "market_close" | "interval" | "daily";
+            /**
+             * Minutes
+             * @default 0
+             */
+            minutes: number;
+            /**
+             * Session Only
+             * @default true
+             */
+            session_only: boolean;
+            /**
+             * Time
+             * @description HH:MM in UTC, for kind 'daily'.
+             */
+            time?: string | null;
+        };
         /** SearchHitOut */
         SearchHitOut: {
             /** Asset Class */
@@ -5089,6 +5874,129 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * ThreadContext
+         * @description What the user is looking at: passed to the model as data in each user turn.
+         */
+        ThreadContext: {
+            /** Account Id */
+            account_id?: number | null;
+            /** Strategy Id */
+            strategy_id?: number | null;
+            /** Symbol */
+            symbol?: string | null;
+            /**
+             * World Id
+             * @default 1
+             */
+            world_id: number;
+        };
+        /** ThreadDetailOut */
+        ThreadDetailOut: {
+            /** Archived */
+            archived: boolean;
+            /** Compacted */
+            compacted: boolean;
+            context: components["schemas"]["ThreadContext"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            /** Messages */
+            messages: components["schemas"]["ChatMessageOut"][];
+            /** Model */
+            model: string;
+            /** Provider Id */
+            provider_id: number | null;
+            /** Summary */
+            summary: string;
+            /** Summary Upto Seq */
+            summary_upto_seq: number;
+            /** Title */
+            title: string;
+            /**
+             * Trade Permission
+             * @enum {string}
+             */
+            trade_permission: "none" | "propose";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ThreadIn */
+        ThreadIn: {
+            context?: components["schemas"]["ThreadContext"];
+            /** Model */
+            model?: string | null;
+            /** Provider Id */
+            provider_id?: number | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Trade Permission
+             * @default none
+             * @enum {string}
+             */
+            trade_permission: "none" | "propose";
+        };
+        /** ThreadOut */
+        ThreadOut: {
+            /** Archived */
+            archived: boolean;
+            /** Compacted */
+            compacted: boolean;
+            context: components["schemas"]["ThreadContext"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: number;
+            /** Model */
+            model: string;
+            /** Provider Id */
+            provider_id: number | null;
+            /** Title */
+            title: string;
+            /**
+             * Trade Permission
+             * @enum {string}
+             */
+            trade_permission: "none" | "propose";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** ThreadPatch */
+        ThreadPatch: {
+            /** Archived */
+            archived?: boolean | null;
+            context?: components["schemas"]["ThreadContext"] | null;
+            /**
+             * Default Provider
+             * @default false
+             */
+            default_provider: boolean;
+            /** Model */
+            model?: string | null;
+            /** Provider Id */
+            provider_id?: number | null;
+            /** Title */
+            title?: string | null;
+            /** Trade Permission */
+            trade_permission?: ("none" | "propose") | null;
+        };
         /** TokenCreate */
         TokenCreate: {
             /** Expires In Days */
@@ -5223,6 +6131,24 @@ export interface components {
             amount?: string | null;
             /** Percent */
             percent?: string | null;
+        };
+        /**
+         * Universe
+         * @description What the agent may trade: the listed symbols, or (``any``) every symbol of its world; the list
+         *     is then only what the snapshot reports prices for.
+         */
+        Universe: {
+            /**
+             * Mode
+             * @default list
+             * @enum {string}
+             */
+            mode: "list" | "any";
+            /**
+             * Symbols
+             * @default []
+             */
+            symbols: string[];
         };
         /** UsageBucketOut */
         UsageBucketOut: {
@@ -7054,6 +7980,543 @@ export interface operations {
             };
         };
     };
+    list_agents: {
+        parameters: {
+            query?: {
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AgentOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_agent_memories: {
+        parameters: {
+            query?: {
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AgentMemoryOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_agent_memory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pause_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    run_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_agent_runs: {
+        parameters: {
+            query?: {
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AgentRunOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_agent_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    start_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    stop_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_analyses: {
         parameters: {
             query?: {
@@ -7962,6 +9425,259 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BacktestOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_chat_threads: {
+        parameters: {
+            query?: {
+                /** @description List archived threads instead of the current ones. */
+                archived?: boolean;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ThreadOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_chat_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_chat_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_chat_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_chat_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    send_chat_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatMessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
                 };
             };
             /** @description The request was rejected; see `error.code`. */
@@ -9631,6 +11347,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OptimizationOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_proposals: {
+        parameters: {
+            query?: {
+                /** @description Default: the proposals still awaiting a decision. */
+                status?: "pending" | "approved" | "rejected" | "expired" | "executed" | "failed" | "all";
+                account_id?: number | null;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProposalOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    approve_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reject_proposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */
