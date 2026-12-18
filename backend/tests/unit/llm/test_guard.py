@@ -97,6 +97,9 @@ def test_policy_from_settings_and_url_checks(settings: Settings) -> None:
     ):
         with pytest.raises(EgressBlocked):
             policy.check_url(httpx2.URL(url))
+    assert policy.check_url(httpx2.URL("https://example.test:8443/v1")) == ("example.test", 8443)
+    with pytest.raises(EgressBlocked, match="Port 25"):  # no cross-protocol requests to privileged ports
+        policy.check_url(httpx2.URL("https://example.test:25/v1"))
     insecure = EgressPolicy(allow_insecure_http=True)
     assert insecure.check_url(httpx2.URL("http://example.test/v1")) == ("example.test", 80)
     with pytest.raises(EgressBlocked):  # http being allowed does not make a private address public
@@ -253,3 +256,17 @@ async def test_response_size_cap_and_compressed_responses() -> None:
     with pytest.raises(ResponseRejected):
         await compressed.get("https://llm.example.test/v1/models")
     await compressed.aclose()
+
+
+async def test_proxy_deployments_check_the_destination_before_using_the_proxy() -> None:
+    resolve = resolver_for({"internal.test": ["10.0.0.5"], "mixed.example.test": [PUBLIC, "192.168.0.2"]})
+    client = build_guarded_client(EgressPolicy(), proxy="http://egress-proxy.internal:3128", resolver=resolve)
+    for url in (
+        "https://internal.test/v1/models",
+        "https://mixed.example.test/v1/models",
+        "https://127.0.0.1/v1/models",
+    ):
+        with pytest.raises(EgressBlocked):
+            await client.get(url)
+    assert resolve.calls == [("internal.test", 443), ("mixed.example.test", 443)]
+    await client.aclose()

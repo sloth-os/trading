@@ -38,6 +38,7 @@ __all__ = [
     "merge_learned",
     "pack_layers",
     "resolve_capabilities",
+    "structured_output_mode",
     "supports_server_fallbacks",
     "unpack_layers",
     "validate_flags",
@@ -377,3 +378,17 @@ def resolve_capabilities(
 def capabilities_for(endpoint: EndpointConfig) -> Capabilities:
     """Effective flags of an endpoint configuration."""
     return resolve_capabilities(endpoint.protocol, endpoint.base_url, endpoint.model, endpoint.capabilities)
+
+
+def structured_output_mode(protocol: str, capabilities: Capabilities) -> str:
+    """How the wire client expresses ``LLMRequest.response_schema`` for an endpoint with these flags.
+
+    ``json_schema``: the schema is enforced natively (``response_format`` / ``output_config.format``);
+    ``json_object``: JSON mode without a schema (OpenAI protocol; the prompt must ask for JSON);
+    ``prompt``: nothing is sent, the caller's prompt carries the whole instruction.
+    """
+    if capabilities.json_schema:
+        return "json_schema"
+    if protocol == PROTOCOL_OPENAI and capabilities.json_object:
+        return "json_object"
+    return "prompt"

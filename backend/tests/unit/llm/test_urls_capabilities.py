@@ -12,6 +12,7 @@ from app.llm.capabilities import (
     merge_learned,
     pack_layers,
     resolve_capabilities,
+    structured_output_mode,
     unpack_layers,
     validate_flags,
 )
@@ -123,6 +124,11 @@ def test_capability_defaults_and_host_presets() -> None:
     assert host_preset("openai", "https://api.openai.com/v1")["max_tokens_param"] == "max_completion_tokens"
     assert host_preset("openai", "https://res.openai.azure.com/openai/v1")["auth_style"] == "api-key"
     assert host_preset("openai", "https://unknown.example.test/v1") == {}
+    assert structured_output_mode("openai", unknown) == "json_schema"
+    assert structured_output_mode("openai", unknown.replace(json_schema=False)) == "json_object"
+    assert structured_output_mode("openai", unknown.replace(json_schema=False, json_object=False)) == "prompt"
+    assert structured_output_mode("anthropic", claude_compatible) == "prompt"
+    assert structured_output_mode("anthropic", official) == "json_schema"
 
 
 def test_capability_layers_merge_in_order_and_round_trip() -> None:

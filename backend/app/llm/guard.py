@@ -4,7 +4,7 @@ Every request of the LLM layer goes through one guarded ``httpx2.AsyncClient``:
 
 * ``https`` only; plain ``http`` only for operator-allowlisted ``host[:port]`` entries
   (``settings.llm_allowed_private_hosts``) or, for public hosts, when ``settings.llm_allow_insecure_http``
-  is set;
+  is set; ports below 1024 other than the scheme's default need the allowlist as well;
 * the host is resolved **once**; unless it is allowlisted, the request is refused when *any* resolved
   address is not public (loopback, private, link-local, carrier-grade NAT, multicast, unspecified,
   IPv4-mapped forms of those, NAT64, 6to4, Teredo);
@@ -59,6 +59,7 @@ log = logging.getLogger(__name__)
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 _DEFAULT_PORTS = {"https": 443, "http": 80}
+_FIRST_UNPRIVILEGED_PORT = 1024
 _RESOLVE_TIMEOUT_SECONDS = 10.0
 _LIMITS = httpx2.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30.0)
 _DEFAULT_TIMEOUT = httpx2.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
@@ -181,6 +182,12 @@ class EgressPolicy:
         port = url.port or _DEFAULT_PORTS[url.scheme]
         if url.scheme == "http" and not self.http_allowed(host, port):
             raise EgressBlocked("Plain http is only allowed for endpoints the operator has allowlisted; use https://.")
+        if (
+            port < _FIRST_UNPRIVILEGED_PORT
+            and port != _DEFAULT_PORTS[url.scheme]
+            and not self.is_allowlisted(host, port)
+        ):
+            raise EgressBlocked(f"Port {port} is only allowed for endpoints the operator has allowlisted.")
         return host, port
 
     def check_addresses(self, host: str, port: int, addresses: Iterable[str]) -> None:
@@ -313,7 +320,7 @@ class GuardedTransport(httpx2.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         host, port = self._policy.check_url(request.url)
-        if self._resolver is not None:
+        if self._resolver is not None and not self._policy.is_allowlisted(host, port):
             try:
                 await _resolve_checked(self._policy, self._resolver, host, port, None)
             except _ResolutionFailed as exc:
