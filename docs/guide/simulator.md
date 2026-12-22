@@ -229,9 +229,9 @@ In a competition everybody starts with the same simulated cash in the same marke
 ### Organize one
 
 1. *New competition*: choose the market, the window, the starting cash and the rules. **The rules cannot be changed later.** You can limit the
-   instruments, and forbid bots (which includes orders sent with an API token) or AI agents. Four more rules are optional:
+   instruments, and forbid bots (which includes everything a script does with an API token: sending or changing orders, approving proposals) or AI agents. Four more rules are optional:
    - **Largest position**, for example 25 %: no order may make one instrument a larger part of the account. Without it one lucky bet can win.
-   - **Lowest share price**, for example 5 dollars: cheaper shares cannot be bought or sold short.
+   - **Lowest share price**, for example 5 dollars: cheaper shares cannot be bought or sold short, also not with a limit or stop below it.
    - **Trades needed for a rank**: whoever has fewer filled orders is listed after all others, without a rank.
    - **Ranked by the difference to the benchmark** instead of the return. It is offered when members can join after the start, and compares each of
      them with the market since their own first day.
