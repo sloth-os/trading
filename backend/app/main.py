@@ -13,11 +13,15 @@ Run with ``uvicorn app.main:app``; the module-level ``app`` is created on first 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib
 import logging
+import signal
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 from fastapi import FastAPI
@@ -141,6 +145,38 @@ def _single_server_process(settings: Settings) -> Iterator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+@contextlib.contextmanager
+def _streams_end_on_stop_signal(bus: EventBus) -> Iterator[None]:
+    """Close the event streams as soon as the process is told to stop.
+
+    The web server finishes open responses before it runs the application's shutdown. An event stream never
+    finishes by itself, so one open browser tab would hold up every stop until the grace period runs out.
+    The server's own handlers stay in charge: they are called right after.
+    """
+    loop = asyncio.get_running_loop()
+    replaced: dict[signal.Signals, Callable[[int, FrameType | None], Any]] = {}
+
+    def chained(
+        server_handler: Callable[[int, FrameType | None], Any],
+    ) -> Callable[[int, FrameType | None], None]:
+        def handler(signum: int, frame: FrameType | None) -> None:
+            loop.call_soon_threadsafe(bus.close)
+            server_handler(signum, frame)
+
+        return handler
+
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        current = signal.getsignal(signum)
+        if callable(current) and threading.current_thread() is threading.main_thread():
+            signal.signal(signum, chained(current))
+            replaced[signum] = current
+    try:
+        yield
+    finally:
+        for signum, original in replaced.items():
+            signal.signal(signum, original)
+
+
 async def _build_context(settings: Settings) -> AppContext:
     """Create the core objects and bring the database to the current schema."""
     _prepare_data_dir(settings)
@@ -254,6 +290,7 @@ def create_app(settings: Settings | None = None, *, context_overrides: dict[str,
         async with contextlib.AsyncExitStack() as stack:
             stack.enter_context(_single_server_process(settings))
             ctx = await stack.enter_async_context(_running_context(settings, registry, overrides))
+            stack.enter_context(_streams_end_on_stop_signal(ctx.bus))
             application.state.context = ctx
             try:
                 yield

@@ -73,7 +73,7 @@ export const ORDER_TYPE_LABELS: Record<OrderType, string> = {
 
 export const TIF_LABELS: Record<TimeInForce, string> = {
   day: 'Day',
-  gtc: 'Good till canceled',
+  gtc: 'Until canceled',
   ioc: 'Immediate or cancel',
   fok: 'Fill or kill',
 }

@@ -50,6 +50,8 @@ async def _events(ctx: AppContext, principal: Principal) -> AsyncIterator[bytes]
                 event = await asyncio.wait_for(subscription.queue.get(), ctx.stream_heartbeat_seconds)
             except TimeoutError:
                 yield b": ping\n\n"
+            except asyncio.QueueShutDown:
+                return  # the server is stopping
             else:
                 yield format_event(event)
             if loop.time() >= next_check:

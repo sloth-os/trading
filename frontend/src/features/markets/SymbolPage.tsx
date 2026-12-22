@@ -109,13 +109,14 @@ function IndicatorEditor({ expressions, results, error, onChange }: { expression
           <Field label="Name" labelAside="optional" error={duplicate ? 'This name is already used.' : undefined}>
             <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={32} placeholder="Fast average" disabled={full} />
           </Field>
-          <Field label="Expression" hint={full ? `At most ${MAX_INDICATORS} indicators. Remove one to add another.` : undefined}>
+          <Field label="Expression">
             <Input value={expr} onChange={(event) => setExpr(event.target.value)} maxLength={300} placeholder="ema(close, 10)" className="font-mono" disabled={full} spellCheck={false} autoCapitalize="off" autoCorrect="off" />
           </Field>
           <Button type="submit" disabled={full || duplicate || !expr.trim()}>
             Add indicator
           </Button>
         </form>
+        {full ? <p className="text-xs text-muted">At most {MAX_INDICATORS} indicators. Remove one to add another.</p> : null}
       </div>
     </Card>
   )

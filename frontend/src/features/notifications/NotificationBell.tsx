@@ -61,7 +61,7 @@ export function NotificationBell() {
                 <SkeletonText lines={4} />
               </div>
             ) : latest.data.items.length === 0 ? (
-              <EmptyState compact title="No notifications yet" description="Fills, finished backtests and agent activity will show up here." />
+              <EmptyState compact title="No notifications yet" description="Margin calls, forced liquidations and paused bots or agents will show up here." />
             ) : (
               <ul>
                 {latest.data.items.map((item) => (

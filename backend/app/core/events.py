@@ -46,25 +46,40 @@ class Subscription:
 
     async def __aiter__(self) -> AsyncIterator[Event]:
         while True:
-            yield await self.queue.get()
+            try:
+                event = await self.queue.get()
+            except asyncio.QueueShutDown:
+                return
+            yield event
 
 
 class EventBus:
     def __init__(self, max_queue: int = 500) -> None:
         self._max_queue = max_queue
         self._subs: set[Subscription] = set()
+        self._closed = False
 
     def subscribe(self, user_id: int, accepts_broadcast: Callable[[Event], bool] | None = None) -> Subscription:
         sub = Subscription(user_id=user_id, queue=asyncio.Queue(self._max_queue))
         if accepts_broadcast is not None:
             sub.accepts_broadcast = accepts_broadcast
+        if self._closed:
+            sub.queue.shutdown()
         self._subs.add(sub)
         return sub
 
     def unsubscribe(self, sub: Subscription) -> None:
         self._subs.discard(sub)
 
+    def close(self) -> None:
+        """End every subscription once it has delivered what is queued; later events are dropped."""
+        self._closed = True
+        for sub in self._subs:
+            sub.queue.shutdown()
+
     def publish(self, event: Event) -> None:
+        if self._closed:
+            return
         for sub in tuple(self._subs):
             sub.offer(event)
 

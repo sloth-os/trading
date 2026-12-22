@@ -80,7 +80,7 @@ export function NotificationsPage() {
             <EmptyState
               icon={<InboxIcon size={28} />}
               title={filter === 'unread' ? 'You are all caught up' : 'No notifications yet'}
-              description={filter === 'unread' ? 'There are no unread notifications.' : 'Fills, finished backtests and agent activity will show up here.'}
+              description={filter === 'unread' ? 'There are no unread notifications.' : 'Margin calls, forced liquidations and paused bots or agents will show up here.'}
             />
           }
         />

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import signal
 from types import TracebackType
 from typing import Any, Self
 
@@ -11,7 +12,9 @@ from fastapi import FastAPI
 
 from app.api.routers.stream import MAX_STREAMS_PER_USER
 from app.api.state import AppContext
+from app.core.config import Settings
 from app.core.events import Event
+from app.main import create_app
 from tests.conftest import API, ApiClient
 
 
@@ -176,4 +179,36 @@ async def test_stream_requires_authentication_and_limits_connections(
     finally:
         for stream in streams:
             await stream.close()
+    assert context.bus.subscriber_count() == 0
+
+
+async def test_stop_signal_ends_open_streams_and_reaches_the_server(settings: Settings) -> None:
+    received: list[int] = []
+    previous = signal.signal(signal.SIGTERM, lambda signum, _frame: received.append(signum))
+    try:
+        server_handler = signal.getsignal(signal.SIGTERM)
+        application = create_app(settings)
+        async with application.router.lifespan_context(application):
+            bus = application.state.context.bus
+            subscription = bus.subscribe(1)
+            bus.emit("order", 1, order_id=1)
+            signal.raise_signal(signal.SIGTERM)
+            delivered = [event.kind async for event in subscription]  # ends instead of waiting for ever
+
+            assert delivered == ["order"]
+            assert received == [signal.SIGTERM]
+            bus.emit("order", 1, order_id=2)  # dropped, not an error
+            assert [event async for event in bus.subscribe(1)] == []
+        assert signal.getsignal(signal.SIGTERM) is server_handler
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+async def test_stream_response_finishes_when_the_server_stops(
+    app: FastAPI, context: AppContext, user_client: ApiClient
+) -> None:
+    async with Stream(app, _cookie(user_client)) as stream:
+        await stream.chunk()
+        context.bus.close()
+        assert await stream.chunk() == ""  # the final, empty body message
     assert context.bus.subscriber_count() == 0

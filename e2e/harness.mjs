@@ -179,14 +179,19 @@ export class Server {
     }
   }
 
-  /** Graceful stop (SIGTERM, then SIGKILL after a grace period). Safe to call when not running. */
+  /** Graceful stop (SIGTERM, then SIGKILL after a grace period). Returns whether the grace period sufficed. */
   async stop() {
     const child = this.child
-    if (!child) return
+    if (!child) return true
+    let graceful = true
     this.signalGroup(child, 'SIGTERM')
-    const forced = setTimeout(() => this.signalGroup(child, 'SIGKILL'), STOP_TIMEOUT_MS)
+    const timer = setTimeout(() => {
+      graceful = false
+      this.signalGroup(child, 'SIGKILL')
+    }, STOP_TIMEOUT_MS)
     await this.exited
-    clearTimeout(forced)
+    clearTimeout(timer)
+    return graceful
   }
 
   killNow() {
@@ -428,7 +433,8 @@ export class Actor {
 
   /** Advance a replay world by `steps` sessions through the API and wait until it has settled. */
   async stepWorld(worldId, steps = 1) {
-    await this.call('POST', `/worlds/${worldId}/step`, { steps })
+    const { world } = await this.call('POST', `/worlds/${worldId}/step`, { steps })
+    if (world.phase === 'idle') return world
     return until(
       async () => {
         const world = await this.get(`/worlds/${worldId}`)
@@ -585,11 +591,25 @@ export class Harness {
     return path
   }
 
-  /** Stop the server and start it again on the same data directory, optionally with other settings. */
-  async restartServer(extraEnv = {}) {
-    await this.server.stop()
-    await this.server.start(extraEnv)
-    return this.server.baseUrl
+  /**
+   * Stop the server and start it again on the same data directory and port, optionally with other settings
+   * (`env`). `whileStopped(databasePath)` runs in between. Pages may stay open: the connections they lose
+   * while the server is away are not problems.
+   */
+  async restartServer({ env = {}, whileStopped = null } = {}) {
+    const lostConnection = {
+      seen: 0,
+      matches: (kind, text) => ['console', 'requestfailed'].includes(kind) && /net::ERR_(CONNECTION_\w+|EMPTY_RESPONSE|INCOMPLETE_CHUNKED_ENCODING|SOCKET_NOT_CONNECTED)/.test(text),
+    }
+    this.problems.allowances.unshift(lostConnection)
+    try {
+      check(await this.server.stop(), 'the server did not stop on SIGTERM while pages were open')
+      if (whileStopped) await whileStopped(join(this.server.dataDir, 'slothquant.db'))
+      await this.server.start(env)
+      await sleep(200)
+    } finally {
+      this.problems.allowances.splice(this.problems.allowances.indexOf(lostConnection), 1)
+    }
   }
 
   /** Close the browser and stop the server; the data directory and the server log are removed unless `keepData`. */

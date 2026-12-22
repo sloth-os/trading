@@ -277,8 +277,7 @@ export async function run(h) {
 
   let inviteCode = ''
   await h.step('invitation-only mode after a restart: registration needs an invite from the administrator', async () => {
-    for (const actor of [admin, ben, other, visitor]) await actor.goto('/api/v1/health')
-    await h.restartServer({ SQ_REGISTRATION_MODE: 'invite' })
+    await h.restartServer({ env: { SQ_REGISTRATION_MODE: 'invite' } })
     checkEqual((await visitor.get('/meta')).registration_mode, 'invite', 'registration mode after the restart')
 
     await visitor.goto('/register')
