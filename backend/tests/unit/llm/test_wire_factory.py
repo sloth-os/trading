@@ -272,3 +272,13 @@ async def test_the_application_registers_the_factory(app: FastAPI, context: AppC
     assert isinstance(context.llm_factory, LLMFactory)
     assert context.service("llm") is context.llm_factory
     assert not context.llm_factory.http_client.is_closed
+
+
+@pytest.mark.parametrize("status", [400, 500])
+async def test_an_endlessly_nested_error_body_is_an_ordinary_failure(settings: Settings, status: int) -> None:
+    for body in (b"[" * 200_000, b'{"error":' * 100_000 + b"1" + b"}" * 100_000):
+        upstream = Upstream(httpx2.Response(status, content=body, headers={"content-type": "application/json"}))
+        client, _delays = retrying_client(settings, upstream)
+        with pytest.raises(LLMError) as failure:
+            await client.complete(ASK)
+        assert failure.value.status == status

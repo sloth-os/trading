@@ -242,7 +242,7 @@ def extract_error_fields(body: Any, raw_text: str = "") -> ErrorFields:
     if isinstance(body, str):
         try:
             parsed = json.loads(body)
-        except ValueError:
+        except (ValueError, RecursionError):  # not JSON, or nested beyond the interpreter's limit
             return ErrorFields(message=raw_text or _strip_markup(body))
         if not isinstance(parsed, (dict, list)):
             return ErrorFields(message=_text(body))
