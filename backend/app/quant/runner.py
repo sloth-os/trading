@@ -248,8 +248,11 @@ class StrategyRunner:
         references = [i.symbol for i in compiled.indicators if i.symbol is not None and i.symbol not in traded]
         #: Every symbol whose bars :meth:`prepare` needs.
         self.data_symbols: tuple[str, ...] = tuple(dict.fromkeys([*traded, *references]))
-        #: Bars a symbol needs before its first decision (load this much history before the start).
+        #: Bars a symbol needs before its first decision.
         self.warmup_bars: int = compiled.warmup_bars
+        #: Bars to load before the first decision. With them the value of a bar is the same wherever the
+        #: loaded history starts, so a backtest and a bot decide alike on the same bar.
+        self.history_bars: int = compiled.history_bars
 
     @property
     def _rebalance(self) -> Rebalance | None:

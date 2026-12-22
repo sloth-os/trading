@@ -8,6 +8,7 @@ from concurrent.futures import Future
 from datetime import UTC, date, datetime
 from typing import Any
 
+import numpy as np
 import pytest
 
 from app.core.errors import ValidationFailed
@@ -21,6 +22,7 @@ from app.quant import (
     Issue,
     OptimizationConfig,
     SpecError,
+    StrategyRunner,
     TrialBatch,
     run_optimization,
     run_trial_batch,
@@ -29,7 +31,7 @@ from app.quant.compiler import require_spec
 from app.workbench import workers
 from app.workbench.backtests import describe_remote_error, resolve_run_spec
 from app.workbench.common import InvalidStrategy, check_spec, json_safe, reconcile_with_job
-from app.workbench.data import RunData, check_window, load_run_data, warmup_start
+from app.workbench.data import RunData, check_window, history_start, load_run_data
 from app.workbench.optimizations import _with_params
 from app.workbench.strategies import normalize_tags
 from app.workbench.workers import SearchControl, SharedDataExecutor, backtest_worker, run_search
@@ -96,7 +98,7 @@ def test_backtest_window_limits_and_warm_up_history() -> None:
         check_window(BacktestConfig(start=today), today)
     assert future.value.code == "invalid_window"
     # 200 trading days are about 290 calendar days; the loader asks for a little more.
-    assert 290 <= (date(2021, 1, 4) - warmup_start(date(2021, 1, 4), 200)).days <= 330
+    assert 290 <= (date(2021, 1, 4) - history_start(date(2021, 1, 4), 200)).days <= 330
 
 
 def test_remote_errors_only_expose_messages_written_for_users() -> None:
@@ -267,6 +269,30 @@ async def test_run_data_is_keyed_by_the_spec_symbols(db: Database) -> None:
     with pytest.raises(ValidationFailed) as real:
         await load_run_data(live, spec, config.model_copy(update={"data_mode": "synthetic"}))
     assert real.value.code == "synthetic_symbols_only"
+
+
+async def test_a_run_loads_enough_history_for_recursive_averages_to_settle(db: Database) -> None:
+    """The ATR of a bar must not depend on how much history was loaded: a bot loads from another date."""
+    market = FakeMarketData(db, FakeClock(datetime(2024, 12, 2, 15, 0, tzinfo=UTC)))
+    await market.add_instrument("AAA")
+    closes = [100.0 + 10.0 * math.sin(day / 9.0) + (day % 7) for day in range(1200)]
+    days = market.set_bars("AAA", date(2019, 1, 2), closes)
+    spec = require_spec(
+        {
+            "name": "Stops",
+            "universe": ["AAA"],
+            "signals": {"long_entry": "close > ema(close, 10)"},
+            "risk": {"atr_stop_multiple": 2, "atr_period": 14},
+        }
+    )
+    runner = StrategyRunner(spec)
+    start = days[1000]
+    data = await load_run_data(market, spec, BacktestConfig(start=start, end=days[-1], benchmark=None))  # type: ignore[arg-type]
+    loaded = runner.prepare(data.bars).data["AAA"].atr
+    everything = runner.prepare({"AAA": await market.bars("AAA", end=days[-1])}).data["AAA"].atr
+    assert loaded is not None and everything is not None and len(loaded) < len(everything)
+    np.testing.assert_allclose(loaded[-200:], everything[-200:], rtol=1e-9)
+    assert len(loaded) - 200 >= runner.history_bars
 
 
 def test_issue_round_trip_for_the_api() -> None:

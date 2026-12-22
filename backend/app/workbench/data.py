@@ -21,13 +21,13 @@ from app.quant.spec import MAX_SYMBOLS
 from app.sim.mapping import instrument_info
 from app.sim.market_view import SYNTHETIC_BENCHMARK
 
-__all__ = ["MAX_YEARS", "RunData", "check_window", "load_run_data", "warmup_start"]
+__all__ = ["MAX_YEARS", "RunData", "check_window", "history_start", "load_run_data"]
 
 #: Longest backtest window.
 MAX_YEARS: Final = 30
 #: Calendar days per daily bar of an exchange-traded instrument, rounded up, plus slack for holidays.
 _DAYS_PER_BAR: Final = 1.5
-_WARMUP_SLACK_DAYS: Final = 10
+_HISTORY_SLACK_DAYS: Final = 10
 SYNTHETIC_NOTE: Final = "This run used generated (synthetic) market data, not real prices."
 
 
@@ -56,9 +56,9 @@ def check_window(config: BacktestConfig, today: date) -> None:
         )
 
 
-def warmup_start(start: date, warmup_bars: int) -> date:
-    """A date early enough before ``start`` for ``warmup_bars`` daily bars of any calendar."""
-    return start - timedelta(days=int(warmup_bars * _DAYS_PER_BAR) + _WARMUP_SLACK_DAYS)
+def history_start(start: date, bars: int) -> date:
+    """A date early enough before ``start`` for ``bars`` daily bars of any calendar."""
+    return start - timedelta(days=int(bars * _DAYS_PER_BAR) + _HISTORY_SLACK_DAYS)
 
 
 async def load_run_data(market_data: MarketData, spec: StrategySpec, config: BacktestConfig) -> RunData:
@@ -93,13 +93,13 @@ async def load_run_data(market_data: MarketData, spec: StrategySpec, config: Bac
 
     notes: list[str] = []
     traded = set(runner.traded_symbols)
-    history_start = warmup_start(config.start, runner.warmup_bars)
+    first = history_start(config.start, runner.history_bars)
     bars: dict[str, BarData] = {}
     actions: list[ActionData] = []
     instruments: dict[str, InstrumentInfo] = {}
     for symbol in symbols:
         ref = refs[symbol]
-        series = await market_data.bars(ref.symbol, start=history_start, end=config.end)
+        series = await market_data.bars(ref.symbol, start=first, end=config.end)
         if series.is_empty:
             notes.append(f"{symbol}: no price history is available for the requested window.")
             continue

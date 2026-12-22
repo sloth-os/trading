@@ -168,7 +168,15 @@ intents  = runner.decide(prepared, i, portfolio, state)   # decisions at bar ind
 portfolio view (equity, cash, positions, working orders) and a small JSON-serializable state (entry bars for
 time stops, equity peak for the drawdown stop, last rebalance period). The backtester calls `decide` for every
 bar; a bot calls it for the latest completed bar. Because every series is causal, both see identical values
-for the same bar; bots evaluate on the full cached history so recursively smoothed indicators have converged.
+for the same bar.
+
+That holds only if the values do not depend on where the loaded history starts. Windowed functions need their
+warm-up; the exponential averages and Wilder’s averages (`ema`, `rma`, `rsi`, `macd`, `atr`, `adx`, …) also need
+time to forget the value they were seeded with. The catalogue therefore states a **settling** time next to the
+warm-up (12 windows for `ema`, 24 for Wilder’s average: less than 1e-10 of the seed is left), the compiler adds
+both up to the strategy’s `history_bars` (at most ten years beyond the warm-up), and backtests, quick backtests
+and bots all load that many bars before their first decision. A backtest starts to trade after the warm-up even
+when an instrument is too young for the settling time.
 
 An **order intent** is `{symbol, side, qty | notional, reduce_only, bracket {stop_loss, take_profit,
 trailing}, tag}`. Bracket levels may be relative to the parent’s fill price (percent or ATR multiples resolved

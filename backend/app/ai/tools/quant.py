@@ -36,7 +36,7 @@ from app.quant.expr import FUNCTIONS, PRICE_FIELD_NAMES
 from app.sim.mapping import instrument_info
 from app.sim.market_view import WorldMarket
 from app.workbench.common import issue_dicts, spec_error
-from app.workbench.data import warmup_start
+from app.workbench.data import history_start
 from app.workbench.strategies import StrategyService
 
 __all__ = ["QUANT_TOOLS", "QUICK_MAX_SYMBOLS", "QUICK_MAX_YEARS", "language_reference", "quick_backtest"]
@@ -121,7 +121,7 @@ async def quick_backtest(
     unknown = [symbol for symbol in data_symbols if symbol not in refs]
     if unknown:
         raise ToolFailure("Unknown symbols: " + ", ".join(unknown), code="unknown_symbol", details={"symbols": unknown})
-    history_start = warmup_start(first, runner.warmup_bars)
+    loaded_from = history_start(first, runner.history_bars)
     traded = set(runner.traded_symbols)
     bars: dict[str, BarData] = {}
     actions: list[ActionData] = []
@@ -129,7 +129,7 @@ async def quick_backtest(
     notes: list[str] = []
     for symbol in data_symbols:
         ref = refs[symbol]
-        series = await market.bars(ref.symbol, start=history_start, end=last)
+        series = await market.bars(ref.symbol, start=loaded_from, end=last)
         if series.is_empty:
             notes.append(f"{symbol}: no price history in the window.")
             continue

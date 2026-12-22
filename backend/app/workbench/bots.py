@@ -46,7 +46,7 @@ from app.sim.orders import OrderRejected
 from app.sim.service import Simulator
 from app.sim.worlds import WorldView
 from app.workbench.common import spec_error
-from app.workbench.data import warmup_start
+from app.workbench.data import history_start
 from app.workbench.strategies import StrategyService
 
 __all__ = [
@@ -63,9 +63,6 @@ log = logging.getLogger(__name__)
 #: The automation kind bots claim accounts with.
 AUTOMATION_KIND: Final = "bot"
 MAX_CONSECUTIVE_FAILURES: Final = 3
-#: Bars of history a bot evaluates on, as a multiple of the strategy's warm-up and at least a year.
-_HISTORY_FACTOR: Final = 3
-_MIN_HISTORY_BARS: Final = 260
 _FUNDS_REJECTIONS: Final = frozenset({"insufficient_buying_power", "insufficient_funds"})
 _LOG_MAX: Final = 8000
 
@@ -528,8 +525,7 @@ class BotService:
     ) -> tuple[dict[str, BarData], dict[str, InstrumentInfo]]:
         """Bars up to the decision bar for every symbol the strategy reads, keyed like the spec."""
         refs = await market.resolve_many(list(runner.data_symbols))
-        history = max(_HISTORY_FACTOR * runner.warmup_bars, _MIN_HISTORY_BARS)
-        start = warmup_start(bar_ts.date(), history)
+        start = history_start(bar_ts.date(), runner.history_bars)
         bars: dict[str, BarData] = {}
         instruments: dict[str, InstrumentInfo] = {}
         for symbol in runner.data_symbols:

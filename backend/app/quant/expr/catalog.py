@@ -80,6 +80,12 @@ class FunctionDef:
     #: Bars the function itself needs before its first value, as an expression over its ``int``
     #: parameters (for example ``"n - 1"``). The warm-up of a call adds the warm-up of its arguments.
     warmup: str = "0"
+    #: Bars beyond the warm-up until the value no longer depends on where the price history starts, a rule
+    #: like ``warmup``. Zero for windowed functions. An exponential average forgets its first value by the
+    #: factor ``(n - 1) / (n + 1)`` per bar and Wilder's by ``(n - 1) / n``: after ``12 * n`` and ``24 * n``
+    #: bars less than 1e-10 of it is left. Functions that remember an event get a year of bars. ``obv`` has
+    #: no such point: its level is arbitrary and only its changes carry information.
+    settling: str = "0"
     #: Price fields the function reads implicitly, passed to the implementation before the arguments.
     fields: tuple[str, ...] = ()
     #: Applied bar by bar without memory; with number arguments the result is a number.
@@ -168,6 +174,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Exponential moving average with smoothing 2 / (n + 1), seeded with the simple average of the "
             "first n values.",
             "n - 1",
+            settling="12 * n",
         ),
         FunctionDef(
             "wma",
@@ -184,6 +191,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             series,
             "Wilder's moving average (smoothing 1 / n), seeded with the simple average of the first n values.",
             "n - 1",
+            settling="24 * n",
         ),
         FunctionDef(
             "vwma",
@@ -211,6 +219,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             series,
             "Relative strength index (0 to 100) with Wilder smoothing; undefined while x has never moved.",
             "n",
+            settling="24 * n",
         ),
         FunctionDef(
             "macd",
@@ -219,6 +228,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             series,
             "MACD line: ema(x, fast) - ema(x, slow).",
             "max(fast, slow) - 1",
+            settling="12 * max(fast, slow)",
         ),
         FunctionDef(
             "macd_signal",
@@ -227,6 +237,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             series,
             "MACD signal line: ema(macd(x, fast, slow), signal).",
             "max(fast, slow) + signal - 2",
+            settling="12 * (max(fast, slow) + signal)",
         ),
         FunctionDef(
             "macd_hist",
@@ -235,6 +246,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             series,
             "MACD histogram: the MACD line minus its signal line.",
             "max(fast, slow) + signal - 2",
+            settling="12 * (max(fast, slow) + signal)",
         ),
         FunctionDef(
             "stoch_k",
@@ -294,6 +306,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Average true range: Wilder's moving average of true_range().",
             "n - 1",
             fields=_HLC,
+            settling="24 * n",
         ),
         FunctionDef(
             "natr",
@@ -303,6 +316,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Normalized ATR in percent of the close: 100 * atr(n) / close.",
             "n - 1",
             fields=_HLC,
+            settling="24 * n",
         ),
         FunctionDef(
             "true_range",
@@ -312,6 +326,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "True range: max(high - low, |high - previous close|, |low - previous close|); high - low on the "
             "first bar.",
             fields=_HLC,
+            settling="1",
         ),
         FunctionDef(
             "stdev",
@@ -361,6 +376,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Upper Keltner channel: ema(close, n) + k * atr(n).",
             "n - 1",
             fields=_HLC,
+            settling="24 * n",
         ),
         FunctionDef(
             "keltner_lower",
@@ -370,6 +386,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Lower Keltner channel: ema(close, n) - k * atr(n).",
             "n - 1",
             fields=_HLC,
+            settling="24 * n",
         ),
         FunctionDef(
             "donchian_high",
@@ -399,6 +416,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Average directional index (0 to 100, Wilder): trend strength regardless of direction.",
             "2 * n - 1",
             fields=_HLC,
+            settling="48 * n",
         ),
         FunctionDef(
             "plus_di",
@@ -408,6 +426,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Positive directional indicator +DI (0 to 100, Wilder).",
             "n",
             fields=_HLC,
+            settling="24 * n",
         ),
         FunctionDef(
             "minus_di",
@@ -417,6 +436,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Negative directional indicator -DI (0 to 100, Wilder).",
             "n",
             fields=_HLC,
+            settling="24 * n",
         ),
         FunctionDef(
             "linreg_slope",
@@ -434,6 +454,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Supertrend direction: 1 in an uptrend, -1 in a downtrend (bands at hl2 +/- k * atr(n)).",
             "n - 1",
             fields=_HLC,
+            settling="24 * n + 250",
         ),
         # ------------------------------------------------------------------------------------ Volume
         FunctionDef(
@@ -572,6 +593,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             (cond,),
             series,
             "Bars since cond was last true (0 on the bar itself); undefined before its first occurrence.",
+            settling="250",
         ),
         FunctionDef(
             "any_in",

@@ -58,6 +58,9 @@ class ExprInfo:
     functions: frozenset[str] = field(default_factory=frozenset)
     #: The value, when the expression does not depend on bar data (always set for ``number``).
     value: float | bool | None = None
+    #: Bars after which the value no longer depends on where the price history starts: the warm-up plus the
+    #: time recursive averages take to forget their first value.
+    history: int = 0
 
     @property
     def is_constant(self) -> bool:
@@ -117,6 +120,7 @@ class _Typed:
     type: ExprType
     warmup: int = 0
     value: float | bool | None = None
+    history: int = 0
 
     @property
     def is_numeric(self) -> bool:
@@ -143,6 +147,7 @@ def analyze(node: Node, env: TypeEnv | None = None) -> ExprInfo:
         names=frozenset(analyzer.names),
         functions=frozenset(analyzer.functions),
         value=typed.value,
+        history=typed.history,
     )
 
 
@@ -179,7 +184,7 @@ class _Analyzer:
             return _Typed(ExprType.NUMBER, value=self._env.params[identifier])
         info = self._env.names.get(identifier)
         if info is not None:
-            return _Typed(info.type, info.warmup, info.value)
+            return _Typed(info.type, info.warmup, info.value, info.history)
         if identifier in PRICE_FIELD_NAMES:
             return _Typed(ExprType.SERIES)
         known = self._env.known_names()
@@ -201,14 +206,14 @@ class _Analyzer:
                     node.operand.pos,
                 )
             negated = None if operand.value is None else not operand.value
-            return _Typed(ExprType.BOOL, operand.warmup, negated)
+            return _Typed(ExprType.BOOL, operand.warmup, negated, operand.history)
         if not operand.is_numeric:
             raise ExprError(
                 f"unary '{node.op}' needs a number or a series, but its operand is a condition{_TO_NUMBER_HINT}",
                 node.operand.pos,
             )
         if operand.value is None:
-            return _Typed(ExprType.SERIES, operand.warmup)
+            return _Typed(ExprType.SERIES, operand.warmup, history=operand.history)
         number = float(operand.value)
         return _Typed(ExprType.NUMBER, value=_scalar(ops.negate(number)) if node.op == "-" else number)
 
@@ -224,7 +229,7 @@ class _Analyzer:
         if left.value is not None and right.value is not None:
             folded = ops.arithmetic(node.op, float(left.value), float(right.value))
             return _Typed(ExprType.NUMBER, value=_scalar(folded))
-        return _Typed(ExprType.SERIES, max(left.warmup, right.warmup))
+        return _Typed(ExprType.SERIES, max(left.warmup, right.warmup), history=max(left.history, right.history))
 
     def _compare(self, node: Compare) -> _Typed:
         operands = [self.visit(operand) for operand in node.operands]
@@ -241,7 +246,12 @@ class _Analyzer:
                 ops.compare(op, float(_known(left.value)), float(_known(right.value)))
                 for op, left, right in zip(node.ops, operands[:-1], operands[1:], strict=True)
             )
-        return _Typed(ExprType.BOOL, max(typed.warmup for typed in operands), value)
+        return _Typed(
+            ExprType.BOOL,
+            max(typed.warmup for typed in operands),
+            value,
+            max(typed.history for typed in operands),
+        )
 
     def _bool_op(self, node: BoolOp) -> _Typed:
         operands = [self.visit(operand) for operand in node.operands]
@@ -255,7 +265,12 @@ class _Analyzer:
         if all(typed.value is not None for typed in operands):
             flags = [bool(typed.value) for typed in operands]
             value = all(flags) if node.op == "and" else any(flags)
-        return _Typed(ExprType.BOOL, max(typed.warmup for typed in operands), value)
+        return _Typed(
+            ExprType.BOOL,
+            max(typed.warmup for typed in operands),
+            value,
+            max(typed.history for typed in operands),
+        )
 
     def _call(self, node: Call) -> _Typed:
         fn = CATALOG.get(node.name)
@@ -308,7 +323,9 @@ class _Analyzer:
         else:
             # A fallback is defined as soon as one of its inputs is; a constant or omitted input always is.
             inherited = min(varying) if len(varying) == len(data_params) else 0
-        return _Typed(result_type, inherited + own_warmup(fn, windows))
+        own = own_warmup(fn, windows)
+        settled = max((typed.history for typed in typed_args), default=0) + own + own_settling(fn, windows)
+        return _Typed(result_type, inherited + own, history=settled)
 
     @staticmethod
     def _result_type(fn: FunctionDef, node: Call, typed_args: list[_Typed]) -> ExprType:
@@ -377,15 +394,24 @@ def _static_number(param: Param, arg: Node, typed: _Typed, label: str) -> float:
 
 
 @cache
-def _warmup_rule(rule: str) -> Node:
+def _window_rule(rule: str) -> Node:
     return parse_expression(rule)
 
 
 def own_warmup(fn: FunctionDef, windows: Mapping[str, float]) -> int:
     """Evaluate the warm-up rule of ``fn`` for the given values of its ``int`` parameters."""
-    if fn.warmup == "0":
+    return _bars(fn, fn.warmup, windows)
+
+
+def own_settling(fn: FunctionDef, windows: Mapping[str, float]) -> int:
+    """Evaluate the settling rule of ``fn`` for the given values of its ``int`` parameters."""
+    return _bars(fn, fn.settling, windows)
+
+
+def _bars(fn: FunctionDef, rule: str, windows: Mapping[str, float]) -> int:
+    if rule == "0":
         return 0
-    info = analyze(_warmup_rule(fn.warmup), TypeEnv(windows))
+    info = analyze(_window_rule(rule), TypeEnv(windows))
     if info.type is not ExprType.NUMBER or info.value is None:
-        raise ValueError(f"the warm-up rule of {fn.name}() is not a number: {fn.warmup!r}")
+        raise ValueError(f"a rule of {fn.name}() is not a number of bars: {rule!r}")
     return max(0, round(float(info.value)))

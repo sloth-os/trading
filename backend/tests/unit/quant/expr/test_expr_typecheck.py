@@ -217,6 +217,28 @@ def test_conditions_are_false_during_their_warmup(name: str) -> None:
     assert result[info.warmup :].any()
 
 
+@pytest.mark.parametrize("fn", [fn for fn in FUNCTIONS if fn.name != "obv"], ids=lambda fn: fn.name)
+def test_values_settle_after_the_reported_history(fn: FunctionDef) -> None:
+    """After ``history`` bars a value is the same wherever the price history starts (``obv`` has no level)."""
+    size = 1500
+    bars = make_bars(11, size)
+    node = parse_expression(example_call(fn))
+    info = analyze(node, context(bars).type_env())
+    assert info.warmup <= info.history < size - 100
+    start = size - 100 - info.history
+    late = {name: column[start:] for name, column in bars.items()}
+    full = np.asarray(evaluate(node, context(bars)), dtype=np.float64)[-100:]
+    part = np.asarray(evaluate(node, context(late)), dtype=np.float64)[-100:]
+    np.testing.assert_allclose(part, full, rtol=1e-8, atol=1e-8)
+
+
+def test_history_adds_up_along_nested_expressions() -> None:
+    env = TypeEnv(names={"smooth": info_of("ema(close, 10)")})
+    assert info_of("ema(close, 10)").history == 9 + 120
+    assert info_of("sma(smooth, 5) > 3 and close > sma(close, 50)", env).history == 9 + 120 + 4
+    assert info_of("not (-sma(close, 5) > 0)").history == 4
+
+
 def test_every_warmup_rule_is_a_constant_expression_over_the_window_parameters() -> None:
     for fn in FUNCTIONS:
         windows = {param.name: 3.0 for param in fn.params if param.kind is ParamKind.INT}

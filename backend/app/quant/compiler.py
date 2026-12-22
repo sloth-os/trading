@@ -11,7 +11,7 @@ from __future__ import annotations
 import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Union, get_args, get_origin
+from typing import Any, Final, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
@@ -28,6 +28,9 @@ from app.quant.expr import (
     walk,
 )
 from app.quant.spec import IndicatorDef, StrategySpec
+
+#: Most bars loaded beyond the warm-up so that recursive averages settle (ten years of daily bars).
+MAX_SETTLING_BARS: Final = 2520
 
 IssueLevel = Literal["error", "warning"]
 
@@ -99,6 +102,9 @@ class Compiled:
     volatility: Node | None
     #: Bars needed before every expression can be defined (on the symbol's own bars).
     warmup_bars: int
+    #: Bars after which no value depends on where the loaded history starts (at least ``warmup_bars``, at most
+    #: ``warmup_bars`` + :data:`MAX_SETTLING_BARS`).
+    history_bars: int
     issues: tuple[Issue, ...]
 
     @property
@@ -344,15 +350,15 @@ def compile_strategy(spec: StrategySpec, params: Mapping[str, float] | None = No
     # ---- built-in series ----------------------------------------------------------------------------
     atr: Node | None = None
     volatility: Node | None = None
-    warmup = max(
-        [indicator.info.warmup for indicator in indicators] + [rule.info.warmup for rule in rules.values()] + [0]
-    )
+    infos = [indicator.info for indicator in indicators] + [rule.info for rule in rules.values()]
     if spec.mode == "signals" and spec.risk.atr_stop_multiple is not None:
         atr = parse_expression(f"atr({spec.risk.atr_period})")
-        warmup = max(warmup, analyze(atr).warmup)
+        infos.append(analyze(atr))
     if spec.mode == "rebalance" and spec.rebalance is not None and spec.rebalance.weighting == "inverse_volatility":
         volatility = parse_expression(f"stdev(returns(close, 1), {spec.rebalance.vol_window})")
-        warmup = max(warmup, analyze(volatility).warmup)
+        infos.append(analyze(volatility))
+    warmup = max((info.warmup for info in infos), default=0)
+    history = max((info.history for info in infos), default=0)
 
     return Compiled(
         spec=spec,
@@ -362,6 +368,7 @@ def compile_strategy(spec: StrategySpec, params: Mapping[str, float] | None = No
         atr=atr,
         volatility=volatility,
         warmup_bars=warmup,
+        history_bars=min(history, warmup + MAX_SETTLING_BARS),
         issues=tuple(issues),
     )
 
