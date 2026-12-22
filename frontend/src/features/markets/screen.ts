@@ -159,5 +159,7 @@ export function fromSearchParams(params: URLSearchParams): Screen | null {
 export function formatValue(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
   const size = Math.abs(value)
-  return formatDecimal(value.toFixed(8), { maxDecimals: size >= 1000 ? 0 : size >= 10 ? 2 : size >= 0.1 ? 3 : 6 })
+  if (size < 0.1) return formatDecimal(value.toFixed(8), { maxDecimals: 6 })
+  const decimals = size >= 1000 ? 0 : size >= 10 ? 2 : 3
+  return formatDecimal(value.toFixed(8), { minDecimals: decimals, maxDecimals: decimals })
 }

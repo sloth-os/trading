@@ -98,7 +98,7 @@ describe('screen address and request', () => {
   })
 
   it('formats values by their size', () => {
-    expect([1234567.8, 71.456, 1.23456, 0.0012345, null].map(formatValue)).toEqual(['1,234,568', '71.46', '1.235', '0.001235', '—'])
+    expect([1234567.8, 71.456, 1.99, 0.0012345, 0, null].map(formatValue)).toEqual(['1,234,568', '71.46', '1.990', '0.001235', '0', '—'])
   })
 })
 
