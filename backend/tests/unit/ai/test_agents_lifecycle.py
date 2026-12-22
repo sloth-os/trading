@@ -10,13 +10,14 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
+from app.ai.agents import AgentConfig, AgentUpdate
 from app.core.config import Settings
 from app.core.errors import Conflict
 from app.db.models import Agent, AgentRun
 from app.db.session import Database
 from app.llm.demo import ScriptStep
 from app.llm.types import LLMRequest
-from tests.unit.ai.agents_support import Env, make_env, order_args
+from tests.unit.ai.agents_support import HISTORY_START, SESSIONS, Env, make_env, order_args
 
 FINISH = (
     "finish_run",
@@ -195,3 +196,23 @@ async def test_an_order_of_an_interrupted_tool_call_belongs_to_the_run(
 
 
 FINISH_STEP = ScriptStep(tool_calls=[FINISH])
+
+
+async def test_the_universe_is_kept_in_the_symbols_orders_are_booked_under(env: Env) -> None:
+    """BRK-B and BRK.B are one share: an agent told to trade it by either name can."""
+    market = env.h.market
+    ref = await market.add_instrument("BRK.B")
+    market.set_bars("BRK.B", HISTORY_START, [100.0] * SESSIONS)
+    market.set_quote("BRK.B", 100.0)
+    market._instruments["BRK-B"] = ref  # the market data service accepts the other spellings
+    agent, account_id = await _agent(env, universe={"symbols": ["brk-b", "BRK.B", "AAA"]})
+    assert env.agents.config_of(agent).universe.symbols == ("BRK.B", "AAA")
+    env.script(ScriptStep(tool_calls=[("place_order", order_args("BRK.B", quantity=2))]), FINISH_STEP)
+    await env.agents.run_now(env.h.alice, agent.id)
+    await env.agents.wait_idle()
+    (order,) = (await env.h.sim.orders.list(env.h.alice, account_id))[0]
+    assert order.symbol == "BRK.B"
+
+    changed = AgentConfig.model_validate({"universe": {"symbols": ["BRK-B"]}})
+    updated = await env.agents.update(env.h.alice, agent.id, AgentUpdate(config=changed))
+    assert env.agents.config_of(updated).universe.symbols == ("BRK.B",)

@@ -500,9 +500,10 @@ class AgentService:
         account = await self._sim.accounts.get(user_id, account_id)
         return await self._sim.worlds.view(user_id, account.world_id)
 
-    async def _check(self, user_id: int, account_id: int, data: AgentCreate | AgentUpdate) -> None:
+    async def _check(self, user_id: int, account_id: int, data: AgentCreate | AgentUpdate) -> AgentConfig | None:
         """The account must be the user's, symbols must exist in its world and a named provider must be
-        usable (404 / 422)."""
+        usable (404 / 422). Returns the configuration to store: its symbols are the ones orders are booked
+        under, whatever spelling the owner used."""
         view = await self._world_of(user_id, account_id)
         config = data.config
         if config is not None and config.universe.mode == "list" and not config.universe.symbols:
@@ -516,9 +517,13 @@ class AgentService:
                     code="unknown_symbol",
                     details={"symbols": unknown},
                 )
+            symbols = tuple(dict.fromkeys(known[symbol].symbol for symbol in config.universe.symbols))
+            universe = config.universe.model_copy(update={"symbols": symbols})
+            config = config.model_copy(update={"universe": universe})
         default = isinstance(data, AgentUpdate) and data.default_provider
         if data.provider_id is not None and not default:
             await self._llm.providers.resolve(user_id, data.provider_id, model=data.model or None, strict=True)
+        return config
 
     @staticmethod
     def _name(value: str) -> str:
@@ -557,7 +562,7 @@ class AgentService:
         """A new agent in status ``paused`` (404 for a foreign account or provider, 409
         ``agent_limit_reached``, 422 for unknown symbols)."""
         name, instructions = self._name(data.name), self._instructions(data.instructions)
-        await self._check(user_id, data.account_id, data)
+        config = await self._check(user_id, data.account_id, data) or data.config
         async with self._db.write_session() as session:
             await self._check_limit(user_id, session)
             row = Agent(
@@ -567,7 +572,7 @@ class AgentService:
                 instructions=instructions,
                 provider_id=data.provider_id,
                 model=data.model if data.provider_id is not None else "",
-                config=data.config.model_dump(mode="json"),
+                config=config.model_dump(mode="json"),
                 status="paused",
             )
             session.add(row)
@@ -596,15 +601,15 @@ class AgentService:
         """Change name, instructions, provider or configuration. A run in flight keeps the settings it
         started with; an active live-world agent is rescheduled when its schedule changed."""
         row = await self.get(user_id, agent_id)
-        await self._check(user_id, row.account_id, changes)
+        config = await self._check(user_id, row.account_id, changes)
         async with self._db.write_session() as session:
             stored = await self._owned(session, user_id, agent_id)
             if changes.name is not None:
                 stored.name = self._name(changes.name)
             if changes.instructions is not None:
                 stored.instructions = self._instructions(changes.instructions)
-            if changes.config is not None:
-                stored.config = changes.config.model_dump(mode="json")
+            if config is not None:
+                stored.config = config.model_dump(mode="json")
             if changes.default_provider:
                 stored.provider_id, stored.model = None, ""
             elif changes.provider_id is not None:
