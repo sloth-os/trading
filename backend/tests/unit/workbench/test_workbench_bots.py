@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from app.core.clock import day_start
 from app.core.config import Settings
 from app.core.errors import Conflict
 from app.db.session import Database
+from app.engine.types import OrderRequest, Side
 from app.quant import Decision
 from app.sim.automation import AutomationContext
 from app.workbench.bots import AUTOMATION_KIND, BotService, DeploymentCreate, DeploymentUpdate, _next_state
@@ -137,7 +139,8 @@ ROTATION: dict[str, Any] = {
 }
 
 
-async def test_a_rotation_on_a_cash_account_buys_once_its_sales_have_settled(bench: Bench) -> None:
+async def test_a_rotation_on_a_cash_account_sells_and_buys_at_the_same_open(bench: Bench) -> None:
+    """Like the backtest: the sales of a decision pay for its purchases, both fill on the next bar."""
     h = bench.h
     for symbol in ("AAA", "BBB"):
         await h.market.add_instrument(symbol)
@@ -157,22 +160,44 @@ async def test_a_rotation_on_a_cash_account_buys_once_its_sales_have_settled(ben
     assert [p.symbol for p in await h.sim.accounts.positions(h.alice, bot.account_id)] == ["AAA"]
 
     await h.sim.replay.step(h.alice, world.id, 4)  # the bar of the second rebalance: sell AAA, buy BBB
-    runs, _ = await bench.bots.runs(h.alice, bot.id)
-    rotation = runs[0]
+    rotation = (await bench.bots.runs(h.alice, bot.id))[0][0]
     assert rotation.world_ts == day_start(days[10])
     assert rotation.signals["fired"] == {"AAA": ["rebalance"], "BBB": ["rebalance"]}
-    assert [(item["symbol"], item["side"]) for item in rotation.signals["rejections"]] == [("BBB", "buy")]
-    assert rotation.signals["rejections"][0]["reason"] in ("insufficient_buying_power", "insufficient_funds")
-    assert len(rotation.order_ids) == 1 and "repeated on the next bar" in rotation.log
+    assert rotation.signals["rejections"] == [] and len(rotation.order_ids) == 2
 
-    await h.sim.replay.step(h.alice, world.id, 2)
-    retried = (await bench.bots.runs(h.alice, bot.id))[0][1]
-    assert retried.world_ts == day_start(days[11]) and len(retried.order_ids) == 1
-    assert retried.signals["rejections"] == []
+    await h.sim.replay.step(h.alice, world.id, 1)
     positions = await h.sim.accounts.positions(h.alice, bot.account_id)
     assert [p.symbol for p in positions] == ["BBB"]
     detail = await h.sim.accounts.detail(h.alice, bot.account_id)
     assert float(positions[0].market_value) > 0.9 * float(detail.valuation.equity)
+    assert detail.valuation.cash >= 0
+    fills, _ = await h.sim.orders.fills(h.alice, bot.account_id)
+    assert len({fill.market_ts for fill in fills[:2]}) == 1  # the sale and the purchase
+
+
+async def test_a_live_rotation_on_a_cash_account_waits_for_its_sales(bench: Bench) -> None:
+    """Live quotes arrive symbol by symbol, so a purchase cannot count on a sale that has not filled."""
+    h = bench.h
+    for symbol, prices in (("AAA", [100.0] * 20), ("BBB", [50.0 + n for n in range(20)])):
+        await h.market.add_instrument(symbol)
+        days = h.market.set_bars(symbol, date(2024, 11, 1), prices)
+        h.market.set_quote(symbol, prices[-1])
+    account = await open_account(h, h.alice, 1, cash="10000")
+    await h.sim.orders.submit(h.alice, account.account.id, OrderRequest("AAA", Side.BUY, qty=Decimal(95)))
+    h.clock.advance(1)
+    assert (await h.sim.live.tick()).fills == 1
+    saved = await bench.strategies.create(h.alice, ROTATION)
+    bot = await bench.bots.create(
+        h.alice, DeploymentCreate(name="Live rotation", strategy_id=saved.strategy.id, account_id=account.account.id)
+    )
+    view = await h.sim.worlds.view(None, 1)
+    await bench.bots.on_bar(AutomationContext(view, day_start(days[-1]), (bot.account_id,)))
+    (run,) = (await bench.bots.runs(h.alice, bot.id))[0]
+    assert [(item["symbol"], item["reason"]) for item in run.signals["rejections"]] == [
+        ("BBB", "insufficient_buying_power")
+    ]
+    assert len(run.order_ids) == 1 and "repeated on the next bar" in run.log
+    assert (await bench.bots.get(h.alice, bot.id)).state["last_rebalance_ts"] is None
 
 
 def test_only_a_starved_rebalance_is_repeated() -> None:

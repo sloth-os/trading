@@ -260,6 +260,11 @@ A deployment binds one strategy version, a symbol list and parameter values to o
 * Each run stores what was evaluated (`deployment_runs`: bar time, signal values that fired, intents, resulting
   order ids, rejections), so every bot order can be traced to the rule that produced it.
 * Orders go through normal validation with `source = bot`. A bot never bypasses buying-power or margin rules.
+* The buys of one decision may count on the expected proceeds of its sells, valued at the decision bar’s close,
+  exactly as in the backtester: a fully invested cash account rotates at one open, sells first, and the funds
+  check at fill time (`03-simulator.md` §4.3) still applies. In the live world quotes arrive symbol by symbol, so a
+  buy could come up before the sale that pays for it: there the buy is refused and the rebalance is repeated on
+  the next bar, when the sales have filled.
 * A deployment that fails three consecutive runs is set to `error` and the owner is notified.
 
 ## 8. Templates

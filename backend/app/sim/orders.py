@@ -255,7 +255,11 @@ class OrderService:
 
     @staticmethod
     def _engine_submit(
-        loaded: LoadedAccount, prepared: _Prepared, context: AccountContext, effects: Effects
+        loaded: LoadedAccount,
+        prepared: _Prepared,
+        context: AccountContext,
+        effects: Effects,
+        expected_proceeds: Decimal = ZERO,
     ) -> EngineOrder:
         """Run the engine's acceptance on ``loaded``; a finished world rejects like a closed account."""
         view = context.world
@@ -269,6 +273,7 @@ class OrderService:
             view.now,
             effects,
             account_active=loaded.active and not view.finished,
+            extra_buying_power=expected_proceeds,
         )
         if order.status is OrderStatus.REJECTED and loaded.active and view.finished:
             order.reject_reason = RejectReason.WORLD_FINISHED.value
@@ -363,13 +368,18 @@ class OrderService:
         ).all()
         return OrderResult(order=row, legs=list(legs), duplicate=True)
 
-    async def submit(self, user_id: int, account_id: int, request: OrderRequest) -> OrderResult:
+    async def submit(
+        self, user_id: int, account_id: int, request: OrderRequest, *, expected_proceeds: Decimal = ZERO
+    ) -> OrderResult:
         """Submit an order (with optional bracket legs on the request).
 
         Idempotent on ``client_order_id``: a repeated submission returns the original order (or raises
         its rejection again). A rejected order is stored with its reason and raises
         :class:`OrderRejected` (HTTP 422, ``code`` = reason).
         Unknown symbols raise ``NotFound(code="unknown_symbol")`` and store nothing.
+
+        ``expected_proceeds`` counts as buying power for this order only: what sells submitted just before
+        it will bring in at the same open. The funds check at fill time is unaffected.
         """
         deps = self._deps
         prepared: list[_Prepared] = []
@@ -386,7 +396,7 @@ class OrderService:
                 if earlier is None:
                     loaded = await load_state(session, account_id, user_id=user_id)
                     effects = Effects()
-                    order = self._engine_submit(loaded, item, context, effects)
+                    order = self._engine_submit(loaded, item, context, effects, expected_proceeds)
                     reject_data = self._reject_data(effects, order)
                     persisted = await persist(session, loaded, effects)
         if earlier is not None:

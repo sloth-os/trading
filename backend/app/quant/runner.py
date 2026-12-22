@@ -875,6 +875,17 @@ def _fraction(value: float) -> Decimal:
     return D(round(value, 6))
 
 
+def expected_proceeds(intent: OrderIntent, request: OrderRequest) -> Decimal:
+    """What an accepted closing sell should bring in at the decision bar's close (zero for other orders).
+
+    The buys of the same decision may count on it, see :func:`submit_intents`.
+    """
+    reference = to_price(intent.ref_price)
+    if request.side is Side.SELL and request.reduce_only and request.qty and reference:
+        return money(mul(request.qty, reference))
+    return ZERO
+
+
 @dataclass(frozen=True, slots=True)
 class Submission:
     """What became of one decision: engine orders (accepted or rejected) and intents not submitted."""
@@ -922,7 +933,6 @@ def submit_intents(
             extra_buying_power=proceeds if request.side is Side.BUY else ZERO,
         )
         orders.append((intent, order))
-        accepted = order.status is not OrderStatus.REJECTED
-        if accepted and request.side is Side.SELL and request.reduce_only and request.qty and reference:
-            proceeds += money(mul(request.qty, reference))
+        if order.status is not OrderStatus.REJECTED:
+            proceeds += expected_proceeds(intent, request)
     return Submission(orders, skipped)

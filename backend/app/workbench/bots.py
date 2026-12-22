@@ -14,6 +14,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Final, Literal
 
 from sqlalchemy import func, select
@@ -22,13 +23,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import day_start, utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
+from app.core.money import ZERO
 from app.db.models.quant import Deployment, DeploymentRun
 from app.db.session import Database
 from app.engine import book
-from app.engine.types import InstrumentInfo
+from app.engine.types import InstrumentInfo, OrderRequest
 from app.marketdata.symbols import normalize_symbol
 from app.marketdata.types import BarData, epoch_to_date
-from app.quant import Decision, OrderIntent, SpecError, StrategyRunner, portfolio_view, to_order_request
+from app.quant import (
+    Decision,
+    OrderIntent,
+    SpecError,
+    StrategyRunner,
+    expected_proceeds,
+    portfolio_view,
+    to_order_request,
+)
 from app.sim.automation import AutomationContext
 from app.sim.mapping import instrument_info, load_state
 from app.sim.market_view import WorldMarket
@@ -575,15 +585,27 @@ class BotService:
         if manual:
             key = f"{key}-m{int(started.timestamp())}"
         accepted_sell = False
+        proceeds = ZERO
         for number, intent in enumerate(decision.intents):
-            rejection = await self._submit(row, intent, instruments, loaded.state.settings, f"{key}-{number}")
-            if isinstance(rejection, int):
-                order_ids.append(rejection)
+            request = to_order_request(
+                intent,
+                instruments.get(intent.symbol) or InstrumentInfo(intent.symbol),
+                loaded.state.settings,
+                source="bot",
+                source_ref=source_ref(row.id),
+            )
+            result = await self._submit(row, intent, request, f"{key}-{number}", proceeds)
+            if isinstance(result, int):
+                order_ids.append(result)
                 accepted_sell = accepted_sell or intent.side == "sell"
-                lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): order {rejection}.")
+                if request is not None and not view.is_live:
+                    # The next bar fills sells before buys, as in a backtest. Live quotes arrive symbol by
+                    # symbol: a buy could come up before the sale that pays for it, so it may not count on it.
+                    proceeds += expected_proceeds(intent, request)
+                lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): order {result}.")
             else:
-                rejections.append(rejection)
-                lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): rejected, {rejection['reason']}.")
+                rejections.append(result)
+                lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): rejected, {result['reason']}.")
         state = _next_state(decision, row.state, rejections, accepted_sell)
         if state.get("last_rebalance_ts") != decision.state.get("last_rebalance_ts"):
             lines.append("The rebalance could not buy before its sales settle; it is repeated on the next bar.")
@@ -599,24 +621,20 @@ class BotService:
         self,
         row: Deployment,
         intent: OrderIntent,
-        instruments: Mapping[str, InstrumentInfo],
-        settings: Any,
+        request: OrderRequest | None,
         client_order_id: str,
+        proceeds: Decimal,
     ) -> int | dict[str, Any]:
-        """Submit one intent. Returns the order id, or a description of why there is no working order."""
+        """Submit one intent. Returns the order id, or a description of why there is no working order.
+        ``proceeds`` of the sells submitted before it may pay for a buy."""
         described: dict[str, Any] = {"symbol": intent.symbol, "side": intent.side, "tag": intent.tag}
-        request = to_order_request(
-            intent,
-            instruments.get(intent.symbol) or InstrumentInfo(intent.symbol),
-            settings,
-            source="bot",
-            source_ref=source_ref(row.id),
-        )
         if request is None:
             return {**described, "reason": "quantity_rounds_to_zero", "order_id": None}
         request.client_order_id = client_order_id
         try:
-            result = await self._sim.orders.submit(row.user_id, row.account_id, request)
+            result = await self._sim.orders.submit(
+                row.user_id, row.account_id, request, expected_proceeds=proceeds if intent.side == "buy" else ZERO
+            )
         except OrderRejected as exc:
             return {**described, "reason": exc.reason, "order_id": exc.order_id}
         except (NotFound, ValidationFailed, Conflict) as exc:
@@ -629,9 +647,9 @@ def _next_state(
 ) -> dict[str, Any]:
     """The strategy state to persist.
 
-    A cash account cannot buy with the proceeds of sales that have not filled yet. When a rebalance sold
-    something and one of its buys was refused for lack of funds, the rebalance is not marked as done, so
-    the next bar repeats it with the proceeds available.
+    In the live world a cash account cannot buy with the proceeds of sales that have not filled yet. When
+    a rebalance sold something and one of its buys was refused for lack of funds, the rebalance is not
+    marked as done, so the next bar repeats it with the proceeds available.
     """
     state = dict(decision.state)
     starved = any(
