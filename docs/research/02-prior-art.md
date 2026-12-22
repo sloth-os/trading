@@ -14,7 +14,7 @@ not a catalogue. Nothing was installed or tried out: the comparison rests on doc
    Each part exists elsewhere, often in a better form.
 2. **The nearest neighbour is QuantDinger**, an open-source, self-hosted, multi-user platform with AI research and backtests. It has
    more markets, more statistics and real brokers. It runs user-written Python and needs a database server, a message broker and
-   two caches. This platform is smaller, safer to open to strangers, and better for learning (section 2).
+   two caches. This platform has no user code to contain, needs one process, and has the replay of history that learners profit from (section 2).
 3. **Behind the education simulators in classroom rules.** They limit the size of a position, forbid very cheap shares, demand a minimum of
    activity, compare the result with an index and give the teacher a view of the class. Here competitions exist, but not these rules (section 3).
 4. **No study we read shows that a language model beats the market reliably.** The careful ones find that the advantage disappears with
@@ -24,4 +24,48 @@ not a catalogue. Nothing was installed or tried out: the comparison rests on doc
    curve. Repeating a run and showing the spread is the most valuable thing to build next (section 7, rank 1).
 6. **The way model keys are handled here is sound.** A widely used chat application had to publish a security notice in June 2026 because it let
    users enter internal network addresses as a model endpoint. This platform refused them from its first version (section 5).
+
+## 2. Open-source research, backtest and trading platforms
+
+| | LEAN / QuantConnect | freqtrade | NautilusTrader | QuantDinger |
+|---|---|---|---|---|
+| What it is | trading engine, and a commercial cloud around it | bot for crypto trading | event-driven engine for backtest and live trading | web platform: AI research, Python strategies, backtest, paper and live trading |
+| Licence | [Apache 2.0](https://raw.githubusercontent.com/QuantConnect/Lean/master/LICENSE) [V] | [GPL 3](https://raw.githubusercontent.com/freqtrade/freqtrade/stable/LICENSE) [V] | [LGPL 3](https://raw.githubusercontent.com/nautechsystems/nautilus_trader/master/README.md) [V] | [Apache 2.0](https://raw.githubusercontent.com/OpenByteInc/QuantDinger/main/README.md) [V] |
+| Last release | [2.5.18356](https://www.nuget.org/packages/quantconnect.lean), 21 Dec 2026 [V] | [2026.11](https://pypi.org/project/freqtrade/), 30 Nov 2026 [V] | [1.231.0](https://pypi.org/project/nautilus_trader/), 2 Aug 2026; [2.0.0rc11](https://raw.githubusercontent.com/nautechsystems/nautilus_trader/master/RELEASES.md), 14 Dec 2026 [V] | [7.1.7](https://github.com/OpenByteInc/QuantDinger/releases), 21 Dec 2026 [V] |
+| Users | [organizations with members](https://www.quantconnect.com/docs/v2/cloud-platform/organizations/tier-features.md) in the cloud [V]; the engine alone has none [I] | one operator with a [login](https://www.freqtrade.io/en/stable/freq-ui/) per bot [I] | none, it is a library [I] | [accounts with four roles](https://raw.githubusercontent.com/OpenByteInc/QuantDinger/main/docs/deployment/MULTI_USER_SETUP.md): viewer, user, manager, admin [V] |
+| Data | own [data market](https://www.quantconnect.com/docs/v2/lean-cli/datasets/quantconnect.md); a local engine needs local data [V] | [downloaded from the exchange](https://www.freqtrade.io/en/stable/) [V] | brought by the user; adapters for venues [V] | several providers, configured by the operator [V] |
+| Strategy language | Python or C# | Python | Python or Rust | Python |
+| Language models | [assistant "Mia"](https://www.quantconnect.com/docs/v2/ai-assistance/predefined-agents/mia.md) in the cloud, with its own models [V] | none; [FreqAI](https://www.freqtrade.io/en/stable/freqai/) trains classic prediction models [V] | none found | own keys: OpenRouter, OpenAI-compatible, Google, DeepSeek, Grok, MiniMax, custom [V] |
+
+Maintenance is not a given in this field: [backtrader](https://pypi.org/project/backtrader/), still recommended in many tutorials [I], had its last release
+in April 2023 [V].
+
+### How they fill simulated orders
+
+| Project | Rule | Marks |
+|---|---|---|
+| QuantConnect paper trading | [Market orders fill at once and completely, at bid or ask; the default has no slippage](https://www.quantconnect.com/docs/v2/cloud-platform/live-trading/brokerages/quantconnect-paper-trading). Commission by default. An order against old data [waits or is marked](https://www.quantconnect.com/docs/v2/writing-algorithms/reality-modeling/trade-fills/key-concepts) | [V] |
+| freqtrade | [At the requested price without slippage](https://www.freqtrade.io/en/stable/backtesting/) if the candle contains it; for the stop-loss the low is assumed to come before the high | [V] |
+| NautilusTrader | [Eleven models](https://nautilustrader.io/docs/latest/concepts/backtesting/fill-models/), from the best price to partial fills by size; the default fills a touched limit and adds no slippage | [V] |
+| QuantDinger | [Decision at the close, fill at the next open](https://raw.githubusercontent.com/OpenByteInc/QuantDinger/main/docs/trading/STRATEGY_DEV_GUIDE.md); commission, slippage, lot size and a liquidity cap are accounted for | [V] |
+| This platform | Decision at the close, fill at the next open; 1 basis point of slippage by default; the worse case when a bar is ambiguous; the same code in backtest, replay and live | [simulator guide](../guide/simulator.md) |
+
+The defaults here are at least as careful as theirs. What is missing is price impact: a large order pays the same price as a small one.
+The share of a bar's volume can be capped, but the cap is off by default [I].
+
+### What this platform can learn
+
+- **Count the tries.** QuantConnect shows a gauge with the [number of backtests, parameters and hours](https://www.quantconnect.com/docs/v2/cloud-platform/backtesting/research-guide.md)
+  spent on a project. It calls up to 30 backtests "likely not overfit" and more than 70 "probably overfitting" [V]. The numbers are rules of thumb. The idea is
+  right, and it closes a hole that the guide here admits: an optimization cannot count the tries made in earlier ones.
+- **More tests against luck.** QuantDinger computes [the probability of backtest overfitting, a block bootstrap and cost stress tests](https://raw.githubusercontent.com/OpenByteInc/QuantDinger/main/README.md)
+  beside walk-forward analysis and the Deflated Sharpe ratio [V]. The last two exist here as well.
+- **Look for look-ahead by experiment.** freqtrade has a [command](https://www.freqtrade.io/en/stable/lookahead-analysis/) that runs a strategy on cut data and compares the signals [V]. Here the
+  language cannot refer to the future, and a test proves it, so users need no such command [I].
+- **User-written code is expensive to contain.** QuantDinger runs it in child processes without credentials, under two Linux confinement
+  mechanisms, and [refuses to run it](https://raw.githubusercontent.com/OpenByteInc/QuantDinger/main/README.md) when these are not available [V]. That is the price of Python strategies on a shared server. It
+  confirms the decision to treat strategies as data (N3 in the [design overview](../design/00-overview.md)) [I].
+- **Audit your own claims.** QuantDinger's makers [examined 224 of its own forecasts](https://doi.org/10.5281/zenodo.25245206). The direction was right in 65 % of them, but always
+  naming each market's more frequent direction would have been right in 71 %. The direction did not even come from the language model but from a
+  threshold on a technical score [V]. The analyst here has no record of how its ratings turned out (section 7, rank 1).
 
