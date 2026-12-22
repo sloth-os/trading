@@ -173,7 +173,9 @@ async def test_resolution_order(stack: AIStack, alice: int, bob: int) -> None:
     assert not (await stack.providers.resolve(alice)).metered
     explicit = await stack.providers.resolve(alice, second, model="model-z")
     assert (
-        explicit.provider_id == second and explicit.model == "model-z" and explicit.endpoint.key == f"p{second}:model-z"
+        explicit.provider_id == second
+        and explicit.model == "model-z"
+        and explicit.endpoint.key.startswith(f"p{second}:model-z@")
     )
     assert (await stack.providers.resolve(alice, shared)).provider_id == shared
 

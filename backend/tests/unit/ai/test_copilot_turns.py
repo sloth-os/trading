@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.ai.copilot import ChatService, ThreadContext, ThreadCreate, ThreadUpdate, history_messages, visible_text
+from app.ai.providers import ProviderUpdate
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound
 from app.core.events import Event
@@ -269,7 +270,7 @@ async def test_native_payloads_are_replayed_only_to_the_provider_and_model_that_
         await env.chat.update_thread(env.h.alice, thread_id, ThreadUpdate(provider_id=second))
         await _say(env, thread_id, "And on another provider?", "Hello from the second provider.")
         request = env.factory.requests[-1]
-        assert env.factory.endpoints[-1].key == f"p{second}:model-y"
+        assert env.factory.endpoints[-1].key.startswith(f"p{second}:model-y@")
         assistants = [message for message in request.messages if message.role == "assistant"]
         assert len(assistants) == 2 and all(message.native is None for message in assistants)
         assert assistants[0].text == "Hi from the first provider."
@@ -280,8 +281,19 @@ async def test_native_payloads_are_replayed_only_to_the_provider_and_model_that_
         assert all(m.native is None for m in env.factory.requests[-1].messages if m.role == "assistant")
         detail = await env.chat.get_thread(env.h.alice, thread_id)
         stored = [row for row in detail.messages if row.role == "assistant"]
-        assert stored[0].provider_key == f"p{first}:model-x" and stored[0].provider_raw["protocol"] == "openai"
-        assert history_messages(detail.messages, endpoint_key=f"p{first}:model-x")[1].native is not None
+        key = env.factory.endpoints[0].key
+        assert stored[0].provider_key == key and stored[0].provider_raw["protocol"] == "openai"
+        assert key.startswith(f"p{first}:model-x@")
+        assert history_messages(detail.messages, endpoint_key=key)[1].native is not None
+
+        # The same provider row pointed at another host is not the endpoint that wrote those turns.
+        await env.stack.providers.update(
+            env.h.alice, first, ProviderUpdate(base_url="https://other.example.com/v1", api_key="sk-other-0123456789")
+        )
+        await env.chat.update_thread(env.h.alice, thread_id, ThreadUpdate(provider_id=first, model="model-x"))
+        await _say(env, thread_id, "And after the move?", "Hello from the new host.")
+        assert env.factory.endpoints[-1].base_url == "https://other.example.com/v1"
+        assert all(m.native is None for m in env.factory.requests[-1].messages if m.role == "assistant")
     finally:
         await env.h.sim.stop()
 

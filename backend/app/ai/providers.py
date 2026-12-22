@@ -13,6 +13,7 @@ to another row, or a row re-pointed at another host, yields nothing. Keys leave 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from collections.abc import Callable, Mapping
@@ -183,6 +184,13 @@ class ProviderCreate:
 
     def __repr__(self) -> str:
         return f"ProviderCreate(name={self.name!r}, protocol={self.protocol!r}, base_url={self.base_url!r})"
+
+
+def _endpoint_key(row: LLMProvider, model: str) -> str:
+    """Identifies who wrote a model turn, so that provider-native payloads go back only there: the row, the
+    model and the address, because a row can be pointed at another host."""
+    address = hashlib.sha256(f"{row.protocol} {row.base_url}".encode()).hexdigest()[:12]
+    return f"p{row.id}:{model}@{address}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -626,7 +634,7 @@ class ProviderService:
             base_url=row.base_url,
             api_key=self._open(row),
             model=chosen,
-            key=f"p{row.id}:{chosen}",
+            key=_endpoint_key(row, chosen),
             name=row.name,
             capabilities=dict(row.capabilities),
             params=dict(row.params),
