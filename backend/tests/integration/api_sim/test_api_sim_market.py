@@ -158,6 +158,9 @@ def test_dividend_adjustment_scales_the_bars_before_the_ex_date() -> None:
     assert adjusted.volume.tolist() == close.tolist()
     before_history = ActionData(symbol="XYZ", ex_date=date(2023, 12, 1), kind="dividend", value=2.0)
     assert dividend_adjusted(bars, [before_history]).close.tolist() == close.tolist()
+    # An announced dividend (the live world knows ex-dates of the next weeks) is not in any price yet.
+    announced = ActionData(symbol="XYZ", ex_date=date(2024, 2, 1), kind="dividend", value=2.0)
+    assert dividend_adjusted(bars, [announced]).close.tolist() == close.tolist()
 
 
 async def test_indicators_report_errors_per_expression(user_client: ApiClient) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -57,6 +58,21 @@ async def test_world_market_never_shows_anything_after_the_world_clock(h: Harnes
     later = await h.sim.market_for(h.alice, world.id)
     assert (await later.bars("AAA")).last_date == days[3]
     assert all(epoch_to_date(int(ts)) <= days[3] for ts in (await later.bars("AAA", end=days[9])).ts)
+
+
+async def test_a_headline_with_a_date_only_is_not_shown_before_that_day_is_over(h: Harness) -> None:
+    await h.market.add_instrument("AAA")
+    days = h.market.set_bars("AAA", D0, [100.0 + i for i in range(5)])
+    world = await replay_world(h, h.alice, start=days[2])
+    midnight = datetime(days[2].year, days[2].month, days[2].day, tzinfo=ZoneInfo("America/New_York"))
+    h.market.add_news("AAA", (midnight - timedelta(days=1)).astimezone(UTC), "of the day before")
+    # The source gives no time of day: this may well be the earnings report of the evening.
+    h.market.add_news("AAA", midnight.astimezone(UTC), "some time today")
+    market = await h.sim.market_for(h.alice, world.id)
+    assert [item.title for item in await market.news("AAA")] == ["of the day before"]
+    await h.sim.replay.step(h.alice, world.id)
+    later = await h.sim.market_for(h.alice, world.id)
+    assert {item.title for item in await later.news("AAA")} == {"of the day before", "some time today"}
 
 
 async def test_live_market_passes_through_and_synthetic_worlds_hide_real_symbols(h: Harness) -> None:

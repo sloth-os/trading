@@ -11,9 +11,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 from app.core.errors import NotFound
 from app.engine.costs import to_price
@@ -35,6 +36,7 @@ __all__ = ["SYNTHETIC_BENCHMARK", "WorldClock", "WorldMarket"]
 
 #: Benchmark of synthetic worlds: the generated broad-market fund.
 SYNTHETIC_BENCHMARK: Final = "SYN-MKTX"
+_NEW_YORK: Final = ZoneInfo("America/New_York")
 
 #: Profile entries that describe the instrument itself rather than its present state.
 _TIMELESS_PROFILE_KEYS: Final = frozenset(
@@ -319,7 +321,18 @@ class WorldMarket:
         if self.view.is_live:
             return await self._md.news(symbol, limit=limit)
         items = await self._md.news(symbol, limit=limit, before=self.view.now)
-        return [item for item in items if item.published_at < self.view.now]
+        return [item for item in items if self._is_published(item.published_at)]
+
+    def _is_published(self, at: datetime) -> bool:
+        """Whether a headline was out at the world's present.
+
+        Sources that only give a date stamp it with midnight in New York; the article may have appeared
+        at any time of that day, so it counts from the next day on.
+        """
+        local = at.astimezone(_NEW_YORK)
+        if local.time() == time(0):
+            return local.date() < self.view.now.astimezone(_NEW_YORK).date()
+        return at < self.view.now
 
     async def profile(self, symbol: str) -> dict[str, Any]:
         """The instrument's profile. Replay worlds keep the timeless entries only; ``withheld`` says when

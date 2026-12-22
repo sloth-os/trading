@@ -126,15 +126,15 @@ def dividend_adjusted(bars: BarData, dividends: Sequence[ActionData]) -> BarData
     of the last bar before that ex-date, so the series is continuous across ex-dates.
 
     ``bars`` are daily and split-adjusted; ``dividends`` are cash amounts per share on the same basis.
-    Volumes are left alone. A dividend whose ex-date precedes the first bar, or one that is not smaller
-    than the price it is paid from, changes nothing.
+    Volumes are left alone. A dividend whose ex-date precedes the first bar or follows the last one, or
+    one that is not smaller than the price it is paid from, changes nothing.
     """
     if bars.is_empty or not dividends:
         return bars
     factors = np.ones(len(bars), dtype=np.float64)
     for action in sorted(dividends, key=lambda item: item.ex_date):
         index = int(np.searchsorted(bars.ts, date_to_epoch(action.ex_date), side="left"))
-        if index == 0 or action.value <= 0:
+        if index in (0, len(bars)) or action.value <= 0:
             continue
         previous_close = float(bars.close[index - 1])
         if not previous_close > action.value:
