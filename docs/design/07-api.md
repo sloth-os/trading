@@ -62,8 +62,8 @@ Paths are relative to `/api/v1`. 🔓 = no authentication. 🛡 = admin.
 
 | Method & path | Purpose |
 |---|---|
-| 🔓 `GET /health` | liveness and database check; names the data mode, which does not decide whether the server is healthy |
-| 🔓 `GET /meta` | product name and version, registration mode, feature flags, data mode (`connecting` for the first seconds after a start in `auto` mode), disclaimers |
+| 🔓 `GET /health` | liveness and database check; names the data mode and whether the price sources answer; neither decides whether the server is healthy |
+| 🔓 `GET /meta` | product name and version, registration mode, feature flags, data mode (`connecting` for the first seconds after a start in `auto` mode), whether the sources of prices answer (`sources_answering`), disclaimers |
 
 ### Authentication and profile
 
@@ -210,6 +210,8 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` · `POST /admin/llm/providers/{id}/test` | system-wide providers |
 | `GET /admin/llm/usage?days=` | who used the system-wide providers in the last 1 to 90 days (UTC): totals, and per user requests, failed requests, input and output tokens, today's tokens and the daily allowance; paged, most tokens first. Never use of the users' own providers, never content |
 | `GET /admin/market/providers` · `POST /admin/market/providers/{name}/reset` | data-provider health, cooldown reset |
+| `GET /admin/market/prices` | mode in effect and why, setting, number of accounts per kind of prices and of those that stand still |
+| `POST /admin/market/real-prices` | change from generated to real prices in `auto` mode, for good (`409 market_mode_configured`, `409 real_prices_unavailable`) |
 | `GET /admin/jobs` · `GET /admin/audit` | operations. Failed sign-ins are the actions `user.login_failed` and `user.password_refused` with `meta.attempts`; `?action=` filters |
 
 Deferred, so not part of the API: `POST /ai/explain`.
@@ -231,6 +233,7 @@ reconnection needs no replay.
 | `agent_run` | `{agent_id, run_id, status, step}` | the agent owner |
 | `proposal` | `{proposal_id, status}` | the proposal owner |
 | `notification` | `{id, kind, title}` | the addressed user |
+| `market_mode` | `{data_mode}` | everybody; the kind of the prices has changed, so every price and valuation is outdated |
 
 A comment line is sent every 15 seconds as a heartbeat. Each user may hold at most 5 concurrent streams.
 

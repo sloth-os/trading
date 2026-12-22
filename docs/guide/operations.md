@@ -29,7 +29,7 @@ from a TLS address, for the whole host and without a domain. So:
 ## Administration pages
 
 Administrators see **Admin** in the navigation: users (role, status, token allowance, password reset), invites, *Registration and limits* (settings that can
-change while the server runs), shared model providers with their use per user, the state of the market-data sources,
+change while the server runs), shared model providers with their use per user, the state of the market-data sources and the kind of the prices,
 the job queue and the audit log.
 
 Disabling a user signs them out and ends their work in progress at once: jobs, agent runs, copilot answers and
@@ -130,4 +130,27 @@ package, get a newer version of the platform or update that package in the lockf
 
 `GET /api/v1/health` answers `{"status": "ok", ...}` when the database works. After a start its `market_data` is `connecting` for up to
 eight seconds: pages open, prices follow, and trading, bots and jobs begin when it is decided whether the prices are real or generated. If quotes are missing, look at **Admin → Market
-data**: a source that refuses requests is left alone for a while and is tried again later. Do not work around that.
+data**: a source that refuses requests is left alone for a while and is tried again later. Do not work around that. While no source has prices, `sources_answering` is `false` and every page says so; prices keep their last value and
+orders wait. A restart does not help and is not needed: the server goes on by itself.
+
+## Real and generated prices
+
+An account is only ever valued and traded at the kind of prices it was opened with. `SQ_MARKET_DATA_MODE` chooses the kind:
+
+| Setting | Prices |
+|---|---|
+| `auto` (default) | real as soon as an account in use trades at real prices, also when the network is not up yet at the start. A new server asks the sources for up to eight seconds and generates prices if none answers |
+| `live` | real only |
+| `synthetic` | generated only, without any network |
+| `hybrid` | real, and generated ones for symbols without a source. **For demonstrations only**: one account mixes invented and real prices, so its results mean nothing. A symbol keeps its kind while an account holds it |
+
+**A new server that started without network.** It asks the sources again in the background and changes to real prices by itself, unless an
+account has traded real symbols such as `AAPL` at generated prices by then. In that case administrators get a notification: *Admin → Market data*
+says how many accounts are concerned and has the button *Change to real prices*. The change is final for this server, also after restarts.
+
+**What a change means.** Accounts of the other kind stand still: no orders, fills, valuations, bots, agents or rankings. Their owners see the last
+values and the reason, and can close the account or reset it, which starts it again at the present prices. Nothing is lost: when you set
+`SQ_MARKET_DATA_MODE` back and restart, these accounts go on, and the sessions in between are closed at their own prices. Accounts that only
+hold generated instruments (`SYN-…`) never stand still for this reason.
+
+**After the update to this version** the kind of existing accounts is recognized from the price of their first order. Check the numbers under *Admin → Market data* once.

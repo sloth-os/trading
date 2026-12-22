@@ -71,7 +71,7 @@ usually touch:
 | `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | bootstrap administrator; set both for the first production start. A common password stops the start |
 | `SQ_PASSWORD_MIN_LENGTH` | `10` | 15 is recommended for a server that is open to everybody |
 | `SQ_RETENTION_AUDIT_DAYS`, `SQ_RETENTION_NOTIFICATIONS_DAYS`, `SQ_RETENTION_NEWS_DAYS` | `365`, `180`, `90` | when audit entries, read notifications and stored headlines are deleted; 0 keeps them |
-| `SQ_MARKET_DATA_MODE` | `auto` | `auto`, `live`, `hybrid`, `synthetic` |
+| `SQ_MARKET_DATA_MODE` | `auto` | `auto`, `live`, `hybrid` (for demonstrations), `synthetic`; accounts of the other kind of prices stand still after a change ([02](02-market-data.md) section 3) |
 | `SQ_MARKET_PROVIDERS_DISABLED` | empty | for example `nasdaq,coinbase` |
 | `SQ_OUTBOUND_PROXY`, `SQ_CA_BUNDLE` | empty | egress proxy and extra trust anchors |
 | `SQ_DEMO_LLM_ENABLED` | `true` | built-in demo model for users without a provider |
@@ -144,7 +144,7 @@ none of the keys; that one stays as it is.
 | Replay worlds | on demand / while playing | step the virtual clock, run bots and agents bound to the world |
 | Bots | after each completed session | evaluate deployed strategies |
 | Agents | per agent schedule | run model-driven agents within their budgets |
-| Market data | continuous, paced | quote polling, incremental bar refresh, corporate-action checks |
+| Market data | continuous, paced | quote polling, incremental bar refresh, corporate-action checks; while the sources are silent, or `auto` serves generated prices: asking them again after 30 seconds and then with growing pauses of up to 30 minutes |
 | Housekeeping | sessions every 6 hours, proposals every 30 s, retention at the start and once a day | removal of expired sessions and of browsers unused for a year, expiry of trade proposals, deletion of old audit entries, read notifications and headlines in batches of 500 |
 | Outcomes of analyses | at the start and every 15 minutes; a replay world after each step | record what the price did 5, 21 and 63 sessions after every analysis (`06-ai-features.md` §5) |
 | Job runner | continuous | backtests and optimizations in worker processes, analyses as async tasks |
@@ -163,7 +163,7 @@ and agents keep their settings and go on when the user is enabled again.
   control characters in it are escaped, and a traceback follows on indented lines, so text from outside cannot forge a record.
 * `GET /api/v1/health` checks the database. It answers as soon as the database is migrated, a few seconds after the
   start: the server does not wait for its market data sources, and `market_data` is `connecting` until they have answered
-  (at most eight seconds; [02](02-market-data.md) section 3). The health check of the container is content with that; the admin pages show market-data source health (per-source circuit
+  (at most eight seconds; [02](02-market-data.md) section 3). `sources_answering` is `false` while no source has prices; the server is healthy then, too, and must not be restarted for it. The health check of the container is content with that; the admin pages show market-data source health (per-source circuit
   state, last success and last error), job queue state and the total model usage; a user sees their own usage under Settings → Model providers.
 * The usage ledger records every model request (tokens, duration, status) without prompt or completion text.
 

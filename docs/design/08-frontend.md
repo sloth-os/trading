@@ -47,6 +47,11 @@ account) and a form library. Internationalization is **deferred**: all interface
   worlds pages.
 * A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply, and `Connecting to market data`
   after a start of the server until its sources have answered.
+* While no source of prices answers, one sentence below the header of every page says so (`GET /meta`, asked every
+  10 seconds then and every minute otherwise).
+* An account that stands still (`03-simulator.md` §1) says why, and of when its figures are, on the pages Dashboard, Trade and Performance
+  and on those of its bot and agent. The order ticket is closed; the list of accounts still offers reset and close. The
+  event `market_mode` makes all queries stale.
 * The copilot panel can be docked beside any page and receives the page's context (symbol, account, strategy).
 * On a narrow screen (below 768 px) the navigation opens as a drawer, the badges stand above the page and the copilot
   panel covers the page: it opens only on demand and closes when the page changes. On a phone the world and account

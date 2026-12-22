@@ -5,7 +5,7 @@ describes how the simulation behaves; the full specification is
 [`docs/design/03-simulator.md`](../design/03-simulator.md).
 
 - [Worlds](#worlds) · [Accounts](#accounts) · [Orders](#orders) · [How orders fill](#how-orders-fill) · [Costs](#costs)
-- [Margin and short selling](#margin-and-short-selling) · [When the server was off](#when-the-server-was-off) · [Dividends and splits](#dividends-and-splits) · [Performance](#performance) · [Leaderboard](#leaderboard) · [Competitions](#competitions) · [What is not modelled](#what-is-not-modelled)
+- [Margin and short selling](#margin-and-short-selling) · [When the server was off](#when-the-server-was-off) · [When an account stands still](#when-an-account-stands-still) · [Dividends and splits](#dividends-and-splits) · [Performance](#performance) · [Leaderboard](#leaderboard) · [Competitions](#competitions) · [What is not modelled](#what-is-not-modelled)
 
 ## Worlds
 
@@ -174,6 +174,16 @@ gets the end-of-day value of every session. If a closing price cannot be found, 
 Orders that were waiting fill at the prices after the return, never at a price from the pause; that includes an opening price that
 passed more than ten minutes ago. Margin is judged at the present prices, and a margin call found at the return gives you the
 usual hour.
+
+## When an account stands still
+
+An account is only valued and traded at the kind of prices it was opened with, real or generated. If the server runs on the other kind, the
+account stands still: no order is accepted or filled, bots and agents rest, and it is not ranked. Its pages show the last values with
+their time and say why. You can wait, close the account, or reset it, which starts it again at the prices of now. When the prices are of its kind
+again it goes on, and the sessions in between are closed as after a pause of the server. Accounts that only hold generated instruments (`SYN-…`) are never
+concerned. A competition stands still as a whole: its standings stay, and it is settled when its prices are back.
+
+It is something else when no source answers for a while. One sentence at the top of every page says so then: prices keep their last value, orders wait, and everything goes on by itself.
 
 ## Dividends and splits
 

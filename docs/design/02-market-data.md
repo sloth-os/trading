@@ -80,22 +80,51 @@ terms for this use. Kraken, FRED, SEC EDGAR and Nasdaq Trader adapters and the o
 **deferred**: the adapter contract allows for them, version 1 does not ship them and has no
 settings for them.
 
-**Modes** (`SQ_MARKET_DATA_MODE`): `auto` (start-up self-test; `live` when any quote source and any history source
-answer, otherwise `synthetic` with a banner), `live`, `hybrid`, `synthetic`. Operators can switch off individual
-sources (`SQ_MARKET_PROVIDERS_DISABLED=tencent`).
+**Modes** (`SQ_MARKET_DATA_MODE`): `auto` (decides between the next two as below), `live` (real prices only),
+`synthetic` (generated prices only) and `hybrid` (real prices, and generated ones for symbols without a source; for
+demonstrations). Operators can switch off individual sources (`SQ_MARKET_PROVIDERS_DISABLED=tencent`).
 
-**Start.** The start waits for no source. In `auto` mode every source is asked at the same time for the quotes of three
-well-known symbols and, once some source has quotes, for a few daily bars; the first quotes and the first bars decide.
-Without both within eight seconds the mode is `synthetic`, and a later answer does not change that before the next
-start: accounts must not move from generated to real prices. Rules until the decision:
+**Who decides in `auto`.** An account is only valued and traded at the kind of prices it was opened with
+(`03-simulator.md` §1, *The kind of prices*), so the accounts decide first and the network only when they leave it open.
+One function, `marketdata/mode.py:decide`, holds the rule; the first line that applies counts:
+
+| Situation | Mode |
+|---|---|
+| an account in use trades at real prices | `live`, at once and without asking a source |
+| an administrator has chosen real prices | `live`, at once |
+| an account in use trades at generated prices of real symbols | `synthetic` |
+| none of these | the self-test: `live` when a source of quotes and a source of histories answer, otherwise `synthetic` |
+
+In use is an active account in a world that has not ended, except for those of agent trials. Accounts that only hold `SYN-…`
+instruments, or never had an order, decide nothing: generated instruments have the same prices in every mode.
+
+**Self-test.** Every source is asked at the same time for the quotes of three well-known symbols and, once some source
+has quotes, for a few daily bars; the first quotes and the first bars decide. It fails after eight seconds.
+
+**Sources that answer later.** A server that generates prices in `auto` mode asks the sources again in the background, first after
+30 seconds and then with growing pauses of up to 30 minutes. When they pass the self-test:
+
+* Without an account in use on generated prices of real symbols, the mode changes to `live` without a restart. The
+  decision is made and applied under the lock on the live world's row that binding an account also takes, so no account can be bound to the
+  old kind meanwhile. Cached quotes, instruments and bars of the other kind are dropped, and answers still under way are not
+  stored. Clients get the event `market_mode`.
+* With such an account, administrators get one notification. *Admin → Market data* (`POST /admin/market/real-prices`)
+  makes the change; it holds for all later starts (`worlds.settings.real_prices_chosen` of world 1).
+
+**Silent sources in `live` mode.** The mode never falls back to generated prices. A start that asked nobody asks the
+sources for quotes in the background, and again with growing pauses while they are silent. Meanwhile a price keeps its last
+value and its time, `sources_answering` in `GET /meta` is `false`, and the simulator waits (`03-simulator.md` §1). Work goes on with
+the first answer.
+
+**Start.** The start waits for no source. Rules until the decision, when the self-test makes it:
 
 * The mode reads `connecting` (`GET /meta`, `GET /health`, the badge in the client). Sign-in and everything without
   market data work; a request that needs a price waits for the decision, so no price is generated or refused on a guess.
 * Live matching, bots, playing worlds, competitions, the job queue and the scheduler begin after the decision, loading
-  ahead waits for it (`Registry.add_service(begin=...)`). In `live`, `hybrid` and `synthetic` mode there is nothing
+  ahead waits for it (`Registry.add_service(begin=...)`). When the setting or the accounts decide there is nothing
   to wait for, and all of it begins with the start.
-* The decision of the previous start is not used meanwhile. The wait is short, and a wrong guess could not be taken
-  back: orders filled at prices of the wrong kind, or generated stand-ins for real instruments.
+* The result of the previous self-test is not used meanwhile: the wait is short, and an account that is opened on a wrong
+  guess would keep its kind.
 * A source that has not answered when the decision falls counts as silent and is asked after the others for five
   minutes, like one that stops answering later. An answer that still arrives takes that back.
 
@@ -204,7 +233,9 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   when a source does not give it. For instruments that trade around the clock it is the close of the previous UTC day,
   downloaded as a single bar when it is not stored; for the others it stays empty then.
 * In `hybrid` mode a generated quote is never served for a symbol that has real bars or had a real quote: the two are
-  on different price levels, and orders would fill at the wrong one. The same holds for a generated minute line. A generated quote served before real bars
+  on different price levels, and orders would fill at the wrong one. While an account holds a symbol or has an order for it, the
+  symbol also keeps its kind the other way round: a holding at generated prices stays there when a source has the symbol later
+  (`worlds.settings.held_kinds` of world 1, written with every accepted order). The same holds for a generated minute line. A generated quote served before real bars
   arrived is dropped with their arrival and is not restored after a restart.
 * In `live` mode a ticker that was only ever a generated stand-in (looked up in `synthetic` mode) is unknown once the
   real sources have answered that they do not have it.

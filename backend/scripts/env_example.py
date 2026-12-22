@@ -135,7 +135,10 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
     (
         "Market data",
         (
-            Entry("market_data_mode", "auto (probe, else synthetic), live, hybrid or synthetic (no network)."),
+            Entry(
+                "market_data_mode",
+                "auto (real prices when the sources answer; accounts keep their kind), live, hybrid (demonstrations) or synthetic (no network).",
+            ),
             Entry("http_user_agent", "User-Agent for public data endpoints; must not identify a person."),
             Entry("market_providers_disabled", "Comma-separated provider ids to switch off, e.g. nasdaq,coinbase."),
             Entry("live_tick_seconds", "Seconds between live simulator ticks (quote refresh, order matching)."),

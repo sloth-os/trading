@@ -95,6 +95,37 @@ moves `accounts.last_bar_ts`: an interrupted catch-up goes on where it stopped, 
   was off or the machine suspended, is ignored; waiting orders meet the first quote after the return.
 * Intraday snapshots are not made up. A bot is evaluated on the latest completed bar only.
 
+### The kind of prices
+
+Real symbols can have real or generated prices (`02-market-data.md` §3). An account is only ever valued and traded at
+one kind.
+
+* **Binding.** The first accepted order for a real symbol binds the account: `accounts.price_kind` is `real` in `live` mode,
+  `generated` in `synthetic` mode and `mixed` in `hybrid` mode. Orders for `SYN-…` instruments bind nothing. A reset
+  removes the binding. If the mode changes while an order is under way, the order is refused (`409 prices_changed`).
+* **Accounts from before this rule** are bound by migration 0008 as well as it can be known, by their first accepted order for a
+  real symbol. The reference price of that order is compared with the stored daily bars of the seven days before it (adjusted for later
+  splits, with a margin of 2 %): within their range it has the kind of these bars, outside of it the other kind. Without such bars the source of the
+  stored quote or price series counts, and without these the mode of the first start of the server. When a server in `hybrid` mode
+  starts for the first time with this rule, all bound accounts become `mixed`.
+* **Standing still.** When the kind of an account differs from the kind of the mode, nothing happens on it: no
+  order, cancellation, deposit or change of rules (`409 price_kind_mismatch`), no fill, dividend, interest, margin check or snapshot, no bot or agent,
+  no place on the leaderboard. It is shown at `positions.last_price`, the prices of its latest valuation, with their time and the reason
+  (`AccountOut.standstill`). Its owner can read it, stop its automation, close it, or reset it, which
+  starts it again at the present kind. Splits come from real sources only and are booked on accounts with real prices all the time.
+* **Going on.** When the kinds agree again, the catch-up above closes the sessions in between at the prices of the account's kind, and
+  matching begins after that. A bot is evaluated from the next bar on, an agent whose run became due runs once.
+* **Competitions.** The first order binds all accounts of a competition, and later members join at its kind. While
+  it stands still nobody can join, its standings are the last ones at its own prices without a comparison to the benchmark, and its start and
+  its settlement wait for prices of its kind, however late.
+* **Trade proposals** stay pending while the account stands still, and lapse as always.
+* **Replay worlds** over generated history have the same prices in every mode. A replay over real history shows
+  generated stand-ins on a server in `synthetic` mode, so its accounts are bound like those of the live world, and a step is refused while one stands still.
+
+**Silent sources** are something else: the mode is right, but nobody delivers prices. Working orders wait. An account that
+holds a symbol without an answering source gets no intraday snapshot and no margin check, and its session close waits for the daily
+bar without a time limit, because the last quote is not known to be the close. After the first answer the catch-up does the rest.
+
 ## 2. Orders
 
 ### 2.1 Order model
@@ -364,7 +395,7 @@ its working orders on request.
 
 * **Global leaderboard**: live-world accounts whose owner opted in (`public = true`). Ranked by time-weighted
   return over 1 month, 3 months, year-to-date and since inception; a minimum age of 5 sessions and the
-  liquidity guard apply; resets are shown. Maximum drawdown and Sharpe are displayed next to the return;
+  liquidity guard apply; resets are shown. Accounts that stand still (§1) are left out. Maximum drawdown and Sharpe are displayed next to the return;
   Sharpe from 20 sessions inside the period on.
 * A reset erases the track record: the account must complete five sessions again before it is ranked, and its
   number of resets is shown. Deposits and withdrawals are neutralized by the time-weighted return.
