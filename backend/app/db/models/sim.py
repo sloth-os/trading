@@ -41,8 +41,11 @@ class World(Base, TimestampMixin):
     phase: Mapped[str] = mapped_column(String(16), default="idle", nullable=False)  # idle|stepping|settling
     speed: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)  # bars per second while playing
     seed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    #: Secret seed of a generated market that exists in this world only (competitions). Never shown to anybody.
+    #: Secret seed of a generated market that exists in this world only (competitions, trials). Never shown to anybody.
     market_seed: Mapped[str | None] = mapped_column(String(64))
+    #: Set on the hidden world of a trial's repetition (see :mod:`app.sim.hidden`). Not a foreign key: whoever
+    #: deletes a trial deletes its world, and what a crash leaves behind is removed at the next start.
+    trial_id: Mapped[int | None] = mapped_column(Integer, index=True)
     settings: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     last_advanced_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 

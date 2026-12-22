@@ -1,6 +1,16 @@
 """All ORM models. Importing this package registers every table on ``Base.metadata``."""
 
-from app.db.models.ai import Agent, AgentMemory, AgentRun, Analysis, ChatMessage, ChatThread, TradeProposal
+from app.db.models.ai import (
+    Agent,
+    AgentMemory,
+    AgentRun,
+    AgentTrial,
+    AgentTrialRepetition,
+    Analysis,
+    ChatMessage,
+    ChatThread,
+    TradeProposal,
+)
 from app.db.models.identity import ApiToken, AppSetting, AuditLog, AuthSession, Invite, Notification, User
 from app.db.models.jobs import Job, SchedulerLease
 from app.db.models.llm import LLMProvider, LLMUsage
@@ -45,6 +55,8 @@ __all__ = [
     "Agent",
     "AgentMemory",
     "AgentRun",
+    "AgentTrial",
+    "AgentTrialRepetition",
     "Analysis",
     "ApiToken",
     "AppSetting",

@@ -1,15 +1,16 @@
-"""AI features: chat threads, analyses, trading agents, trade proposals."""
+"""AI features: chat threads, analyses, trading agents and their trials, trade proposals."""
 
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, CreatedMixin, TimestampMixin
-from app.db.types import PK, JSONType, UTCDateTime
+from app.db.types import PK, DecimalText, JSONType, UTCDateTime
 
 
 class ChatThread(Base, TimestampMixin):
@@ -130,6 +131,83 @@ class AgentMemory(Base, CreatedMixin):
     world_ts: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
     kind: Mapped[str] = mapped_column(String(16), default="journal", nullable=False)  # journal | lesson
     content: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AgentTrial(Base, CreatedMixin):
+    """An agent repeated over the same market. What it was when the trial was started is frozen here."""
+
+    __tablename__ = "agent_trials"
+    __table_args__ = (Index("ix_agent_trials_user_id_id", "user_id", "id"),)
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    #: The agent that was copied; the trial outlives it.
+    agent_id: Mapped[int | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"), index=True)
+    job_id: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(
+        String(16), default="queued", nullable=False
+    )  # queued|running|done|stopped|failed|canceled
+    #: Why a trial ended before its last repetition.
+    error: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    #: The repetition at work and how many of its sessions are completed.
+    current_repetition: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    current_session: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # --- the copy of the agent
+    agent_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    instructions: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    provider_id: Mapped[int | None] = mapped_column(ForeignKey("llm_providers.id", ondelete="SET NULL"))
+    provider_name: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    protocol: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    model: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    #: Month ("YYYY-MM") up to which the model was trained, as far as the owner of the provider entered it.
+    training_until: Mapped[str | None] = mapped_column(String(7))
+    config: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    account_kind: Mapped[str] = mapped_column(String(16), default="cash", nullable=False)
+    account_settings: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    starting_cash: Mapped[Decimal] = mapped_column(DecimalText, nullable=False)
+    # --- the market
+    market: Mapped[str] = mapped_column(String(16), nullable=False)  # history | generated
+    calendar: Mapped[str] = mapped_column(String(16), default="XNYS", nullable=False)
+    #: Bar keys of the session before the first one and of the last one.
+    start_ts: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    end_ts: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    sessions: Mapped[int] = mapped_column(Integer, nullable=False)
+    decide_every: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Secret seed of a generated market. Never shown to anybody.
+    market_seed: Mapped[str | None] = mapped_column(String(64))
+    #: Equal for trials over the same market, dates, rhythm and cash.
+    comparison_key: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    # --- the plan and what it is compared with
+    repetitions: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Name, version and spec of the comparison strategy.
+    strategy: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
+    #: The curves of the alternatives; ``None`` until they are computed.
+    alternatives: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType)
+    #: Tokens of all runs, those of repetitions that were not finished included.
+    usage: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class AgentTrialRepetition(Base):
+    """A finished repetition of a trial. Its hidden world is gone when this row exists."""
+
+    __tablename__ = "agent_trial_repetitions"
+    __table_args__ = (UniqueConstraint("trial_id", "number"),)
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True)
+    trial_id: Mapped[int] = mapped_column(ForeignKey("agent_trials.id", ondelete="CASCADE"), nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    figures: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    #: Value of one unit invested at the start: the start and one value per session.
+    curve: Mapped[list[float]] = mapped_column(JSONType, default=list, nullable=False)
+    orders: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
+    runs: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
+    usage: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    #: What to know about this repetition, such as a drawdown stop.
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    finished_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
 
 
 class TradeProposal(Base, CreatedMixin):

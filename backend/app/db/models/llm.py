@@ -31,6 +31,8 @@ class LLMProvider(Base, TimestampMixin):
     api_key_enc: Mapped[str] = mapped_column(Text, default="", nullable=False)
     api_key_hint: Mapped[str] = mapped_column(String(16), default="", nullable=False)
     default_model: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    #: Month ("YYYY-MM") up to which the default model was trained, entered by the owner: no protocol reports it.
+    training_until: Mapped[str | None] = mapped_column(String(7))
     models: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
     params: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     capabilities: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)

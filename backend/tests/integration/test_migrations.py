@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from decimal import Decimal
+
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from fastapi import FastAPI
@@ -64,7 +67,7 @@ async def test_ids_are_never_reused_and_existing_rows_survive_the_change(setting
 
         async with database.read_engine.connect() as connection:
             definitions = await connection.run_sync(table_definitions)
-            assert await connection.run_sync(indexes) == before
+            assert before.items() <= (await connection.run_sync(indexes)).items()  # later tables bring their own
             assert (await connection.execute(text("PRAGMA foreign_key_check"))).all() == []
         for name, table in Base.metadata.tables.items():
             expected = [column.name for column in table.primary_key] == ["id"]
@@ -116,6 +119,65 @@ async def test_the_id_change_can_be_undone(settings: Settings) -> None:
             after = dict((await connection.execute(text("SELECT name, sql FROM sqlite_master"))).all())  # type: ignore[arg-type]
         assert set(before) == set(after) - {"sqlite_sequence"}
         assert not any("AUTOINCREMENT" in (sql or "") for sql in after.values())
+    finally:
+        await database.dispose()
+
+
+async def test_agent_trials_come_and_go_without_touching_other_accounts(settings: Settings) -> None:
+    moment = datetime(2026, 1, 2, tzinfo=UTC)
+
+    def account(world: models.World) -> models.Account:
+        cash = Decimal("1000.00")
+        return models.Account(
+            user_id=1, world_id=world.id, name="a", starting_cash=cash, cash=cash, net_deposits=cash, settings={}
+        )
+
+    def undo(connection: Connection) -> None:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        config = alembic_config()
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0004")
+
+    database = make_database(settings)
+    try:
+        await upgrade_database(database, "0004")
+        async with database.write_session() as session:
+            await session.execute(_INSERT_USER_AT_0001, {"username": "first"})
+        async with database.write_session() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO llm_providers (user_id, name, protocol, base_url, api_key_enc, api_key_hint, default_model,"
+                    " models, params, capabilities, enabled, is_default, shared, last_error, updated_at, created_at)"
+                    " VALUES (1, 'mine', 'openai', 'https://llm.example/v1', '', '', 'm', '[]', '{}', '{}', 1, 1, 0, '',"
+                    " '2026-12-18 00:00:00.000000', '2026-12-18 00:00:00.000000')"
+                )
+            )
+        await upgrade_database(database)
+        async with database.write_session() as session:
+            provider = (await session.scalars(select(models.LLMProvider))).one()
+            assert (provider.name, provider.training_until) == ("mine", None)
+            worlds = [models.World(kind="replay", name=str(trial_id), trial_id=trial_id) for trial_id in (None, 1)]
+            session.add_all(worlds)
+            await session.flush()
+            for world in worlds:
+                row = account(world)
+                session.add(row)
+                await session.flush()
+                agent = models.Agent(user_id=1, account_id=row.id, name="a")
+                session.add(agent)
+                await session.flush()
+                run = {"trigger": "replay", "status": "done", "world_ts": moment, "started_at": moment}
+                session.add(models.AgentRun(agent_id=agent.id, user_id=1, account_id=row.id, **run))
+
+        engine = create_async_engine(database.url, poolclass=NullPool)
+        async with engine.connect() as connection:
+            await connection.run_sync(undo)
+            await connection.commit()
+        await engine.dispose()
+        async with database.read_engine.connect() as connection:
+            for table in ("worlds", "accounts", "agents", "agent_runs", "llm_providers"):
+                assert (await connection.execute(text(f"SELECT count(*) FROM {table}"))).scalar() == 1, table
+            assert (await connection.execute(text("PRAGMA foreign_key_check"))).all() == []
     finally:
         await database.dispose()
 

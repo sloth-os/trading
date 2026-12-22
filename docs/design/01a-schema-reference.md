@@ -139,6 +139,7 @@ An LLM endpoint: protocol + base URL + encrypted key + default model.
 | `api_key_enc` | Text | no |  |
 | `api_key_hint` | String(16) | no |  |
 | `default_model` | String(128) | no |  |
+| `training_until` | String(7) | yes |  |
 | `models` | JSON | no |  |
 | `params` | JSON | no |  |
 | `capabilities` | JSON | no |  |
@@ -544,6 +545,7 @@ A market timeline. World 1 is the live world; replay worlds have a virtual clock
 | `speed` | Float | no |  |
 | `seed` | Integer | no |  |
 | `market_seed` | String(64) | yes |  |
+| `trial_id` | Integer | yes | indexed |
 | `settings` | JSON | no |  |
 | `last_advanced_at` | UTCDateTime | yes |  |
 | `updated_at` | UTCDateTime | no |  |
@@ -720,6 +722,69 @@ Constraints and indexes: index (`agent_id`, `id`).
 | `finished_at` | UTCDateTime | yes |  |
 
 Constraints and indexes: index (`agent_id`, `id`).
+
+### `agent_trial_repetitions`
+
+A finished repetition of a trial. Its hidden world is gone when this row exists.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | BigInteger | no | primary key |
+| `trial_id` | BigInteger | no | → `agent_trials.id`, on delete cascade |
+| `number` | Integer | no |  |
+| `figures` | JSON | no |  |
+| `curve` | JSON | no |  |
+| `orders` | JSON | no |  |
+| `runs` | JSON | no |  |
+| `usage` | JSON | no |  |
+| `note` | Text | no |  |
+| `started_at` | UTCDateTime | no |  |
+| `finished_at` | UTCDateTime | no |  |
+
+Constraints and indexes: unique (`trial_id`, `number`).
+
+### `agent_trials`
+
+An agent repeated over the same market. What it was when the trial was started is frozen here.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | BigInteger | no | primary key |
+| `user_id` | BigInteger | no | → `users.id`, on delete cascade |
+| `agent_id` | BigInteger | yes | → `agents.id`, on delete set null; indexed |
+| `job_id` | Integer | yes |  |
+| `status` | String(16) | no |  |
+| `error` | Text | no |  |
+| `current_repetition` | Integer | no |  |
+| `current_session` | Integer | no |  |
+| `agent_name` | String(100) | no |  |
+| `instructions` | Text | no |  |
+| `provider_id` | BigInteger | yes | → `llm_providers.id`, on delete set null |
+| `provider_name` | String(64) | no |  |
+| `protocol` | String(16) | no |  |
+| `model` | String(128) | no |  |
+| `training_until` | String(7) | yes |  |
+| `config` | JSON | no |  |
+| `account_kind` | String(16) | no |  |
+| `account_settings` | JSON | no |  |
+| `starting_cash` | DecimalText(40) | no |  |
+| `market` | String(16) | no |  |
+| `calendar` | String(16) | no |  |
+| `start_ts` | UTCDateTime | no |  |
+| `end_ts` | UTCDateTime | no |  |
+| `sessions` | Integer | no |  |
+| `decide_every` | Integer | no |  |
+| `market_seed` | String(64) | yes |  |
+| `comparison_key` | String(64) | no | indexed |
+| `repetitions` | Integer | no |  |
+| `strategy` | JSON | yes |  |
+| `alternatives` | JSON | yes |  |
+| `usage` | JSON | no |  |
+| `started_at` | UTCDateTime | yes |  |
+| `finished_at` | UTCDateTime | yes |  |
+| `created_at` | UTCDateTime | no |  |
+
+Constraints and indexes: index (`user_id`, `id`).
 
 ### `agents`
 
