@@ -1,9 +1,9 @@
-import { NavLink, Outlet } from 'react-router'
+import { Outlet } from 'react-router'
 
-import { cn } from '@/lib/cn'
 import { EmptyState, PageHeader } from '@/ui'
 
 import type { SettingsSection } from '../feature'
+import { SectionNav } from './SectionNav'
 
 /** The settings area: one tab per section registered by the features. */
 export function SettingsLayout({ sections }: { sections: readonly SettingsSection[] }) {
@@ -14,22 +14,7 @@ export function SettingsLayout({ sections }: { sections: readonly SettingsSectio
         <EmptyState title="No settings available" />
       ) : (
         <>
-          <nav aria-label="Settings sections" className="-mb-px flex gap-1 overflow-x-auto border-b border-line">
-            {sections.map((section) => (
-              <NavLink
-                key={section.id}
-                to={section.path}
-                className={({ isActive }) =>
-                  cn(
-                    'flex h-9 items-center border-b-2 px-3 text-sm font-medium whitespace-nowrap outline-offset-[-2px] transition-colors',
-                    isActive ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg',
-                  )
-                }
-              >
-                {section.label}
-              </NavLink>
-            ))}
-          </nav>
+          <SectionNav aria-label="Settings sections" links={sections.map((section) => ({ to: section.path, label: section.label }))} />
           <Outlet />
         </>
       )}

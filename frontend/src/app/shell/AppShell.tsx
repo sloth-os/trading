@@ -45,18 +45,22 @@ export function AppShell({ registry }: { registry: Registry }) {
   const { user } = useSession()
   const location = useLocation()
   const [navOpen, setNavOpen] = useState(false)
-  const [panelOpen, setPanelOpen] = useLocalSetting<boolean>('sidePanel.open', false, { userId: user?.id })
   const main = useRef<HTMLElement>(null)
   const wide = useMediaQuery(WIDE_SCREEN)
+  // Beside the page the panel stays as the user left it. On a phone it covers the page, so it opens only on demand.
+  const [docked, setDocked] = useLocalSetting<boolean>('sidePanel.open', false, { userId: user?.id })
+  const [covering, setCovering] = useState(false)
+  const [panelOpen, setPanelOpen] = wide ? [docked, setDocked] : [covering, setCovering]
   // The panel would only repeat its own full page (and cover it on a small screen).
   const panelPage = registry.sidePanel?.page
   const panel = panelPage && matchPath(`${panelPage}/*`, location.pathname) ? null : registry.sidePanel
   const Panel = panel?.component
   const PanelIcon = panel?.icon
 
-  // After a navigation, start reading at the top of the new page.
+  // After a navigation, start reading at the top of the new page, with nothing in front of it.
   useEffect(() => {
     main.current?.scrollTo?.({ top: 0 })
+    setCovering(false)
   }, [location.pathname])
 
   return (

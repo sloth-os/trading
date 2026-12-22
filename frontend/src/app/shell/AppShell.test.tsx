@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { mockApi } from '@/features/trade/testing'
@@ -21,7 +21,10 @@ describe('the docked panel', () => {
     window.localStorage.setItem('sq:u7:sidePanel.open', 'true')
     mockApi(() => undefined)
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
 
   it('is not docked on its own full page, and is back on the next page', async () => {
     const { router } = renderShell('/ai/copilot/12')
@@ -34,6 +37,18 @@ describe('the docked panel', () => {
     expect(screen.getAllByRole('button', { name: 'Close Copilot' })).toHaveLength(2)
 
     await act(() => router.navigate('/ai/copilot'))
+    expect(screen.queryByText('Docked conversation')).not.toBeInTheDocument()
+  })
+
+  it('covers a phone only on demand and gives way to the next page', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => Object.assign(new EventTarget(), { matches: false, media: query }) as MediaQueryList)
+    const { router } = renderShell('/markets')
+    expect(await screen.findByText('A page')).toBeInTheDocument()
+    expect(screen.queryByText('Docked conversation')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Copilot' }))
+    expect(await screen.findByText('Docked conversation')).toBeInTheDocument()
+    await act(() => router.navigate('/trade'))
     expect(screen.queryByText('Docked conversation')).not.toBeInTheDocument()
   })
 })

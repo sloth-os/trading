@@ -17,14 +17,14 @@ describe('StatTile', () => {
   it('shows a short amount in the usual size and a long one completely in a smaller one', () => {
     layOut()
     const { rerender } = render(<StatTile label="Equity" value="$1,000.00" />)
-    expect(screen.getByText('$1,000.00')).toHaveStyle({ fontSize: '1.5rem' })
+    expect(screen.getByText('$1,000.00').style.fontSize).toBe('1.5rem')
 
     rerender(<StatTile label="Equity" value="$1,000,006,569.12" />)
     const figure = screen.getByText('$1,000,006,569.12')
-    expect(figure).toHaveStyle({ fontSize: '0.75rem' })
+    expect(figure.style.fontSize).toBe('0.75rem')
     expect(figure.scrollWidth).toBeLessThanOrEqual(figure.clientWidth)
 
     rerender(<StatTile label="Equity" value="$1,000.00" />)
-    expect(screen.getByText('$1,000.00')).toHaveStyle({ fontSize: '1.5rem' })
+    expect(screen.getByText('$1,000.00').style.fontSize).toBe('1.5rem')
   })
 })

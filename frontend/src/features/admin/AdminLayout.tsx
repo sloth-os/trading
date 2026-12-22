@@ -1,8 +1,8 @@
 import { Suspense } from 'react'
-import { NavLink, Outlet } from 'react-router'
+import { Outlet } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
-import { cn } from '@/lib/cn'
+import { SectionNav } from '@/app/shell/SectionNav'
 import { PageHeader, Spinner } from '@/ui'
 
 const TABS = [
@@ -22,13 +22,7 @@ export function AdminLayout() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="Administration" description="Users, access, shared model providers and the health of this server." />
-      <nav aria-label="Administration sections" className="-mb-px flex gap-1 overflow-x-auto border-b border-line">
-        {TABS.map((tab) => (
-          <NavLink key={tab.to} to={tab.to} end={'end' in tab} className={({ isActive }) => cn('flex h-9 items-center border-b-2 px-3 text-sm font-medium whitespace-nowrap outline-offset-[-2px] transition-colors', isActive ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg')}>
-            {tab.label}
-          </NavLink>
-        ))}
-      </nav>
+      <SectionNav aria-label="Administration sections" links={TABS} />
       <Suspense
         fallback={
           <p className="flex items-center gap-2 py-8 text-sm text-muted" role="status">
