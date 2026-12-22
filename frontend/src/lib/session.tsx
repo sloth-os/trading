@@ -230,7 +230,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       updateProfile: async (patch) => {
         const user = await unwrap(api.PATCH('/api/v1/auth/me', { body: patch }))
         const current = queryClient.getQueryData<Me | null>(ME_KEY)
-        putMe({ user, csrf_token: current?.csrf_token ?? '' })
+        // By now somebody else may be signed in, or nobody.
+        if (current?.user.id === user.id) putMe({ ...current, user })
         return user
       },
       changePassword: async (currentPassword, newPassword, { keepTokens = false } = {}) => {

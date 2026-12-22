@@ -27,7 +27,7 @@ const bob = { user: makeUser({ id: 2, username: 'bob' }), csrf_token: 'token-bob
 
 /** Shows who is signed in and one private read, with the actions the tests need. */
 function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
-  const { status, user, signOut, changePassword } = useSession()
+  const { status, user, signOut, changePassword, updateProfile } = useSession()
   const stream = useEventStreamStatus()
   const lists = useQuery({
     queryKey: ['watchlists', 'list'],
@@ -44,6 +44,7 @@ function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
       <p>list of: {lists.data?.owner ?? 'nothing'}</p>
       <button onClick={() => signOut().catch(onFailure)}>Sign out</button>
       <button onClick={() => changePassword('temporary', 'chosen-by-herself').catch(onFailure)}>Change password</button>
+      <button onClick={() => void updateProfile({ settings: { theme: 'dark' } }).catch(onFailure)}>Dark theme</button>
       <button onClick={() => void unwrap(api.POST('/api/v1/watchlists', { body: { name: 'New' } })).catch(onFailure)}>Create</button>
     </div>
   )
@@ -144,6 +145,25 @@ describe('session', () => {
     })
     expect(screen.getByText('status: anonymous')).toBeInTheDocument()
     expect(getCsrfToken()).toBeNull()
+  })
+
+  it('stays signed out when a change of the profile is answered after the sign-out', async () => {
+    let answer: (reply: MockReply) => void = () => {}
+    const { user } = setup((call) => {
+      if (call.method === 'PATCH') return new Promise<MockReply>((resolve) => { answer = resolve })
+      if (call.path === '/auth/me') return { body: alice }
+      if (call.path === '/auth/logout') return { body: {} }
+      return { body: { owner: 'alice' } }
+    })
+    await screen.findByText('user: alice')
+    await user.click(screen.getByRole('button', { name: 'Dark theme' }))
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    await screen.findByText('status: anonymous')
+    await act(async () => {
+      answer({ body: alice.user })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(screen.getByText('user: nobody')).toBeInTheDocument()
   })
 
   it('opens the event stream only after a temporary password was replaced', async () => {
