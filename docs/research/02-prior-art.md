@@ -77,7 +77,7 @@ The share of a bar's volume can be capped, but the cap is off by default [I].
 | Licence | closed service | closed service | closed service | closed service | closed service |
 | Page used | [settings, dated Dec 2020](https://www.stocktrak.com/stock-market-simulations/virtual-trading-product-specs/) [V] | [rules of a 2026 contest](https://www.stockmarketgame.org/document/CHC_2026_Rules.pdf) [V] | [help](https://www.tradingview.com/support/solutions/43000516466-paper-trading-main-functionality/), [contest rules, Feb 2026](https://cn.tradingview.com/the-leap/february-2026-eurex/rules/) [V] | [documentation, July 2026](https://docs.alpaca.markets/us/docs/paper-trading.md) [V] | [limitations](https://www.interactivebrokers.com/support/faq/content/limitations-paper-trading-account-35807733) [V] |
 | Prices and fills | real-time bid and ask for US shares; delayed or end-of-day elsewhere | closing price of the day, whole orders only | live chart data | real-time quotes, order size not checked against the market | live data; fills from the best price only |
-| Costs | commission by the organizer, 10 dollars by default; interest on cash and loans | 5 dollars a trade, a fee on sales, interest | 1 dollar a futures contract in the contest | none for market impact, delay, regulatory fees, dividends or borrowing | like the account |
+| Costs | commission by the organizer, 10 dollars by default; interest on cash and loans | 5 dollars a trade, a fee on sales, interest | 1 dollar a futures contract in the contest | none for market impact, delay, regulatory fees, dividends or borrowing | not stated on the pages read |
 | Strategy language | none | none | Pine Script for backtests | any program, through the API | any program, through the API |
 | Language models | none found | none found | none found for paper trading | none found | none found |
 
@@ -93,10 +93,10 @@ this one [I]. We did not find out what the service costs. Investopedia's simulat
 | Fixed list of symbols | yes | by type | yes | yes |
 | Minimum activity | not found | 10,000 dollars in each of three asset classes | 3 trading days | **missing** |
 | Score | return, optionally the Sharpe ratio | return compared with the S&P 500 | realized profit | return; drawdown and number of trades beside it |
-| No second try | organizer's choice | one team per pupil | no reset, one account | one account per member |
+| No second try | ? | one team per pupil | no reset, one account | one account per member |
 | Reason for each trade | "trading note" required by default | no | no | a note field exists on orders; it cannot be demanded |
 | Bots and models | not found | not found | not found | the organizer allows or forbids each |
-| Teacher sees all trades | yes | by team | – | **missing** |
+| Teacher sees all trades | yes | ? | – | **missing** |
 
 Scoring by realized profit, as TradingView does, rewards one big bet. The return against an index, as the Stock Market Game does, rewards
 what a beginner should learn [I].
@@ -144,7 +144,7 @@ setting and high leverage measure luck above all. Two or more winners among six 
 | [FINSABER](https://arxiv.org/html/2505.07078v5) (2026) [V] | published model strategies, two decades, more than 100 symbols | the advantage "vanishes"; too careful in rising markets, too bold in falling ones; larger models are not reliably better | tests strategies from papers, not today's agents |
 | [Profit Mirage](https://arxiv.org/html/2510.07920v1) (2025) [V] | five published agents before and after the model's release | returns fall by 50 to 72 % afterwards; "almost every" agent then fails to beat a random baseline | the authors offer their own remedy |
 | [The Memorization Problem](https://arxiv.org/abs/2504.14765) (2025) [V] | asks models for past prices and economic figures | exact recall before the training date, none after; telling the model to ignore what it knows does not help, and hiding names and dates fails too | – |
-| [StockBench](https://arxiv.org/html/2510.02209v2) (2026) [V] | 20 large US shares, 82 trading days after the training date | the summary says most models struggle to beat buy-and-hold; the results section says most do, by about two points | no trading costs; the paper disagrees with itself |
+| [StockBench](https://arxiv.org/html/2510.02209v2) (2026) [V] | 20 large US shares, 82 trading days after the training date | the summary says most models struggle to beat buy-and-hold; the results section says most do, by a small margin | no trading costs; the paper disagrees with itself |
 | [LiveTradeBench](https://arxiv.org/html/2511.03628v1) (2025) [V] | 21 models, 50 days live | success in one market does not carry over to another; general ability does not predict it | no trading costs |
 | [AI-Trader](https://arxiv.org/html/2512.10971v1) (2025) [V] | 6 models, about five weeks live | in US shares some beat the index (9.6 % against 1.9 %), in Chinese shares none did | five weeks |
 | [Agent Market Arena](https://arxiv.org/html/2510.11695v2) (2025) [V] | 4 agent designs with 5 models, two months live | the design of the agent matters more than the model; claims an advantage over buy-and-hold | few symbols, two months |
@@ -172,7 +172,7 @@ back their counts until these are validated [V].
 | Licence | [permissive with a branding clause](https://docs.openwebui.com/license.md): above 50 users the name must stay [V] | [MIT](https://raw.githubusercontent.com/danny-avila/LibreChat/main/LICENSE) [V] | [MIT, except the enterprise directory](https://raw.githubusercontent.com/BerriAI/litellm/main/LICENSE) [V] |
 | Last release | [0.14.3](https://pypi.org/project/open-webui/), 18 Dec 2026 [V] | [0.8.9](https://github.com/danny-avila/LibreChat/releases), 17 Nov, labelled a pre-release [V] | [1.114.2](https://pypi.org/project/litellm/), 19 Dec 2026 [V] |
 | Users | [groups; rights add up](https://docs.openwebui.com/features/authentication-access/rbac/permissions) [V] | accounts [V] | [organizations, teams, members, keys](https://docs.litellm.ai/docs/proxy/budgets.md) [V] |
-| Users' own keys | [moved out of the server](https://raw.githubusercontent.com/open-webui/open-webui/main/CHANGELOG.md) in 0.13.4 (17 Nov 2026) into an application on the user's computer [V] | per provider: the operator allows [keys entered by users](https://www.librechat.ai/llms.mdx/docs/configuration/dotenv) [V] | the operator holds the vendor keys and hands out replacement keys [V] |
+| Users' own keys | [moved out of the server](https://raw.githubusercontent.com/open-webui/open-webui/main/CHANGELOG.md) in 0.13.4 (17 Nov 2026) into an application on the user's computer [V] | per provider: the operator allows [keys entered by users](https://www.librechat.ai/llms.mdx/docs/configuration/dotenv) [V] | the operator holds the vendor keys and hands out replacement keys [I] |
 | Storage of keys | on the user's computer [V] | [encrypted in the database](https://www.librechat.ai/llms.mdx/docs/configuration/dotenv) with a key of the operator [V] | in the gateway |
 | Shared budget | none found in the pages read | [credits per user](https://www.librechat.ai/llms.mdx/docs/configuration/token_usage) with automatic refill; prices per model [V] | dollars per user, team, key, model or agent session, with several periods, alerts and temporary increases [V] |
 | Simulation, strategies, market data | not applicable | not applicable | not applicable |
@@ -185,6 +185,82 @@ private addresses since its first model code (`backend/app/llm/guard.py`); only 
 server [V]. Here models and users have a fixed set of tools.
 
 **What this platform can learn.** A daily allowance in tokens treats a cheap and an expensive model alike. The others count money or
-credits with a price per model, and reserve the expected cost of a running request so that parallel requests cannot overspend together.
+credits with a price per model, and set the expected cost of a running request aside, which limits overspending by parallel requests.
 An operator who needs more than the daily allowance today can put LiteLLM in front; its preset exists.
 
+## 6. Comparison with this platform
+
+"Yes" and "no" follow the documentation read for this report; "no" also stands where a description of the features does not mention the point. "?" means that the pages allow no judgement. Walk-forward analysis,
+competitions, the administrator's password reset and the wider live data are counted as present here. Cells without a link rest on the pages linked
+in sections 2 to 4.
+
+| Feature | Here | QuantConnect | freqtrade | QuantDinger | StockTrak | TradingView | ai-hedge-fund |
+|---|---|---|---|---|---|---|---|
+| Runs on your own server | yes | engine only | yes | yes | no | no | yes |
+| Several users, separated | yes | yes | no | yes | yes | yes | no |
+| Free of charge | yes, but no licence chosen yet | limited free tier | yes | yes | no; a sister site is free | paper trading yes | yes, the data service has its own terms |
+| Trading by hand in a simulator | yes | no | ? | ? | yes | yes | no |
+| Replay of history as a market with a clock | yes, with accounts, orders and models | backtest only | backtest only | backtest only | ? | ? | per market day |
+| Generated market for offline use | yes | ? | no | ? | ? | ? | no |
+| Same fill rules in backtest and simulator | yes | yes, one engine | ? | ? | not applicable | ? | ? |
+| Strategies | rules in a small language | Python, C# | Python | Python | none | Pine Script | written instructions |
+| Search with check on unseen data | held-out part, walk-forward, Deflated Sharpe | optimization; walk-forward recommended | parameter search | walk-forward, final holdout, more statistics | none | ? | none |
+| Counter for tries | no | yes | no | ? | none | ? | none |
+| Bars finer than a day for strategies | no | yes, down to ticks | yes | yes | not applicable | yes | no |
+| Options, futures, currencies | no | yes | crypto futures | depends on the broker | yes | futures, currencies | no |
+| Model as assistant | yes, own endpoint | yes, its own models | no | yes, own endpoint | ? | ? | – |
+| Model as trader under fixed limits | yes: size, exposure, daily loss, decline, orders, tokens | paper trading by "Mia" | no | yes, with tokens for outside agents | no | no | approval and off switch |
+| Works without any key | yes, with the demo model | not for the assistant | yes | not for AI | not applicable | not applicable | no |
+| Competitions | yes | ? | no | no | yes | yes | no |
+| Classroom tools | no | no | no | no | yes: assignments, reports, teams | ? | no |
+| Real trading | no, on purpose | yes | yes | yes | no | yes, through brokers | no |
+
+**Ahead**: the replay in which people, bots and models all trade without seeing the future; strategies that cannot harm the server; limits on models that do not
+depend on the model; everything usable offline and without a key; one process to operate.
+
+**Behind**: classroom rules and tools; statistics about repeated and earlier tries; asset classes; intraday bars; any record of how good the models' statements
+were; age and number of users, which find the errors that tests do not [I].
+
+## 7. What to build next
+
+Ordered by benefit for the effort. Effort is relative to this code base: *small* means one package and a form, *medium* several packages, *large* a new
+subsystem. All judgements in this table are [I]; the reasons are in the sections named.
+
+| Rank | Gap | Benefit | Effort | Recommendation |
+|---:|---|---|---|---|
+| 1 | **Repeat an agent and show the spread.** Run the same agent several times over the same replay, each in its own account. Show the median and the range beside the index and a simple rule-based bot | Turns a misleading single curve into evidence; none of the products read here offers it. A second model or prompt can then be compared fairly (section 4) | medium: worlds, accounts and the queue exist; costs tokens, so the number of runs needs a limit and an estimate | **build** |
+| 2 | **Classroom rules for competitions**: largest position, lowest share price, minimum number of trades, score as return above the index | Every organizer studied uses them; without a position limit one lucky bet wins (section 3) | small: all orders pass one function (`competition_rules.py`) and accounts already have a benchmark | **build** |
+| 3 | **A scorecard for the analyst**: what the price did after each rating, against the index and against always naming the more frequent direction | Tells users whether the ratings and the "confidence" mean anything (QuantDinger's audit, section 2) | small to medium: a daily task and one page; needs months of reports to say something | **build** |
+| 4 | **Count the tries** per strategy across backtests and optimizations, and show the number in the report | Closes a stated hole in the overfitting warnings (section 2) | small: backtests are stored with their strategy | **build** |
+| 5 | **Remarks at the right moment** in the order ticket and the report: one position too large, many trades and their cost, winners sold and losers kept | The best supported idea in this report: about twice the learning effect in a controlled experiment (section 3) | small to medium; must be quiet and possible to switch off | **build** |
+| 6 | **Training date of a model** as a field of the provider; replays are marked "known to the model" or "after its training" | Makes the warning precise and shows which replays count (section 4) | small; the date has to be entered by hand, since the protocols do not report it | **build** |
+| 7 | **Groups with a leader** who sees members' trades and notes, and can export them | Necessary for real use in a class; a trade note exists already | medium to large: a new role touches every access rule, and privacy needs care | **maybe later**, when a teacher asks |
+| 8 | **Model budgets in money**, per month and per group, with a price per model | Fairer than tokens on a shared provider (section 5) | medium; prices change and must be maintained | **maybe later**; LiteLLM in front does it today |
+| 9 | **Options, futures and intraday strategies** | Asked for by experienced users | large; no dependable free source of such data was found for this version, and options need a new engine | **deliberately not** now: poor data would harm the platform's main promise, credible fills |
+| 10 | **User-written Python and real brokers** | Unlimited strategies; use with real money | large, and permanent work on security, law and support | **deliberately not**: both would end what makes the platform safe for groups (N1 and N3 of the [design overview](../design/00-overview.md)) |
+
+**Considered and rejected: disguising history** by hiding names and dates from a model. It looks attractive, and one study uses such data. But hiding was
+shown to [fail](https://arxiv.org/abs/2504.14765): models rebuild names and dates from little context [V]. A disguise would give false confidence. Rank 6 is the honest alternative.
+
+One decision costs nothing and matters more than any row above: **choose a licence**. All open-source projects in this report have one. Without it nobody else may use or improve this platform.
+
+## 8. What changed in the platform because of this report
+
+| Lesson | Change |
+|---|---|
+| One run is one sample, and a gain needs a comparison | The notice in the form of an agent for a replay world and on the agent's page now says so; the [AI guide](../guide/ai.md#agents) explains how to repeat a run |
+| Telling a model to forget does not help; a period after its training does | One sentence in the same guide |
+
+No default was changed. The present ones agree with the evidence: agents *propose* until their owner decides otherwise, borrowing and short selling are
+off for them, and daily loss, decline and number of orders are limited. The minimum interval of five minutes for a live agent is generous.
+Frequent trading was one of the ways in which model strategies [lost money](https://arxiv.org/html/2505.07078v5) [V], but the limit of 20 orders a day already contains it [I].
+
+## 9. What could not be verified
+
+- **Investopedia's simulator** and **thinkorswim paperMoney**: both sites refused automated access. They are left out rather than described from memory.
+- **nof1's own results page** did not answer. The contest figures come from news sites and a vendor's blog, which disagree in details.
+- **Prices** of StockTrak and the paid tiers of QuantConnect were not looked up.
+- The StockTrak settings page is six years old. Its current settings may differ.
+- **Fill rules of TradingView's paper account** are not stated on the help pages read. Those of ai-hedge-fund were not looked up in its code.
+- Most studies are preprints, many by people with an interest in the outcome. The section names the interest where it was visible.
+- "None found" means not found in the pages read; it is not proof that a feature does not exist.
