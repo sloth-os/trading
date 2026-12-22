@@ -21,8 +21,8 @@ not a catalogue. Nothing was installed or tried out: the comparison rests on doc
 4. **No study we read shows that a language model beats the market reliably.** The careful ones find that the advantage disappears with
    longer periods, more symbols, or dates after the model was trained. The public contests were too short and too small to
    prove anything, in either direction (section 4).
-5. **One run of a model proves nothing.** The same model with the same prompt trades differently each time. This platform shows one run and one
-   curve. Repeating a run and showing the spread is the most valuable thing to build next (section 7, rank 1).
+5. **One run of a model proves nothing.** The same model with the same prompt trades differently each time. Since this
+   report an agent can be repeated over the same market, with the spread shown (sections 7 and 8).
 6. **The way model keys are handled here is sound.** A widely used chat application had to publish a security notice in June 2026 because it let
    users enter internal network addresses as a model endpoint. This platform refused them from its first version (section 5).
 
@@ -219,7 +219,7 @@ in sections 2 to 4.
 **Ahead**: the replay in which people, bots and models all trade without seeing the future; strategies that cannot harm the server; limits on models that do not
 depend on the model; everything usable offline and without a key; one process to operate.
 
-**Behind**: tools for a teacher; statistics about repeated and earlier tries; asset classes; intraday bars; any record of how good the models' statements
+**Behind**: tools for a teacher; statistics about earlier tries; asset classes; intraday bars; any record of how good the models' statements
 were; age and number of users, which find the errors that tests do not [I].
 
 ## 7. What to build next
@@ -229,12 +229,12 @@ subsystem. All judgements in this table are [I]; the reasons are in the sections
 
 | Rank | Gap | Benefit | Effort | Recommendation |
 |---:|---|---|---|---|
-| 1 | **Repeat an agent and show the spread.** Run the same agent several times over the same replay, each in its own account. Show the median and the range beside the index and a simple rule-based bot | Turns a misleading single curve into evidence; none of the products read here offers it. A second model or prompt can then be compared fairly (section 4) | medium: worlds, accounts and the queue exist; costs tokens, so the number of runs needs a limit and an estimate | **build** |
+| 1 | **Repeat an agent and show the spread.** Run the same agent several times over the same replay, each in its own account. Show the median and the range beside the index and a simple rule-based bot | Turns a misleading single curve into evidence; none of the products read here offers it. A second model or prompt can then be compared fairly (section 4) | medium: worlds, accounts and the queue exist; costs tokens, so the number of runs needs a limit and an estimate | **built** (section 8) |
 | 2 | **Classroom rules for competitions**: largest position, lowest share price, minimum number of trades, score as return above the index | Every organizer studied uses them; without a position limit one lucky bet wins (section 3) | small: all orders pass one function (`competition_rules.py`) and accounts already have a benchmark | **built** (section 8) |
 | 3 | **A scorecard for the analyst**: what the price did after each rating, against the index and against always naming the more frequent direction | Tells users whether the ratings and the "confidence" mean anything (QuantDinger's audit, section 2) | small to medium: a daily task and one page; needs months of reports to say something | **build** |
 | 4 | **Count the tries** per strategy across backtests and optimizations, and show the number in the report | Closes a stated hole in the overfitting warnings (section 2) | small: backtests are stored with their strategy | **build** |
 | 5 | **Remarks at the right moment** in the order ticket and the report: one position too large, many trades and their cost, winners sold and losers kept | The best supported idea in this report: about twice the learning effect in a controlled experiment (section 3) | small to medium; must be quiet and possible to switch off | **built** (section 8) |
-| 6 | **Training date of a model** as a field of the provider; replays are marked "known to the model" or "after its training" | Makes the warning precise and shows which replays count (section 4) | small; the date has to be entered by hand, since the protocols do not report it | **build** |
+| 6 | **Training date of a model** as a field of the provider; replays are marked "known to the model" or "after its training" | Makes the warning precise and shows which replays count (section 4) | small; the date has to be entered by hand, since the protocols do not report it | **built** (section 8) |
 | 7 | **Groups with a leader** who sees members' trades and notes, and can export them | Necessary for real use in a class; a trade note exists already | medium to large: a new role touches every access rule, and privacy needs care | **maybe later**, when a teacher asks |
 | 8 | **Model budgets in money**, per month and per group, with a price per model | Fairer than tokens on a shared provider (section 5) | medium; prices change and must be maintained | **maybe later**; LiteLLM in front does it today |
 | 9 | **Options, futures and intraday strategies** | Asked for by experienced users | large; no dependable free source of such data was found for this version, and options need a new engine | **deliberately not** now: poor data would harm the platform's main promise, credible fills |
@@ -249,10 +249,10 @@ One decision costs nothing and matters more than any row above: **choose a licen
 
 | Lesson | Change |
 |---|---|
-| One run is one sample, and a gain needs a comparison | The notice in the form of an agent for a replay world and on the agent's page now says so; the [AI guide](../guide/ai.md#agents) explains how to repeat a run |
+| One run is one sample, and a gain needs a comparison | The notice in the form of an agent for a replay world and on the agent's page now says so; the [AI guide](../guide/ai.md#agents) explains why. *Repeat and compare* runs an agent 2 to 10 times over the same market, on separate hidden accounts, and shows median and range beside the benchmark, the agent's own symbols in equal parts and a strategy ([AI features](../design/06-ai-features.md#trials-an-agent-repeated-over-one-market)). Two trials over the same market can be laid over each other |
 | Organizers limit positions, demand activity and compare with an index | A competition can have a largest position, a lowest share price, a minimum number of trades and a ranking by the difference to the benchmark; the standings always show the difference ([simulator](../design/03-simulator.md#competitions)) |
 | Short messages during play teach more than the game alone, badges do harm | One factual remark at a time in the order ticket, possible to switch off, and a section *Habits* on the performance page; no game elements ([simulator](../design/03-simulator.md#9-remarks-and-habits)). Whether they help the users of this platform has not been measured |
-| Telling a model to forget does not help; a period after its training does | One sentence in the same guide |
+| Telling a model to forget does not help; a period after its training does | One sentence in the same guide. A provider has a field for the month its model was trained up to, and agents, runs and trials say whether the period was known to the model; a generated market is unknown to all |
 
 No default of the limits for agents was changed. The present ones agree with the evidence: agents *propose* until their owner decides otherwise, borrowing and short selling are
 off for them, and daily loss, decline and number of orders are limited. The minimum interval of five minutes for a live agent is generous.

@@ -15,11 +15,11 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | Authentication | Browser: session cookie (`HttpOnly`, `SameSite=Lax`), `__Host-sq_session` with `Secure` when served over TLS, `sq_session` otherwise. Scripts: `Authorization: Bearer sqt_…`. |
 | CSRF | Cookie-authenticated requests with an unsafe method must send `X-CSRF-Token` (value from `GET /auth/me`); the server also checks `Origin`. Bearer-authenticated requests are exempt. |
 | Authorization | Ownership is enforced by owned loaders; a resource that is not yours answers `404`. Admin routes require `role = admin`. |
-| Token scopes | `read`, `trade` (orders, accounts, worlds, competitions, watchlists), `quant` (strategies, backtests, bots), `ai` (analyses, chat, agents). Whatever makes the platform place orders needs `trade` as well (table below). Credentials, sessions, tokens, LLM keys and admin routes are **never** reachable with an API token. |
+| Token scopes | `read`, `trade` (orders, accounts, worlds, competitions, watchlists), `quant` (strategies, backtests, bots), `ai` (analyses, chat, agents, trials). Whatever makes the platform place orders needs `trade` as well (table below). Credentials, sessions, tokens, LLM keys and admin routes are **never** reachable with an API token. |
 | Pagination | `?limit=` (default 50, max 200) and `?cursor=`; responses are `{"items": [...], "next_cursor": "…" \| null}`, newest first. |
 | Idempotency | `client_order_id` on orders. Other creations are not idempotent. |
 | Rate limits | Token buckets per IP (authentication routes) and per user (writes, expensive reads, model calls). `429` with `Retry-After`. |
-| Long work | Backtests, optimizations and analyses are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. An agent run answers `202` with the run in status `running`; it has `agent_run` events and is not listed under `/jobs`. |
+| Long work | Backtests, optimizations, analyses and agent trials are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. An agent run answers `202` with the run in status `running`; it has `agent_run` events and is not listed under `/jobs`. |
 
 ### Operations that need `trade` as well
 
@@ -29,6 +29,7 @@ A token without `trade` must not cause orders on a detour. These operations answ
 | Resource | Scope | Needs `trade` as well | Does not need it |
 |---|---|---|---|
 | Agents | `ai` | creating one with autonomy `execute`, setting the autonomy to `execute`; for an agent whose autonomy is `execute`: `start`, `run`, and changing anything but its name | the same for an agent that only proposes, changing the autonomy to `propose`, `pause`, `stop`, deleting |
+| Agent trials | `ai` | starting one: it places orders on hidden simulated accounts | cancelling, deleting |
 | Bots | `quant` | creating one (also paused), activating, `run`; changing version, symbols or parameters of an active bot | renaming, changing a paused bot, pausing, stopping, deleting |
 | Proposals | `ai` | approving needs `trade` only | rejecting |
 
@@ -184,6 +185,10 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | `GET /agents` · `POST /agents` · `GET/PATCH/DELETE /agents/{id}` | trading agents |
 | `POST /agents/{id}/start` · `/pause` · `/stop` · `/run` | lifecycle; run once now |
 | `GET /agents/{id}/runs` · `GET /agents/{id}/runs/{run_id}` · `GET /agents/{id}/memories` · `DELETE /agents/{id}/memories/{memory_id}` | history, transcripts, journal |
+| `POST /agents/{id}/trials/plan` | what a trial would take: runs, estimated tokens and what the estimate rests on, allowance, training date. Stores nothing (scope `read`) |
+| `POST /agents/{id}/trials` | repeat the agent over one market (a job, `202`). `409 trial_active` while another one is not finished, `422 too_many_runs` |
+| `GET /agent-trials?agent_id=&comparable_to_id=` · `GET /agent-trials/{id}` · `GET /agent-trials/{id}/repetitions/{number}` | trials; curves, median and alternatives; orders and reports of one finished repetition. The seed of a generated market is in none of them |
+| `POST /agent-trials/{id}/cancel` · `DELETE /agent-trials/{id}` | stop (finished repetitions stay); delete |
 
 ### Jobs and events
 

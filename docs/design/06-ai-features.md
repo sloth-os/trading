@@ -198,7 +198,66 @@ An agent = instructions (the user’s strategy/persona in prose) + provider/mode
 Running an agent in a replay world over a historical window is the platform’s **agent backtest**. The UI states
 the caveat prominently: a model may already “know” the period from its training data, so historical agent
 results are optimistic; synthetic worlds avoid that leak. It also says that one run is a single sample and that the
-result is to be compared with holding the benchmark (`docs/research/02-prior-art.md` §4).
+result is to be compared with holding the benchmark (`docs/research/02-prior-art.md` §4). A **trial** repeats the
+agent and shows how far the results lie apart.
+
+### Trials: an agent repeated over one market
+
+A trial runs one agent 2 to 10 times over the same market and stores for every repetition the curve of equity, the
+orders, the figures and the reports of its runs. The market is history between two dates, or a generated one.
+
+* **Start.** A repetition begins at the close of the session before the first one, where the agent decides for the
+  first time; after that it decides at the close of every N-th session, not after the last one. `sessions` sessions make
+  `ceil(sessions / N)` runs.
+* **Frozen.** Instructions, configuration, model, the rules of the account and the comparison strategy are copied into
+  the row of the trial. The endpoint and parameters of the provider are fingerprinted; when they change, or when the
+  provider is removed or disabled, the trial stops. The copy trades with autonomy `execute`, because nobody could
+  approve a proposal there; the risk limits stay. After a drawdown stop the repetition goes on without decisions, with a
+  note.
+* **One engine.** Every repetition is a replay world with one account and one copy of the agent, stepped by
+  `ReplayService` and run by `AgentService`. The figures come from the functions of the simulator and of the backtests.
+* **Hidden.** Worlds with `trial_id` are out of every list, selector, quota, leaderboard and count, publish no event or
+  notification, and answer `404` on every route. This is the default: only code inside `hidden.inside(place)`
+  (`app.sim.hidden`) reaches the one world it names. The world is deleted in the transaction that stores its
+  repetition; leftovers of a crash are removed at the start of the server.
+* **Generated market.** A new secret seed per trial, the same for all its repetitions (`worlds.market_seed`, as in
+  competitions). It is in no answer and no log line. Another trial can use the same prices with `same_market_as_id`.
+* **Alternatives.** Holding the benchmark; holding the agent's symbols, bought once in equal parts; optionally a strategy
+  of the library. They are backtests over the same days and prices with the cash and trading rules of the account. The
+  engine keeps about 0.5 % of a full investment back for commissions. On a generated market a strategy without
+  generated symbols trades the symbols of the agent.
+* **What is shown.** Median, lowest and highest value of return, largest decline, trades and costs from two finished
+  repetitions on, and in how many repetitions the agent earned more than each alternative. Nothing is called
+  significant: the repetitions are few and cover one period. Two trials with the same market, days, rhythm and cash can be
+  laid over each other.
+* **Job.** Kind `agent_trial`, one unfinished trial per user, up to four at a time in a lane of their own, so that they do not hold
+  up backtests. A finished repetition is a checkpoint: after a restart only the interrupted one starts again, and a
+  repetition that is interrupted twice ends the trial. Cancelling takes effect within seconds, also during a model
+  request. A trial ends as `stopped`, with the reason and its finished repetitions, when today's allowance on a shared
+  model is used up, the provider is gone, or three runs in a row fail. Disabling or deleting the user ends it.
+* **Before the start** the plan names the number of runs, the tokens (the average of this agent's finished runs with the
+  same model, otherwise the budget per run as an upper bound), what is left of today's allowance, and the training date.
+
+| Setting | Default | |
+|---|---:|---|
+| `SQ_MAX_AGENT_TRIALS_PER_USER` | 1 | unfinished trials per user |
+| `SQ_MAX_AGENT_TRIAL_RUNS` | 300 | runs of the agent in one trial |
+| `SQ_MAX_AGENT_TRIAL_SESSIONS` | 260 | sessions of a repetition |
+
+### Training date
+
+The owner of a provider can enter the month up to which its default model was trained; the protocols do not report it.
+Changing the default model removes it. One function, `training_mark`, compares it with a period, and agents in replay
+worlds, their runs and trials carry the result:
+
+| State | Meaning |
+|---|---|
+| `after` | the first day comes after the end of that month |
+| `known` | the last day is not later than the end of that month |
+| `partly` | the month ends inside the period |
+| `unknown` | nobody entered a month for this model |
+| `generated` | generated prices, which no model can know |
+| `untrained` | the demo model, which follows fixed rules |
 
 ### Limits (defaults, admin-configurable)
 

@@ -66,11 +66,11 @@ account) and a form library. Internationalization is **deferred**: all interface
 | Strategies | library with templates and the public gallery; editor with three synchronized views — **AI builder** (describe the idea, review the generated spec and its explanation), **form** (universe, parameters, indicators, entry/exit rules, sizing, risk) and **JSON**; live validation with issues linked to fields; version history; fork |
 | Backtests | run form (symbols, period, capital, account kind, costs, benchmark); result page with metric tiles, equity versus benchmark, drawdown, monthly-returns heat map, trade list with markers on the price chart, per-symbol contribution, warnings; optimization runs with in-sample / out-of-sample table, parameter heat map and overfitting warnings; walk-forward analyses with the number of windows and runs shown while the form is filled in, a verdict in words, the joined out-of-sample curve, the table of windows and the path of each parameter |
 | Bots | deployments of a strategy version on an account: status, last signals, run log, pause/resume |
-| AI | copilot conversations (streaming text, visible tool calls, trade proposals to approve or reject), with an inbox for proposals; analyst reports (signal card with confidence and horizon, evidence, risks, the data pack used); trading agents (instructions, universe, schedule, autonomy level, risk limits, journal, run transcripts, pause) |
+| AI | copilot conversations (streaming text, visible tool calls, trade proposals to approve or reject), with an inbox for proposals; analyst reports (signal card with confidence and horizon, evidence, risks, the data pack used); trading agents (instructions, universe, schedule, autonomy level, risk limits, journal, run transcripts, pause); trials (*Repeat and compare*: form with the tokens it will take, progress, median and range, counts against the alternatives, one thin line per repetition, two trials over each other, list) |
 | Settings | profile and password; **model providers** (presets, protocol, base URL with the effective request URL, key, model, connection test, capability check, default); API tokens with their end; sessions; the password again for a token, a new e-mail address and the password itself, with the reason; appearance, with the switch for remarks in the order ticket |
 | Admin | users (role, status, token allowance, sessions, password reset) and invites, registration mode, shared model providers, their use per user and quotas, market-data source status, jobs, audit log with failed sign-ins. Resetting a password and giving the administrator role ask for the administrator's own |
 
-Every long operation (backtest, optimization, analysis, agent run) is a job: the page shows progress from the
+Every long operation (backtest, optimization, analysis, agent run, trial) is a job: the page shows progress from the
 event stream and stays usable; results are addressable by URL.
 
 ## 4. Data flow
@@ -114,7 +114,8 @@ Rules applied to every visualization:
   surfaces; text always uses text colours, never series colours.
 * Gains and losses are never encoded by colour alone: values carry a sign and an arrow. The up/down colour
   convention is a user preference (green-up/red-down or red-up/green-down).
-* Thin marks, hairline grids, a legend whenever there are two or more series, crosshair and tooltip on every
+* Thin marks, hairline grids, a legend whenever there are two or more series (lines that are read as a group, such as the
+  repetitions of a trial, are thin and share one entry), crosshair and tooltip on every
   time series, and a table view of the underlying data for accessibility.
 * New data does not move the view: a chart follows the newest bar only while that bar is visible.
 

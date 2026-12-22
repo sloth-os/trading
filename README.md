@@ -33,7 +33,7 @@ paper trading; benchmark comparison; parameter search with a held-out period and
 ![Report of a backtest with return, risk and trade statistics](docs/images/backtest.png)
 
 **AI, with your own endpoint.** A copilot that uses the platform's tools, an analyst, a strategy builder and scheduled agents, over any
-OpenAI-compatible or Claude-compatible API. A scripted demo model is built in, so everything can be tried without a key.
+OpenAI-compatible or Claude-compatible API. An agent can be repeated over the same market, to see how much of its result was chance. A scripted demo model is built in, so everything can be tried without a key.
 
 ![The copilot proposing an order that waits for approval](docs/images/copilot.png)
 

@@ -115,9 +115,37 @@ remember what happened in a historical period, so its record there is too good, 
 that problem, nor does a period that begins after the model was trained.
 
 **One run through a period is one sample.** Studies that repeated the same model with the same prompt on the same data got very different trades and
-returns. Before you believe a result, let the agent live through the same period several times, each time in a new world and a new account, and look
-at the spread. Then compare it with the benchmark in the report of the account: an agent that does not beat simply holding the index has only cost
+returns. Before you believe a result, use *Repeat and compare* (below) and look at the spread. An agent that does not beat simply holding the index has only cost
 tokens. The [research report](../research/02-prior-art.md#4-language-models-that-analyse-or-trade) lists the evidence.
+
+### Repeat and compare
+
+**Repeat and compare** on the page of an agent repeats it 2 to 10 times over the same market, as it is at that moment, and shows how far the results lie
+apart. Your accounts, the journal of the agent and its schedule are not touched.
+
+1. Choose the market: history between two dates, or a **generated market** that no model can know. Choose how often the agent decides (every N
+   sessions) and, if you like, one of your strategies as a comparison.
+2. Read what it will take before you start: the number of runs, the tokens, and what is left of today's allowance when the model is shared. The tokens
+   are an average once this agent has finished runs with the same model; until then they are an upper bound. A trial has at most 300 runs and 260 sessions
+   unless the operator changed that, and you can have one at a time.
+3. Start. You can leave the page. Cancelling keeps the repetitions that are finished.
+
+An agent that normally proposes places its orders itself in a trial, because nobody could approve them there. The same risk limits apply.
+
+The result is a **median and a range** (lowest to highest) of return, largest decline, trades and costs, and a count: in how many repetitions the
+agent earned more than holding the benchmark, than holding its own symbols in equal parts, and than your strategy. Open a repetition to read its reports
+and orders.
+
+**What it does not show.** A few repetitions over one period say how much of the result was chance in the answers of the model. They do not say how
+the agent would do in another period, and a difference between two medians whose ranges overlap may turn around when you repeat it. The demo model
+always answers the same, so its range is zero.
+
+**Two models, or two wordings.** Open a trial, choose an agent under *Lay another trial over this one* and press *Go on*: it is repeated over the same market,
+days, rhythm and cash, and both are shown together. To compare two wordings, change the instructions of the agent first; a finished trial keeps the old ones.
+
+**Training date.** Enter the month in which the training data of your model ends under *Training data until* in the form of the provider; its maker states it,
+no endpoint reports it. Agents in replay worlds, their runs and trials then say whether the period is known to the model. The date belongs to the
+default model of the provider: an agent that names another model is marked as not known.
 
 ### Limits of an agent
 
