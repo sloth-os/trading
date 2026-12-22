@@ -455,3 +455,20 @@ async def test_tool_calls_of_a_model_that_was_replaced_are_not_executed(settings
     assert [call.id for call in result.message.tool_calls] == (["toolu_new"] if again else [])
     assert result.stop_reason is (StopReason.TOOL_USE if again else StopReason.END)
     assert result.text == "Taking over."
+
+
+async def test_ids_repeated_by_another_server_are_sent_as_distinct_calls(settings: Settings) -> None:
+    """A server that sends no ids gets call_0 in every turn. Claude refuses a history with repeated ids."""
+    messages = [Message.user("Go")]
+    for turn in range(3):
+        call = ToolCallPart(id="call_0", name="get_quote", args={"symbol": f"S{turn}", "limit": 1})
+        answer = ToolResultPart(tool_call_id="call_0", name="get_quote", content=f"result {turn}")
+        messages += [Message(role="assistant", parts=[call]), Message(role="tool", parts=[answer])]
+    upstream = Upstream(anthropic_text())
+    await client_for(settings, upstream).complete(LLMRequest(messages=messages))
+    blocks = [block for message in upstream.body["messages"] for block in message["content"] if isinstance(block, dict)]
+    calls = [block for block in blocks if block["type"] == "tool_use"]
+    results = [block for block in blocks if block["type"] == "tool_result"]
+    assert len({call["id"] for call in calls}) == 3
+    assert [call["id"] for call in calls] == [result["tool_use_id"] for result in results]
+    assert [call["input"]["symbol"] for call in calls] == ["S0", "S1", "S2"]

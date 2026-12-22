@@ -390,3 +390,21 @@ def test_anthropic_complete_bodies_fallback_blocks_and_usage_iterations() -> Non
     )
     assert plain is not None and plain.total_input == 1050 and plain.reasoning_tokens == 200
     assert usage_from_anthropic({}) is None
+
+
+def test_calls_that_share_an_id_become_distinct() -> None:
+    """Results are matched to calls by id: with one id for two calls, one result would be lost."""
+    accumulator = OpenAIStreamAccumulator()
+    calls = [
+        {"index": index, "id": "same", "function": {"name": "get_quote", "arguments": f'{{"symbol":"S{index}"}}'}}
+        for index in range(3)
+    ]
+    events = accumulator.feed(
+        {"choices": [{"index": 0, "delta": {"tool_calls": calls}, "finish_reason": "tool_calls"}]}
+    )
+    events += accumulator.finish()
+    ends = [event for event in events if event.type == "tool_end"]
+    assert len({event.id for event in ends}) == 3 and [event.args for event in ends] == [
+        {"symbol": f"S{index}"} for index in range(3)
+    ]
+    assert [call["id"] for call in accumulator.native_message()["tool_calls"]] == [event.id for event in ends]

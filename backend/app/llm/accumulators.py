@@ -201,6 +201,8 @@ def _text_events(think: ThinkTagFilter | None, text: str) -> list[StreamEvent]:
 class _OpenAICall:
     index: int
     id: str = ""
+    #: The id as the server sent it, to recognise later deltas of the call.
+    given_id: str = ""
     name: str = ""
     arguments: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
@@ -318,13 +320,13 @@ class OpenAIStreamAccumulator:
         last = max(self._calls) if self._calls else None
         if isinstance(index, int) and not isinstance(index, bool):
             existing = self._calls.get(index)
-            if existing is not None and new_id and existing.id and new_id != existing.id:
+            if existing is not None and new_id and existing.given_id and new_id != existing.given_id:
                 index = (last if last is not None else -1) + 1
         elif last is None:
             index = 0
         else:
             current = self._calls[last]
-            starts_new = bool(new_id and new_id != current.id) or bool(function.get("name") and not new_id)
+            starts_new = bool(new_id and new_id != current.given_id) or bool(function.get("name") and not new_id)
             index = last + 1 if starts_new else last
         slot = self._calls.get(index)
         if slot is None:
@@ -336,7 +338,7 @@ class OpenAIStreamAccumulator:
         slot = self._slot(call, function)
         events: list[StreamEvent] = []
         if isinstance(call.get("id"), str) and call["id"] and not slot.started:
-            slot.id = call["id"]
+            slot.id = slot.given_id = call["id"]
         for key, value in call.items():
             if key not in ("index", "id", "type", "function") and value is not None:
                 slot.extra.setdefault(key, value)
@@ -358,6 +360,8 @@ class OpenAIStreamAccumulator:
         slot.started = True
         if not slot.id:
             slot.id = f"call_{slot.index}"
+        while any(other.id == slot.id for other in self._calls.values() if other is not slot):
+            slot.id = f"{slot.id}_{slot.index}"  # results are matched to calls by id
         return StreamEvent("tool_start", index=slot.index, id=slot.id, name=slot.name)
 
     # ------------------------------------------------------------------ finishing

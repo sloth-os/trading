@@ -161,27 +161,30 @@ class SafeIds:
     """Tool-call ids while rendering a history.
 
     Ids of natively replayed turns are used as they are. Ids of turns rebuilt from normalized parts may
-    come from another provider: they are kept when every server accepts their shape and replaced
-    consistently otherwise.
+    come from another provider: they are kept when every server accepts their shape and no earlier turn
+    has used them (a server that sends no ids repeats itself in every turn), and replaced otherwise. A
+    result belongs to the latest call with its id: it directly follows that call's turn.
     """
 
     def __init__(self) -> None:
         self._ids: dict[str, str] = {}
+        self._sent: set[str] = set()
         self._replaced = 0
 
     def native(self, call_id: str) -> None:
         """Register the id of a natively replayed call."""
         self._ids[call_id] = call_id
+        self._sent.add(call_id)
 
     def rebuilt(self, call_id: str) -> str:
-        """The id to send for a rebuilt call."""
-        if call_id not in self._ids:
-            if _SAFE_ID.match(call_id):
-                self._ids[call_id] = call_id
-            else:
-                self._ids[call_id] = f"call_{self._replaced}"
-                self._replaced += 1
-        return self._ids[call_id]
+        """The id to send for a rebuilt call; ask once per call."""
+        chosen = call_id
+        while chosen in self._sent or not _SAFE_ID.match(chosen):
+            chosen = f"call_{self._replaced}"
+            self._replaced += 1
+        self._ids[call_id] = chosen
+        self._sent.add(chosen)
+        return chosen
 
     def known(self, call_id: str) -> bool:
         return call_id in self._ids
