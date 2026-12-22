@@ -14,6 +14,7 @@ from __future__ import annotations
 import itertools
 import math
 import random
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Executor, Future, as_completed
 from dataclasses import dataclass, replace
@@ -237,19 +238,15 @@ def parameter_grid(spec: StrategySpec, ranges: Mapping[str, ParamRange] | None =
             chosen[name] = ParamRange(min=param.min, max=param.max, step=step)
     grid: dict[str, list[float]] = {}
     for name, span in chosen.items():
-        count = math.floor((span.max - span.min) / span.step + 1e-9) + 1
-        if count > MAX_VALUES_PER_PARAM:
+        steps = (span.max - span.min) / span.step + 1e-9
+        if not steps < MAX_VALUES_PER_PARAM:
             raise OptimizationError(
-                f"the range of {name!r} has {count} values; use a larger step (at most {MAX_VALUES_PER_PARAM} values)"
+                f"the range of {name!r} has {steps + 1:.0f} values; use a larger step (at most {MAX_VALUES_PER_PARAM} "
+                "values)"
             )
         integer = spec.params[name].type == "int"
-        values: list[float] = []
-        for k in range(count):
-            value = span.min + k * span.step
-            number: float = round(value) if integer else round(value, 10)
-            if number not in values:
-                values.append(number)
-        grid[name] = values
+        values = (span.min + k * span.step for k in range(math.floor(steps) + 1))
+        grid[name] = list(dict.fromkeys(round(value) if integer else round(value, 10) for value in values))
     if not grid:
         raise OptimizationError(
             "nothing to optimize: give at least one parameter a search range (min, max and step in the spec, "
@@ -266,7 +263,15 @@ def _parameter_sets(grid: Mapping[str, list[float]], max_trials: int, seed: int)
     total = math.prod(sizes)
     if total <= max_trials:
         return [dict(zip(names, combo, strict=True)) for combo in itertools.product(*(grid[n] for n in names))], "grid"
-    picks = random.Random(seed).sample(range(total), max_trials)  # noqa: S311 - a reproducible search, not security
+    rng = random.Random(seed)  # noqa: S311 - a reproducible search, not security
+    if total <= sys.maxsize:
+        picks = rng.sample(range(total), max_trials)
+    else:  # more combinations than a range can index: repetitions are practically impossible, but excluded
+        picks = []
+        while len(picks) < max_trials:
+            pick = rng.randrange(total)
+            if pick not in picks:
+                picks.append(pick)
     sets: list[dict[str, float]] = []
     for pick in picks:
         combo: dict[str, float] = {}

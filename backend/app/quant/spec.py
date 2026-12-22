@@ -29,7 +29,7 @@ _NAME_RE = re.compile(NAME_PATTERN)
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class ParamSpec(_Model):

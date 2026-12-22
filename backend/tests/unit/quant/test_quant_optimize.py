@@ -18,6 +18,7 @@ from app.quant.optimize import (
     OptimizationError,
     SegmentStats,
     TrialBatch,
+    _parameter_sets,
     parameter_grid,
     run_optimization,
     run_trial_batch,
@@ -320,3 +321,22 @@ def test_config_defaults_to_the_backtest_of_the_optimization_request():
         run_optimization(spec(), None, options(), data).to_dict()
         == run_optimization(spec(), CONFIG, options(), data).to_dict()
     )
+
+
+def test_a_grid_larger_than_any_index_is_sampled():
+    # Twelve parameters of 101 values: 101^12 combinations do not fit a machine integer.
+    parsed = StrategySpec.model_validate(
+        spec(**{f"p{i}": {"value": 1, "min": 0, "max": 100, "step": 1} for i in range(12)})
+        | {"signals": {"long_entry": "close > p0"}}
+    )
+    grid = parameter_grid(parsed)
+    sets, method = _parameter_sets(grid, 50, seed=3)
+    assert method == "random" and len({tuple(item.values()) for item in sets}) == 50
+    assert sets == _parameter_sets(grid, 50, seed=3)[0]
+    assert all(item[name] in grid[name] for item in sets for name in grid)
+
+
+def test_a_step_that_is_lost_in_the_range_is_refused():
+    parsed = StrategySpec.model_validate(spec(p={"value": 1}) | {"signals": {"long_entry": "close > p"}})
+    with pytest.raises(OptimizationError, match="use a larger step"):
+        parameter_grid(parsed, {"p": ParamRange(min=0, max=1e300, step=1e-300)})

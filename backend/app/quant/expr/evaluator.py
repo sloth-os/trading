@@ -7,7 +7,7 @@ structure, so a sub-expression shared by several indicators and signals is compu
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 import numpy as np
@@ -15,7 +15,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from app.quant.expr import ops
 from app.quant.expr.catalog import CATALOG, PRICE_FIELD_NAMES, RESERVED_NAMES, TIMESTAMP_FIELD, ParamKind
-from app.quant.expr.errors import ExprError
+from app.quant.expr.errors import EvaluationStopped, ExprError
 from app.quant.expr.functions import IMPLEMENTATIONS
 from app.quant.expr.nodes import Binary, Bool, BoolOp, Call, Compare, Name, Node, Num, Unary
 from app.quant.expr.ops import BoolArray, FloatArray, Value
@@ -49,7 +49,7 @@ class EvalContext:
     thread-safe; use one per symbol and worker.
     """
 
-    __slots__ = ("_cache", "_checked", "_fields", "_named", "_params", "_ts", "size")
+    __slots__ = ("_cache", "_checked", "_fields", "_named", "_params", "_should_stop", "_ts", "size")
 
     def __init__(
         self,
@@ -62,7 +62,9 @@ class EvalContext:
         ts: ArrayLike | None = None,
         params: Mapping[str, float] | None = None,
         series: Mapping[str, ArrayLike] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> None:
+        self._should_stop = should_stop
         columns = {"open": open, "high": high, "low": low, "close": close, "volume": volume}
         self._fields: dict[str, FloatArray] = {name: _float_column(name, values) for name, values in columns.items()}
         self.size: int = self._fields["close"].shape[0]
@@ -90,7 +92,10 @@ class EvalContext:
         bars: Bars,
         params: Mapping[str, float] | None = None,
         series: Mapping[str, ArrayLike] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> EvalContext:
+        """The context of one symbol's bars. ``should_stop`` is asked before every function call; when it
+        returns true the evaluation ends with :class:`EvaluationStopped`."""
         return cls(
             open=bars.open,
             high=bars.high,
@@ -100,6 +105,7 @@ class EvalContext:
             ts=bars.ts,
             params=params,
             series=series,
+            should_stop=should_stop,
         )
 
     @property
@@ -176,6 +182,10 @@ class EvalContext:
             return self.field(identifier)
         raise ExprError(f"unknown name {identifier!r}", node.pos)
 
+    def raise_if_stopped(self) -> None:
+        if self._should_stop is not None and self._should_stop():
+            raise EvaluationStopped()
+
     def cached(self, node: Node) -> Value | None:
         return self._cache.get(node)
 
@@ -243,6 +253,7 @@ def _compute(node: Node, ctx: EvalContext) -> Value:
 
 
 def _call(node: Call, ctx: EvalContext) -> Value:
+    ctx.raise_if_stopped()
     fn = CATALOG[node.name]
     arguments: list[Any] = [ctx.timestamps(node) if name == TIMESTAMP_FIELD else ctx.field(name) for name in fn.fields]
     for param, arg in zip(fn.params, node.args, strict=False):

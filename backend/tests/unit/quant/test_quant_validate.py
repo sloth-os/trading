@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import copy
+import time
 from typing import Any
 
 import pytest
 
+from app.quant import validate
 from app.quant.spec import StrategySpec
 from app.quant.validate import Issue, has_errors, validate_spec
 
@@ -212,3 +214,30 @@ def test_short_take_profit_of_100_percent_is_an_error():
 def test_every_rule_path_is_reported(field):
     issues = issues_for(lambda s: s["signals"].update({field: "close >"}))
     assert find(issues, f"$.signals.{field}").level == "error"
+
+
+def test_the_dry_run_ends_after_its_time_budget(monkeypatch):
+    # 200 rank windows of 2400 bars on 50 symbols: without a budget this valid spec took half a minute.
+    monkeypatch.setattr(validate, "SAMPLE_SECONDS", 0.05)
+    document = {
+        "name": "slow",
+        "universe": [f"S{i}" for i in range(50)],
+        "indicators": {f"i{k}": " + ".join(f"pct_rank(close * {k + 1}.{j}, 2400)" for j in range(5)) for k in range(4)},
+        "signals": {"long_entry": "i0 + i1 + i2 + i3 > 400", "long_exit": "i0 < 10"},
+    }
+    started = time.monotonic()
+    issues = validate_spec(document)
+    assert time.monotonic() - started < 5.0
+    assert not has_errors(issues)
+    assert any("take too long" in issue.message for issue in issues)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_numbers_of_a_spec_are_finite(value):
+    document = {"name": "x", "universe": ["AAA"], "signals": {"long_entry": "close > p", "long_exit": "close < p"}}
+    assert has_errors(validate_spec(document | {"params": {"p": {"value": 1, "max": value}}}))
+    assert has_errors(
+        validate_spec(
+            document | {"params": {"p": {"value": 1}}, "sizing": {"method": "fixed_notional", "value": value}}
+        )
+    )

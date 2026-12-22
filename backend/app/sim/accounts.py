@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, Final
 
 from sqlalchemy import delete, func, select
@@ -164,7 +164,7 @@ def validate_settings(raw: dict[str, Any] | None, *, kind: str, limits: Settings
     raw.setdefault("max_open_orders", min(AccountSettings().max_open_orders, limits.max_open_orders_per_account))
     try:
         settings = AccountSettings.from_dict(raw)
-    except (ValueError, TypeError, InvalidOperation, KeyError, AttributeError) as exc:
+    except (ValueError, TypeError, ArithmeticError, KeyError, AttributeError) as exc:
         raise _invalid("settings", "The settings contain a value that is not a number.") from exc
 
     model = settings.commission

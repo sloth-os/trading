@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -40,6 +40,7 @@ from app.engine.types import (
 from app.marketdata.types import SECONDS_PER_DAY, BarData, date_to_epoch
 from app.quant.compiler import RANK_RULE, Compiled, Issue, SpecError, compile_strategy, require_spec
 from app.quant.expr import EvalContext, Node, TypeEnv, analyze, evaluate
+from app.quant.metrics import periods_per_year
 from app.quant.spec import MAX_SYMBOLS, SYMBOL_PATTERN, Rebalance, Risk, StrategySpec
 
 FloatArray = NDArray[np.float64]
@@ -52,6 +53,8 @@ BUYING_POWER_HEADROOM = 0.995
 MIN_ENTRY_SHARE = 0.5
 #: Rebalance differences smaller than this fraction of equity are not traded.
 MIN_REBALANCE_FRACTION = 0.0005
+#: Longest time an exchange stays closed (after 11 September 2001: six days).
+MAX_CLOSURE_DAYS = 7
 #: Largest stop distance, as a fraction of the entry price, that a bracket can express.
 MAX_BRACKET_PCT = 0.95
 
@@ -168,6 +171,9 @@ class SymbolData:
 
     symbol: str
     has_bar: BoolArray
+    #: The symbol's market held a session. False for an exchange-traded instrument on the weekends and
+    #: holidays that only a 24x7 instrument of the same strategy has bars for.
+    session: BoolArray
     open: FloatArray
     high: FloatArray
     low: FloatArray
@@ -260,7 +266,7 @@ class StrategyRunner:
 
     # ---- prepare ------------------------------------------------------------------------------------
 
-    def prepare(self, bars: Mapping[str, BarData]) -> Prepared:
+    def prepare(self, bars: Mapping[str, BarData], *, should_stop: Callable[[], bool] | None = None) -> Prepared:
         """Evaluate every indicator and rule on ``bars`` and align the results.
 
         The master calendar is the sorted union of the traded symbols' bar keys. Each symbol is evaluated
@@ -268,10 +274,15 @@ class StrategyRunner:
         master calendar. Indicators bound to a fixed symbol are evaluated on that symbol and carried to
         every other symbol by date: a bar sees the latest reference bar keyed at or before it. A symbol
         without bars is kept as an empty series and never trades.
+
+        When ``should_stop`` returns true the evaluation ends with
+        :class:`~app.quant.expr.EvaluationStopped`.
         """
         compiled = self._compiled
         series = {symbol: _checked_bars(symbol, bars.get(symbol)) for symbol in self.data_symbols}
-        contexts = {symbol: EvalContext.from_bars(data, self.params) for symbol, data in series.items()}
+        contexts = {
+            symbol: EvalContext.from_bars(data, self.params, should_stop=should_stop) for symbol, data in series.items()
+        }
         envs = {symbol: TypeEnv(self.params) for symbol in series}
         plotted: dict[str, dict[str, FloatArray]] = {symbol: {} for symbol in self.traded_symbols}
 
@@ -302,8 +313,11 @@ class StrategyRunner:
 
         stamps = [series[symbol].ts for symbol in self.traded_symbols if len(series[symbol])]
         master: IntArray = np.unique(np.concatenate(stamps)).astype(np.int64) if stamps else np.empty(0, dtype=np.int64)
+        sessions = _sessions(series, master)
         data = {
-            symbol: self._symbol_data(series[symbol], contexts[symbol], envs[symbol], master, plotted[symbol])
+            symbol: self._symbol_data(
+                series[symbol], contexts[symbol], envs[symbol], master, sessions[symbol], plotted[symbol]
+            )
             for symbol in self.traded_symbols
         }
         return Prepared(
@@ -311,7 +325,13 @@ class StrategyRunner:
         )
 
     def _symbol_data(
-        self, bars: BarData, ctx: EvalContext, env: TypeEnv, master: IntArray, plotted: Mapping[str, FloatArray]
+        self,
+        bars: BarData,
+        ctx: EvalContext,
+        env: TypeEnv,
+        master: IntArray,
+        session: BoolArray,
+        plotted: Mapping[str, FloatArray],
     ) -> SymbolData:
         compiled = self._compiled
         size = len(bars)
@@ -355,6 +375,7 @@ class StrategyRunner:
         return SymbolData(
             symbol=bars.symbol,
             has_bar=has_bar,
+            session=session,
             open=_place(np.asarray(bars.open, dtype=np.float64), positions, total),
             high=_place(np.asarray(bars.high, dtype=np.float64), positions, total),
             low=_place(np.asarray(bars.low, dtype=np.float64), positions, total),
@@ -432,7 +453,7 @@ class StrategyRunner:
                 exit_key = "long_exit" if position.qty > 0 else "short_exit"
                 reasons = [exit_key] if _flag(data, exit_key, index) else []
                 holding_limit = spec.risk.max_holding_bars
-                if holding_limit is not None and _bars_held(prepared, index, position.opened_ts) >= holding_limit:
+                if holding_limit is not None and _bars_held(prepared, data, index, position.opened_ts) >= holding_limit:
                     reasons.append(TAG_TIME_STOP)
                 if reasons:
                     decision.fired[symbol] = reasons
@@ -535,6 +556,8 @@ class StrategyRunner:
         state = decision.state
         if not _rebalance_due(prepared, index, rebalance, state.get("last_rebalance_ts")):
             return
+        if not all(prepared.data[symbol].session[index] for symbol in prepared.traded):
+            return  # a weekend or holiday of an exchange: due on the next bar on which every market is open
         if not any(prepared.data[symbol].ready[index] for symbol in prepared.symbols):
             decision.notes.append("rebalance postponed: no symbol of the universe has enough history yet")
             return
@@ -553,6 +576,8 @@ class StrategyRunner:
             held = position.qty if position is not None else 0.0
             if held < 0:
                 decision.notes.append(f"{symbol}: short position left alone (rebalance mode is long-only)")
+            elif held > 0 and not prepared.data[symbol].has_bar[index]:
+                decision.notes.append(f"{symbol}: no bar on this date, the position is left for the next rebalance")
             elif math.isfinite(mark) and mark > 0:
                 gaps.append((symbol, held, mark, equity * weights.get(symbol, 0.0) - held * mark))
 
@@ -697,10 +722,11 @@ def _close_intent(symbol: str, position: PositionView, data: SymbolData, index: 
     )
 
 
-def _bars_held(prepared: Prepared, index: int, opened_ts: int) -> int:
-    """Bars a position has been held at the close of ``index``, counting the bar it was opened on."""
+def _bars_held(prepared: Prepared, data: SymbolData, index: int, opened_ts: int) -> int:
+    """Bars of the symbol a position has been held at the close of ``index``, counting the bar it was
+    opened on. Dates on which only other symbols have a bar do not count."""
     entry = int(np.searchsorted(prepared.ts, opened_ts, side="right")) - 1
-    return index - max(entry, 0) + 1
+    return int(np.count_nonzero(data.has_bar[max(entry, 0) : index + 1]))
 
 
 def _stop_distance(risk: Risk, data: SymbolData, index: int, price: float) -> float | None:
@@ -765,6 +791,26 @@ def _checked_bars(symbol: str, bars: BarData | None) -> BarData:
     if len(bars) > 1 and not bool(np.all(np.diff(bars.ts) > 0)):
         raise ValueError(f"bars of {symbol} are not strictly ascending by time")
     return bars
+
+
+def _sessions(series: Mapping[str, BarData], master: IntArray) -> dict[str, BoolArray]:
+    """The dates of the master calendar on which each symbol's market held a session.
+
+    A 24x7 instrument (recognized by its weekend bars) has one every day. The others share the exchange
+    calendar: a date on which none of them has a bar is a weekend or holiday, unless their last bar is
+    longer ago than any exchange holiday, which means that their data has ended.
+    """
+    exchange_traded = {
+        symbol: bars.ts for symbol, bars in series.items() if len(bars) and periods_per_year(bars.ts) != 365
+    }
+    always = np.ones(len(master), dtype=np.bool_)
+    if not exchange_traded:
+        return dict.fromkeys(series, always)
+    calendar = np.unique(np.concatenate(list(exchange_traded.values())))
+    latest = np.searchsorted(calendar, master, side="right") - 1
+    age = master - calendar[np.maximum(latest, 0)]
+    exchange_open = (latest < 0) | (age == 0) | (age > MAX_CLOSURE_DAYS * SECONDS_PER_DAY)
+    return {symbol: exchange_open if symbol in exchange_traded else always for symbol in series}
 
 
 def _as_series(values: Any, size: int) -> NDArray[Any]:

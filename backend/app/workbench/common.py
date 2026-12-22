@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Final
@@ -20,6 +21,7 @@ __all__ = [
     "ACTIVE_RUN_STATUSES",
     "InvalidStrategy",
     "check_spec",
+    "check_spec_in_thread",
     "issue_dicts",
     "json_safe",
     "known_symbols",
@@ -79,6 +81,13 @@ def check_spec(spec: Mapping[str, Any], known: Collection[str] | None = None) ->
     if has_errors(issues):
         raise InvalidStrategy(issues)
     return require_spec(spec), issues
+
+
+async def check_spec_in_thread(
+    spec: Mapping[str, Any], known: Collection[str] | None = None
+) -> tuple[StrategySpec, list[Issue]]:
+    """:func:`check_spec` outside the event loop: trying the rules on sample data can take a second or two."""
+    return await asyncio.to_thread(check_spec, spec, known)
 
 
 def json_safe(value: Any) -> Any:

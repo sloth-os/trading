@@ -20,7 +20,9 @@ from app.jobs.procpool import ProcessCanceled, ProcessCrashed, ProcessRunner, Pr
 from app.jobs.runner import JobCanceled, JobContext, JobRunner
 from app.marketdata.api import MarketData
 from app.quant import BacktestConfig, SpecError, StrategyRunner
-from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec, reconcile_with_job, spec_error
+from app.quant.compiler import require_spec
+from app.sim.accounts import validate_settings
+from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec_in_thread, reconcile_with_job, spec_error
 from app.workbench.data import check_window, load_run_data
 from app.workbench.strategies import StrategyService
 from app.workbench.workers import backtest_worker
@@ -168,12 +170,13 @@ class BacktestService:
         document, strategy_id, strategy_version = await resolve_run_spec(
             self._strategies, user_id, spec=spec, strategy_id=strategy_id, version=version
         )
-        parsed, _warnings = check_spec(document)
+        parsed, _warnings = await check_spec_in_thread(document)
         try:
             StrategyRunner(parsed, config.params, symbols=config.symbols)
         except SpecError as exc:
             raise spec_error(exc) from None
         check_window(config, self._today())
+        validate_settings(config.settings, kind=config.account_kind, limits=self._settings())
         async with self._db.write_session() as session:
             row = Backtest(
                 user_id=user_id,
@@ -318,7 +321,7 @@ class BacktestService:
         try:
             try:
                 async with asyncio.timeout_at(deadline):
-                    data = await load_run_data(self._market_data, check_spec(spec)[0], config)
+                    data = await load_run_data(self._market_data, require_spec(spec), config)
                 job.raise_if_canceled()
                 await report(DATA_SHARE, "Market data loaded.")
                 result = await self._processes.run(

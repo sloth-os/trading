@@ -42,6 +42,7 @@ from app.engine.types import (
     Side,
 )
 from app.marketdata.types import SECONDS_PER_DAY, ActionData, BarData, date_to_epoch, epoch_to_date
+from app.quant.expr import EvaluationStopped
 from app.quant.metrics import compute_metrics, drawdown_series, monthly_returns
 from app.quant.results import (
     EXIT_REASONS,
@@ -111,7 +112,10 @@ def run_backtest(
     there is nothing to test.
     """
     runner = StrategyRunner(spec, config.params, symbols=config.symbols)
-    prepared = runner.prepare(bars)
+    try:
+        prepared = runner.prepare(bars, should_stop=should_cancel)
+    except EvaluationStopped:
+        raise BacktestCancelled("the backtest was cancelled") from None
     first, last = _window(prepared, config)
     try:
         settings = AccountSettings.from_dict(config.settings)
@@ -150,7 +154,8 @@ def run_backtest(
 
         marks = _marks_at(prepared, index, state.positions)
         if state.kind == "margin":
-            days = (stamp - int(prepared.ts[index - 1])) // SECONDS_PER_DAY if index > first else 0
+            # Like the simulator: today's close is financed until the next bar.
+            days = (int(prepared.ts[index + 1]) - stamp) // SECONDS_PER_DAY if index < last else 0
             book.accrue_financing(state, marks, days, ts, effects)
             valuation = book.evaluate_margin(state, instrument_map, marks, ts, effects, liquidate=True)
         else:
@@ -160,7 +165,8 @@ def run_backtest(
         exposure[offset] = float(valuation.gross_value / valuation.equity) if valuation.equity > 0 else 0.0
 
         seen_events = len(effects.events)
-        book.end_of_bar(state, ts, effects)
+        no_session = {symbol for symbol in prepared.traded if not prepared.data[symbol].session[index]}
+        book.end_of_bar(state, ts, effects, closed=no_session)
         if len(effects.events) != seen_events or effects.new_orders:
             valuation = book.valuation(state, marks)  # expiries and liquidation orders change buying power
 
@@ -399,6 +405,10 @@ class _Journal:
             return "liquidation"
         return str(order.meta.get("tag", ""))
 
+    def _bars_held(self, symbol: str, lot: _Lot, index: int) -> int:
+        """Bars of the symbol after the one the position was opened on."""
+        return int(np.count_nonzero(self._prepared.data[symbol].has_bar[lot.entry_index + 1 : index + 1]))
+
     def _on_fill(self, fill: Fill, index: int, stamp: int) -> None:
         reason = self._reason(fill.order_id)
         buy = fill.side is Side.BUY
@@ -450,7 +460,7 @@ class _Journal:
                 qty=float(closing),
                 pnl=float(net),
                 return_pct=float(div(net, entry_cost)) if entry_cost > 0 else 0.0,
-                bars_held=index - lot.entry_index,
+                bars_held=self._bars_held(fill.symbol, lot, index),
                 exit_reason=reason if reason in EXIT_REASONS else "signal",
                 commission=float(entry_fee + exit_fee),
             )
@@ -485,7 +495,7 @@ class _Journal:
                     qty=qty,
                     pnl=net,
                     return_pct=net / cost if cost > 0 else 0.0,
-                    bars_held=index - lot.entry_index,
+                    bars_held=self._bars_held(symbol, lot, index),
                     exit_reason="end_of_test",
                     commission=float(lot.fees),
                     open=True,

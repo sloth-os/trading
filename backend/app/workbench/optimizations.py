@@ -29,8 +29,10 @@ from app.quant import (
     StrategyRunner,
     parameter_grid,
 )
+from app.quant.compiler import require_spec
+from app.sim.accounts import validate_settings
 from app.workbench.backtests import DATA_SHARE, ProgressWriter, RunFailed, resolve_run_spec, run_budget
-from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec, reconcile_with_job, spec_error
+from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec_in_thread, reconcile_with_job, spec_error
 from app.workbench.data import check_window, load_run_data
 from app.workbench.strategies import SavedStrategy, StrategyService
 from app.workbench.workers import SearchControl, run_search
@@ -79,7 +81,7 @@ class OptimizationService:
         document, strategy_id, _version = await resolve_run_spec(
             self._strategies, user_id, spec=spec, strategy_id=strategy_id, version=version
         )
-        parsed, _warnings = check_spec(document)
+        parsed, _warnings = await check_spec_in_thread(document)
         if config.walk_forward is not None:
             raise ValidationFailed(
                 "Walk-forward analysis is not available in this version; use oos_fraction to hold out the end "
@@ -94,6 +96,7 @@ class OptimizationService:
         except OptimizationError as exc:
             raise ValidationFailed(str(exc), code="invalid_optimization") from None
         check_window(config.backtest, self._today())
+        validate_settings(config.backtest.settings, kind=config.backtest.account_kind, limits=self._settings())
         async with self._db.write_session() as session:
             row = Optimization(
                 user_id=user_id,
@@ -246,7 +249,7 @@ class OptimizationService:
         try:
             try:
                 async with asyncio.timeout_at(deadline):
-                    data = await load_run_data(self._market_data, check_spec(spec)[0], config.backtest)
+                    data = await load_run_data(self._market_data, require_spec(spec), config.backtest)
                 job.raise_if_canceled()
                 await report(DATA_SHARE, "Market data loaded.")
                 control = SearchControl(max(1.0, deadline - loop.time()))

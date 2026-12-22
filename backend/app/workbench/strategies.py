@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
@@ -16,7 +17,7 @@ from app.db.models.quant import Strategy, StrategyVersion
 from app.db.session import Database
 from app.marketdata.api import MarketData
 from app.quant import Issue, get_template, validate_spec
-from app.workbench.common import check_spec, known_symbols
+from app.workbench.common import check_spec_in_thread, known_symbols
 
 __all__ = [
     "VERSION_SOURCES",
@@ -121,10 +122,11 @@ class StrategyService:
 
     async def validate(self, spec: Mapping[str, Any]) -> list[Issue]:
         """Every issue of ``spec``, including symbols the platform has no data for. Stores nothing."""
-        return validate_spec(spec, known_symbols=await known_symbols(self._market_data, spec))
+        known = await known_symbols(self._market_data, spec)
+        return await asyncio.to_thread(validate_spec, spec, known_symbols=known)
 
     async def _checked(self, spec: Mapping[str, Any]) -> tuple[dict[str, Any], list[Issue]]:
-        parsed, warnings = check_spec(spec, await known_symbols(self._market_data, spec))
+        parsed, warnings = await check_spec_in_thread(spec, await known_symbols(self._market_data, spec))
         return parsed.model_dump(mode="json", exclude_none=True), warnings
 
     # ------------------------------------------------------------------ reads

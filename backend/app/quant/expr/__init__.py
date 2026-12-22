@@ -27,7 +27,7 @@ from app.quant.expr.catalog import (
     catalog_json,
     catalog_markdown,
 )
-from app.quant.expr.errors import ExprError
+from app.quant.expr.errors import EvaluationStopped, ExprError
 from app.quant.expr.evaluator import Bars, EvalContext, evaluate
 from app.quant.expr.nodes import Binary, Bool, BoolOp, Call, Compare, Name, Node, Num, Unary, children, unparse, walk
 from app.quant.expr.parser import MAX_DEPTH, MAX_LENGTH, MAX_NODES, parse_expression
@@ -51,6 +51,7 @@ __all__ = [
     "Call",
     "Compare",
     "EvalContext",
+    "EvaluationStopped",
     "ExprError",
     "ExprInfo",
     "ExprType",

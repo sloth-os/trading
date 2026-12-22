@@ -296,3 +296,90 @@ def test_window_errors_and_cancellation():
     seen: list[float] = []
     run_backtest(signal_spec(), config(), bars, progress=seen.append)
     assert seen[-1] == 1.0 and seen == sorted(seen)
+
+
+# ------------------------------------------------------------------------- order of events, calendars
+
+
+@pytest.mark.parametrize(
+    ("day4", "resting_level"),
+    [((103, 120, 102, 102), "take-profit at 112.2"), ((103, 104, 90, 102), "stop-loss at 96.9")],
+)
+def test_an_exit_at_the_open_comes_before_the_levels_inside_the_bar(day4, resting_level):
+    # The exit rule fires at the close of day 3, so the position is sold at the open of day 4 (103). What the
+    # bar does afterwards (it reaches a bracket level) can no longer concern it.
+    rows = [(100, 100, 100, 100), (100, 101, 100, 101), (102, 103, 101, 102), (102, 104, 101, 103), day4]
+    spec = signal_spec(
+        signals={"long_entry": "close == 101", "long_exit": "close == 103"},
+        risk={"stop_loss_pct": 0.05, "take_profit_pct": 0.1},
+    )
+    (trade,) = run_backtest(spec, config(), {"AAA": ohlc("AAA", rows)}).trades
+    assert (trade.entry_price, trade.exit_price, trade.exit_reason) == (102.0, 103.0, "signal"), resting_level
+
+
+def weekdays(symbol, closes):
+    """Bars on the weekdays from Monday 2024-01-01."""
+    weekend = [d for d in range(len(closes) * 2) if d % 7 >= 5]
+    return flat(symbol, closes, skip=weekend[: (len(closes) - 1) // 5 * 2])
+
+
+def test_an_exchange_order_waits_over_the_weekend_of_a_24x7_instrument():
+    # The stock's Friday decisions (days 4 and 11) meet weekend bars that only the coin has.
+    stock = weekdays("AAA", [100.0] * 4 + [101.0] + [102.0] * 4 + [103.0] + [104.0] * 5)
+    coin = flat("BTC-USD", [50.0] * 21)
+    spec = signal_spec(universe=["AAA", "BTC-USD"], signals={"long_entry": "close == 101", "long_exit": "close == 103"})
+    result = run_backtest(spec, config(), {"AAA": stock, "BTC-USD": coin})
+    assert [(o.ts, o.status) for o in result.orders] == [(stamp(4), "filled"), (stamp(11), "filled")]
+    assert [f.ts for f in result.fills] == [stamp(7), stamp(14)]
+    (trade,) = result.trades
+    assert trade.bars_held == 5  # the stock's own bars
+
+    timed = signal_spec(universe=["AAA", "BTC-USD"], signals={"long_entry": "close == 101"})
+    timed["risk"] = {"max_holding_bars": 3}
+    (trade,) = run_backtest(timed, config(), {"AAA": stock, "BTC-USD": coin}).trades
+    assert (trade.entry_ts, trade.exit_ts, trade.exit_reason) == (stamp(7), stamp(10), "time_stop")
+
+
+@pytest.mark.parametrize("schedule", ["daily", "weekly", "monthly"])
+def test_a_rebalance_never_sells_a_stock_because_its_market_is_closed(schedule):
+    # 2024-06-01 and 2024-09-01 are weekend days: a monthly rebalance falls on them for the coin.
+    bars = {"AAA": weekdays("AAA", [100.0] * 200), "BTC-USD": flat("BTC-USD", [50.0] * 278)}
+    spec = {
+        "name": "mix",
+        "mode": "rebalance",
+        "universe": ["AAA", "BTC-USD"],
+        "rebalance": {"schedule": schedule, "weighting": "equal"},
+    }
+    result = run_backtest(spec, config(), bars)
+    assert [(o.symbol, o.side, o.status) for o in result.orders] == [
+        ("AAA", "buy", "filled"),
+        ("BTC-USD", "buy", "filled"),
+    ]
+
+
+def test_a_rebalance_goes_on_after_the_data_of_the_only_stock_has_ended():
+    # The stock stops trading on day 11; more than a week later its silence is no holiday any more.
+    bars = {"AAA": weekdays("AAA", [100.0] * 10), "BTC-USD": flat("BTC-USD", [50.0 + (d % 9) for d in range(60)])}
+    spec = {
+        "name": "mix",
+        "mode": "rebalance",
+        "universe": ["AAA", "BTC-USD"],
+        "rebalance": {"schedule": "daily", "weighting": "equal"},
+    }
+    result = run_backtest(spec, config(), bars)
+    late = {o.ts for o in result.orders if o.symbol == "BTC-USD" and o.ts > stamp(19)}
+    assert len(late) > 20
+    assert not any(o.symbol == "AAA" and o.ts > stamp(11) for o in result.orders)
+
+
+def test_financing_is_charged_for_the_nights_a_position_is_held():
+    # Short from the open of Monday (day 7) to the open of Friday (day 11): four nights. The weekend before
+    # and the weekend after are not financed.
+    closes = [100.0] * 4 + [101.0] + [100.0] * 3 + [103.0] + [100.0] * 6
+    spec = signal_spec(signals={"short_entry": "close == 101", "short_exit": "close == 103"})
+    settings = {"slippage_bps": "0", "allow_short": True, "borrow_rate_apr": "0.36"}
+    result = run_backtest(spec, config(account_kind="margin", settings=settings), {"AAA": weekdays("AAA", closes)})
+    assert [f.ts for f in result.fills] == [stamp(7), stamp(11)]
+    shares = result.fills[0].qty
+    nights = [100.0, 100.0, 100.0, 103.0]
+    assert result.metrics.financing == pytest.approx(-sum(shares * close * 0.001 for close in nights), abs=0.03)

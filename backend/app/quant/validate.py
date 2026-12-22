@@ -7,6 +7,7 @@ likely mistakes (no exit, a rule that never fires on sample data, parameter rang
 
 from __future__ import annotations
 
+import time
 from collections.abc import Collection, Mapping
 from typing import Any
 
@@ -14,7 +15,7 @@ import numpy as np
 
 from app.marketdata.types import SECONDS_PER_DAY, BarData
 from app.quant.compiler import Compiled, Issue, SpecError, compile_strategy, load_spec
-from app.quant.expr import ExprError, Name, walk
+from app.quant.expr import EvaluationStopped, ExprError, Name, walk
 from app.quant.runner import StrategyRunner
 from app.quant.spec import IndicatorDef, StrategySpec
 
@@ -24,6 +25,9 @@ __all__ = ["Issue", "SpecError", "has_errors", "sample_bars", "validate_spec"]
 LONG_WARMUP_BARS = 750
 _SAMPLE_MIN_BARS = 1500
 _SAMPLE_MAX_BARS = 6500
+#: The dry run looks at this many symbols of the universe and ends after this many seconds.
+_SAMPLE_MAX_SYMBOLS = 5
+SAMPLE_SECONDS = 1.0
 _SAMPLE_START = 946_857_600  # Monday 2000-01-03, 00:00 UTC
 
 
@@ -279,11 +283,23 @@ def sample_bars(symbol: str, bars: int, seed: int) -> BarData:
 def _dry_run_warnings(spec: StrategySpec, compiled: Compiled) -> list[Issue]:
     """Evaluate the rules on sample data and warn about rules that never (or always) fire."""
     try:
-        runner = StrategyRunner(spec)
+        tried = spec.universe[:_SAMPLE_MAX_SYMBOLS]
+        runner = StrategyRunner(spec, symbols=tried)
+        deadline = time.monotonic() + SAMPLE_SECONDS
         size = min(_SAMPLE_MAX_BARS, max(_SAMPLE_MIN_BARS, 2 * compiled.warmup_bars + 750))
         prepared = runner.prepare(
-            {symbol: sample_bars(symbol, size, seed) for seed, symbol in enumerate(runner.data_symbols)}
+            {symbol: sample_bars(symbol, size, seed) for seed, symbol in enumerate(runner.data_symbols)},
+            should_stop=lambda: time.monotonic() > deadline,
         )
+    except EvaluationStopped:
+        return [
+            Issue(
+                "warning",
+                "$",
+                "the rules take too long to evaluate to try them on sample data; backtests will be slow. Use "
+                "shorter windows for cci and pct_rank, or fewer function calls",
+            )
+        ]
     except (SpecError, ExprError, ValueError, ArithmeticError) as exc:
         return [Issue("warning", "$", f"the rules could not be evaluated on sample data: {exc}")]
     if size <= compiled.warmup_bars + 250:

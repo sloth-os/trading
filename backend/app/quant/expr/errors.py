@@ -1,4 +1,4 @@
-"""The single error type of the expression language."""
+"""The errors of the expression language."""
 
 from __future__ import annotations
 
@@ -15,3 +15,7 @@ class ExprError(ValueError):
         super().__init__(message if position is None else f"{message} (at position {position})")
         self.message = message
         self.position = position
+
+
+class EvaluationStopped(Exception):
+    """The caller asked to stop an evaluation (cancelled, or out of time)."""
