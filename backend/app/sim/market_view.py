@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, Final
@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from app.core.errors import NotFound
 from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
+from app.marketdata.returns import total_return_closes
 from app.marketdata.symbols import is_synthetic_symbol
 from app.marketdata.types import (
     TIMEFRAME_DAILY,
@@ -359,3 +360,12 @@ class WorldMarket:
             return await self.bars(self.benchmark_symbol, start=start - timedelta(days=7), end=end)
         except NotFound:
             return BarData(symbol=self.benchmark_symbol)
+
+    async def benchmark_total_return(self, start: date, end: date | None = None) -> BarData:
+        """:meth:`benchmark_closes` with the dividends reinvested: comparable with an account, which receives
+        its dividends in cash."""
+        bars = await self.benchmark_closes(start, end)
+        if bars.is_empty:
+            return bars
+        dividends = await self.actions(bars.symbol, start=bars.first_date, end=end, kinds=("dividend",))
+        return replace(bars, close=total_return_closes(bars, dividends))

@@ -53,6 +53,8 @@ def test_metrics_of_a_known_series() -> None:
 
     short = compute_metrics(np.array([0.01]), years=1 / 365.25)
     assert short.cagr is None and short.volatility is None and short.sharpe is None
+    assert compute_metrics(returns, years=300 / 365.25).cagr is None  # less than a year is not annualized
+    assert compute_metrics(returns, years=365 / 365.25).cagr is not None
     empty = compute_metrics(np.empty(0), years=0.0)
     assert (empty.periods, empty.total_return, empty.max_drawdown) == (0, 0.0, 0.0)
     flat = compute_metrics(np.zeros(5), years=1.0)

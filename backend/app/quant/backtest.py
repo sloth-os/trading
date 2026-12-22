@@ -41,6 +41,7 @@ from app.engine.types import (
     OrderStatus,
     Side,
 )
+from app.marketdata.returns import total_return_closes
 from app.marketdata.types import SECONDS_PER_DAY, ActionData, BarData, date_to_epoch, epoch_to_date
 from app.quant.expr import EvaluationStopped
 from app.quant.metrics import compute_metrics, drawdown_series, monthly_returns
@@ -237,7 +238,10 @@ def run_backtest(
     )
     warnings = _warnings(runner, prepared, bars, config, first, last, benchmark, bench_curve, journal, state, log_rows)
     if drawdown_stopped:
-        warnings.append("The drawdown stop was triggered: the strategy closed its positions and stopped trading.")
+        until = " until its parameters changed" if changes else ""
+        warnings.append(
+            f"The drawdown stop was triggered: the strategy closed its positions and stopped trading{until}."
+        )
     if metrics.trades < FEW_TRADES:
         warnings.append(
             f"Only {metrics.trades} closed trades: trade statistics and risk-adjusted ratios of so few trades "
@@ -377,16 +381,7 @@ def benchmark_curve(
     window bar that has benchmark data (``NaN`` before it)."""
     if benchmark is None or len(benchmark) == 0:
         return None
-    close = np.asarray(benchmark.close, dtype=np.float64)
-    paid = np.zeros(len(close), dtype=np.float64)
-    for action in actions:
-        if action.kind == "dividend" and action.symbol == benchmark.symbol and action.value > 0:
-            position = int(np.searchsorted(benchmark.ts, date_to_epoch(action.ex_date), side="left"))
-            if 0 < position < len(close):
-                paid[position] += action.value
-    growth = np.ones(len(close), dtype=np.float64)
-    growth[1:] = (close[1:] + paid[1:]) / close[:-1]
-    index_level = np.cumprod(growth)
+    index_level = total_return_closes(benchmark, actions)
     last = np.searchsorted(benchmark.ts, window_ts, side="right") - 1
     level = np.where(last >= 0, index_level[np.maximum(last, 0)], np.nan)
     defined = np.flatnonzero(np.isfinite(level))
@@ -664,6 +659,11 @@ def _warnings(
 ) -> list[str]:
     out: list[str] = []
     start_ts, end_ts = int(prepared.ts[first]), int(prepared.ts[last])
+    if end_ts - start_ts < 365 * SECONDS_PER_DAY:
+        out.append(
+            "The test covers less than a year: CAGR and the Calmar ratio project its result onto a whole year. "
+            "Judge it by the total return."
+        )
     for symbol in prepared.traded:
         series = bars.get(symbol)
         if series is None or len(series) == 0:

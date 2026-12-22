@@ -183,7 +183,7 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
       <p className="text-xs text-muted">
         {kind === 'cash'
           ? 'Cash account: you can only spend the cash you have; no short selling.'
-          : 'Margin account: buying power up to the initial margin rate, optional short selling, margin calls and forced liquidation. No settlement delay and no pattern-day-trader rule are simulated.'}
+          : 'Margin account: buying power up to the initial margin rate, optional short selling, margin calls and forced liquidation. No settlement delay and no intraday margin rule are simulated.'}
       </p>
       {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description="Your display name, the account name and its returns become visible to other users. The liquidity guard always applies." /> : null}
       <Switch checked={showRules} onCheckedChange={setShowRules} label="Customize trading rules" description="Commission, slippage, margin and shorting. The defaults are used otherwise." />

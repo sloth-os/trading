@@ -114,14 +114,16 @@ is cancelled.
 
 Commission models: none; per share with a minimum and an optional cap; a percentage with a minimum; or a flat amount per
 order. In the API a percentage is a fraction: `0.001` is 0.1 %. Slippage always works against you. Interest and borrow fees are posted at every session close for
-the calendar days until the next one.
+the calendar days until the next one, on a year of 360 days. Interest is due on negative cash only; the proceeds of short sales
+count as cash, and positive cash earns nothing.
 
 Every change of cash is a line in the ledger with the running balance, and the lines always add up to the balance.
 
 ## Margin and short selling
 
 A margin account can hold positions worth up to twice its equity at the default initial margin of 50 %. Its equity must stay above 25 % of the
-long positions plus 30 % of the short positions. When it does not:
+long positions plus 30 % of the short positions. (Real brokers ask for more on cheap shorts: at least 5 dollars a share, and at least
+2.50 dollars a share or 100 % of the value when the price is below 5 dollars.) When it does not:
 
 1. the account is in a **margin call**: you are notified and only orders that reduce risk are accepted;
 2. if it is not resolved by the next evaluation, open orders are cancelled and positions are sold down proportionally until equity is
@@ -132,15 +134,16 @@ The live world evaluates margin about every five minutes and at the session clos
 
 ## Dividends and splits
 
-Prices are adjusted for splits and **not for dividends**. A dividend arrives as cash before the open of its ex-date and is charged to
-short positions. In the live world a split changes quantities and the prices of open orders; replay worlds and backtests
+Prices are adjusted for splits and **not for dividends**. A dividend arrives as cash before the open of its ex-date (a company pays it
+weeks later) and is charged to short positions. In the live world a split changes quantities and the prices of open orders; replay worlds and backtests
 use history that is adjusted already. Mergers, symbol changes and delistings are not automated: a position in an instrument without
 new data keeps its last price.
 
 ## Performance
 
 Returns are time-weighted, so a deposit is not a gain and a withdrawal is not a loss. The report shows return, volatility,
-Sharpe, Sortino, drawdown, trade statistics and a comparison with the benchmark (`SPY`, or its stand-in in a generated market). Formulas are in the
+Sharpe, Sortino, drawdown, trade statistics and a comparison with the benchmark (`SPY`, or its stand-in in a generated market), whose
+dividends count as reinvested. The annualized return appears once the history covers a year. Formulas are in the
 [strategy guide](strategies.md#metrics).
 
 ## Leaderboard
@@ -152,6 +155,7 @@ display name, the account name and these figures, never your positions or orders
 
 ## What is not modelled
 
-Options, futures, extended-hours trading, settlement delay, the pattern-day-trader rule, trading halts, hard-to-borrow lists,
-market impact and taxes. Public quotes can be delayed. Results in a simulator are usually better than in a market, because real orders move
+Options, futures, extended-hours trading, settlement delay, intraday margin rules, the minimum equity of a margin account (2,000
+dollars in the United States), trading halts, hard-to-borrow lists, market impact and taxes. Without a settlement delay, money from a sale can be used at once; in
+a real cash account, selling shares before they were paid for leads to a freeze of 90 days. Public quotes can be delayed. Results in a simulator are usually better than in a market, because real orders move
 prices and real money moves people.

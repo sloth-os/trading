@@ -222,7 +222,9 @@ formula is exact only for a flow at the end of the interval, so the account is a
 deposit and withdrawal (snapshot kind `flow`), and the return of a day is the product over its intervals. A
 deposit just before a gain therefore cannot multiply the return. Return, CAGR,
 volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison (indexed to the same start) are
-computed from these daily returns; trade statistics (win rate, profit factor, average holding time) come from
+computed from these daily returns. The benchmark counts with its dividends reinvested, because the account's equity
+contains the dividends it received. A history of less than a year is not annualized: CAGR is then undefined.
+Trade statistics (win rate, profit factor, average holding time) come from
 round trips reconstructed from fills. A trade held across a split stays one round trip, on the new basis.
 
 ### 4.3 Funds check at fill time
@@ -253,12 +255,23 @@ the actual fill price, so it never overspends.
   (default 0.5, i.e. 2× leverage): `excess = equity − im × (LMV + SMV) − im × reserved_notional` and
   `buying_power = max(0, excess / im)`.
 
-Simplifications, stated in the UI: no settlement delay (proceeds are available immediately), no pattern-day-
-trader rule, no intraday-versus-overnight margin distinction.
+Simplifications against the United States rules, checked at the source in
+[`docs/research/03`](../research/03-simulator-backtest-engineering.md) section 2 (the first is stated in the UI):
+
+* No settlement delay: proceeds are available immediately. Real trades settle one business day later, and selling shares
+  before they were paid for freezes a real cash account for 90 days.
+* No intraday margin rule. Margin is checked on marks at the evaluation points of §5.2, not after every trade. (The former
+  pattern-day-trader rule ended on 4 June 2026; brokers may phase in its successor, an intraday margin
+  requirement, until 20 October 2027.)
+* The initial margin applies to the whole account at every opening trade. Regulation T asks for margin on the new trade only,
+  and lets earlier gains be kept as credit; an account whose equity has fallen below 50 % can therefore buy less here.
+* No minimum equity of 2,000 dollars for a margin account.
 
 ### 5.2 Maintenance and liquidation
 
-`maintenance = 0.25 × LMV + 0.30 × SMV`. When `equity < maintenance`:
+`maintenance = 0.25 × LMV + 0.30 × SMV`. The rates are those of FINRA Rule 4210 without its floors for cheap shorts
+(at least 5 dollars a share, and below a price of 5 dollars the larger of 2.50 dollars a share and 100 %): a short position in
+a stock below about 17 dollars needs less margin here than at a broker. When `equity < maintenance`:
 
 1. the account is flagged (`margin_call_since`), a notification is published, and only risk-reducing orders are
    accepted. They become `reduce_only`, so they cannot open the opposite position when a forced sale fills first;
@@ -275,7 +288,9 @@ trader rule, no intraday-versus-overnight margin distinction.
 
 At each session close: interest `= max(0, −cash) × rate / 360` and borrow fee `= SMV × borrow_rate / 360`
 (multiplied by the number of calendar days to the next session), posted as `interest` and `borrow_fee` ledger
-rows.
+rows. Interest is charged on the net cash balance: proceeds of short sales reduce it, and a positive balance earns nothing.
+The borrow fee uses the market value; brokers commonly use 102 % of the price rounded up to a whole dollar, which
+costs clearly more only for low-priced shares. Both run from the trade, not from its settlement.
 
 ## 6. Corporate actions
 
@@ -283,7 +298,8 @@ Stored bars are **split-adjusted and not dividend-adjusted** (`02-market-data.md
 continuous across splits and dividends appear as explicit cash events.
 
 * **Cash dividend, ex-date *x***: before the open of *x*, each account receives `q × dividend` for a long
-  position (a `dividend` ledger row) or pays it for a short. Total-return analytics therefore include dividends
+  position (a `dividend` ledger row) or pays it for a short. Companies pay weeks later; here the money moves on the
+  ex-date, so equity does not dip in between. Total-return analytics therefore include dividends
   without distorting the price chart. In the live world some sources publish a dividend only on or after its
   ex-date: each session close looks back at least 10 days and pays every dividend once (ledger reference
   `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex.
@@ -342,5 +358,5 @@ its working orders on request.
 * Quotes from public sources can be delayed and usually lack real bid/ask sizes; the simulator assumes
   unlimited liquidity at the quoted price unless participation limits are enabled.
 * Daily-bar matching cannot know the intraday path; the conservative conventions above replace it.
-* Not modelled: options and futures, extended-hours trading, settlement cycles, pattern-day-trader rules, hard-
+* Not modelled: options and futures, extended-hours trading, settlement cycles, intraday margin rules, hard-
   to-borrow lists, trading halts and limit-up/limit-down bands, taxes, mergers and spin-offs.

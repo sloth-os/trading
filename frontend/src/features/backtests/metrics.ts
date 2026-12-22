@@ -18,7 +18,7 @@ const define = (key: string, label: string, kind: MetricKind, definition: string
 export const METRICS: Record<string, MetricDefinition> = Object.fromEntries(
   [
     define('total_return', 'Total return', 'signed-percent', 'Final equity divided by starting equity, minus one.'),
-    define('cagr', 'CAGR', 'signed-percent', 'Compound annual growth rate: (final ÷ starting equity) raised to 365.25 ÷ days, minus one.'),
+    define('cagr', 'CAGR', 'signed-percent', 'Compound annual growth rate: (final ÷ starting equity) raised to 365.25 ÷ days, minus one. For a period of less than a year it is a projection.'),
     define('volatility', 'Volatility', 'percent', 'Standard deviation of daily returns, annualized by the square root of the periods per year.'),
     define('sharpe', 'Sharpe ratio', 'ratio', 'Mean daily return above the risk-free rate divided by the standard deviation of daily returns, annualized.'),
     define('sortino', 'Sortino ratio', 'ratio', 'Like Sharpe, but divided by downside deviation only: losses count as risk, gains do not.'),
@@ -36,7 +36,7 @@ export const METRICS: Record<string, MetricDefinition> = Object.fromEntries(
     define('best_trade', 'Best trade', 'signed-percent', 'Return of the most profitable trade.'),
     define('worst_trade', 'Worst trade', 'signed-percent', 'Return of the least profitable trade.'),
     define('exposure', 'Exposure', 'percent', 'Mean gross position value divided by equity: how much of the capital was at work.'),
-    define('turnover', 'Turnover', 'turnover', 'Traded value per year divided by average equity.'),
+    define('turnover', 'Turnover', 'turnover', 'Traded value per year, purchases and sales added up, divided by average equity. Funds publish the smaller of the two, about half of it.'),
     define('fees', 'Fees', 'money', 'Commissions paid over the test.'),
     define('dividends', 'Dividends', 'money', 'Cash dividends received over the test.'),
     define('financing', 'Financing', 'money', 'Margin interest and borrow fees paid over the test.'),

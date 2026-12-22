@@ -58,8 +58,8 @@ KIND_FLOW: Final = "flow"
 #: What time-weighted returns are computed from.
 PERFORMANCE_KINDS: Final = (KIND_EOD, KIND_FLOW)
 _DAYS_PER_YEAR: Final = 365.25
-#: Annualizing a shorter history would only magnify noise.
-_MIN_CAGR_YEARS: Final = 30 / _DAYS_PER_YEAR
+#: Returns of less than a year are not annualized (a good month is not a good year), as in performance reporting.
+_MIN_CAGR_YEARS: Final = 365 / _DAYS_PER_YEAR
 _ZERO = Decimal("0")
 #: Flows are booked in cents; a smaller difference of two sums is rounding noise.
 _CENT: Final = 0.005
@@ -200,6 +200,7 @@ class PerformanceMetrics:
 
     periods: int
     total_return: float
+    #: ``None`` for a history of less than a year.
     cagr: float | None
     volatility: float | None
     sharpe: float | None
@@ -559,7 +560,10 @@ def build_report(
     risk_free_rate: float = 0.0,
     periods_per_year: int = 252,
 ) -> PerformanceReport:
-    """The performance report of an account from its end-of-day and flow snapshots (ascending) and its fills."""
+    """The performance report of an account from its end-of-day and flow snapshots (ascending) and its fills.
+
+    ``benchmark_bars`` are closes with dividends reinvested, because the account's equity contains its dividends.
+    """
     trades = trade_stats(round_trips(fills, splits))
     points = list(dropwhile(lambda row: row.kind != KIND_EOD, snapshots))
     snapshots = [row for row in points if row.kind == KIND_EOD]

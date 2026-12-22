@@ -329,7 +329,7 @@ class AccountService:
         market = context.market
         benchmark_bars = None
         if len(rows) >= 2:
-            benchmark_bars = await market.benchmark_closes(rows[0].ts.date(), rows[-1].ts.date())
+            benchmark_bars = await market.benchmark_total_return(rows[0].ts.date(), rows[-1].ts.date())
         return snapshots.build_report(
             rows,
             list(reversed(fills)),

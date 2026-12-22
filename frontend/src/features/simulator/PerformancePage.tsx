@@ -88,7 +88,7 @@ export function PerformancePage() {
           delta={benchmark ? <Change value={benchmark.excess_return} kind="percent" /> : undefined}
           deltaLabel={benchmark ? `vs ${benchmark.symbol}` : undefined}
         />
-        <StatTile label="Annualized return" loading={pending} value={metrics && metrics.cagr !== null ? <Change value={metrics.cagr} kind="percent" /> : '—'} hint="Compound annual growth rate" />
+        <StatTile label="Annualized return" loading={pending} value={metrics && metrics.cagr !== null ? <Change value={metrics.cagr} kind="percent" /> : '—'} hint="Compound annual growth rate, once the history covers a year" />
         <StatTile label="Maximum drawdown" loading={pending} value={metrics ? <Change value={metrics.max_drawdown} kind="percent" /> : '—'} hint="Largest decline from a peak" />
         <StatTile label="Sharpe ratio" loading={pending} value={ratio(metrics?.sharpe)} hint={metrics ? `Sortino ${ratio(metrics.sortino)} · volatility ${metrics.volatility === null ? '—' : formatPercent(metrics.volatility)}` : undefined} />
       </div>
