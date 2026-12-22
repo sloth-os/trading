@@ -107,7 +107,8 @@ skipped.
 The timeframe is `1d`; strategies run on daily bars only. The editor validates while you type: unknown fields, unknown names, wrong types and
 impossible windows are reported with the place of the error. **Every save creates a new version**; backtests and bots
 refer to the version they were started with, so an edit never changes a running bot. A strategy you make public
-appears in the gallery, where others can read and fork it.
+appears in the gallery, where others can read and fork it. When a newer version is saved elsewhere while the editor is open (another
+tab, the copilot, the optimizer), the editor says so: load that version, or go on with yours, which is then saved as the next one.
 
 ## Expression language
 

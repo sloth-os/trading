@@ -86,6 +86,9 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 
 A closed market is not a reason: the order waits for the open.
 
+When the ticket says that it got no answer, the order may have been placed. Look at the order list, or submit the same ticket again in the
+same browser tab: an order that had arrived is shown to you and is not placed a second time.
+
 ## How orders fill
 
 **Live.** Quotes are polled about every 15 seconds. An order can fill only on a quote observed after you submitted it, made during

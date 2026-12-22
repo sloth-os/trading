@@ -47,6 +47,11 @@ account) and a form library. Internationalization is **deferred**: all interface
   worlds pages.
 * A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply.
 * The copilot panel can be docked beside any page and receives the page's context (symbol, account, strategy).
+* On a narrow screen (below 768 px) the navigation opens as a drawer, the badges stand above the page and the copilot
+  panel covers the page: it opens only on demand and closes when the page changes. On a phone the world and account
+  selectors take a second line of the header.
+* After signing out, the next sign-in starts on the dashboard. After a session expired, the same user returns to
+  the page they were on; another user starts on the dashboard.
 
 ## 3. Pages
 
@@ -77,6 +82,15 @@ event stream and stays usable; results are addressable by URL.
   through binary floats where precision matters; market data and analytics are plain numbers.
 * All times are shown in the user's time zone with the exchange time zone available on hover; world times are
   visually distinguished from wall-clock times.
+* When a refresh in the background fails, a page keeps its data and says so in one quiet line with the time of the data
+  and a retry (`RefreshFailed` in `ui/`). Only a page without data shows the error in its place.
+* The outcome of an action is announced wherever the user is by then: notices go through `announce`
+  (`lib/mutations.ts`), because callbacks passed to `mutate` are dropped with their component.
+* An order that got no answer (connection lost, server failure) may have been placed. Its `client_order_id` is
+  remembered per account and ticket content for the browser tab, so submitting the same ticket again returns that order
+  instead of placing a second one. The id is forgotten once the server has accepted or refused the order.
+* An open strategy editor looks for a newer version saved elsewhere (every 20 seconds and when the window gets the
+  focus) and offers to load it or to go on. Unsaved edits are set aside, not lost.
 
 ## 5. Charts
 
@@ -92,12 +106,14 @@ Rules applied to every visualization:
   convention is a user preference (green-up/red-down or red-up/green-down).
 * Thin marks, hairline grids, a legend whenever there are two or more series, crosshair and tooltip on every
   time series, and a table view of the underlying data for accessibility.
+* New data does not move the view: a chart follows the newest bar only while that bar is visible.
 
 ## 6. Accessibility and quality
 
 Keyboard-reachable controls with visible focus, semantic landmarks and labels, colour contrast checked in both
-themes, reduced-motion respected, responsive layouts down to tablet width (trading on a phone is usable but not
-the design target). Destructive or irreversible actions (account reset, world deletion, agent autonomy
+themes, reduced-motion respected, responsive layouts down to a phone of 390 px: no page is wider than the window, wide
+tables scroll inside their own container (`e2e/journeys/layout.mjs` checks every page at 390, 820 and 1280 px in both
+themes). Figures that do not fit a tile are set in smaller type, never cut off. Destructive or irreversible actions (account reset, world deletion, agent autonomy
 `execute`) require confirmation. Empty states explain what to do next; errors show the server's message and
 error code.
 
