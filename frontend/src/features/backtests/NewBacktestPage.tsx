@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useMeta } from '@/app/meta'
-import { Button, Callout, Card, ErrorState, Field, Input, PageHeader, PlayIcon } from '@/ui'
+import { announce, useWhenGone } from '@/lib/mutations'
+import { Button, Callout, Card, ErrorState, Field, Input, PageHeader, PlayIcon, useToast } from '@/ui'
 
 import { useReference } from '../strategies/api'
 import { StrategyPicker, usePickedSpec, type PickedStrategy } from '../strategies/StrategyPicker'
@@ -44,6 +45,8 @@ export function NewBacktestPage() {
   const [name, setName] = useState('')
   const [submitted, setSubmitted] = useState(false)
   const { create } = useBacktestMutations()
+  const toast = useToast()
+  const whenGone = useWhenGone()
 
   // "Run again": start from the configuration of an earlier backtest, once.
   const copied = useRef(false)
@@ -74,9 +77,12 @@ export function NewBacktestPage() {
   const submit = () => {
     setSubmitted(true)
     if (invalid || picked.strategyId === null) return
-    create.mutate(
-      { strategy_id: picked.strategyId, version: picked.version, config: { ...toBacktestConfig(config), data_mode: defaults.syntheticOnly ? 'market' : config.dataMode }, name: name.trim() },
-      { onSuccess: (backtest) => void navigate(`/backtests/${backtest.id}`) },
+    announce(
+      create.mutateAsync(
+        { strategy_id: picked.strategyId, version: picked.version, config: { ...toBacktestConfig(config), data_mode: defaults.syntheticOnly ? 'market' : config.dataMode }, name: name.trim() },
+        { onSuccess: (backtest) => void navigate(`/backtests/${backtest.id}`) },
+      ),
+      { onError: whenGone((error) => toast.error('The backtest could not be started', error)) },
     )
   }
 

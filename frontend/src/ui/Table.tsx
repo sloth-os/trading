@@ -207,7 +207,7 @@ export interface DataTableProps<T> {
   /** Names the table for assistive technology (rendered as a visually hidden caption). */
   caption: string
   loading?: boolean
-  /** Pass the query error. It takes the place of rows that never loaded; rows that did stay, with the error below. */
+  /** Pass the query error. It takes the place of rows that never loaded; what did load stays, also an empty list, with a line below. */
   error?: unknown
   onRetry?: () => void
   /** Shown when there are no rows: explain what to do next. */
@@ -278,10 +278,10 @@ export function DataTable<T>({
       .map((entry) => entry.row)
   }, [rows, columns, activeSort, controlled])
 
-  const failed = Boolean(error) && !rows?.length
+  const failed = Boolean(error) && rows === undefined
   const what = caption.charAt(0).toLowerCase() + caption.slice(1)
   const showSkeleton = (loading || rows === undefined) && !error && (rows === undefined || rows.length === 0)
-  const isEmpty = !showSkeleton && !error && sortedRows !== undefined && sortedRows.length === 0
+  const isEmpty = !showSkeleton && sortedRows !== undefined && sortedRows.length === 0
   const cellPad = dense ? 'px-2.5 py-1' : 'px-3 py-2'
   const columnCount = columns.length + (rowActions ? 1 : 0)
 

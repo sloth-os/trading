@@ -166,6 +166,25 @@ describe('screener page', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it('puts a result of more than 100 symbols into a new watchlist with one request', async () => {
+    const rows = Array.from({ length: 150 }, (_, index) => ({ ...makeResult().rows[0]!, symbol: `SYM${index}` }))
+    const { calls } = renderScreener('?rank=roc(close,+126)', (call) => {
+      if (call.path === '/market/screen') return { body: makeResult({ rows, passed: 150, evaluated: 150 }) }
+      if (call.method === 'POST' && call.path === '/watchlists') return { status: 201, body: { ...WATCHLIST, id: 6 } }
+      return undefined
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Add all to a watchlist' }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(within(dialog).getByRole('combobox')).toBeEnabled())
+    await userEvent.selectOptions(within(dialog).getByRole('combobox'), 'New watchlist')
+    await userEvent.type(within(dialog).getByRole('textbox'), 'Momentum')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add to watchlist' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const sent = calls.filter((call) => call.method === 'POST' && call.path.startsWith('/watchlists'))
+    expect(sent.map((call) => call.path)).toEqual(['/watchlists'])
+    expect(sent[0]?.body).toEqual({ name: 'Momentum', symbols: rows.map((row) => row.symbol) })
+  })
+
   it('says that histories are still loading and that nothing passed', async () => {
     renderScreener('?filter=close+>+1', (call) => (call.path === '/market/screen' ? { body: makeResult({ loading: 2, rows: [], passed: 0, evaluated: 1 }) } : undefined))
     expect(await screen.findByText('Loading the history of 2 symbols')).toBeInTheDocument()

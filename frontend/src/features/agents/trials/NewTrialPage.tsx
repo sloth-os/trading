@@ -7,7 +7,8 @@ import { useProvidePageContext } from '@/app/pageContext'
 import { errorMessage, isApiError } from '@/lib/api'
 import { useDebounce } from '@/lib/hooks'
 import { formatMoney } from '@/lib/format'
-import { Button, Callout, Card, CloseIcon, DateInput, EmptyState, ErrorState, Field, Input, KeyValueList, PageHeader, SegmentedControl, SkeletonText, Switch, SymbolInput } from '@/ui'
+import { announce, useWhenGone } from '@/lib/mutations'
+import { Button, Callout, Card, CloseIcon, DateInput, EmptyState, ErrorState, Field, Input, KeyValueList, PageHeader, SegmentedControl, SkeletonText, Switch, SymbolInput, useToast } from '@/ui'
 
 import { AiPage } from '../../copilot/AiNav'
 import { DEMO_LABEL } from '../../providers/ProviderPicker'
@@ -71,6 +72,8 @@ function PlanCard({ plan, error, waiting }: { plan: TrialPlan | undefined; error
 function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number | null }) {
   const navigate = useNavigate()
   const { create } = useTrialMutations()
+  const toast = useToast()
+  const whenGone = useWhenGone()
   const syntheticOnly = useMeta().data?.data_mode === 'synthetic'
   const other = useTrial(sameMarketAs)
   const [state, setState] = useState<TrialFormState>(() => defaultTrialForm(agent.config.universe?.symbols ?? []))
@@ -96,7 +99,10 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
     event.preventDefault()
     setSubmitted(true)
     if (!valid) return
-    create.mutate({ agentId: agent.id, input: toTrialInput(state, sameMarketAs) }, { onSuccess: (trial) => void navigate(`/ai/agents/trials/${trial.id}${sameMarketAs === null ? '' : `?with=${sameMarketAs}`}`) })
+    announce(
+      create.mutateAsync({ agentId: agent.id, input: toTrialInput(state, sameMarketAs) }, { onSuccess: (trial) => void navigate(`/ai/agents/trials/${trial.id}${sameMarketAs === null ? '' : `?with=${sameMarketAs}`}`) }),
+      { onError: whenGone((error) => toast.error('The trial could not be started', error)) },
+    )
   }
   const addSymbol = (text: string) => {
     set({ symbols: addSymbols(state.symbols, text) })

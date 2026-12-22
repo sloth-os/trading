@@ -196,8 +196,6 @@ export function useScreen(request: ScreenRequest | null) {
 
 /* ---- Watchlists ---- */
 
-const MAX_CREATE_SYMBOLS = 100
-
 export type WatchlistTarget = { id: number } | { name: string }
 
 async function fetchWatchlists(): Promise<Watchlist[]> {
@@ -209,11 +207,9 @@ function appendToWatchlist(id: number, symbols: readonly string[]): Promise<Watc
 }
 
 /** Add symbols to a list, or to a new one. The server appends: what the list holds by then stays. */
-async function addToWatchlist({ target, symbols }: { target: WatchlistTarget; symbols: readonly string[] }): Promise<Watchlist> {
+function addToWatchlist({ target, symbols }: { target: WatchlistTarget; symbols: readonly string[] }): Promise<Watchlist> {
   if ('id' in target) return appendToWatchlist(target.id, symbols)
-  const created = await unwrap(api.POST('/api/v1/watchlists', { body: { name: target.name, symbols: symbols.slice(0, MAX_CREATE_SYMBOLS) } }))
-  const rest = symbols.slice(MAX_CREATE_SYMBOLS)
-  return rest.length > 0 ? appendToWatchlist(created.id, rest) : created
+  return unwrap(api.POST('/api/v1/watchlists', { body: { name: target.name, symbols: [...symbols] } }))
 }
 
 export function useWatchlists() {

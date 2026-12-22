@@ -4,7 +4,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { formatNumber } from '@/lib/format'
 import { useDebounce } from '@/lib/hooks'
-import { Button, Callout, Card, Checkbox, EmptyState, ErrorState, Field, Input, NumberInput, PageHeader, PlayIcon, Select } from '@/ui'
+import { announce, useWhenGone } from '@/lib/mutations'
+import { Button, Callout, Card, Checkbox, EmptyState, ErrorState, Field, Input, NumberInput, PageHeader, PlayIcon, Select, useToast } from '@/ui'
 
 import { useBacktest } from '../backtests/api'
 import { defaultRunConfig, runConfigFrom, toBacktestConfig, validateRunConfig, type RunConfigState } from '../backtests/config'
@@ -34,6 +35,8 @@ export function NewOptimizationPage() {
   const [name, setName] = useState('')
   const [submitted, setSubmitted] = useState(false)
   const { create } = useOptimizationMutations()
+  const toast = useToast()
+  const whenGone = useWhenGone()
 
   // Coming from a backtest: reuse its test conditions, once.
   const copied = useRef(false)
@@ -83,7 +86,9 @@ export function NewOptimizationPage() {
     setSubmitted(true)
     const input = request()
     if (input === null) return
-    create.mutate({ ...input, name: name.trim() }, { onSuccess: (optimization) => void navigate(`/backtests/optimizations/${optimization.id}`) })
+    announce(create.mutateAsync({ ...input, name: name.trim() }, { onSuccess: (optimization) => void navigate(`/backtests/optimizations/${optimization.id}`) }), {
+      onError: whenGone((error) => toast.error('The optimization could not be started', error)),
+    })
   }
 
   const ranges = Object.entries(search.ranges)

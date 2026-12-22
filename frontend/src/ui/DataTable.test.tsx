@@ -79,6 +79,13 @@ describe('DataTable', () => {
     expect(screen.getByRole('button', { name: /try again|retry/i })).toBeInTheDocument()
   })
 
+  it('keeps an empty table when refreshing it failed, and says so', () => {
+    render(<DataTable caption="Positions" columns={COLUMNS} rows={[]} error={new Error('offline')} onRetry={() => {}} rowKey={(row) => row.id} empty={<EmptyState title="No positions yet" />} />)
+    expect(screen.getByText('No positions yet')).toBeInTheDocument()
+    expect(screen.getByText('Could not refresh positions')).toBeInTheDocument()
+    expect(screen.queryByText('Could not load positions')).not.toBeInTheDocument()
+  })
+
   it('shows the server message and error code with a retry', async () => {
     const user = userEvent.setup()
     const onRetry = vi.fn()

@@ -6,7 +6,7 @@ import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
 import { errorMessage } from '@/lib/api'
 import { formatPercent } from '@/lib/format'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Card, DataTable, EmptyState, Field, PageHeader, RadioGroup, SymbolInput, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
@@ -27,6 +27,7 @@ export function AnalystPage() {
   const [choice, setChoice] = useState<ProviderChoice>({ providerId: null, model: '' })
   const [symbolError, setSymbolError] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const whenGone = useWhenGone()
   const pager = useCursorPagination(25)
   const analyses = useAnalyses({ cursor: pager.cursor, limit: pager.limit })
   const { create, remove } = useAnalysisMutations()
@@ -41,9 +42,12 @@ export function AnalystPage() {
       return
     }
     setSymbolError(null)
-    create.mutate(
-      { symbol: wanted, horizon, world_id: selection.worldId ?? 1, provider_id: choice.providerId, model: choice.model },
-      { onSuccess: (analysis) => void navigate(`/ai/analyst/${analysis.id}`), onError: (error) => setFailure(errorMessage(error, 'The analysis could not be started.')) },
+    announce(
+      create.mutateAsync(
+        { symbol: wanted, horizon, world_id: selection.worldId ?? 1, provider_id: choice.providerId, model: choice.model },
+        { onSuccess: (analysis) => void navigate(`/ai/analyst/${analysis.id}`), onError: (error) => setFailure(errorMessage(error, 'The analysis could not be started.')) },
+      ),
+      { onError: whenGone((error) => toast.error(`The analysis of ${wanted} could not be started`, error)) },
     )
   }
 

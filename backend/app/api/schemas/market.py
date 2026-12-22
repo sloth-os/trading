@@ -398,7 +398,7 @@ class WatchlistOut(ApiModel):
 
 class WatchlistCreateIn(RequestModel):
     name: Annotated[str, Field(min_length=1, max_length=64)]
-    symbols: Annotated[list[SymbolText], Field(max_length=100)] = Field(default_factory=list)
+    symbols: Annotated[list[SymbolText], Field(max_length=200)] = Field(default_factory=list)
 
 
 class WatchlistItemsIn(RequestModel):

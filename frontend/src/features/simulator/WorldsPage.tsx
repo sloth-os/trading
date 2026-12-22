@@ -138,9 +138,12 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
 function RenameDialog({ world, onClose }: { world: World; onClose: () => void }) {
   const update = useUpdateWorld()
   const [name, setName] = useState(world.name)
+  const toast = useToast()
+  const whenGone = useWhenGone()
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (name.trim()) update.mutate({ worldId: world.id, body: { name: name.trim() } }, { onSuccess: onClose })
+    if (!name.trim()) return
+    announce(update.mutateAsync({ worldId: world.id, body: { name: name.trim() } }, { onSuccess: onClose }), { onError: whenGone((error) => toast.error('The world was not renamed', error)) })
   }
   return (
     <Dialog

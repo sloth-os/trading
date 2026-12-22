@@ -16378,7 +16378,7 @@
               "minLength": 1,
               "type": "string"
             },
-            "maxItems": 100,
+            "maxItems": 200,
             "title": "Symbols",
             "type": "array"
           }

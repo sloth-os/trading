@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 import { errorMessage } from '@/lib/api'
 import { formatPrice } from '@/lib/format'
 import { useLocalSetting, useSession } from '@/lib/hooks'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Card, Change, CloseIcon, DataTable, Dialog, DropdownMenu, EmptyState, Field, IconButton, Input, MoreIcon, PlusIcon, Select, SymbolInput, useConfirm, useToast, type Column } from '@/ui'
 
 import type { Watchlist } from '../trade/types'
@@ -13,11 +13,25 @@ import { useQuotes, useWatchlistMutations, useWatchlists } from './api'
 
 type Item = Watchlist['items'][number]
 
-function NameDialog({ title, initial, submitLabel, pending, error, onSubmit, onClose }: { title: string; initial: string; submitLabel: string; pending: boolean; error: unknown; onSubmit: (name: string) => void; onClose: () => void }) {
+interface NameDialogProps {
+  title: string
+  initial: string
+  submitLabel: string
+  pending: boolean
+  error: unknown
+  /** Heads the notice of a failure that arrives after the dialog was closed. */
+  failure: string
+  onSubmit: (name: string) => Promise<unknown>
+  onClose: () => void
+}
+
+function NameDialog({ title, initial, submitLabel, pending, error, failure, onSubmit, onClose }: NameDialogProps) {
   const [name, setName] = useState(initial)
+  const toast = useToast()
+  const whenGone = useWhenGone()
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (name.trim()) onSubmit(name.trim())
+    if (name.trim()) announce(onSubmit(name.trim()), { onError: whenGone((reason) => toast.error(failure, reason)) })
   }
   return (
     <Dialog
@@ -187,7 +201,8 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
           pending={mutations.create.isPending}
           error={mutations.create.error}
           onClose={() => (mutations.create.reset(), setDialog(null))}
-          onSubmit={(name) => mutations.create.mutate({ name }, { onSuccess: (list) => (setStoredId(list.id), setDialog(null)) })}
+          failure="The watchlist was not created"
+          onSubmit={(name) => mutations.create.mutateAsync({ name }, { onSuccess: (list) => (setStoredId(list.id), setDialog(null)) })}
         />
       ) : null}
       {dialog === 'rename' && current ? (
@@ -198,7 +213,8 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
           pending={mutations.rename.isPending}
           error={mutations.rename.error}
           onClose={() => (mutations.rename.reset(), setDialog(null))}
-          onSubmit={(name) => mutations.rename.mutate({ id: current.id, name }, { onSuccess: () => setDialog(null) })}
+          failure="The watchlist was not renamed"
+          onSubmit={(name) => mutations.rename.mutateAsync({ id: current.id, name }, { onSuccess: () => setDialog(null) })}
         />
       ) : null}
     </Card>

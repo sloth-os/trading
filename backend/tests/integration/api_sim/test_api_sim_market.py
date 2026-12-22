@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from app.api.routers.market import dividend_adjusted
+from app.api.routers.watchlists import MAX_ITEMS
 from app.api.routers.worlds import get_simulator
 from app.api.state import AppContext
 from app.core.caller import caller_id_var
@@ -254,6 +255,14 @@ async def test_symbols_are_appended_to_what_the_watchlist_holds_by_then(
     [listed] = (await user_client.get(lists)).json()["items"]
     assert len(listed["items"]) == 4
     assert (await user_client.post(items, json={"symbols": []})).status_code == 422
+
+
+async def test_a_watchlist_is_created_with_as_many_symbols_as_it_holds(user_client: ApiClient) -> None:
+    symbols = [SYMBOL] * 101  # the number of texts counts here, not that of different instruments
+    created = await user_client.post(f"{API}/watchlists", json={"name": "Screen", "symbols": symbols})
+    assert created.status_code == 201 and len(created.json()["items"]) == 1, created.text
+    refused = await user_client.post(f"{API}/watchlists", json={"name": "More", "symbols": [SYMBOL] * (MAX_ITEMS + 1)})
+    assert refused.status_code == 422
 
 
 async def test_watchlists_crud_and_overview_movers(user_client: ApiClient) -> None:
