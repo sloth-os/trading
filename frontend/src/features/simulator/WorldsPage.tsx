@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { useMeta } from '@/app/meta'
 import { useSelection } from '@/app/selection'
 import { errorMessage, isApiError } from '@/lib/api'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, ConfirmDialog, DataTable, DateInput, Dialog, EmptyState, Field, Input, PlusIcon, SegmentedControl, Select, Time, useToast, type Column } from '@/ui'
 
 import type { World, WorldCreate } from '../trade/types'
@@ -43,6 +44,7 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
   const [calendar, setCalendar] = useState<WorldCreate['calendar']>('XNYS')
   const [speed, setSpeed] = useState('1')
   const [touched, setTouched] = useState(false)
+  const toast = useToast()
 
   const today = new Date().toISOString().slice(0, 10)
   const chosen = scenarios.data?.find((item) => item.key === scenario)
@@ -63,7 +65,7 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
       body.start = start
       if (end) body.end = end
     }
-    create.mutate(body, { onSuccess: onCreated })
+    announce(create.mutateAsync(body, { onSuccess: onCreated }), { onSuccess: (world) => toast.success('World created', `Create an account in ${world.name} to trade.`) })
   }
 
   return (
@@ -267,7 +269,6 @@ export function WorldsPage() {
         <CreateWorldDialog
           onClose={() => setDialog(null)}
           onCreated={(world) => {
-            toast.success('World created', `${world.name} is selected. Create an account in it to trade.`)
             setDialog(null)
             select(world.id)
           }}

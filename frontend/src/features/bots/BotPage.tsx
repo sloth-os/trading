@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { formatMoney, formatPrice, formatQty } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, PageHeader, PauseIcon, PlayIcon, RefreshIcon, Skeleton, Time, useCursorPagination, useToast, type Column, type MenuItem, type Tone } from '@/ui'
 
 import { useAccounts } from '../simulator/api'
@@ -217,19 +218,13 @@ function BotView({ id }: { id: number }) {
 
   const accountName = (accounts.data ?? []).find((account) => account.id === data.account_id)?.name ?? `Account ${data.account_id}`
   const setStatus = (status: 'active' | 'paused' | 'stopped') =>
-    update.mutate(
-      { id: data.id, status },
-      {
+    announce(update.mutateAsync({ id: data.id, status }), {
         onSuccess: () => toast.success(status === 'active' ? 'Bot resumed' : status === 'paused' ? 'Bot paused' : 'Bot stopped'),
         onError: (error) => toast.error('Could not change the bot', error),
-      },
-    )
+      })
   const evaluate = () =>
-    runNow.mutate(data.id, {
-      onSuccess: (run) => {
-        setOpenRun(run.id)
-        toast.success('Bot evaluated', summaryOf(run))
-      },
+    announce(runNow.mutateAsync(data.id, { onSuccess: (run) => setOpenRun(run.id) }), {
+      onSuccess: (run) => toast.success('Bot evaluated', summaryOf(run)),
       onError: (error) => toast.error('The bot could not run', error),
     })
   const latest = !pager.cursor ? runs.data?.items[0] : undefined

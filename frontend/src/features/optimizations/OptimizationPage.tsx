@@ -4,15 +4,17 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { HeatmapGrid } from '@/charts'
 import { formatNumber, formatPercent } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, PageHeader, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
 
 import { periodOf } from '../backtests/BacktestsPage'
 import { RunProgress, RunStatusBadge } from '../backtests/RunStatus'
 import { isActive } from '../backtests/types'
-import { useOptimization, useOptimizationMutations } from './api'
+import { useJobMessage, useOptimization, useOptimizationMutations } from './api'
 import { CandidatesTable } from './CandidatesTable'
 import { paramsLabel } from './search'
 import { isPercentObjective, objectiveLabel, type OptimizationDetail, type OptimizationSummary, type Trial } from './types'
+import { WalkForwardResult } from './WalkForwardResult'
 
 interface ApplyTarget {
   rank: number
@@ -120,6 +122,22 @@ function Result({ optimization, onApply }: { optimization: OptimizationDetail; o
   const top = summary.top ?? []
   const warnings = summary.warnings ?? []
   const best = summary.best_params ?? null
+  if (summary.walk_forward && optimization.walk_forward) {
+    const benchmark = (optimization.config.backtest as { benchmark?: string | null } | undefined)?.benchmark ?? null
+    return (
+      <WalkForwardResult
+        summary={{ ...summary, walk_forward: summary.walk_forward }}
+        report={optimization.walk_forward}
+        benchmark={benchmark}
+        onApplyBest={best && trials[0] ? () => onApply({ rank: 0, trial: trials[0] as Trial }) : undefined}
+      >
+        <SurfaceSection summary={summary} />
+        <Card title="All trials of the last window" description="Every parameter set tried on the last training part, best first." flush>
+          <TrialsTable trials={trials} objective={summary.objective} onApply={onApply} />
+        </Card>
+      </WalkForwardResult>
+    )
+  }
   return (
     <div className="flex flex-col gap-4">
       <Card
@@ -184,6 +202,7 @@ export function OptimizationPage() {
   const [target, setTarget] = useState<ApplyTarget | null>(null)
   const [note, setNote] = useState('')
   const data = optimization.data
+  const jobMessage = useJobMessage(data && isActive(data.status) && data.config.walk_forward ? data.job_id : null)
 
   if (!valid) return <ErrorState error={new Error('This address does not name an optimization.')} title="Optimization not found" />
   if (optimization.isPending) {
@@ -206,11 +225,8 @@ export function OptimizationPage() {
       onSelect: async () => {
         const ok = await confirm({ title: `Delete ${data.name || `optimization ${data.id}`}?`, description: 'The trial table and the report are removed. The strategy is not affected.', confirmLabel: 'Delete optimization', tone: 'danger' })
         if (!ok) return
-        remove.mutate(data.id, {
-          onSuccess: () => {
-            toast.success('Optimization deleted')
-            void navigate('/backtests/optimizations')
-          },
+        announce(remove.mutateAsync(data.id, { onSuccess: () => void navigate('/backtests/optimizations') }), {
+          onSuccess: () => toast.success('Optimization deleted'),
           onError: (error) => toast.error('Could not delete the optimization', error),
         })
       },
@@ -218,16 +234,16 @@ export function OptimizationPage() {
   ]
   const submitApply = () => {
     if (!target) return
-    apply.mutate(
-      { id: data.id, params: target.trial.params, note: (note.trim() || `Optimizer: ${paramsLabel(target.trial.params)}`).slice(0, 300) },
-      {
-        onSuccess: (strategy) => {
-          setTarget(null)
-          setNote('')
-          toast.toast({ tone: 'success', title: `Saved as version ${strategy.version} of ${strategy.name}`, description: 'The optimizer never changes a strategy on its own: this version was created by you.', action: { label: 'Open strategy', onClick: () => void navigate(`/strategies/${strategy.id}`) } })
-        },
+    const change = { id: data.id, params: target.trial.params, note: (note.trim() || `Optimizer: ${paramsLabel(target.trial.params)}`).slice(0, 300) }
+    const done = () => {
+      setTarget(null)
+      setNote('')
+    }
+    announce(apply.mutateAsync(change, { onSuccess: done }), {
+      onSuccess: (strategy) => {
+        toast.toast({ tone: 'success', title: `Saved as version ${strategy.version} of ${strategy.name}`, description: 'The optimizer never changes a strategy on its own: this version was created by you.', action: { label: 'Open strategy', onClick: () => void navigate(`/strategies/${strategy.id}`) } })
       },
-    )
+    })
   }
 
   return (
@@ -252,7 +268,7 @@ export function OptimizationPage() {
         actions={
           <>
             {isActive(data.status) ? (
-              <Button loading={cancel.isPending} onClick={() => cancel.mutate(data.id, { onSuccess: () => toast.info('Cancel requested', 'Trials that are already running finish first.'), onError: (error) => toast.error('Could not cancel the optimization', error) })}>
+              <Button loading={cancel.isPending} onClick={() => announce(cancel.mutateAsync(data.id), { onSuccess: () => toast.info('Cancel requested', 'Trials that are already running finish first.'), onError: (error) => toast.error('Could not cancel the optimization', error) })}>
                 Cancel run
               </Button>
             ) : null}
@@ -268,7 +284,7 @@ export function OptimizationPage() {
           </>
         }
       />
-      {data.status === 'done' ? <Result optimization={data} onApply={setTarget} /> : <RunProgress status={data.status} progress={data.progress} noun="Optimization" error={data.error} hint="Trials run in parallel on the server. You can leave this page: the report stays at this address." />}
+      {data.status === 'done' ? <Result optimization={data} onApply={setTarget} /> : <RunProgress status={data.status} progress={data.progress} noun="Optimization" error={data.error} hint={`${jobMessage.data ? `${jobMessage.data} ` : ''}Trials run in parallel on the server. You can leave this page: the report stays at this address.`} />}
 
       <Dialog
         open={target !== null}

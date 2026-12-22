@@ -5,6 +5,7 @@
 import { useState } from 'react'
 
 import { errorMessage } from '@/lib/api'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, DataTable, Dialog, EmptyState, ErrorState, PlusIcon, Spinner, Time, useConfirm, useToast, type Column } from '@/ui'
 
 import { usePresets, useProviderMutations, useProviders, type CapabilityReport, type ConnectionResult, type Provider, type ProviderScope } from './api'
@@ -100,14 +101,12 @@ export function ProvidersPanel({ scope = 'user' }: { scope?: ProviderScope }) {
 
   const runTest = (provider: Provider) => {
     setTestingId(provider.id)
-    test.mutate(provider.id, {
-      onSuccess: (result) => setTested({ provider, result }),
+    announce(test.mutateAsync(provider.id, { onSuccess: (result) => setTested({ provider, result }), onSettled: () => setTestingId(null) }), {
       onError: (error) => toast.error(`Could not test ${provider.name}`, error),
-      onSettled: () => setTestingId(null),
     })
   }
   const makeDefault = (provider: Provider, isDefault: boolean) =>
-    update.mutate({ id: provider.id, changes: { is_default: isDefault } }, { onSuccess: () => toast.success(isDefault ? `${provider.name} is now the default` : `${provider.name} is no longer the default`), onError: (error) => toast.error('Could not change the default', error) })
+    announce(update.mutateAsync({ id: provider.id, changes: { is_default: isDefault } }), { onSuccess: () => toast.success(isDefault ? `${provider.name} is now the default` : `${provider.name} is no longer the default`), onError: (error) => toast.error('Could not change the default', error) })
   const onDelete = async (provider: Provider) => {
     const ok = await confirm({
       title: `Delete “${provider.name}”?`,
@@ -116,7 +115,7 @@ export function ProvidersPanel({ scope = 'user' }: { scope?: ProviderScope }) {
       tone: 'danger',
     })
     if (!ok) return
-    remove.mutate(provider.id, { onSuccess: () => toast.success('Provider deleted'), onError: (error) => toast.error('Could not delete the provider', error) })
+    announce(remove.mutateAsync(provider.id), { onSuccess: () => toast.success('Provider deleted'), onError: (error) => toast.error('Could not delete the provider', error) })
   }
 
   const columns: Column<Provider>[] = [
@@ -237,7 +236,6 @@ export function ProvidersPanel({ scope = 'user' }: { scope?: ProviderScope }) {
           onCancel={() => setEditing(null)}
           onSaved={(saved) => {
             setEditing(null)
-            toast.success(`${saved.name} saved`, 'Testing the connection…')
             runTest(saved)
           }}
         />

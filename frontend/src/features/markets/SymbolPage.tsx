@@ -11,6 +11,7 @@ import { DEFAULT_RANGES, PriceChart, TimeSeriesChart, type Candle, type OverlayS
 import { isApiError } from '@/lib/api'
 import { formatCompact, formatNumber, formatPercent, formatPrice } from '@/lib/format'
 import { useLocalSetting, useSession } from '@/lib/hooks'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, KeyValueList, PageHeader, PlusIcon, Skeleton, SkeletonText, Time, useToast, type KeyValueItem } from '@/ui'
 
 import { humanizeCode, type IndicatorResult, type Quote } from '../trade/types'
@@ -249,8 +250,8 @@ function WatchlistMenu({ symbol }: { symbol: string }) {
   const all = lists.data ?? []
   const toggle = (id: number, name: string, present: boolean) => {
     const done = { onSuccess: () => toast.success(present ? `Removed from ${name}` : `Added to ${name}`), onError: (error: unknown) => toast.error('Could not update the watchlist', error) }
-    if (present) mutations.removeSymbol.mutate({ id, symbol }, done)
-    else mutations.addSymbol.mutate({ id, symbol }, done)
+    if (present) announce(mutations.removeSymbol.mutateAsync({ id, symbol }), done)
+    else announce(mutations.addSymbol.mutateAsync({ id, symbol }), done)
   }
   return (
     <DropdownMenu
@@ -264,7 +265,7 @@ function WatchlistMenu({ symbol }: { symbol: string }) {
         { type: 'separator' as const },
         {
           label: 'New watchlist with this symbol',
-          onSelect: () => mutations.create.mutate({ name: `Watchlist ${all.length + 1}`, symbols: [symbol] }, { onSuccess: (list) => toast.success(`Created ${list.name}`), onError: (error) => toast.error('Could not create the watchlist', error) }),
+          onSelect: () => announce(mutations.create.mutateAsync({ name: `Watchlist ${all.length + 1}`, symbols: [symbol] }), { onSuccess: (list) => toast.success(`Created ${list.name}`), onError: (error) => toast.error('Could not create the watchlist', error) }),
         },
       ]}
     />

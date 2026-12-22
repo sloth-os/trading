@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 
 import { errorMessage, isApiError } from '@/lib/api'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, ErrorState, Field, Input, NumberInput, RadioGroup, SkeletonText, Switch, useConfirm, useToast } from '@/ui'
 
 import { useRuntimeSettings, useUpdateRuntimeSettings, type RegistrationMode } from './api'
@@ -50,12 +51,9 @@ export function SettingsPanel() {
       const ok = await confirm({ title: 'Open registration to everyone?', description: 'Anyone who can reach this server will be able to create an account and use the shared model providers within the daily allowance.', confirmLabel: 'Open registration', tone: 'danger' })
       if (!ok) return
     }
-    save.mutate(changes, {
+    announce(save.mutateAsync(changes, { onError: (error) => isApiError(error) && setErrors(error.fieldErrors) }), {
       onSuccess: () => toast.success('Server settings saved'),
-      onError: (error) => {
-        if (isApiError(error)) setErrors(error.fieldErrors)
-        toast.error('Could not save the settings', error)
-      },
+      onError: (error) => toast.error('Could not save the settings', error),
     })
   }
 

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useSelection } from '@/app/selection'
+import { announce } from '@/lib/mutations'
 import { Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, useToast, type Column } from '@/ui'
 
 import { useAccounts } from '../simulator/api'
@@ -41,7 +42,7 @@ export function BotsPage() {
   }
 
   const setStatus = (row: Deployment, status: 'active' | 'paused') =>
-    update.mutate({ id: row.id, status }, { onSuccess: () => toast.success(status === 'active' ? `${row.name} resumed` : `${row.name} paused`), onError: (error) => toast.error(`Could not ${status === 'active' ? 'resume' : 'pause'} the bot`, error) })
+    announce(update.mutateAsync({ id: row.id, status }), { onSuccess: () => toast.success(status === 'active' ? `${row.name} resumed` : `${row.name} paused`), onError: (error) => toast.error(`Could not ${status === 'active' ? 'resume' : 'pause'} the bot`, error) })
 
   const columns: Column<Deployment>[] = [
     {
@@ -113,7 +114,7 @@ export function BotsPage() {
             ...(row.status === 'active'
               ? [
                   { label: 'Pause', onSelect: () => setStatus(row, 'paused') },
-                  { label: 'Run now', onSelect: () => runNow.mutate(row.id, { onSuccess: () => toast.success('Bot evaluated', 'The run is in its log.'), onError: (error) => toast.error('The bot could not run', error) }) },
+                  { label: 'Run now', onSelect: () => announce(runNow.mutateAsync(row.id), { onSuccess: () => toast.success('Bot evaluated', 'The run is in its log.'), onError: (error) => toast.error('The bot could not run', error) }) },
                 ]
               : [{ label: 'Resume', onSelect: () => setStatus(row, 'active') }]),
             { label: 'Delete', tone: 'danger' as const, onSelect: () => setRemoving(row) },
@@ -125,10 +126,7 @@ export function BotsPage() {
         onOpenChange={closeDeploy}
         initial={deployStrategy !== null ? { strategyId: deployStrategy, version: deployVersion } : undefined}
         accountId={accountId}
-        onDeployed={(deployment) => {
-          toast.success('Bot deployed', deployment.status === 'active' ? 'It evaluates the next completed bar.' : 'It is paused: resume it to start trading.')
-          void navigate(`/bots/${deployment.id}`)
-        }}
+        onDeployed={(deployment) => void navigate(`/bots/${deployment.id}`)}
       />
       <RemoveBotDialog bot={removing} onOpenChange={(open) => !open && setRemoving(null)} onRemoved={() => setRemoving(null)} />
     </>

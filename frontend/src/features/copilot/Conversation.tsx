@@ -10,6 +10,7 @@ import { Link } from 'react-router'
 import { useSelection } from '@/app/selection'
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, CloseIcon, Dialog, ErrorState, IconButton, SettingsIcon, SkeletonText, SparklesIcon, Spinner, Switch, Textarea, useToast } from '@/ui'
 
 import { useProviders } from '../providers/api'
@@ -212,10 +213,8 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
       setSettingsOpen(false)
       return
     }
-    update.mutate(
-      { id: threadId, changes: { trade_permission: next.permission, provider_id: next.choice.providerId, model: next.choice.model, default_provider: next.choice.providerId === null } },
-      { onSuccess: () => setSettingsOpen(false), onError: (error) => toast.error('The settings could not be saved', error) },
-    )
+    const changes = { trade_permission: next.permission, provider_id: next.choice.providerId, model: next.choice.model, default_provider: next.choice.providerId === null }
+    announce(update.mutateAsync({ id: threadId, changes }, { onSuccess: () => setSettingsOpen(false) }), { onError: (error) => toast.error('The settings could not be saved', error) })
   }
 
   const suggestions = [`What is the price of ${context.symbol ?? 'AAPL'}?`, 'How is my account doing?', `Buy 10 ${context.symbol ?? 'AAPL'}`]

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { formatMoney, formatPercent } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, DropdownMenu, ErrorState, KeyValueList, MoreIcon, PageHeader, Skeleton, Time, useConfirm, useToast, type MenuItem } from '@/ui'
 
 import { useArtifacts, useBacktest, useBacktestMutations } from './api'
@@ -111,11 +112,8 @@ export function BacktestPage() {
       onSelect: async () => {
         const ok = await confirm({ title: `Delete ${data.name || `backtest ${data.id}`}?`, description: 'The result and its charts are removed. The strategy is not affected.', confirmLabel: 'Delete backtest', tone: 'danger' })
         if (!ok) return
-        remove.mutate(data.id, {
-          onSuccess: () => {
-            toast.success('Backtest deleted')
-            void navigate('/backtests')
-          },
+        announce(remove.mutateAsync(data.id, { onSuccess: () => void navigate('/backtests') }), {
+          onSuccess: () => toast.success('Backtest deleted'),
           onError: (error) => toast.error('Could not delete the backtest', error),
         })
       },
@@ -144,7 +142,7 @@ export function BacktestPage() {
         actions={
           <>
             {active ? (
-              <Button loading={cancel.isPending} onClick={() => cancel.mutate(data.id, { onSuccess: () => toast.info('Cancel requested'), onError: (error) => toast.error('Could not cancel the backtest', error) })}>
+              <Button loading={cancel.isPending} onClick={() => announce(cancel.mutateAsync(data.id), { onSuccess: () => toast.info('Cancel requested'), onError: (error) => toast.error('Could not cancel the backtest', error) })}>
                 Cancel run
               </Button>
             ) : null}

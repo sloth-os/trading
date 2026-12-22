@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { errorMessage } from '@/lib/api'
 import { formatPrice } from '@/lib/format'
 import { useLocalSetting, useSession } from '@/lib/hooks'
+import { announce } from '@/lib/mutations'
 import { Button, Callout, Card, Change, CloseIcon, DataTable, Dialog, DropdownMenu, EmptyState, Field, IconButton, Input, MoreIcon, PlusIcon, Select, SymbolInput, useConfirm, useToast, type Column } from '@/ui'
 
 import type { Watchlist } from '../trade/types'
@@ -67,14 +68,14 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
 
   const add = (symbol: string) => {
     if (!current || !symbol) return
-    mutations.addSymbol.mutate({ id: current.id, symbol: symbol.toUpperCase() }, { onError: (error) => toast.error(`Could not add ${symbol.toUpperCase()}`, error) })
+    announce(mutations.addSymbol.mutateAsync({ id: current.id, symbol: symbol.toUpperCase() }), { onError: (error) => toast.error(`Could not add ${symbol.toUpperCase()}`, error) })
   }
 
   const removeList = async () => {
     if (!current) return
     const ok = await confirm({ title: `Delete the watchlist “${current.name}”?`, description: 'The list and its symbols are removed. This cannot be undone.', confirmLabel: 'Delete watchlist', tone: 'danger' })
     if (!ok) return
-    mutations.remove.mutate(current.id, { onSuccess: () => setStoredId(null), onError: (error) => toast.error('Could not delete the watchlist', error) })
+    announce(mutations.remove.mutateAsync(current.id, { onSuccess: () => setStoredId(null) }), { onError: (error) => toast.error('Could not delete the watchlist', error) })
   }
 
   const columns: Column<Item>[] = [
@@ -110,7 +111,7 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
           size="sm"
           label={`Remove ${row.symbol} from ${current?.name ?? 'the list'}`}
           icon={<CloseIcon size={14} />}
-          onClick={() => current && mutations.removeSymbol.mutate({ id: current.id, symbol: row.symbol }, { onError: (error) => toast.error(`Could not remove ${row.symbol}`, error) })}
+          onClick={() => current && announce(mutations.removeSymbol.mutateAsync({ id: current.id, symbol: row.symbol }), { onError: (error) => toast.error(`Could not remove ${row.symbol}`, error) })}
         />
       ),
     },

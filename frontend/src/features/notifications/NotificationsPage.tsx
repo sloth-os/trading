@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import type { Notification } from '@/lib/api/types'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, DataTable, EmptyState, InboxIcon, PageHeader, SegmentedControl, Time, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { useMarkNotificationsRead, useNotifications, useUnreadNotifications } from './api'
@@ -43,7 +44,7 @@ export function NotificationsPage() {
         title="Notifications"
         description="Messages about your orders, jobs, bots and agents."
         actions={
-          <Button disabled={(unread.data?.count ?? 0) === 0} loading={markRead.isPending && markRead.variables === undefined} onClick={() => markRead.mutate(undefined, { onError })}>
+          <Button disabled={(unread.data?.count ?? 0) === 0} loading={markRead.isPending && markRead.variables === undefined} onClick={() => announce(markRead.mutateAsync(undefined), { onError })}>
             Mark all as read
           </Button>
         }
@@ -74,7 +75,7 @@ export function NotificationsPage() {
           error={query.error}
           onRetry={() => void query.refetch()}
           rowLabel={(row) => row.title}
-          rowActions={(row) => (row.read_at ? [] : [{ label: 'Mark as read', onSelect: () => markRead.mutate([row.id], { onError }) }])}
+          rowActions={(row) => (row.read_at ? [] : [{ label: 'Mark as read', onSelect: () => announce(markRead.mutateAsync([row.id]), { onError }) }])}
           pagination={pager.bind(query.data, query.isFetching)}
           empty={
             <EmptyState

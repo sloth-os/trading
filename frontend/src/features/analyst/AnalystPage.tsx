@@ -6,6 +6,7 @@ import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
 import { errorMessage } from '@/lib/api'
 import { formatPercent } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Button, Callout, Card, DataTable, EmptyState, Field, PageHeader, RadioGroup, SymbolInput, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
@@ -49,7 +50,7 @@ export function AnalystPage() {
   const onDelete = async (row: Analysis) => {
     const ok = await confirm({ title: `Delete the ${row.symbol} analysis?`, description: 'The report, its signal and its data pack are deleted.', confirmLabel: 'Delete analysis', tone: 'danger' })
     if (!ok) return
-    remove.mutate(row.id, { onSuccess: () => toast.success('Analysis deleted'), onError: (error) => toast.error('Could not delete the analysis', error) })
+    announce(remove.mutateAsync(row.id), { onSuccess: () => toast.success('Analysis deleted'), onError: (error) => toast.error('Could not delete the analysis', error) })
   }
 
   const columns: Column<Analysis>[] = [

@@ -6,7 +6,8 @@ import { useState, type FormEvent } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { errorMessage } from '@/lib/api'
-import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Switch } from '@/ui'
+import { announce } from '@/lib/mutations'
+import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Switch, useToast } from '@/ui'
 
 import { useProviderMutations, type ConnectionResult, type Preset, type Protocol, type Provider, type ProviderScope } from './api'
 import { ConnectionReport } from './ConnectionReport'
@@ -45,6 +46,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
   const [state, setState] = useState<ProviderFormState>(() => (provider ? formFromProvider(provider, presets) : emptyProviderForm()))
   const [errors, setErrors] = useState<ProviderFormErrors>({})
   const [failure, setFailure] = useState<string | null>(null)
+  const toast = useToast()
   const [result, setResult] = useState<ConnectionResult | null>(null)
   const [models, setModels] = useState<string[]>(provider?.models ?? [])
   const [discovering, setDiscovering] = useState(false)
@@ -110,8 +112,8 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
       }
       setFailure(errorMessage(error, 'The provider could not be saved.'))
     }
-    if (provider) update.mutate({ id: provider.id, changes: toPatchBody(state, provider, system) }, { onSuccess: onSaved, onError })
-    else create.mutate(toCreateBody(state, system), { onSuccess: onSaved, onError })
+    const answer = provider ? update.mutateAsync({ id: provider.id, changes: toPatchBody(state, provider, system) }, { onSuccess: onSaved, onError }) : create.mutateAsync(toCreateBody(state, system), { onSuccess: onSaved, onError })
+    announce(answer, { onSuccess: (saved) => toast.success(`${saved.name} saved`) })
   }
 
   const presetOptions = [...presets.map((preset) => ({ value: presetKey(preset), label: presetLabel(preset, presets) })), { value: CUSTOM_PRESET, label: 'Custom endpoint' }]

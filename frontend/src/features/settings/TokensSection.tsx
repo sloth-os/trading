@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { TOKEN_SCOPES, type ApiToken, type CreatedApiToken, type TokenScope } from '@/lib/api/types'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, Field, Input, KeyIcon, PlusIcon, Select, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
 
 import { useCreateToken, useRevokeToken, useTokens } from './api'
@@ -188,7 +189,7 @@ export function TokensSection() {
       tone: 'danger',
     })
     if (!ok) return
-    revoke.mutate(token.id, {
+    announce(revoke.mutateAsync(token.id), {
       onSuccess: () => toast.success('Token revoked'),
       onError: (error) => toast.error('Could not revoke the token', error),
     })

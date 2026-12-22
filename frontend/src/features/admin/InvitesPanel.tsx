@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from 'react'
 
 import { useMeta } from '@/app/meta'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { useInviteMutations, useInvites, type CreatedInvite, type Invite } from './api'
@@ -41,7 +42,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const [created, setCreated] = useState<CreatedInvite | null>(null)
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    create.mutate({ note: note.trim(), expires_in_hours: Number(hours) }, { onSuccess: setCreated, onError: (error) => toast.error('Could not create the invitation', error) })
+    announce(create.mutateAsync({ note: note.trim(), expires_in_hours: Number(hours) }), { onSuccess: setCreated, onError: (error) => toast.error('Could not create the invitation', error) })
   }
   return (
     <Dialog
@@ -109,7 +110,7 @@ export function InvitesPanel() {
   const onRevoke = async (invite: Invite) => {
     const ok = await confirm({ title: 'Revoke this invitation?', description: invite.note ? `“${invite.note}” can no longer be used to register.` : 'The code can no longer be used to register.', confirmLabel: 'Revoke invitation', tone: 'danger' })
     if (!ok) return
-    revoke.mutate(invite.id, { onSuccess: () => toast.success('Invitation revoked'), onError: (error) => toast.error('Could not revoke the invitation', error) })
+    announce(revoke.mutateAsync(invite.id), { onSuccess: () => toast.success('Invitation revoked'), onError: (error) => toast.error('Could not revoke the invitation', error) })
   }
 
   const columns: Column<Invite>[] = [

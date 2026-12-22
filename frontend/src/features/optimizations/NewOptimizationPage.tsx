@@ -1,8 +1,9 @@
 /** The optimization form: a strategy, the test conditions, the parameter ranges to search and the objective. */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { formatNumber } from '@/lib/format'
+import { useDebounce } from '@/lib/hooks'
 import { Button, Callout, Card, Checkbox, EmptyState, ErrorState, Field, Input, NumberInput, PageHeader, PlayIcon, Select } from '@/ui'
 
 import { useBacktest } from '../backtests/api'
@@ -10,9 +11,10 @@ import { defaultRunConfig, runConfigFrom, toBacktestConfig, validateRunConfig, t
 import { useRunDefaults } from '../backtests/NewBacktestPage'
 import { RunConfigFields } from '../backtests/RunConfigFields'
 import { StrategyPicker, usePickedSpec, type PickedStrategy } from '../strategies/StrategyPicker'
-import { useOptimizationMutations } from './api'
+import { useOptimizationMutations, useWalkForwardPlan, type SearchRequest } from './api'
 import { DEFAULT_SEARCH, gridSize, rangeCount, rangesFromSpec, toOptimizationConfig, validateSearch, type RangeState, type SearchState } from './search'
 import { OBJECTIVES, type Objective } from './types'
+import { ValidationFields } from './ValidationFields'
 
 function positiveInt(text: string | null): number | null {
   const value = Number(text)
@@ -64,11 +66,24 @@ export function NewOptimizationPage() {
   const setRange = (param: string, patch: Partial<RangeState>) => setSearch((current) => ({ ...current, ranges: { ...current.ranges, [param]: { ...(current.ranges[param] as RangeState), ...patch } } }))
   const show = <T,>(value: T): T | undefined => (submitted ? value : undefined)
 
+  const request = (): SearchRequest | null => {
+    if (invalid || picked.strategyId === null) return null
+    const backtest = { ...toBacktestConfig(config), params: {}, data_mode: defaults.syntheticOnly ? ('market' as const) : config.dataMode }
+    return { strategy_id: picked.strategyId, version: picked.version, config: toOptimizationConfig(search, backtest) }
+  }
+
+  // The server counts windows and backtests while the form is filled in; the text is compared, not the object.
+  const walkForward = search.validation === 'walk_forward'
+  const wanted = walkForward ? JSON.stringify(request()) : 'null'
+  const settled = useDebounce(wanted, 400)
+  const planRequest = useMemo(() => JSON.parse(settled) as SearchRequest | null, [settled])
+  const plan = useWalkForwardPlan(planRequest)
+
   const submit = () => {
     setSubmitted(true)
-    if (invalid || picked.strategyId === null) return
-    const backtest = { ...toBacktestConfig(config), params: {}, data_mode: defaults.syntheticOnly ? ('market' as const) : config.dataMode }
-    create.mutate({ strategy_id: picked.strategyId, version: picked.version, config: toOptimizationConfig(search, backtest), name: name.trim() }, { onSuccess: (optimization) => void navigate(`/backtests/optimizations/${optimization.id}`) })
+    const input = request()
+    if (input === null) return
+    create.mutate({ ...input, name: name.trim() }, { onSuccess: (optimization) => void navigate(`/backtests/optimizations/${optimization.id}`) })
   }
 
   const ranges = Object.entries(search.ranges)
@@ -77,7 +92,7 @@ export function NewOptimizationPage() {
       <PageHeader
         eyebrow={<Link to="/backtests/optimizations">Optimizations</Link>}
         title="New optimization"
-        description="Runs the strategy with many parameter sets, chooses on the first part of the period and reports how the best sets did on the held-out last part."
+        description="Runs the strategy with many parameter sets, chooses the best on one part of the data and reports how the choice did on data the search never saw."
       />
       <form
         className="flex flex-col gap-4"
@@ -154,7 +169,7 @@ export function NewOptimizationPage() {
 
         <Card title="Search">
           <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-            <Field label="Objective" hint="What the search maximizes on the in-sample part.">
+            <Field label="Objective" hint="What the search maximizes on the data it may see.">
               <Select value={search.objective} onValueChange={(objective) => setSearch((current) => ({ ...current, objective }))} options={(Object.keys(OBJECTIVES) as Objective[]).map((value) => ({ value, label: OBJECTIVES[value] }))} />
             </Field>
             <Field label="Method" hint="A grid larger than the trial limit is sampled at random in any case.">
@@ -170,11 +185,8 @@ export function NewOptimizationPage() {
             <Field label="Trial limit" error={show(searchErrors.maxTrials)}>
               <NumberInput value={search.maxTrials} maxDecimals={0} onValueChange={(maxTrials) => setSearch((current) => ({ ...current, maxTrials }))} />
             </Field>
-            <Field label="Minimum trades" hint="Sets with fewer in-sample trades are not ranked." error={show(searchErrors.minTrades)}>
+            <Field label="Minimum trades" hint={walkForward ? 'Sets with fewer trades in a training part are not ranked in its window.' : 'Sets with fewer in-sample trades are not ranked.'} error={show(searchErrors.minTrades)}>
               <NumberInput value={search.minTrades} maxDecimals={0} onValueChange={(minTrades) => setSearch((current) => ({ ...current, minTrades }))} />
-            </Field>
-            <Field label="Held out for the out-of-sample test" hint="The last part of the period, never used for choosing." error={show(searchErrors.oosPct)}>
-              <NumberInput value={search.oosPct} maxDecimals={1} suffix="%" onValueChange={(oosPct) => setSearch((current) => ({ ...current, oosPct }))} />
             </Field>
             {search.method === 'random' || (grid !== null && grid > maxTrials) ? (
               <Field label="Random seed" hint="The same seed samples the same sets." error={show(searchErrors.seed)}>
@@ -183,6 +195,13 @@ export function NewOptimizationPage() {
             ) : null}
           </div>
         </Card>
+
+        <ValidationFields
+          search={search}
+          onChange={(patch) => setSearch((current) => ({ ...current, ...patch }))}
+          errors={walkForward || submitted ? searchErrors : {}}
+          plan={{ plan: planRequest === null ? undefined : plan.data, counting: wanted !== settled || plan.isFetching, error: planRequest === null ? null : plan.error }}
+        />
 
         <Card title="Test conditions">
           <RunConfigFields state={config} onChange={(patch) => setConfig((current) => ({ ...current, ...patch }))} errors={submitted ? configErrors : {}} spec={spec} showParams={false} syntheticOnly={defaults.syntheticOnly} maxDate={today} />

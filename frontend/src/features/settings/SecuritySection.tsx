@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { useMeta } from '@/app/meta'
 import { ApiError } from '@/lib/api/errors'
 import type { AuthSession } from '@/lib/api/types'
+import { announce } from '@/lib/mutations'
 import { useSession } from '@/lib/session'
 import { Badge, Button, Callout, Card, DataTable, EmptyState, Field, Input, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
 
@@ -111,7 +112,7 @@ function SessionsCard() {
       tone: 'danger',
     })
     if (!ok) return
-    revoke.mutate(session.id, {
+    announce(revoke.mutateAsync(session.id), {
       onSuccess: () => toast.success('Session signed out'),
       onError: (error) => toast.error('Could not sign out the session', error),
     })

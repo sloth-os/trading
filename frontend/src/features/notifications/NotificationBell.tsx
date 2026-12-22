@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { useEventStream } from '@/lib/hooks/useEventStream'
+import { announce } from '@/lib/mutations'
 import { BellIcon, Button, EmptyState, ErrorState, IconButton, SkeletonText, Time, useToast } from '@/ui'
 
 import { useMarkNotificationsRead, useNotifications, useUnreadNotifications } from './api'
@@ -48,7 +49,7 @@ export function NotificationBell() {
               variant="ghost"
               disabled={count === 0}
               loading={markRead.isPending}
-              onClick={() => markRead.mutate(undefined, { onError: (error) => toast.error('Could not mark notifications as read', error) })}
+              onClick={() => announce(markRead.mutateAsync(undefined), { onError: (error) => toast.error('Could not mark notifications as read', error) })}
             >
               Mark all as read
             </Button>

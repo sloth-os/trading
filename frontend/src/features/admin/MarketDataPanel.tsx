@@ -1,6 +1,7 @@
 /** The data mode of the server and the health of each market data source. */
 import { useMeta } from '@/app/meta'
 import { formatNumber } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, EmptyState, ErrorState, KeyValueList, RefreshIcon, SkeletonText, Time, useToast, type KeyValueItem, type Tone } from '@/ui'
 
 import { useMarketSources, useResetMarketSource, type MarketSource } from './api'
@@ -84,7 +85,7 @@ function SourceCard({ source }: { source: MarketSource }) {
               aria-label={`Reset ${source.name}`}
               leftIcon={<RefreshIcon size={14} />}
               loading={reset.isPending}
-              onClick={() => reset.mutate(source.name, { onSuccess: () => toast.success(`${source.name} is asked again at once`), onError: (error) => toast.error(`Could not reset ${source.name}`, error) })}
+              onClick={() => announce(reset.mutateAsync(source.name), { onSuccess: () => toast.success(`${source.name} is asked again at once`), onError: (error) => toast.error(`Could not reset ${source.name}`, error) })}
             >
               Reset
             </Button>

@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router'
 
 import { dec, formatMoney, formatPrice, formatQty } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Change, DataTable, EmptyState, useConfirm, useToast, type Column } from '@/ui'
 
 import { useClosePosition, usePositions } from './api'
@@ -31,7 +32,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, o
       tone: 'danger',
     })
     if (!ok) return
-    close.mutate(position.symbol, {
+    announce(close.mutateAsync(position.symbol), {
       onSuccess: (order) => toast.success('Closing order submitted', `Order #${order.id} for ${order.symbol}.`),
       onError: (error) => toast.error(`Could not close ${position.symbol}`, error),
     })

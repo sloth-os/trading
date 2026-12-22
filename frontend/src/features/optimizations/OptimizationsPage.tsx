@@ -2,7 +2,8 @@
 import { Link, useNavigate } from 'react-router'
 
 import { formatNumber } from '@/lib/format'
-import { Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
+import { announce } from '@/lib/mutations'
+import { Badge, Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { periodOf } from '../backtests/BacktestsPage'
 import { RunsNav } from '../backtests/RunsNav'
@@ -29,6 +30,7 @@ export function OptimizationsPage() {
           <Link to={`/backtests/optimizations/${row.id}`} className="font-medium text-accent-text hover:underline">
             {row.name || `Optimization ${row.id}`}
           </Link>
+          {row.config.walk_forward ? <Badge className="ml-2">Walk-forward</Badge> : null}
           <p className="text-xs text-muted">{periodOf((row.config.backtest ?? {}) as Record<string, unknown>)}</p>
         </div>
       ),
@@ -84,13 +86,13 @@ export function OptimizationsPage() {
           }
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/backtests/optimizations/${row.id}`) },
-            ...(isActive(row.status) ? [{ label: 'Cancel', onSelect: () => cancel.mutate(row.id, { onSuccess: () => toast.info('Cancel requested'), onError: (error) => toast.error('Could not cancel the optimization', error) }) }] : []),
+            ...(isActive(row.status) ? [{ label: 'Cancel', onSelect: () => announce(cancel.mutateAsync(row.id), { onSuccess: () => toast.info('Cancel requested'), onError: (error) => toast.error('Could not cancel the optimization', error) }) }] : []),
             {
               label: 'Delete',
               tone: 'danger' as const,
               onSelect: async () => {
                 const ok = await confirm({ title: `Delete ${row.name || `optimization ${row.id}`}?`, description: 'The trial table and the report are removed. The strategy is not affected.', confirmLabel: 'Delete optimization', tone: 'danger' })
-                if (ok) remove.mutate(row.id, { onSuccess: () => toast.success('Optimization deleted'), onError: (error) => toast.error('Could not delete the optimization', error) })
+                if (ok) announce(remove.mutateAsync(row.id), { onSuccess: () => toast.success('Optimization deleted'), onError: (error) => toast.error('Could not delete the optimization', error) })
               },
             },
           ]}

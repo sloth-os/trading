@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 
 import { errorMessage, isApiError } from '@/lib/api'
 import { dec, formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, SegmentedControl, SkeletonText, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
 import { useCancelAllOrders, useCancelOrder, useOrderDetail, useOrders, useReplaceOrder } from './api'
@@ -67,15 +68,7 @@ function ReplaceDialog({ accountId, order, currency, onClose }: { accountId: num
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
     if (!hasChange || invalid) return
-    replace.mutate(
-      { orderId: order.id, body },
-      {
-        onSuccess: () => {
-          toast.success('Order replaced', `Order #${order.id} was updated.`)
-          onClose()
-        },
-      },
-    )
+    announce(replace.mutateAsync({ orderId: order.id, body }, { onSuccess: onClose }), { onSuccess: () => toast.success('Order replaced', `Order #${order.id} was updated.`) })
   }
 
   return (
@@ -300,7 +293,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
       tone: 'danger',
     })
     if (!ok) return
-    cancel.mutate(order.id, {
+    announce(cancel.mutateAsync(order.id), {
       onSuccess: () => toast.success('Order canceled', `Order #${order.id} for ${order.symbol}.`),
       onError: (error) => toast.error(`Could not cancel order #${order.id}`, error),
     })
@@ -309,7 +302,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
   const cancelEverything = async () => {
     const ok = await confirm({ title: 'Cancel all working orders?', description: 'Every working and held order of this account is canceled.', confirmLabel: 'Cancel all orders', cancelLabel: 'Keep orders', tone: 'danger' })
     if (!ok) return
-    cancelAll.mutate(undefined, {
+    announce(cancelAll.mutateAsync(undefined), {
       onSuccess: (result) => toast.success('Orders canceled', `${result.canceled} ${result.canceled === 1 ? 'order was' : 'orders were'} canceled.`),
       onError: (error) => toast.error('Could not cancel the orders', error),
     })

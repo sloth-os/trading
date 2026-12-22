@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 
 import { useDebounce, useSession } from '@/lib/hooks'
 import { formatCompact } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, SearchIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { useAdminUsers, useUserMutations, type AdminUser, type PasswordReset } from './api'
@@ -20,7 +21,10 @@ function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; default
       setError('Enter a whole number of tokens, or leave the field empty for the server default.')
       return
     }
-    update.mutate({ id: user.id, changes: { llm_daily_token_limit: trimmed === '' ? null : value } }, { onSuccess: () => { toast.success(`Allowance of ${user.username} saved`); onClose() }, onError: (failure) => toast.error('Could not save the allowance', failure) })
+    announce(update.mutateAsync({ id: user.id, changes: { llm_daily_token_limit: trimmed === '' ? null : value } }, { onSuccess: onClose }), {
+      onSuccess: () => toast.success(`Allowance of ${user.username} saved`),
+      onError: (failure) => toast.error('Could not save the allowance', failure),
+    })
   }
   return (
     <Dialog
@@ -118,19 +122,19 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
         : { title: `Remove administrator rights from ${row.username}?`, description: 'The user keeps their account and data.', confirmLabel: 'Remove rights', tone: 'danger' },
     )
     if (!ok) return
-    update.mutate({ id: row.id, changes: { role } }, { onSuccess: () => toast.success(role === 'admin' ? `${row.username} is now an administrator` : `${row.username} is now a regular user`), onError: (error) => toast.error('Could not change the role', error) })
+    announce(update.mutateAsync({ id: row.id, changes: { role } }), { onSuccess: () => toast.success(role === 'admin' ? `${row.username} is now an administrator` : `${row.username} is now a regular user`), onError: (error) => toast.error('Could not change the role', error) })
   }
   const setStatus = async (row: AdminUser, status: 'active' | 'disabled') => {
     if (status === 'disabled') {
       const ok = await confirm({ title: `Disable ${row.username}?`, description: 'The user is signed out everywhere and cannot sign in. Their agents and bots stop running. Their data is kept.', confirmLabel: 'Disable user', tone: 'danger' })
       if (!ok) return
     }
-    update.mutate({ id: row.id, changes: { status } }, { onSuccess: () => toast.success(status === 'disabled' ? `${row.username} disabled` : `${row.username} enabled`), onError: (error) => toast.error('Could not change the user', error) })
+    announce(update.mutateAsync({ id: row.id, changes: { status } }), { onSuccess: () => toast.success(status === 'disabled' ? `${row.username} disabled` : `${row.username} enabled`), onError: (error) => toast.error('Could not change the user', error) })
   }
   const signOut = async (row: AdminUser) => {
     const ok = await confirm({ title: `Sign ${row.username} out everywhere?`, description: 'All browser sessions of the user end. API tokens keep working.', confirmLabel: 'End sessions', tone: 'danger' })
     if (!ok) return
-    revokeSessions.mutate(row.id, { onSuccess: () => toast.success(`Sessions of ${row.username} ended`), onError: (error) => toast.error('Could not end the sessions', error) })
+    announce(revokeSessions.mutateAsync(row.id), { onSuccess: () => toast.success(`Sessions of ${row.username} ended`), onError: (error) => toast.error('Could not end the sessions', error) })
   }
   const onResetPassword = async (row: AdminUser) => {
     const ok = await confirm({
@@ -140,7 +144,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
       tone: 'danger',
     })
     if (!ok) return
-    resetPassword.mutate(row.id, { onSuccess: (reset) => setPasswordReset({ user: row, reset }), onError: (error) => toast.error('Could not reset the password', error) })
+    announce(resetPassword.mutateAsync(row.id, { onSuccess: (reset) => setPasswordReset({ user: row, reset }) }), { onError: (error) => toast.error('Could not reset the password', error) })
   }
   const closePasswordReset = () => {
     setPasswordReset(null)

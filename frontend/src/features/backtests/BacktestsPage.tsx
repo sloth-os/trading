@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import { formatNumber } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Button, Card, Change, DataTable, EmptyState, PageHeader, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { useBacktestMutations, useBacktests } from './api'
@@ -110,13 +111,13 @@ export function BacktestsPage() {
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/backtests/${row.id}`) },
             { label: 'Run again', onSelect: () => void navigate(`/backtests/new?from=${row.id}`) },
-            ...(isActive(row.status) ? [{ label: 'Cancel', onSelect: () => cancel.mutate(row.id, { onSuccess: () => toast.info('Cancel requested'), onError: (error) => toast.error('Could not cancel the backtest', error) }) }] : []),
+            ...(isActive(row.status) ? [{ label: 'Cancel', onSelect: () => announce(cancel.mutateAsync(row.id), { onSuccess: () => toast.info('Cancel requested'), onError: (error) => toast.error('Could not cancel the backtest', error) }) }] : []),
             {
               label: 'Delete',
               tone: 'danger' as const,
               onSelect: async () => {
                 const ok = await confirm({ title: `Delete ${row.name || `backtest ${row.id}`}?`, description: 'The result and its charts are removed. The strategy is not affected.', confirmLabel: 'Delete backtest', tone: 'danger' })
-                if (ok) remove.mutate(row.id, { onSuccess: () => toast.success('Backtest deleted'), onError: (error) => toast.error('Could not delete the backtest', error) })
+                if (ok) announce(remove.mutateAsync(row.id), { onSuccess: () => toast.success('Backtest deleted'), onError: (error) => toast.error('Could not delete the backtest', error) })
               },
             },
           ]}

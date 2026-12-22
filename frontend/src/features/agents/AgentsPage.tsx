@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Time, useConfirm, useToast, type Column } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
@@ -22,7 +23,7 @@ export function AgentsPage() {
   useProvidePageContext({ page: 'Trading agents' })
 
   const act = (row: Agent, action: 'start' | 'pause') =>
-    lifecycle.mutate({ id: row.id, action }, { onSuccess: () => toast.success(action === 'start' ? `${row.name} started` : `${row.name} paused`), onError: (error) => toast.error(`Could not ${action} the agent`, error) })
+    announce(lifecycle.mutateAsync({ id: row.id, action }), { onSuccess: () => toast.success(action === 'start' ? `${row.name} started` : `${row.name} paused`), onError: (error) => toast.error(`Could not ${action} the agent`, error) })
 
   const start = async (row: Agent) => {
     const question = startConfirmation(row)
@@ -86,7 +87,7 @@ export function AgentsPage() {
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/ai/agents/${row.id}`) },
             row.status === 'active' ? { label: 'Pause', onSelect: () => act(row, 'pause') } : { label: 'Start', onSelect: () => void start(row) },
-            { label: 'Run now', onSelect: () => runNow.mutate(row.id, { onSuccess: (run) => void navigate(`/ai/agents/${row.id}/runs/${run.id}`), onError: (error) => toast.error('The agent could not run', error) }) },
+            { label: 'Run now', onSelect: () => announce(runNow.mutateAsync(row.id, { onSuccess: (run) => void navigate(`/ai/agents/${row.id}/runs/${run.id}`) }), { onError: (error) => toast.error('The agent could not run', error) }) },
             { label: 'Edit', onSelect: () => void navigate(`/ai/agents/${row.id}/edit`) },
           ]}
         />

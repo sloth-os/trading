@@ -8,7 +8,7 @@ import { useJobProgress } from '../backtests/api'
 import { isActive, type RunStatus } from '../backtests/types'
 import { strategyKeys } from '../strategies/api'
 import type { Paged, SavedStrategy } from '../strategies/types'
-import type { Optimization, OptimizationConfig, OptimizationDetail } from './types'
+import type { Optimization, OptimizationConfig, OptimizationDetail, OptimizationPlan } from './types'
 
 export const optimizationKeys = createKeys('optimizations')
 
@@ -32,6 +32,37 @@ export function useOptimization(optimizationId: number | null) {
   })
 }
 
+export interface SearchRequest {
+  strategy_id: number
+  version?: number | null
+  config: OptimizationConfig
+  name?: string
+}
+
+const requestBody = (input: SearchRequest) => ({ strategy_id: input.strategy_id, version: input.version ?? undefined, config: input.config, name: input.name ?? '' })
+
+/** Windows and backtests of a walk-forward request, counted by the server; `null` asks for nothing. */
+export function useWalkForwardPlan(request: SearchRequest | null) {
+  return useQuery({
+    queryKey: optimizationKeys.scope('plan', request),
+    queryFn: ({ signal }): Promise<OptimizationPlan> => unwrap(api.POST('/api/v1/optimizations/plan', { body: requestBody(request as SearchRequest), signal })),
+    enabled: request !== null,
+    placeholderData: request === null ? undefined : keepPreviousData,
+    staleTime: 60_000,
+    retry: false,
+  })
+}
+
+/** What the job of a running optimization is doing ("Searching in window 3 of 8."). */
+export function useJobMessage(jobId: number | null) {
+  return useQuery({
+    queryKey: optimizationKeys.scope('job', jobId),
+    queryFn: async (): Promise<string> => (await unwrap(api.GET('/api/v1/jobs/{job_id}', { params: { path: { job_id: jobId as number } } }))).message,
+    enabled: jobId !== null,
+    refetchInterval: 1500,
+  })
+}
+
 export interface ApplyInput {
   id: number
   /** Position in the trial table (0 = best); omit to apply explicit `params`. */
@@ -44,8 +75,7 @@ export function useOptimizationMutations() {
   const queryClient = useQueryClient()
   const refresh = () => void queryClient.invalidateQueries({ queryKey: optimizationKeys.lists() })
   const create = useMutation({
-    mutationFn: (input: { strategy_id: number; version?: number | null; config: OptimizationConfig; name?: string }): Promise<Optimization> =>
-      unwrap(api.POST('/api/v1/optimizations', { body: { strategy_id: input.strategy_id, version: input.version ?? undefined, config: input.config, name: input.name ?? '' } })),
+    mutationFn: (input: SearchRequest): Promise<Optimization> => unwrap(api.POST('/api/v1/optimizations', { body: requestBody(input) })),
     onSuccess: refresh,
   })
   const cancel = useMutation({

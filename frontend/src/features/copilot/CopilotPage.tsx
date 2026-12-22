@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { cn } from '@/lib/cn'
+import { announce } from '@/lib/mutations'
 import { Button, Dialog, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, MoreIcon, PlusIcon, SegmentedControl, SkeletonText, Time, useConfirm, useToast } from '@/ui'
 
 import { AiPage } from './AiNav'
@@ -40,7 +41,7 @@ function RenameDialog({ thread, onClose }: { thread: Thread; onClose: () => void
         onSubmit={(event) => {
           event.preventDefault()
           if (!title.trim()) return
-          update.mutate({ id: thread.id, changes: { title: title.trim() } }, { onSuccess: onClose, onError: (error) => toast.error('Could not rename the conversation', error) })
+          announce(update.mutateAsync({ id: thread.id, changes: { title: title.trim() } }, { onSuccess: onClose }), { onError: (error) => toast.error('Could not rename the conversation', error) })
         }}
       >
         <Field label="Title">
@@ -63,15 +64,12 @@ export function ThreadList({ activeId, onNavigate }: { activeId: number | null; 
   const onDelete = async (thread: Thread) => {
     const ok = await confirm({ title: `Delete “${threadTitle(thread)}”?`, description: 'The conversation and its messages are deleted. Trade proposals it created stay in the proposals list.', confirmLabel: 'Delete conversation', tone: 'danger' })
     if (!ok) return
-    remove.mutate(thread.id, {
-      onSuccess: () => {
-        toast.success('Conversation deleted')
-        if (thread.id === activeId) void navigate('/ai/copilot')
-      },
+    announce(remove.mutateAsync(thread.id, { onSuccess: () => void (thread.id === activeId && navigate('/ai/copilot')) }), {
+      onSuccess: () => toast.success('Conversation deleted'),
       onError: (error) => toast.error('Could not delete the conversation', error),
     })
   }
-  const setArchivedState = (thread: Thread, value: boolean) => update.mutate({ id: thread.id, changes: { archived: value } }, { onSuccess: () => toast.success(value ? 'Conversation archived' : 'Conversation restored'), onError: (error) => toast.error('Could not change the conversation', error) })
+  const setArchivedState = (thread: Thread, value: boolean) => announce(update.mutateAsync({ id: thread.id, changes: { archived: value } }), { onSuccess: () => toast.success(value ? 'Conversation archived' : 'Conversation restored'), onError: (error) => toast.error('Could not change the conversation', error) })
 
   return (
     <div className="flex min-h-0 flex-col gap-2">

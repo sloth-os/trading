@@ -1,0 +1,169 @@
+/** The report of a walk-forward analysis: verdict, joined out-of-sample curve, windows and parameter paths. */
+import { useMemo, type ReactNode } from 'react'
+
+import { TimeSeriesChart } from '@/charts'
+import { formatNumber, formatPercent } from '@/lib/format'
+import { Badge, Button, Callout, Card, Change, DataTable, StatTile, type Column } from '@/ui'
+
+import { DrawdownSection } from '../backtests/ResultSections'
+import { equitySeries } from '../backtests/result'
+import { paramsLabel } from './search'
+import { isPercentObjective, objectiveLabel, type OptimizationSummary, type WalkForwardFigures, type WalkForwardReport, type WalkForwardWindow } from './types'
+import { movementOf, parameterSteps, verdictOf } from './walkForward'
+
+const count = (value: number) => formatNumber(value, { decimals: 0 })
+const ratio = (value: number | null) => (value === null ? '—' : formatNumber(value, { decimals: 2 }))
+const share = (value: number | null) => (value === null ? '—' : formatPercent(value, { decimals: 0 }))
+
+function Tiles({ figures }: { figures: WalkForwardFigures }) {
+  return (
+    <section aria-label="Key figures" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <StatTile label="Walk-forward efficiency" value={share(figures.efficiency)} hint="Yearly return on unseen data divided by the yearly return in training. Above 50 % is a good sign." />
+      <StatTile
+        label="Return a year, unseen data"
+        value={<Change value={figures.out_of_sample_annual_return} kind="percent" />}
+        delta={<Change value={figures.in_sample_annual_return} kind="percent" noArrow />}
+        deltaLabel="in training"
+      />
+      <StatTile label="Total return, unseen data" value={<Change value={figures.total_return} kind="percent" />} delta={figures.benchmark_return === null ? undefined : <Change value={figures.benchmark_return} kind="percent" noArrow />} deltaLabel={figures.benchmark_return === null ? undefined : 'benchmark'} />
+      <StatTile label="Stability of the parameters" value={share(figures.stability)} hint="100 %: the same choice every time. 0 %: from one end of the range to the other each time." />
+      <StatTile label="Sharpe ratio" value={ratio(figures.sharpe)} />
+      <StatTile label="Max drawdown" value={<Change value={figures.max_drawdown} kind="percent" noArrow />} />
+      <StatTile label="Closed trades" value={count(figures.trades)} />
+      <StatTile label="Windows" value={count(figures.windows)} hint={`${count(figures.train_bars)} sessions of training${figures.anchored ? ' or more (anchored)' : ''}, ${count(figures.test_bars)} of testing`} />
+    </section>
+  )
+}
+
+function WindowParameters({ window }: { window: WalkForwardWindow }) {
+  if (window.params === null) return <Badge title="No parameter set had been found yet: the account stayed in cash.">In cash</Badge>
+  return (
+    <>
+      <span className="font-mono text-xs">{paramsLabel(window.params)}</span>
+      {window.chosen ? null : (
+        <Badge className="ml-2" title="No parameter set made enough trades in this training part: the choice of the window before stayed in force.">
+          Kept
+        </Badge>
+      )}
+    </>
+  )
+}
+
+export function WindowsTable({ windows, objective }: { windows: readonly WalkForwardWindow[]; objective: string | undefined }) {
+  const percent = isPercentObjective(objective)
+  const objectiveText = (value: number | null) => (value === null ? '—' : percent ? formatPercent(value, { sign: 'always' }) : formatNumber(value, { decimals: 2 }))
+  const name = objectiveLabel(objective)
+  const columns: Column<WalkForwardWindow>[] = [
+    { id: 'number', header: 'Window', cell: (_window, index) => <span className="tnum">{index + 1}</span> },
+    {
+      id: 'training',
+      header: 'Training part',
+      hideBelow: 'lg',
+      cell: (window) => (
+        <span className="tnum text-xs text-muted">
+          {window.train_start} to {window.train_end}
+        </span>
+      ),
+    },
+    {
+      id: 'test',
+      header: 'Test part',
+      cell: (window) => (
+        <span className="tnum text-xs">
+          {window.test_start} to {window.test_end}
+          {window.partial ? (
+            <Badge className="ml-2" title={`The data ends here: only ${window.test_bars} sessions.`}>
+              Shorter
+            </Badge>
+          ) : null}
+        </span>
+      ),
+    },
+    { id: 'params', header: 'Parameters', cell: (window) => <WindowParameters window={window} /> },
+    { id: 'in-objective', header: `${name}, training`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.in_sample_objective) },
+    { id: 'out-objective', header: `${name}, test`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.out_of_sample_objective) },
+    { id: 'in-return', header: 'Return, training', align: 'right', hideBelow: 'md', cell: (window) => <Change value={window.in_sample?.total_return} kind="percent" /> },
+    { id: 'out-return', header: 'Return, test', align: 'right', cell: (window) => <Change value={window.out_of_sample.total_return} kind="percent" /> },
+    { id: 'benchmark', header: 'Benchmark, test', align: 'right', hideBelow: 'xl', cell: (window) => <Change value={window.benchmark_return} kind="percent" /> },
+    { id: 'trades', header: 'Trades, test', align: 'right', hideBelow: 'md', cell: (window) => count(window.out_of_sample.trades) },
+  ]
+  return <DataTable caption="Windows of the walk-forward analysis" columns={columns} rows={windows} rowKey={(window) => window.test_start} dense />
+}
+
+function ParameterPaths({ report }: { report: WalkForwardReport }) {
+  return (
+    <section aria-label="Path of each parameter" className="grid gap-4 lg:grid-cols-2">
+      {report.parameters.map((parameter) => (
+        <TimeSeriesChart
+          key={parameter.name}
+          title={`Path of ${parameter.name}`}
+          description={`${movementOf(parameter)} A steady line means the best value depends little on the period; a jumping one that it follows chance.`}
+          series={[{ id: parameter.name, name: parameter.name, data: parameterSteps(report.windows, parameter.name) }]}
+          formatValue={(value) => formatNumber(value, { maxDecimals: 4 })}
+          height={180}
+        />
+      ))}
+    </section>
+  )
+}
+
+export interface WalkForwardResultProps {
+  summary: OptimizationSummary & { walk_forward: WalkForwardFigures }
+  report: WalkForwardReport
+  benchmark: string | null
+  /** Apply the parameters of the last window; absent when it found none. */
+  onApplyBest?: () => void
+  /** The search of the last window in detail. */
+  children?: ReactNode
+}
+
+export function WalkForwardResult({ summary, report, benchmark, onApplyBest, children }: WalkForwardResultProps) {
+  const figures = summary.walk_forward
+  const verdict = verdictOf(figures)
+  const warnings = summary.warnings ?? []
+  const series = useMemo(() => equitySeries({ ...report.curve, benchmark: report.curve.benchmark ?? undefined }, benchmark), [report.curve, benchmark])
+  return (
+    <div className="flex flex-col gap-4">
+      <Callout tone={verdict.tone} title={verdict.title}>
+        {verdict.text}
+      </Callout>
+      <Tiles figures={figures} />
+      {warnings.length > 0 ? (
+        <Callout tone="warning" title={warnings.length === 1 ? 'One remark on the reliability of this result' : `${warnings.length} remarks on the reliability of this result`}>
+          <ul className="mt-1 list-disc space-y-1 pl-4" aria-label="Optimization warnings">
+            {warnings.map((warning, index) => (
+              <li key={index}>{warning}</li>
+            ))}
+          </ul>
+        </Callout>
+      ) : null}
+      <TimeSeriesChart
+        title="Unseen data only: the joined test parts"
+        description="One account over all test parts, each traded with parameters chosen before it began. Open positions are carried from one part to the next. Both lines start at 100."
+        series={series}
+        baseline={100}
+        formatValue={(value) => formatNumber(value, { decimals: 1 })}
+        height={300}
+      />
+      <DrawdownSection equity={{ ...report.curve, benchmark: undefined }} />
+      <Card title="Windows" description="In each window the search saw the training part only; its best set then traded the test part. Good training figures are expected, because the best of many sets was picked: the test columns are the ones that count." flush>
+        <WindowsTable windows={report.windows} objective={summary.objective} />
+      </Card>
+      <ParameterPaths report={report} />
+      <Card
+        title="Parameters to use now"
+        description="The analysis judges the method of searching again and again, not one parameter set. The set of the last window is the most recent choice; whoever trades like this searches again after every test part."
+        actions={
+          onApplyBest ? (
+            <Button variant="primary" onClick={onApplyBest}>
+              Apply the last window’s parameters
+            </Button>
+          ) : null
+        }
+      >
+        <p className="text-sm text-fg">{summary.best_params ? <span className="font-mono">{paramsLabel(summary.best_params)}</span> : 'The last window found no usable parameter set.'}</p>
+      </Card>
+      {children}
+    </div>
+  )
+}

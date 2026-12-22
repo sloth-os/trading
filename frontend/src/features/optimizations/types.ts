@@ -6,6 +6,9 @@ type Schemas = components['schemas']
 export type Optimization = Schemas['OptimizationOut']
 export type OptimizationDetail = Schemas['OptimizationDetailOut']
 export type OptimizationConfig = Schemas['OptimizationConfig']
+export type OptimizationPlan = Schemas['OptimizationPlanOut']
+export type WalkForwardReport = Schemas['WalkForwardReportOut']
+export type WalkForwardWindow = Schemas['WalkForwardWindowOut']
 export type Objective = NonNullable<OptimizationConfig['objective']>
 
 /** Statistics of one parameter set over one part of the window. */
@@ -42,6 +45,27 @@ export interface Surface {
   z: (number | null)[][]
 }
 
+/** The key figures of a walk-forward analysis (returns are fractions). */
+export interface WalkForwardFigures {
+  windows: number
+  trials_per_window: number
+  train_bars: number
+  test_bars: number
+  anchored: boolean
+  unused_bars: number
+  /** Yearly return of the test parts divided by that of the training parts; null when training lost money. */
+  efficiency: number | null
+  /** 1 = every window chose the same parameters, 0 = they jumped across their whole range each time. */
+  stability: number | null
+  in_sample_annual_return: number | null
+  out_of_sample_annual_return: number | null
+  total_return: number | null
+  benchmark_return: number | null
+  sharpe: number | null
+  max_drawdown: number
+  trades: number
+}
+
 export interface OptimizationSummary {
   objective?: Objective
   method?: 'grid' | 'random'
@@ -54,6 +78,7 @@ export interface OptimizationSummary {
   benchmark_returns?: { in_sample?: number | null; out_of_sample?: number | null } | null
   deflated_sharpe?: number | null
   surface?: Surface | null
+  walk_forward?: WalkForwardFigures
   warnings?: string[]
 }
 

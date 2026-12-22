@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
 import { formatPercent } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, DataTable, EmptyState, ErrorState, KeyValueList, PageHeader, Pagination, PauseIcon, PlayIcon, SkeletonText, Tabs, Time, TrashIcon, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
@@ -66,7 +67,7 @@ function JournalTab({ agent, replay }: { agent: Agent; replay: boolean }) {
   const onDelete = async (memory: AgentMemory) => {
     const ok = await confirm({ title: 'Delete this journal note?', description: 'The agent will no longer read it in later runs.', confirmLabel: 'Delete note', tone: 'danger' })
     if (!ok) return
-    deleteMemory.mutate({ id: agent.id, memoryId: memory.id }, { onSuccess: () => toast.success('Note deleted'), onError: (error) => toast.error('Could not delete the note', error) })
+    announce(deleteMemory.mutateAsync({ id: agent.id, memoryId: memory.id }), { onSuccess: () => toast.success('Note deleted'), onError: (error) => toast.error('Could not delete the note', error) })
   }
   if (memories.isPending) return <SkeletonText lines={4} className="p-4" />
   if (!memories.data) return <ErrorState error={memories.error} onRetry={() => void memories.refetch()} compact />
@@ -146,7 +147,7 @@ function AgentView({ id }: { id: number }) {
   const provider = data.provider_id === null ? resolveDefaultProvider(providers.data ?? []) : (providers.data ?? []).find((item) => item.id === data.provider_id)
   const execute = config.autonomy === 'execute'
 
-  const act = (action: 'start' | 'pause' | 'stop', done: string) => lifecycle.mutate({ id: data.id, action }, { onSuccess: () => toast.success(done), onError: (error) => toast.error(`Could not ${action} the agent`, error) })
+  const act = (action: 'start' | 'pause' | 'stop', done: string) => announce(lifecycle.mutateAsync({ id: data.id, action }), { onSuccess: () => toast.success(done), onError: (error) => toast.error(`Could not ${action} the agent`, error) })
   const onStart = async () => {
     const question = startConfirmation(data)
     if (question && !(await confirm(question))) return
@@ -159,9 +160,9 @@ function AgentView({ id }: { id: number }) {
   const onDelete = async () => {
     const ok = await confirm({ title: `Delete “${data.name}”?`, description: 'The agent, its runs, transcripts and journal are deleted. Orders it placed stay in the account’s history.', confirmLabel: 'Delete agent', tone: 'danger' })
     if (!ok) return
-    remove.mutate(data.id, { onSuccess: () => void navigate('/ai/agents'), onError: (error) => toast.error('Could not delete the agent', error) })
+    announce(remove.mutateAsync(data.id, { onSuccess: () => void navigate('/ai/agents') }), { onSuccess: () => toast.success('Agent deleted'), onError: (error) => toast.error('Could not delete the agent', error) })
   }
-  const onRunNow = () => runNow.mutate(data.id, { onSuccess: (run) => void navigate(`/ai/agents/${data.id}/runs/${run.id}`), onError: (error) => toast.error('The agent could not run', error) })
+  const onRunNow = () => announce(runNow.mutateAsync(data.id, { onSuccess: (run) => void navigate(`/ai/agents/${data.id}/runs/${run.id}`) }), { onError: (error) => toast.error('The agent could not run', error) })
 
   return (
     <AiPage>

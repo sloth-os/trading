@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, SkeletonText, Spinner, Time, useConfirm, useToast } from '@/ui'
 import { Markdown } from '@/ui/Markdown'
 
@@ -63,7 +64,7 @@ export function AnalysisPage() {
   const onDelete = async () => {
     const ok = await confirm({ title: `Delete the ${data.symbol} analysis?`, description: 'The report, its signal and its data pack are deleted.', confirmLabel: 'Delete analysis', tone: 'danger' })
     if (!ok) return
-    remove.mutate(data.id, { onSuccess: () => void navigate('/ai/analyst'), onError: (error) => toast.error('Could not delete the analysis', error) })
+    announce(remove.mutateAsync(data.id, { onSuccess: () => void navigate('/ai/analyst') }), { onSuccess: () => toast.success('Analysis deleted'), onError: (error) => toast.error('Could not delete the analysis', error) })
   }
 
   return (
@@ -99,7 +100,7 @@ export function AnalysisPage() {
             <p className="text-xs text-muted">You can leave this page: the report is kept and listed in the history.</p>
             {data.job_id !== null ? (
               <div>
-                <Button size="sm" onClick={() => cancel.mutate(data.job_id as number, { onError: (error) => toast.error('Could not cancel the analysis', error) })} loading={cancel.isPending}>
+                <Button size="sm" onClick={() => announce(cancel.mutateAsync(data.job_id as number), { onError: (error) => toast.error('Could not cancel the analysis', error) })} loading={cancel.isPending}>
                   Cancel
                 </Button>
               </div>

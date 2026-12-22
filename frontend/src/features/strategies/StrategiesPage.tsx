@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useDebounce } from '@/lib/hooks'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, ErrorState, Input, PageHeader, PlusIcon, SearchIcon, Skeleton, Tabs, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { useGallery, useStrategies, useStrategyMutations, useTemplates } from './api'
@@ -150,18 +151,12 @@ function MyStrategies() {
             {
               label: 'Fork',
               onSelect: () =>
-                fork.mutate(
-                  { id: row.id },
-                  { onSuccess: (copy) => toast.success('Strategy forked', `${copy.name} was added to your library.`), onError: (error) => toast.error('Could not fork the strategy', error) },
-                ),
+                announce(fork.mutateAsync({ id: row.id }), { onSuccess: (copy) => toast.success('Strategy forked', `${copy.name} was added to your library.`), onError: (error) => toast.error('Could not fork the strategy', error) }),
             },
             {
               label: row.archived ? 'Restore from archive' : 'Archive',
               onSelect: () =>
-                update.mutate(
-                  { id: row.id, changes: { archived: !row.archived } },
-                  { onSuccess: () => toast.success(row.archived ? 'Strategy restored' : 'Strategy archived'), onError: (error) => toast.error('Could not change the strategy', error) },
-                ),
+                announce(update.mutateAsync({ id: row.id, changes: { archived: !row.archived } }), { onSuccess: () => toast.success(row.archived ? 'Strategy restored' : 'Strategy archived'), onError: (error) => toast.error('Could not change the strategy', error) }),
             },
             {
               label: 'Delete',
@@ -173,7 +168,7 @@ function MyStrategies() {
                   confirmLabel: 'Delete strategy',
                   tone: 'danger',
                 })
-                if (ok) remove.mutate(row.id, { onSuccess: () => toast.success('Strategy deleted'), onError: (error) => toast.error('Could not delete the strategy', error) })
+                if (ok) announce(remove.mutateAsync(row.id), { onSuccess: () => toast.success('Strategy deleted'), onError: (error) => toast.error('Could not delete the strategy', error) })
               },
             },
           ]}
@@ -191,17 +186,10 @@ function Templates() {
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const use = (template: Template) => {
     setPendingKey(template.key)
-    create.mutate(
-      { template: template.key },
-      {
-        onSuccess: (strategy) => {
-          toast.success('Strategy created from the template', `${strategy.name} is in your library.`)
-          void navigate(`/strategies/${strategy.id}`)
-        },
-        onError: (error) => toast.error('Could not create the strategy', error),
-        onSettled: () => setPendingKey(null),
-      },
-    )
+    announce(create.mutateAsync({ template: template.key }, { onSuccess: (strategy) => void navigate(`/strategies/${strategy.id}`), onSettled: () => setPendingKey(null) }), {
+      onSuccess: (strategy) => toast.success('Strategy created from the template', `${strategy.name} is in your library.`),
+      onError: (error) => toast.error('Could not create the strategy', error),
+    })
   }
   if (templates.isPending) {
     return (
@@ -255,16 +243,10 @@ function Gallery() {
   const { fork } = useStrategyMutations()
   const [preview, setPreview] = useState<GalleryStrategy | null>(null)
   const forkIt = (entry: GalleryStrategy) =>
-    fork.mutate(
-      { id: entry.id },
-      {
-        onSuccess: (copy) => {
-          toast.success('Strategy forked', `${copy.name} is now in your library.`)
-          void navigate(`/strategies/${copy.id}`)
-        },
-        onError: (error) => toast.error('Could not fork the strategy', error),
-      },
-    )
+    announce(fork.mutateAsync({ id: entry.id }, { onSuccess: (copy) => void navigate(`/strategies/${copy.id}`) }), {
+      onSuccess: (copy) => toast.success('Strategy forked', `${copy.name} is now in your library.`),
+      onError: (error) => toast.error('Could not fork the strategy', error),
+    })
   const columns: Column<GalleryStrategy>[] = [
     {
       id: 'name',

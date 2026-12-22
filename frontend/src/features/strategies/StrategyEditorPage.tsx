@@ -8,6 +8,7 @@ import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
 
 import { AiBuilder, useAiBuilderRoute } from './AiBuilder'
@@ -53,7 +54,7 @@ function SettingsDialog({ strategy, open, onOpenChange }: SettingsDialogProps) {
     setArchived(strategy.archived)
   }, [open, strategy])
   const save = () =>
-    update.mutate(
+    announce(update.mutateAsync(
       {
         id: strategy.id,
         changes: {
@@ -68,12 +69,9 @@ function SettingsDialog({ strategy, open, onOpenChange }: SettingsDialogProps) {
         },
       },
       {
-        onSuccess: () => {
-          toast.success('Strategy settings saved')
-          onOpenChange(false)
-        },
+        onSuccess: () => onOpenChange(false),
       },
-    )
+    ), { onSuccess: () => toast.success('Strategy settings saved') })
   return (
     <Dialog
       open={open}
@@ -202,31 +200,31 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
   const save = () => {
     const spec = state.spec
     if (isNew) {
-      create.mutate(
+      announce(create.mutateAsync(
         { spec, note: note.trim() },
         {
           onSuccess: (result) => {
             setBase({ version: result.version, spec })
-            toast.success('Strategy saved', `${result.name} is in your library.`)
             leaving.current = true
             void navigate(`/strategies/${result.id}`, { replace: true })
           },
           onError: onSaveError,
         },
-      )
+      ), { onSuccess: (result) => toast.success('Strategy saved', `${result.name} is in your library.`) })
     } else {
-      update.mutate(
+      announce(update.mutateAsync(
         { id: strategy.id, changes: { spec: spec as Record<string, unknown>, note: note.trim() } },
         {
           onSuccess: (result) => {
             setBase({ version: result.version, spec })
             setNote('')
             setNoteOpen(false)
-            toast.success(`Saved as version ${result.version}`, result.version > base.version + 1 ? `It continues from version ${base.version}. What was saved in between is in the version history.` : undefined)
           },
           onError: onSaveError,
         },
-      )
+      ), {
+        onSuccess: (result) => toast.success(`Saved as version ${result.version}`, result.version > base.version + 1 ? `It continues from version ${base.version}. What was saved in between is in the version history.` : undefined),
+      })
     }
   }
 
@@ -259,16 +257,10 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
             label: 'Fork',
             hint: 'Copy into a new strategy',
             onSelect: () =>
-              fork.mutate(
-                { id: strategy.id },
-                {
-                  onSuccess: (copy) => {
-                    toast.success('Strategy forked', `${copy.name} is a copy you can change freely.`)
-                    void navigate(`/strategies/${copy.id}`)
-                  },
-                  onError: (error) => toast.error('Could not fork the strategy', error),
-                },
-              ),
+              announce(fork.mutateAsync({ id: strategy.id }, { onSuccess: (copy) => void navigate(`/strategies/${copy.id}`) }), {
+                onSuccess: (copy) => toast.success('Strategy forked', `${copy.name} is a copy you can change freely.`),
+                onError: (error) => toast.error('Could not fork the strategy', error),
+              }),
           },
           { type: 'separator' },
           {
@@ -282,12 +274,12 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
                 tone: 'danger',
               })
               if (!ok) return
-              remove.mutate(strategy.id, {
-                onSuccess: () => {
-                  toast.success('Strategy deleted')
-                  leaving.current = true
-                  void navigate('/strategies')
-                },
+              const leave = () => {
+                leaving.current = true
+                void navigate('/strategies')
+              }
+              announce(remove.mutateAsync(strategy.id, { onSuccess: leave }), {
+                onSuccess: () => toast.success('Strategy deleted'),
                 onError: (error) => toast.error('Could not delete the strategy', error),
               })
             },

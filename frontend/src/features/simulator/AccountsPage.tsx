@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { useSelection } from '@/app/selection'
 import { errorMessage, isApiError } from '@/lib/api'
 import { formatMoney } from '@/lib/format'
+import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, Checkbox, ConfirmDialog, DataTable, Dialog, EmptyState, Field, Input, NumberInput, PlusIcon, SegmentedControl, Select, Switch, useToast, type Column } from '@/ui'
 
 import type { Account, World } from '../trade/types'
@@ -141,11 +142,12 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
   const [isPublic, setIsPublic] = useState(false)
   const [rules, setRules] = useState<RulesState>(DEFAULT_RULES)
   const [showRules, setShowRules] = useState(false)
+  const toast = useToast()
   const world = worlds.find((item) => String(item.id) === worldId)
   const live = world?.kind === 'live'
 
   const submit = () =>
-    create.mutate(
+    announce(create.mutateAsync(
       {
         name: name.trim(),
         world_id: Number(worldId),
@@ -155,7 +157,7 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
         settings: showRules ? rulesToSettings(rules, kind) : null,
       },
       { onSuccess: onCreated },
-    )
+    ), { onSuccess: (account) => toast.success('Account created', `${account.name} is ready with ${formatMoney(account.cash, { currency: account.currency })}.`) })
 
   return (
     <FormDialog title="New paper account" description="An account holds simulated cash in one world. Nothing here involves real money." formId="create-account" submitLabel="Create account" pending={create.isPending} disabled={!name.trim()} onClose={onClose} onSubmit={submit} size="lg">
@@ -201,15 +203,10 @@ function SettingsDialog({ account, live, onClose }: { account: Account; live: bo
   const [rules, setRules] = useState<RulesState>(() => rulesFromSettings(account.settings))
   const fixed = account.competition_id !== null
   const submit = () =>
-    update.mutate(
+    announce(update.mutateAsync(
       { accountId: account.id, body: { name: name.trim(), ...(fixed ? {} : { settings: rulesToSettings(rules, account.kind), is_public: live ? isPublic : undefined }) } },
-      {
-        onSuccess: () => {
-          toast.success('Account settings saved')
-          onClose()
-        },
-      },
-    )
+      { onSuccess: onClose },
+    ), { onSuccess: () => toast.success('Account settings saved') })
   return (
     <FormDialog title={`Settings of ${account.name}`} description="New rules apply to orders submitted from now on." formId="account-settings" submitLabel="Save settings" pending={update.isPending} disabled={!name.trim()} onClose={onClose} onSubmit={submit} size="lg">
       <Field label="Name" required>
@@ -235,15 +232,9 @@ function CashDialog({ account, onClose }: { account: Account; onClose: () => voi
   const [amount, setAmount] = useState('')
   const [memo, setMemo] = useState('')
   const submit = () =>
-    cash.mutate(
-      { accountId: account.id, action, amount, memo: memo.trim() },
-      {
-        onSuccess: (updated) => {
-          toast.success(action === 'deposit' ? 'Cash deposited' : 'Cash withdrawn', `Cash is now ${formatMoney(updated.cash, { currency: updated.currency })}.`)
-          onClose()
-        },
-      },
-    )
+    announce(cash.mutateAsync({ accountId: account.id, action, amount, memo: memo.trim() }, { onSuccess: onClose }), {
+      onSuccess: (updated) => toast.success(action === 'deposit' ? 'Cash deposited' : 'Cash withdrawn', `Cash is now ${formatMoney(updated.cash, { currency: updated.currency })}.`),
+    })
   return (
     <FormDialog
       title={`Deposit or withdraw: ${account.name}`}
@@ -281,15 +272,9 @@ function ResetDialog({ account, onClose }: { account: Account; onClose: () => vo
   const toast = useToast()
   const [startingCash, setStartingCash] = useState('')
   const submit = () =>
-    reset.mutate(
-      { accountId: account.id, startingCash: startingCash.trim() || null },
-      {
-        onSuccess: () => {
-          toast.success('Account reset', `${account.name} starts over.`)
-          onClose()
-        },
-      },
-    )
+    announce(reset.mutateAsync({ accountId: account.id, startingCash: startingCash.trim() || null }, { onSuccess: onClose }), {
+      onSuccess: () => toast.success('Account reset', `${account.name} starts over.`),
+    })
   return (
     <FormDialog title={`Reset ${account.name}?`} description="All positions are removed, working orders are canceled and cash returns to the starting amount. The history stays, and the reset is counted and shown on leaderboards. This cannot be undone." formId="account-reset" submitLabel="Reset account" pending={reset.isPending} onClose={onClose} onSubmit={submit} tone="danger">
       <Field label="Starting cash" labelAside="optional" hint={`Leave empty to start again with ${formatMoney(account.starting_cash, { currency: account.currency })}.`}>
@@ -396,7 +381,6 @@ export function AccountsPage() {
           defaultWorldId={selection.worldId}
           onClose={() => setDialog(null)}
           onCreated={(account) => {
-            toast.success('Account created', `${account.name} is ready with ${formatMoney(account.cash, { currency: account.currency })}.`)
             setDialog(null)
             select(account)
           }}
