@@ -135,9 +135,7 @@ async def test_the_alternatives_can_be_recomputed(t: TrialEnv) -> None:
     agent = await t.agent()
     view = await t.finished(await t.trials.create(t.alice, agent.id, request(strategy_id=saved.strategy.id)))
     benchmark, parts, compared = view.row.alternatives or []
-    levels = [100.0 + 0.25 * index_of(day) for day in days()]
     assert benchmark["label"] == "SPY"
-    assert benchmark["curve"] == pytest.approx([level / levels[0] for level in levels], abs=1e-6)
 
     def held(shares: dict[str, float], cash: float) -> list[float]:
         return [1.0] + [
@@ -149,6 +147,11 @@ async def test_the_alternatives_can_be_recomputed(t: TrialEnv) -> None:
     shares = {"AAA": 4975 / wavy(first), "BBB": 4975 / steep(first)}
     cash = 10_000 - 2 - 2 * 4975 * 1.001
     assert parts["curve"] == pytest.approx(held(shares, cash), abs=2e-4)
+    spy = [100.0 + 0.25 * index_of(day) for day in days()]
+    bought = 9950 / (spy[1] * 1.001)
+    assert benchmark["curve"] == pytest.approx(
+        [1.0] + [(9_999 + bought * (level - spy[1] * 1.001)) / 10_000 for level in spy[1:]], abs=1e-5
+    )
     half = {"BBB": 5000 / steep(first)}
     assert compared["label"] == "All in B"
     assert compared["curve"] == pytest.approx(held(half, 9_999 - 5000 * 1.001), abs=2e-4)

@@ -43,12 +43,13 @@ from app.core.clock import day_start, ensure_utc, iso_z, utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, RateLimited, ValidationFailed
 from app.core.money import to_text
-from app.db.models import Agent, AgentRun, AgentTrial, AgentTrialRepetition, LLMProvider, User
+from app.db.models import Agent, AgentRun, AgentTrial, AgentTrialRepetition, Job, LLMProvider, User
 from app.db.models.sim import Account, CashTransaction, World
 from app.db.models.sim import Order as OrderRow
 from app.db.session import Database
 from app.jobs.runner import JobCanceled, JobContext, JobRunner
 from app.marketdata.api import MarketData, TradingCalendar
+from app.marketdata.mode import GENERATED, MIXED, MODE_SYNTHETIC, REAL, kind_of_mode
 from app.marketdata.private import EARLIEST_SECRET_SESSION, new_market_seed
 from app.marketdata.symbols import is_synthetic_symbol
 from app.marketdata.types import CALENDAR_24X7, CALENDAR_XNYS
@@ -95,6 +96,7 @@ _MAX_EXECUTIONS: Final = 100_000
 _PROGRESS_WRITE_SECONDS: Final = 0.5
 _CHECK_HISTORY: Final = timedelta(days=14)
 _FAILED: Final = ("failed", "refused")
+_PRICES: Final = {REAL: "real prices", GENERATED: "generated prices", MIXED: "a mix of real and generated prices"}
 
 TokenBasis = Literal["measured", "budget"]
 
@@ -166,6 +168,8 @@ class _Prepared:
     config: AgentConfig
     calendar: TradingCalendar
     window: MarketWindow
+    #: Kind of the prices on this market: that of the server, or generated ones.
+    price_kind: str
     sessions: int
     decide_every: int
     starting_cash: Decimal
@@ -299,7 +303,9 @@ class TrialService:
             runs=runs,
             tokens=await self._estimate(prepared, runs),
             allowance=await self._llm.meter.quota(user_id) if provider.metered else None,
-            training=self._mark(prepared.window, provider.training_until, demo=provider.demo),
+            training=self._mark(
+                prepared.window, provider.training_until, demo=provider.demo, price_kind=prepared.price_kind
+            ),
             provider=provider.describe(),
             model=provider.model,
             symbols=prepared.config.universe.symbols,
@@ -307,9 +313,10 @@ class TrialService:
             trades_directly=self._agents.config_of(prepared.agent).autonomy != "execute",
         )
 
-    def _mark(self, window: MarketWindow, until: str | None, *, demo: bool) -> TrainingMark:
+    def _mark(self, window: MarketWindow, until: str | None, *, demo: bool, price_kind: str | None) -> TrainingMark:
+        """``price_kind`` is ``None`` for a trial that did not record it: then the present one is taken."""
         calendar = self._market_data.calendar(window.calendar)
-        generated = window.seed is not None or self._market_data.mode == "synthetic"
+        generated = price_kind == GENERATED or (price_kind is None and self._market_data.mode == MODE_SYNTHETIC)
         return training_mark(
             calendar.next_session(window.start), window.end, until=until, generated=generated, demo=demo
         )
@@ -339,7 +346,7 @@ class TrialService:
         settings = self._settings()
         if not MIN_REPETITIONS <= request.repetitions <= MAX_REPETITIONS:
             raise _invalid("repetitions", f"Choose {MIN_REPETITIONS} to {MAX_REPETITIONS} repetitions.")
-        await self._market_data.ready()
+        price_kind = kind_of_mode(await self._market_data.ready())
         model_trial: AgentTrial | None = None
         if request.same_market_as is not None:
             model_trial = await self._get(user_id, request.same_market_as)
@@ -349,6 +356,13 @@ class TrialService:
                 decide_every=model_trial.decide_every,
                 starting_cash=model_trial.starting_cash,
             )
+            if model_trial.market == "history" and model_trial.price_kind != price_kind:
+                before = _PRICES.get(model_trial.price_kind or "", "prices of a kind that was not recorded")
+                raise _invalid(
+                    "same_market_as_id",
+                    f"Trial {model_trial.id} ran at {before}, and the server has {_PRICES[price_kind]} now: the two "
+                    "could not be compared.",
+                )
         if request.market not in ("history", "generated"):
             raise _invalid("market", "The market must be 'history' or 'generated'.")
         if not 1 <= request.decide_every <= MAX_DECIDE_EVERY:
@@ -391,6 +405,7 @@ class TrialService:
             config=config,
             calendar=calendar,
             window=window,
+            price_kind=price_kind if window.seed is None else GENERATED,
             sessions=sessions,
             decide_every=request.decide_every,
             starting_cash=checked_cash(
@@ -568,6 +583,7 @@ class TrialService:
                 sessions=prepared.sessions,
                 decide_every=prepared.decide_every,
                 market_seed=window.seed,
+                price_kind=prepared.price_kind,
                 comparison_key=_comparison_key(prepared),
                 repetitions=request.repetitions,
                 strategy=prepared.strategy,
@@ -676,7 +692,9 @@ class TrialService:
         if comparable_to is not None:
             reference = await self._get(user_id, comparable_to)
             statement = statement.where(
-                AgentTrial.comparison_key == reference.comparison_key, AgentTrial.id != reference.id
+                AgentTrial.comparison_key == reference.comparison_key,
+                AgentTrial.price_kind.is_not_distinct_from(reference.price_kind),
+                AgentTrial.id != reference.id,
             )
         if before_id is not None:
             statement = statement.where(AgentTrial.id < before_id)
@@ -769,7 +787,7 @@ class TrialService:
             row=row,
             window=window,
             days=window.days(self._market_data.calendar(window.calendar)),
-            training=self._mark(window, training_until, demo=demo),
+            training=self._mark(window, training_until, demo=demo, price_kind=row.price_kind),
             demo=demo,
             repetitions=repetitions,
             spreads=spreads,
@@ -795,7 +813,23 @@ class TrialService:
     async def recover(self) -> int:
         """After a restart, before the jobs begin: remove the hidden worlds a previous process left behind. Their
         repetitions start again. Returns how many there were."""
+        await self._find_jobs()
         return await self._clear()
+
+    async def _find_jobs(self) -> None:
+        """A process that ends while a trial is created may leave it without the number of its job, or without a
+        job: then it would wait for ever, and no other one could be started."""
+        async with self._db.write_session() as session:
+            rows = await session.scalars(
+                select(AgentTrial).where(AgentTrial.status.in_(ACTIVE_RUN_STATUSES), AgentTrial.job_id.is_(None))
+            )
+            for row in list(rows):
+                row.job_id = await session.scalar(
+                    select(func.max(Job.id)).where(Job.kind == JOB_KIND, Job.ref_id == row.id)
+                )
+                if row.job_id is None:
+                    row.status, row.finished_at = "failed", self._clock()
+                    row.error = "The server was restarted before the trial began. Start it again."
 
     async def _clear(self, trial_id: int | None = None) -> int:
         async with self._db.read_session() as session:
@@ -870,7 +904,7 @@ class TrialService:
                 await uninterrupted(asyncio.wait({work}))
 
     async def _work(self, job: JobContext, trial: AgentTrial) -> None:
-        await self._market_data.ready()
+        await self._check_prices(trial)
         if trial.alternatives is None:
             await job.progress(0.0, "Computing the alternatives")
             await self._store_alternatives(job, trial)
@@ -908,7 +942,11 @@ class TrialService:
 
     async def _repeat(self, job: JobContext, trial: AgentTrial, number: int) -> None:
         await self._check_possible(job, trial)
-        place = await self._set_up(trial, number)
+        try:
+            place = await self._set_up(trial, number)
+        except BaseException:  # interrupted, perhaps after its world was stored
+            await uninterrupted(self._clear(trial.id))
+            raise
         record: _Record | None = None
         try:
             with inside(place):
@@ -962,15 +1000,19 @@ class TrialService:
         for session_number in range(1, trial.sessions + 1):
             if session_number % trial.decide_every == 0 and session_number < trial.sessions:
                 await self._check_possible(job, trial)
+            else:
+                await self._check_prices(trial)
             result = await self._sim.replay.step(None, place.world_id)
             if result.steps != 1:
                 raise RuntimeError(f"the world of trial {trial.id} did not move on")
             seen = await self._check_runs(job, trial, place, seen)
             await progress(session_number)
+        await self._check_prices(trial)
         return await self._record(trial, number, place, started)
 
     async def _check_possible(self, job: JobContext, trial: AgentTrial) -> None:
         """Stop the trial when no further run can succeed or would be comparable with the earlier ones."""
+        await self._check_prices(trial)
         async with self._db.read_session() as session:
             provider_id = await session.scalar(select(AgentTrial.provider_id).where(AgentTrial.id == trial.id))
         try:
@@ -992,6 +1034,17 @@ class TrialService:
             raise TrialStopped(
                 "The address or the settings of the provider were changed: further repetitions could not be compared "
                 "with the earlier ones."
+            )
+
+    async def _check_prices(self, trial: AgentTrial) -> None:
+        """Stop the trial when the server has another kind of prices than at its start."""
+        if trial.market_seed is not None:
+            return
+        current = kind_of_mode(await self._market_data.ready())
+        if trial.price_kind not in (None, current):
+            raise TrialStopped(
+                f"The trial was started at {_PRICES[trial.price_kind]}, and the server has {_PRICES[current]} now: "
+                "further repetitions could not be compared with the earlier ones."
             )
 
     async def _check_runs(self, job: JobContext, trial: AgentTrial, place: HiddenPlace, seen: int) -> int:

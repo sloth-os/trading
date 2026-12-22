@@ -236,7 +236,8 @@ orders, the figures and the reports of its runs. The market is history between t
   `ceil(sessions / N)` runs.
 * **Frozen.** Instructions, configuration, model, the rules of the account and the comparison strategy are copied into
   the row of the trial. The endpoint and parameters of the provider are fingerprinted; when they change, or when the
-  provider is removed or disabled, the trial stops. The copy trades with autonomy `execute`, because nobody could
+  provider is removed or disabled, the trial stops. The kind of the prices is kept as well: when the server changes from
+  generated to real prices or back, a trial on history stops, and older trials keep their kind. The copy trades with autonomy `execute`, because nobody could
   approve a proposal there; the risk limits stay. After a drawdown stop the repetition goes on without decisions, with a
   note.
 * **One engine.** Every repetition is a replay world with one account and one copy of the agent, stepped by
@@ -248,13 +249,14 @@ orders, the figures and the reports of its runs. The market is history between t
 * **Generated market.** A new secret seed per trial, the same for all its repetitions (`worlds.market_seed`, as in
   competitions). It is in no answer and no log line. Another trial can use the same prices with `same_market_as_id`.
 * **Alternatives.** Holding the benchmark; holding the agent's symbols, bought once in equal parts; optionally a strategy
-  of the library. They are backtests over the same days and prices with the cash and trading rules of the account. The
+  of the library. They are backtests over the same days and prices with the cash and trading rules of the account, the
+  benchmark included: it is bought at the first open with costs, not at the close before it. The
   engine keeps about 0.5 % of a full investment back for commissions. On a generated market a strategy without
   generated symbols trades the symbols of the agent.
 * **What is shown.** Median, lowest and highest value of return, largest decline, trades and costs from two finished
   repetitions on, and in how many repetitions the agent earned more than each alternative. Nothing is called
-  significant: the repetitions are few and cover one period. Two trials with the same market, days, rhythm and cash can be
-  laid over each other.
+  significant: the repetitions are few and cover one period. Two trials with the same market, kind of prices, days, rhythm
+  and cash can be laid over each other.
 * **Job.** Kind `agent_trial`, one unfinished trial per user, up to four at a time in a lane of their own, so that they do not hold
   up backtests. A finished repetition is a checkpoint: after a restart only the interrupted one starts again, and a
   repetition that is interrupted twice ends the trial. Cancelling takes effect within seconds, also during a model

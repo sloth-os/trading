@@ -25,7 +25,7 @@ from app.sim.access import AccountContext, account_row, announce, mutation, open
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.habits import Habits, habits, load_executions
-from app.sim.hidden import hidden_accounts
+from app.sim.hidden import hidden_accounts, known_accounts
 from app.sim.mapping import (
     AUTOMATION_KEY,
     AutomationClaim,
@@ -612,7 +612,7 @@ class AccountService:
     async def list(
         self, user_id: int, *, world_id: int | None = None, include_closed: bool = False
     ) -> list[AccountDetail]:
-        query = select(Account.id).where(Account.user_id == user_id, Account.id.not_in(hidden_accounts()))
+        query = select(Account.id).where(Account.user_id == user_id, known_accounts())
         if world_id is not None:
             query = query.where(Account.world_id == world_id)
         if not include_closed:

@@ -15,7 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Final
 
-from sqlalchemy import Select, select
+from sqlalchemy import ColumnElement, Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.sim import LIVE_WORLD_ID, Account, World
@@ -27,6 +27,7 @@ __all__ = [
     "inside",
     "is_hidden_account",
     "is_hidden_agent",
+    "known_accounts",
     "world_visible",
 ]
 
@@ -77,6 +78,13 @@ async def account_visible(session: AsyncSession, account_id: int, world_id: int 
 def hidden_accounts() -> Select[int]:
     """The ids of all accounts in hidden worlds, for the conditions of lists and counts."""
     return select(Account.id).join(World, World.id == Account.world_id).where(World.trial_id.is_not(None))
+
+
+def known_accounts() -> ColumnElement[bool]:
+    """The condition for the accounts the current task may know: all that are not hidden, and the one it works on."""
+    known = Account.id.not_in(hidden_accounts())
+    place = _place.get()
+    return known if place is None else or_(known, Account.id == place.account_id)
 
 
 def is_hidden_account(account_id: int) -> bool:

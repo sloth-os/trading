@@ -1090,12 +1090,15 @@ class AgentService:
         system = agent_system_prompt(row.instructions) + "\n\n" + _limits_in_words(config)
         first = Message.user(_TASK + "<snapshot>\n" + model_json(snapshot) + "\n</snapshot>")
         record.system, record.first = system, first
+        hidden = is_hidden_agent(row.id)
+        if hidden and row.provider_id is None:  # it goes with its provider, and another one must not step in
+            raise NotFound("The provider of this trial was removed.", code="provider_not_found")
         call = await self._llm.begin(
             user_id,
             AGENT_FEATURE,
             provider_id=row.provider_id,
             model=row.model or None,
-            strict=is_hidden_agent(row.id),  # a trial never goes on with another model
+            strict=hidden,  # a trial never goes on with another model
             ref_type="agent_run",
             ref_id=run.id,
             background=True,
