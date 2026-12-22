@@ -14,7 +14,7 @@ from app.jobs.runner import JobContext
 from app.sim.service import Simulator
 from app.workbench import backtests, optimizations
 from app.workbench.backtests import BacktestService
-from app.workbench.bots import AUTOMATION_KIND, BotService
+from app.workbench.bots import BotService
 from app.workbench.optimizations import OptimizationService
 from app.workbench.screen import Screener
 from app.workbench.strategies import StrategyService
@@ -40,7 +40,7 @@ async def _start(ctx: AppContext) -> None:
     ctx.services["optimizations"] = OptimizationService(ctx.db, ctx.jobs, ctx.market_data, strategies, settings)
     ctx.services["bots"] = bots
     ctx.services["screener"] = Screener(ctx.db)
-    simulator.automation.register(AUTOMATION_KIND, bots)
+    bots.attach()
     ctx.features["quant"] = True
     if ctx.settings.scheduler_enabled:
         await bots.resume_live()

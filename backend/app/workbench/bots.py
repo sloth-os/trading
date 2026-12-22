@@ -26,6 +26,7 @@ from app.core.clock import day_start, utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
 from app.core.money import ZERO
+from app.db.models.identity import User
 from app.db.models.quant import Deployment, DeploymentRun
 from app.db.models.sim import LIVE_WORLD_ID, Account
 from app.db.session import Database
@@ -74,6 +75,11 @@ _LOG_MAX: Final = 8000
 #: Live bots evaluated at the same time, and the longest evaluation of one bot's rules.
 _LIVE_CONCURRENCY: Final = 4
 _EVALUATION_SECONDS: Final = 30.0
+#: How long the simulator waits for the bots of a world on one bar: a replay world belongs to one user, whose
+#: bots (ten, unless configured otherwise) run one after the other.
+_HOOK_SECONDS: Final = 360.0
+#: Live bots run on in the background; the live cycle waits for them no longer than this.
+_LIVE_HOOK_SECONDS: Final = 60.0
 #: A symbol whose last bar is older than this has stopped trading: its next bar is not waited for.
 _ENDED_AFTER: Final = timedelta(days=7)
 
@@ -180,6 +186,10 @@ class BotService:
     @property
     def mode(self) -> Literal["sync", "async"]:
         return "sync"
+
+    def attach(self) -> None:
+        """Register with the simulator, which calls :meth:`on_bar` from then on."""
+        self._sim.automation.register(AUTOMATION_KIND, self, timeout_seconds=_HOOK_SECONDS)
 
     async def stop(self) -> None:
         """Cancel the live-world evaluations and their pending retries."""
@@ -432,7 +442,7 @@ class BotService:
             # The bots of all users: they run on when the simulator stops waiting for this call.
             started = [self._start_live(deployment_id, ctx.world, ctx.bar_ts) for deployment_id in ids]
             if started:
-                await asyncio.wait(started)
+                await asyncio.wait(started, timeout=_LIVE_HOOK_SECONDS)
             return
         for deployment_id in ids:
             await self._run(deployment_id, ctx.world, ctx.bar_ts, manual=False)
@@ -516,10 +526,13 @@ class BotService:
         async with self._lock(deployment_id):
             async with self._db.read_session() as session:
                 row = await session.get(Deployment, deployment_id)
+                owner_status = await session.scalar(select(User.status).where(User.id == row.user_id)) if row else None
             if row is None or row.status != "active":
                 return None
             if not manual and row.last_run_ts is not None and row.last_run_ts >= bar_ts:
                 return None  # a restarted step: this bar was evaluated already
+            if not manual and owner_status != "active":
+                return None  # disabled since the hook was called, the retry began or the process ended
             started = utcnow()
             failed = False
             try:
@@ -647,6 +660,17 @@ class BotService:
 
         async with self._db.read_session() as session:
             loaded = await load_state(session, row.account_id, user_id=row.user_id)
+        # Scheduled runs are idempotent per bar and symbol (a decision has at most one intent per symbol). A
+        # manual run gets order ids of its own.
+        key = f"bot-{row.id}-{int(bar_ts.timestamp())}"
+        if manual:
+            key = f"{key}-m{int(started.timestamp())}"
+        # A repeated run takes the decision of the interrupted one again: the orders that one has placed must
+        # not count as working, or their reserved funds would shrink the orders that are still missing.
+        orders = loaded.state.orders
+        loaded.state.orders = {
+            number: order for number, order in orders.items() if order.client_order_id != f"{key}-{order.symbol}"
+        }
         marks = await market.marks(loaded.state.positions) if loaded.state.positions else {}
         portfolio = portfolio_view(loaded.state, book.valuation(loaded.state, marks))
         decision = runner.decide(prepared, index, portfolio, row.state or None)
@@ -655,12 +679,6 @@ class BotService:
         lines.extend(decision.notes)
         order_ids: list[int] = []
         rejections: list[dict[str, Any]] = []
-        # Scheduled runs are idempotent per bar and symbol (a decision has at most one intent per symbol),
-        # also when a repeated run decides on less because some orders are there already. A manual run gets
-        # order ids of its own.
-        key = f"bot-{row.id}-{int(bar_ts.timestamp())}"
-        if manual:
-            key = f"{key}-m{int(started.timestamp())}"
         accepted_sell = False
         proceeds = ZERO
         for intent in decision.intents:

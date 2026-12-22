@@ -9,16 +9,18 @@ from datetime import date
 from typing import Any
 
 import pytest
+from sqlalchemy import update
 
 from app.core.clock import day_start
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.db.models.identity import User
 from app.db.session import Database
 from app.quant import StrategyRunner
 from app.sim.automation import AutomationContext
 from app.workbench.bots import AUTOMATION_KIND, BotService, DeploymentCreate, DeploymentUpdate
 from app.workbench.strategies import StrategyService
-from tests.integration.sim.support import WALL_NOW, open_account
+from tests.integration.sim.support import WALL_NOW, open_account, replay_world
 from tests.unit.sim.fakes import Harness, make_harness
 
 #: The session before the wall clock's Monday.
@@ -40,7 +42,12 @@ class Bench:
         self._db, self._settings = db, settings
         self.notices: list[str] = []
         self.bots = self.service()
-        h.sim.automation.register(AUTOMATION_KIND, self.bots)
+        self.bots.attach()
+
+    def reattach(self) -> None:
+        """Register the bots again, after a change of the simulator's limits."""
+        del self.h.sim.automation._runners[AUTOMATION_KIND]
+        self.bots.attach()
 
     def service(self) -> BotService:
         async def notify(user_id: int, kind: str, title: str, body: str, deployment_id: int) -> None:
@@ -56,8 +63,8 @@ class Bench:
             live_retry_window_seconds=6 * 3600.0,
         )
 
-    async def bot(self, spec: dict[str, Any], name: str = "Bot") -> Any:
-        account = await open_account(self.h, self.h.alice, 1, name=name)
+    async def bot(self, spec: dict[str, Any], name: str = "Bot", *, world_id: int = 1) -> Any:
+        account = await open_account(self.h, self.h.alice, world_id, name=name)
         saved = await self.strategies.create(self.h.alice, spec)
         return await self.bots.create(
             self.h.alice, DeploymentCreate(name=name, strategy_id=saved.strategy.id, account_id=account.account.id)
@@ -136,6 +143,42 @@ async def test_a_repeated_run_places_the_orders_the_interrupted_one_did_not(
     await bench.bots.on_bar(context)
     assert sorted(order.symbol for order in await bench.orders(bot)) == list(SYMBOLS)
     assert (await bench.runs(bot))[0].status == "done"
+
+
+ROTATION: dict[str, Any] = {
+    "schema_version": 1,
+    "name": "Thirds",
+    "mode": "rebalance",
+    "universe": list(SYMBOLS),
+    "rebalance": {"schedule": "monthly", "weighting": "equal"},
+}
+
+
+async def test_a_repeated_rebalance_buys_the_amounts_of_the_original_decision(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The orders placed before the interruption reserve buying power; the rest is not scaled down for it."""
+    undisturbed, bot = await bench.bot(ROTATION, "Undisturbed"), await bench.bot(ROTATION)
+    await bench.bots.on_bar(await bench.context(LAST, undisturbed))
+    context = await bench.context(LAST, bot)
+    gate = Gate(bench, monkeypatch, free=2)
+    interrupted = asyncio.create_task(bench.bots._run(bot.id, context.world, context.bar_ts, manual=False))
+    await gate.reached.wait()
+    interrupted.cancel()
+    await asyncio.gather(interrupted, return_exceptions=True)
+    gate.release.set()
+
+    await bench.bots.on_bar(context)
+    wanted = {order.symbol: order.notional for order in await bench.orders(undisturbed)}
+    assert len(wanted) == 3
+    assert {order.symbol: order.notional for order in await bench.orders(bot)} == wanted
+
+
+async def test_orders_of_a_manual_run_count_for_the_scheduled_run_on_the_same_bar(bench: Bench) -> None:
+    bot = await bench.bot(BASKET)
+    await bench.bots.run_now(bench.h.alice, bot.id)
+    await bench.bots.on_bar(await bench.context(LAST, bot))
+    assert sorted(order.symbol for order in await bench.orders(bot)) == list(SYMBOLS)
 
 
 async def test_a_slow_bot_does_not_cost_the_others_their_session(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,6 +275,40 @@ async def test_a_session_missed_through_a_restart_is_made_up(bench: Bench) -> No
     await bench.bots.resume_live()
     await bench.bots.on_bar(context)
     assert len(await bench.runs(bot)) == 1  # nothing is evaluated twice
+
+
+async def test_nothing_runs_for_a_disabled_user_after_a_restart_or_a_retry(bench: Bench) -> None:
+    waiting, missed = await bench.bot(BASKET, "Waiting"), await bench.bot(BASKET, "Missed")
+    del bench.h.market._bars["AAA"][LAST]
+    await bench.bots.on_bar(await bench.context(LAST, waiting))  # retried until the bar of AAA is there
+    async with bench.h.db.write_session() as session:
+        await session.execute(update(User).where(User.id == bench.h.alice).values(status="disabled"))
+    bench.h.market.set_bar("AAA", LAST, 100.0)
+    bench.h.clock.set(day_start(LAST).replace(hour=20))
+    await bench.bots.resume_live()
+    await asyncio.sleep(0.3)
+    for bot in (waiting, missed):
+        assert await bench.runs(bot) == [] and await bench.orders(bot) == []
+
+
+async def test_slow_bots_of_a_replay_world_leave_the_others_their_bar(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The evaluation of each bot is bounded; the call of the simulator has to leave time for all of them."""
+    world = await replay_world(bench.h, bench.h.alice, start=date(2024, 11, 27))
+    bench.h.sim.automation._sync_timeout = 0.3
+    bench.reattach()
+    names = ["Slow 1", "Slow 2", "Slow 3", "Quick"]
+    bots = [await bench.bot(BASKET, name, world_id=world.id) for name in names]
+    evaluate = bench.bots._evaluate
+
+    async def paced(row: Any, *args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(0.15 if row.name.startswith("Slow") else 0)
+        return await evaluate(row, *args, **kwargs)
+
+    monkeypatch.setattr(bench.bots, "_evaluate", paced)
+    await bench.h.sim.replay.step(bench.h.alice, world.id)
+    assert [len(await bench.runs(bot)) for bot in bots] == [1, 1, 1, 1]
 
 
 async def test_rules_are_evaluated_outside_the_event_loop(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
