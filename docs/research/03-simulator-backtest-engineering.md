@@ -490,7 +490,7 @@ luck alone [I: same formula].
 | Number of tries N | *independent* tries. Using all M dependent tries "will overstate" the threshold; the appendix estimates N from their average correlation [V] | all valid parameter sets (`optimize.py:521`) | simplified, stricter than the paper; design 04 §6, guide |
 | Hold-out period | applying it many times makes a false success likely; it does not count the tries [V, same paper] | the last 30 % by default; the ten best sets are measured on it (`optimize.py:321`) | usual method; the guide warns that every look uses it up |
 | Probability of backtest overfitting (PBO) | split the history into S blocks, choose the best rule on every half, and count how often it falls below the median on the other half ([Bailey, Borwein, López de Prado and Zhu 2015](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf)) [V] | not computed | not offered; see 5.4 |
-| Walk-forward analysis | optimize on one window, test on the next, move on; attributed to Pardo 1992 ([overview](https://en.wikipedia.org/wiki/Walk_forward_optimization)) [D] | being built while this report was written; design 04 §6 has its state | see 5.3 |
+| Walk-forward analysis | optimize on one window, test on the next, move on; attributed to Pardo 1992 ([overview](https://en.wikipedia.org/wiki/Walk_forward_optimization)) [D] | the same idea: rolling or anchored windows, one continuous out-of-sample account, warning when the efficiency is low (`walk_forward.py:361-368`) | same; limits in 5.3 |
 
 ### 5.3 What walk-forward analysis can and cannot show
 
