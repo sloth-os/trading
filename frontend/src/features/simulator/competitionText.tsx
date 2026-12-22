@@ -22,6 +22,15 @@ export function CompetitionState({ state }: { state: Competition['state'] }) {
   return <Badge tone={STATE[state].tone}>{STATE[state].label}</Badge>
 }
 
+/** Whether a user who does not take part could join now. The server decides; this explains the button. */
+export function joinState(competition: Competition): { offered: boolean; reason: string | null } {
+  if (competition.is_member) return { offered: false, reason: null }
+  if (competition.state === 'settling' || competition.state === 'finished') return { offered: false, reason: null }
+  if (competition.state === 'running' && !competition.rules.late_join) return { offered: false, reason: 'It has started and takes no more members.' }
+  if (competition.members >= competition.max_members) return { offered: false, reason: 'It is full.' }
+  return { offered: competition.visibility === 'public' || competition.is_organizer, reason: null }
+}
+
 export function CompetitionWindow({ competition }: { competition: Competition }) {
   if (competition.market === 'live') {
     return (

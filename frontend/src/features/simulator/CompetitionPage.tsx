@@ -11,7 +11,7 @@ import { useWorld } from './api'
 import { useCompetition, useCompetitionMutations, useCompetitionStandings } from './competitionApi'
 import { EditCompetitionDialog } from './CompetitionForms'
 import { CompetitionStandingsView } from './CompetitionStandings'
-import { competitionRules, CompetitionState, CompetitionWindow, fairness, MARKET_LABEL } from './competitionText'
+import { competitionRules, CompetitionState, CompetitionWindow, fairness, joinState, MARKET_LABEL } from './competitionText'
 import { JoinCodeDialog } from './JoinCode'
 import { useSelect } from './useSelect'
 import { WorldClockControls } from './WorldClockControls'
@@ -36,15 +36,6 @@ function Phase({ competition }: { competition: Competition }) {
   if (competition.state === 'settling') return <Callout tone="info" title="The competition is over">Orders are no longer accepted. The final standings are being made.</Callout>
   if (competition.state === 'finished') return <Callout tone="success" title="The competition is over">The standings below are final.</Callout>
   return null
-}
-
-/** Whether a user who does not take part could join now. The server decides; this explains the button. */
-function joinState(competition: Competition): { offered: boolean; reason: string | null } {
-  if (competition.is_member) return { offered: false, reason: null }
-  if (competition.state === 'settling' || competition.state === 'finished') return { offered: false, reason: null }
-  if (competition.state === 'running' && !competition.rules.late_join) return { offered: false, reason: 'It has started and takes no more members.' }
-  if (competition.members >= competition.max_members) return { offered: false, reason: 'It is full.' }
-  return { offered: competition.visibility === 'public' || competition.is_organizer, reason: null }
 }
 
 /** Selects the competition's account everywhere, then opens the trading page. */

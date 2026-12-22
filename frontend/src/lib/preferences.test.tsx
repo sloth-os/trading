@@ -13,11 +13,12 @@ afterEach(() => {
 })
 
 function Probe() {
-  const { theme, colorConvention, orderRemarks } = usePreferences()
+  const { theme, colorConvention, orderRemarks, firstSteps } = usePreferences()
   return (
     <p>
       {theme}, {colorConvention}
       {orderRemarks ? '' : ', no remarks'}
+      {firstSteps ? '' : ', no first steps'}
     </p>
   )
 }
@@ -61,4 +62,9 @@ it('shows remarks in the ticket unless the profile says otherwise', async () => 
   first.unmount()
   render(signedInAs({ order_remarks: false }, 3))
   expect(await screen.findByText('system, green_up, no remarks')).toBeInTheDocument()
+})
+
+it('shows the first steps until the profile says they are over', async () => {
+  render(signedInAs({ first_steps: false }, 4))
+  expect(await screen.findByText('system, green_up, no first steps')).toBeInTheDocument()
 })

@@ -88,6 +88,7 @@ without an invitation; see [Operations](docs/guide/operations.md).
 4. **Backtest**: under **Strategies → Templates** use the template *SMA crossover* and press *Run backtest*.
 5. **Ask the copilot** for the price of a symbol, or to buy ten shares, and approve or reject the proposal.
 
+The dashboard shows these steps too, ticks what you have done, and drops the list once you finish or dismiss it.
 [Getting started](docs/guide/getting-started.md) has the same tour with explanations.
 
 ## Connect a model

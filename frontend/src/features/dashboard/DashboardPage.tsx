@@ -18,6 +18,7 @@ import { NoAccount } from '../trade/NoAccount'
 import { OrdersTable } from '../trade/OrdersTable'
 import { PositionsTable } from '../trade/PositionsTable'
 import { humanizeCode, type AccountDetail, type EquityPoint, type EquityRange } from '../trade/types'
+import { FirstSteps } from './FirstSteps'
 
 const RANGES: { value: EquityRange; label: string; title: string }[] = [
   { value: '1w', label: '1W', title: '1 week' },
@@ -83,6 +84,7 @@ export function DashboardPage() {
       {isReplay ? <WorldClockControls worldId={worldId} compact className="mb-4" /> : null}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-4">
+          <FirstSteps />
           {noAccount ? (
             <NoAccount world={world} title="Welcome to SlothQuant" description="Create a paper account to start trading with simulated money. Its equity, positions and orders appear here." />
           ) : (

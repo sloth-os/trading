@@ -53,11 +53,20 @@ export function usePositions(accountId: number | null) {
   })
 }
 
-export function useOrders(accountId: number | null, params: PageParams & { status: 'open' | 'closed' | 'all' }) {
-  return useQuery({
-    queryKey: tradeKeys.orders(accountId ?? 0, params),
+type OrderParams = PageParams & { status: 'open' | 'closed' | 'all' }
+
+/** One page of an account's orders, also for `useQueries` over several accounts. */
+export function ordersQuery(accountId: number, params: OrderParams) {
+  return {
+    queryKey: tradeKeys.orders(accountId, params),
     queryFn: (): Promise<Page<Order>> =>
-      unwrap(api.GET('/api/v1/accounts/{account_id}/orders', { params: { path: path(accountId as number), query: { status: params.status, limit: params.limit ?? 50, cursor: params.cursor } } })),
+      unwrap(api.GET('/api/v1/accounts/{account_id}/orders', { params: { path: path(accountId), query: { status: params.status, limit: params.limit ?? 50, cursor: params.cursor } } })),
+  }
+}
+
+export function useOrders(accountId: number | null, params: OrderParams) {
+  return useQuery({
+    ...ordersQuery(accountId ?? 0, params),
     enabled: accountId !== null,
     placeholderData: keepPreviousWithin(tradeKeys.account(accountId ?? 0)),
   })

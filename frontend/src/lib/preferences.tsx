@@ -1,6 +1,6 @@
 /**
- * Preferences of the user: theme, the up / down colour convention, the display time zone, and whether the order
- * ticket shows remarks. They live in the user's profile; a copy of the appearance in local storage keeps the sign-in page and the first paint in the
+ * Preferences of the user: theme, the up / down colour convention, the display time zone, whether the order
+ * ticket shows remarks, and whether the dashboard shows the first steps. They live in the user's profile; a copy of the appearance in local storage keeps the sign-in page and the first paint in the
  * chosen theme. The provider stamps `data-theme` and `data-updown` on <html>, which is what the tokens read.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -24,10 +24,13 @@ export interface PreferencesValue {
   timeZonePreference: string | null
   /** Whether the preview of an order may state facts about the account that bear on it. */
   orderRemarks: boolean
+  /** Whether the dashboard shows the first steps: until they are finished or dismissed. */
+  firstSteps: boolean
   setTheme: (theme: ThemeChoice) => Promise<void>
   setColorConvention: (convention: ColorConvention) => Promise<void>
   setTimeZone: (zone: string | null) => Promise<void>
   setOrderRemarks: (shown: boolean) => Promise<void>
+  setFirstSteps: (shown: boolean) => Promise<void>
 }
 
 interface StoredPrefs {
@@ -116,6 +119,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, [resolvedTheme, stored.color_convention])
 
   const signedIn = user !== null
+  const firstSteps = user?.settings.first_steps !== false
   const save = useCallback(
     async (patch: Preferences) => {
       const previous = stored
@@ -139,14 +143,18 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       timeZone: resolveTimeZone(stored.timezone),
       timeZonePreference: stored.timezone,
       orderRemarks: serverPrefs?.order_remarks ?? true,
+      firstSteps,
       setTheme: (theme) => save({ theme }),
       setColorConvention: (color_convention) => save({ color_convention }),
       setTimeZone: (timezone) => save({ timezone }),
       setOrderRemarks: async (shown) => {
         await updateProfile({ settings: { order_remarks: shown } })
       },
+      setFirstSteps: async (shown) => {
+        await updateProfile({ settings: { first_steps: shown } })
+      },
     }),
-    [stored, resolvedTheme, serverPrefs?.order_remarks, save, updateProfile],
+    [stored, resolvedTheme, serverPrefs?.order_remarks, firstSteps, save, updateProfile],
   )
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>
@@ -159,10 +167,12 @@ const FALLBACK: PreferencesValue = {
   timeZone: resolveTimeZone(null),
   timeZonePreference: null,
   orderRemarks: true,
+  firstSteps: true,
   setTheme: async () => {},
   setColorConvention: async () => {},
   setTimeZone: async () => {},
   setOrderRemarks: async () => {},
+  setFirstSteps: async () => {},
 }
 
 /** Preferences in effect. Outside a provider (isolated component tests) the defaults apply. */
