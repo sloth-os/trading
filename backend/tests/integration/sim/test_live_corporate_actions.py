@@ -127,10 +127,7 @@ async def test_a_split_survives_a_failing_write(h: Harness, monkeypatch: pytest.
 
     monkeypatch.setattr(live_module, "load_state", failing)
     h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
-    try:
-        await h.sim.live.tick()
-    except RuntimeError:
-        pass
+    await h.sim.live.tick()
     monkeypatch.undo()
     h.clock.advance(20)
     await h.sim.live.tick()

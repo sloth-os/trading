@@ -33,7 +33,7 @@ from app.sim.mapping import (
     load_state,
     persist,
 )
-from app.sim.snapshots import KIND_EOD, PerformanceReport
+from app.sim.snapshots import KIND_EOD, KIND_INTRADAY, PERFORMANCE_KINDS, PerformanceReport
 from app.sim.worlds import WorldView
 
 __all__ = [
@@ -301,15 +301,19 @@ class AccountService:
             start = day_start(now.date().replace(month=1, day=1))
         elif days is not None:
             start = now - timedelta(days=days)
-        kind = None if range_ in _INTRADAY_RANGES else KIND_EOD
+        kinds = (KIND_EOD, KIND_INTRADAY) if range_ in _INTRADAY_RANGES else (KIND_EOD,)
         async with self._deps.db.read_session() as session:
-            return await snapshots.load_snapshots(session, account_id, kind=kind, start=start, limit=_MAX_CURVE_POINTS)
+            return await snapshots.load_snapshots(
+                session, account_id, kinds=kinds, start=start, limit=_MAX_CURVE_POINTS
+            )
 
     async def performance(self, user_id: int, account_id: int) -> PerformanceReport:
         """Time-weighted performance with the world's benchmark over the same snapshots."""
         context = await open_account(self._deps, user_id, account_id, with_marks=False)
         async with self._deps.db.read_session() as session:
-            rows = await snapshots.load_snapshots(session, account_id, limit=_MAX_REPORT_SNAPSHOTS)
+            rows = await snapshots.load_snapshots(
+                session, account_id, kinds=PERFORMANCE_KINDS, limit=_MAX_REPORT_SNAPSHOTS
+            )
             fills = (
                 await session.scalars(
                     select(Fill).where(Fill.account_id == account_id).order_by(Fill.id.desc()).limit(_MAX_REPORT_FILLS)
@@ -476,6 +480,8 @@ class AccountService:
                     state, loaded.instruments, context.marks, context.world.now, effects, liquidate=False
                 )
             persisted = await persist(session, loaded, effects)
+            valuation = book.valuation(state, context.marks)
+            await snapshots.record_flow(session, loaded.account, valuation, signed, context.world.now)
         await announce(deps, persisted)
         return persisted
 

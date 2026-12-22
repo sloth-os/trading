@@ -2,8 +2,8 @@
 
 Accounts whose owner made them public are ranked by their time-weighted return over a period: one month,
 three months, the year to date or since inception. The figures come from the end-of-day equity snapshots
-alone (deposits and withdrawals are neutralized through each snapshot's net flow), so ranking never values
-an account or reads market data. An account must have completed :data:`MIN_SESSIONS` sessions since it was
+and those taken at deposits and withdrawals (which neutralize them), so ranking never values an account or
+reads market data. An account must have completed :data:`MIN_SESSIONS` sessions since it was
 opened or last reset before it is ranked; a reset erases the snapshots, so "since inception" starts over
 and the number of resets is shown next to the result.
 
@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final
 
-import numpy as np
 from sqlalchemy import select
 
 from app.core.clock import day_start, ensure_utc, utcnow
@@ -28,7 +27,7 @@ from app.core.errors import ValidationFailed
 from app.db.models import User
 from app.db.models.sim import LIVE_WORLD_ID, Account, EquitySnapshot
 from app.db.session import Database
-from app.sim.snapshots import KIND_EOD, compute_metrics, twr_returns
+from app.sim.snapshots import KIND_EOD, PERFORMANCE_KINDS, compute_metrics, session_returns
 
 __all__ = [
     "MIN_SESSIONS",
@@ -53,11 +52,12 @@ _ID_CHUNK: Final = 500
 
 @dataclass(frozen=True, slots=True)
 class SnapshotPoint:
-    """One end-of-day snapshot: equity and the external cash flow since the previous one."""
+    """One snapshot: equity and external cash flow (see :mod:`app.sim.snapshots`)."""
 
     ts: datetime
     equity: float
     net_flow: float
+    kind: str = KIND_EOD
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,13 +110,13 @@ def period_start(period: str, now: datetime) -> datetime | None:
 
 
 def standing(points: Sequence[SnapshotPoint], start: datetime | None) -> AccountStanding | None:
-    """Rank figures from an account's end-of-day snapshots (ascending), or ``None`` while the account is
+    """Rank figures from an account's end-of-day and flow snapshots (ascending), or ``None`` while the account is
     younger than :data:`MIN_SESSIONS`.
 
-    The period's base is the last snapshot at or before ``start`` (the first snapshot when the account is
+    The period's base is the last end-of-day snapshot at or before ``start`` (the first snapshot when the account is
     younger than the period), so the first return of the period is measured from the previous close.
     """
-    age = len(points) - 1
+    age = sum(1 for point in points if point.kind == KIND_EOD) - 1
     if age < MIN_SESSIONS:
         return None
     base = 0
@@ -124,11 +124,10 @@ def standing(points: Sequence[SnapshotPoint], start: datetime | None) -> Account
         for index, point in enumerate(points):
             if point.ts > start:
                 break
-            base = index
+            if point.kind == KIND_EOD:
+                base = index
     window = points[base:]
-    equity = np.asarray([point.equity for point in window], dtype=np.float64)
-    flows = np.asarray([point.net_flow for point in window], dtype=np.float64)
-    returns = twr_returns(equity, flows)
+    returns = session_returns(window)
     years = max((window[-1].ts - window[0].ts).total_seconds() / 86_400 / _DAYS_PER_YEAR, 0.0)
     metrics = compute_metrics(returns, years=years)
     return AccountStanding(
@@ -211,15 +210,21 @@ class Leaderboard:
             account_ids = list(points)
             for offset in range(0, len(account_ids), _ID_CHUNK):
                 rows = await session.execute(
-                    select(EquitySnapshot.account_id, EquitySnapshot.ts, EquitySnapshot.equity, EquitySnapshot.net_flow)
+                    select(
+                        EquitySnapshot.account_id,
+                        EquitySnapshot.ts,
+                        EquitySnapshot.equity,
+                        EquitySnapshot.net_flow,
+                        EquitySnapshot.kind,
+                    )
                     .where(
                         EquitySnapshot.account_id.in_(account_ids[offset : offset + _ID_CHUNK]),
-                        EquitySnapshot.kind == KIND_EOD,
+                        EquitySnapshot.kind.in_(PERFORMANCE_KINDS),
                     )
                     .order_by(EquitySnapshot.account_id, EquitySnapshot.ts)
                 )
-                for account_id, ts, equity, net_flow in rows:
-                    points[account_id].append(SnapshotPoint(ensure_utc(ts), float(equity), float(net_flow)))
+                for account_id, ts, equity, net_flow, kind in rows:
+                    points[account_id].append(SnapshotPoint(ensure_utc(ts), float(equity), float(net_flow), kind))
 
         ranked: list[tuple[AccountStanding, int, int, str, str, int]] = []
         pending: list[tuple[int, int]] = []

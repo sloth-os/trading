@@ -198,12 +198,13 @@ class EquitySnapshot(Base):
 
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
     ts: Mapped[datetime] = mapped_column(UTCDateTime, primary_key=True)
-    kind: Mapped[str] = mapped_column(String(8), default="eod", nullable=False)  # intraday | eod
+    kind: Mapped[str] = mapped_column(String(8), default="eod", nullable=False)  # intraday | eod | flow
     equity: Mapped[float] = mapped_column(Float, nullable=False)
     cash: Mapped[float] = mapped_column(Float, nullable=False)
     long_value: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     short_value: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
-    #: Net external cash flow (deposits − withdrawals) since the previous end-of-day snapshot.
+    #: Net external cash flow (deposits − withdrawals) since the previous end-of-day snapshot; the movement
+    #: itself for a snapshot taken at one (``flow``).
     net_flow: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
 

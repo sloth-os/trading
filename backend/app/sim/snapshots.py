@@ -1,17 +1,20 @@
 """Equity snapshots and the performance report computed from them.
 
 Snapshots are floats for analytics; the exact books live in the ledger. Performance is time-weighted so
-that deposits and withdrawals do not distort it: for consecutive end-of-day snapshots
-``r_t = (E_t - F_t) / E_{t-1} - 1`` where ``F_t`` is the net external cash flow of day *t*.
+that deposits and withdrawals do not distort it: ``r_t = (E_t - F_t) / E_{t-1} - 1`` over consecutive
+snapshots, where ``F_t`` is the external cash flow since the previous one. The formula is exact only when
+the flow comes at the end of the interval, so the account is also valued at every deposit and withdrawal
+(kind ``flow``); the return of a day is the product over its intervals.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from itertools import dropwhile, pairwise
 from typing import Final, Protocol
 
 import numpy as np
@@ -33,9 +36,10 @@ __all__ = [
     "compute_metrics",
     "delete_snapshots",
     "load_snapshots",
+    "record_flow",
     "round_trips",
+    "session_returns",
     "trade_stats",
-    "twr_returns",
     "write_snapshot",
 ]
 
@@ -43,6 +47,11 @@ FloatArray = NDArray[np.float64]
 
 KIND_EOD: Final = "eod"
 KIND_INTRADAY: Final = "intraday"
+#: The account right after a deposit or withdrawal. ``net_flow`` is that movement alone; the end-of-day
+#: snapshot that follows still carries the whole flow of its day.
+KIND_FLOW: Final = "flow"
+#: What time-weighted returns are computed from.
+PERFORMANCE_KINDS: Final = (KIND_EOD, KIND_FLOW)
 _DAYS_PER_YEAR: Final = 365.25
 #: Annualizing a shorter history would only magnify noise.
 _MIN_CAGR_YEARS: Final = 30 / _DAYS_PER_YEAR
@@ -70,12 +79,18 @@ async def write_snapshot(
             )
         )
         net_flow = float(account.net_deposits - account.starting_cash) - float(booked or 0.0)
+        # Flows between the close and the maintenance that writes its snapshot are part of this day.
+        await session.execute(
+            delete(EquitySnapshot).where(
+                EquitySnapshot.account_id == account.id, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts > ts
+            )
+        )
     row = await session.get(EquitySnapshot, (account.id, ts))
     if row is None:
         row = EquitySnapshot(account_id=account.id, ts=ts)
         session.add(row)
-    elif row.kind == KIND_EOD and kind != KIND_EOD:
-        return row  # never downgrade an end-of-day snapshot
+    elif row.kind != KIND_INTRADAY and kind == KIND_INTRADAY:
+        return row  # never downgrade a snapshot that performance is computed from
     row.kind = kind
     row.equity = float(valuation.equity)
     row.cash = float(valuation.cash)
@@ -85,18 +100,41 @@ async def write_snapshot(
     return row
 
 
+async def record_flow(
+    session: AsyncSession, account: Account, valuation: Valuation, amount: Decimal, ts: datetime
+) -> None:
+    """Value the account right after a deposit (``amount`` > 0) or withdrawal at ``ts``.
+
+    In a replay world the clock stands at the close of the session whose snapshot exists already; the
+    movement comes after it, by the smallest step of a timestamp.
+    """
+    latest = await session.scalar(select(func.max(EquitySnapshot.ts)).where(EquitySnapshot.account_id == account.id))
+    if latest is not None and latest >= ts:
+        ts = latest + timedelta(microseconds=1)
+    session.add(
+        EquitySnapshot(
+            account_id=account.id,
+            ts=ts,
+            kind=KIND_FLOW,
+            equity=float(valuation.equity),
+            cash=float(valuation.cash),
+            long_value=float(valuation.long_value),
+            short_value=float(valuation.short_value),
+            net_flow=float(amount),
+        )
+    )
+
+
 async def load_snapshots(
     session: AsyncSession,
     account_id: int,
     *,
-    kind: str | None = KIND_EOD,
+    kinds: Collection[str] = (KIND_EOD,),
     start: datetime | None = None,
     limit: int | None = None,
 ) -> list[EquitySnapshot]:
     """Snapshots in ascending time; with ``limit`` the latest ``limit`` of them."""
-    query = select(EquitySnapshot).where(EquitySnapshot.account_id == account_id)
-    if kind is not None:
-        query = query.where(EquitySnapshot.kind == kind)
+    query = select(EquitySnapshot).where(EquitySnapshot.account_id == account_id, EquitySnapshot.kind.in_(kinds))
     if start is not None:
         query = query.where(EquitySnapshot.ts >= start)
     if limit is None:
@@ -130,19 +168,36 @@ class PerformanceMetrics:
     worst_period: float | None
 
 
-def twr_returns(equity: FloatArray, flows: FloatArray) -> FloatArray:
-    """Time-weighted period returns ``r_t = (E_t - F_t) / E_{t-1} - 1`` for ``t = 1 … n-1``.
+class SnapshotLike(Protocol):
+    """What :func:`session_returns` reads from a snapshot."""
 
-    ``flows[t]`` is the net external cash flow between snapshot ``t-1`` and ``t``. A period that starts
-    without equity has no defined return and counts as zero.
+    @property
+    def kind(self) -> str: ...
+    @property
+    def equity(self) -> float: ...
+    @property
+    def net_flow(self) -> float: ...
+
+
+def session_returns(points: Sequence[SnapshotLike]) -> FloatArray:
+    """Time-weighted returns between consecutive end-of-day snapshots, chained over the snapshots taken at
+    the deposits and withdrawals between them.
+
+    ``points`` are ascending and start with an end-of-day snapshot. An interval that starts without equity
+    has no defined return and counts as zero.
     """
-    if len(equity) < 2:
-        return np.empty(0, dtype=np.float64)
-    previous = equity[:-1]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        returns = (equity[1:] - flows[1:]) / previous - 1.0
-    result: FloatArray = np.where(previous > 0, returns, 0.0)
-    return result
+    returns: list[float] = []
+    growth, valued_flow = 1.0, 0.0
+    for before, point in pairwise(points):
+        flow = point.net_flow if point.kind == KIND_FLOW else point.net_flow - valued_flow
+        if before.equity > 0:
+            growth *= (point.equity - flow) / before.equity
+        if point.kind == KIND_FLOW:
+            valued_flow += flow
+        else:
+            returns.append(growth - 1.0)
+            growth, valued_flow = 1.0, 0.0
+    return np.asarray(returns, dtype=np.float64)
 
 
 def _growth(returns: FloatArray) -> FloatArray:
@@ -432,8 +487,10 @@ def build_report(
     risk_free_rate: float = 0.0,
     periods_per_year: int = 252,
 ) -> PerformanceReport:
-    """The performance report of an account from its end-of-day snapshots (ascending) and its fills."""
+    """The performance report of an account from its end-of-day and flow snapshots (ascending) and its fills."""
     trades = trade_stats(round_trips(fills))
+    points = list(dropwhile(lambda row: row.kind != KIND_EOD, snapshots))
+    snapshots = [row for row in points if row.kind == KIND_EOD]
     if not snapshots:
         empty = compute_metrics(np.empty(0, dtype=np.float64), years=0.0)
         return PerformanceReport(None, None, None, None, 0.0, empty, trades, None)
@@ -441,7 +498,7 @@ def build_report(
     equity = np.asarray([row.equity for row in snapshots], dtype=np.float64)
     flows = np.asarray([row.net_flow for row in snapshots], dtype=np.float64)
     timestamps = [row.ts for row in snapshots]
-    returns = twr_returns(equity, flows)
+    returns = session_returns(points)
     years = (timestamps[-1] - timestamps[0]).total_seconds() / 86_400 / _DAYS_PER_YEAR
     metrics = compute_metrics(returns, years=years, risk_free_rate=risk_free_rate, periods_per_year=periods_per_year)
     benchmark = None

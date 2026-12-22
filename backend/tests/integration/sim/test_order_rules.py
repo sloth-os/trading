@@ -4,6 +4,7 @@ reference prices, and concurrent use of one account."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
@@ -93,10 +94,8 @@ async def test_everything_at_once_keeps_the_books_exact(h: Harness) -> None:
     orders, accounts = h.sim.orders, h.sim.accounts
 
     async def tolerate(work: Any) -> None:
-        try:
+        with contextlib.suppress(AppError):  # rejected orders and the like are part of the exercise
             await work
-        except AppError:
-            pass  # rejected orders and the like are part of the exercise
 
     async def trade(number: int) -> None:
         for turn in range(8):

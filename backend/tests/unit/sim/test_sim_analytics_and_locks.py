@@ -13,8 +13,9 @@ import pytest
 from app.marketdata.calendar import get_calendar
 from app.marketdata.types import QuoteData
 from app.sim.guard import Guard, KeyedLocks
+from app.sim.leaderboard import SnapshotPoint
 from app.sim.live import engine_quote
-from app.sim.snapshots import compute_metrics, round_trips, trade_stats, twr_returns
+from app.sim.snapshots import compute_metrics, round_trips, session_returns, trade_stats
 from app.sim.worlds import session_close
 
 D = Decimal
@@ -23,12 +24,19 @@ T0 = datetime(2024, 6, 3, 20, 0, tzinfo=UTC)
 
 
 def test_time_weighted_returns_ignore_deposits_and_withdrawals() -> None:
-    equity = np.array([1000.0, 1100.0, 2200.0, 1980.0, 990.0])
-    flows = np.array([0.0, 0.0, 1100.0, 0.0, -990.0])  # doubled by a deposit, halved by a withdrawal
-    returns = twr_returns(equity, flows)
-    assert returns == pytest.approx([0.10, 0.0, -0.10, 0.0])
-    assert twr_returns(np.array([1000.0]), np.array([0.0])).size == 0
-    assert twr_returns(np.array([0.0, 500.0]), np.array([0.0, 500.0])) == pytest.approx([0.0])  # no base: no return
+    def points(*rows: tuple[str, float, float]) -> list[SnapshotPoint]:
+        return [
+            SnapshotPoint(T0 + timedelta(hours=n), equity, flow, kind) for n, (kind, equity, flow) in enumerate(rows)
+        ]
+
+    # Doubled by a deposit, halved by a withdrawal, both at the end of their day.
+    at_the_close = points(("eod", 1000, 0), ("eod", 1100, 0), ("eod", 2200, 1100), ("eod", 1980, 0), ("eod", 990, -990))
+    assert session_returns(at_the_close) == pytest.approx([0.10, 0.0, -0.10, 0.0])
+    # +10 % before a deposit during the day, +10 % on the larger account after it.
+    during_the_day = points(("eod", 1000, 0), ("flow", 2100, 1000), ("eod", 2310, 1000), ("eod", 2310, 0))
+    assert session_returns(during_the_day) == pytest.approx([0.21, 0.0])
+    assert session_returns(points(("eod", 1000, 0))).size == 0
+    assert session_returns(points(("eod", 0, 0), ("eod", 500, 500))) == pytest.approx([0.0])  # no base: no return
 
 
 def test_metrics_of_a_known_series() -> None:
