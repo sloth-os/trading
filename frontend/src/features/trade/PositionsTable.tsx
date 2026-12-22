@@ -65,6 +65,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, o
         headerLabel: 'Actions',
         align: 'right',
         nowrap: true,
+        pinned: true,
         cell: (row) => (
           <span className="inline-flex gap-1">
             {onTrade ? (

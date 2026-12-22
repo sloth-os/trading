@@ -47,6 +47,13 @@ describe('PositionsTable', () => {
     expect(await screen.findByText('Closing order submitted')).toBeInTheDocument()
   })
 
+  it('keeps the buttons of a row in view when the figures are wider than the card', async () => {
+    mockApi(() => ({ body: [makePosition()] }))
+    renderRoutes([{ path: '/', element: <PositionsTable accountId={12} onTrade={vi.fn()} /> }])
+    const close = await screen.findByRole('button', { name: 'Close AAPL position' })
+    expect(close.closest('td')).toHaveClass('sticky', 'right-0')
+  })
+
   it('explains the empty state and shows a load failure with its code', async () => {
     mockApi(() => ({ body: [] }))
     const first = renderRoutes([{ path: '/', element: <PositionsTable accountId={12} /> }])

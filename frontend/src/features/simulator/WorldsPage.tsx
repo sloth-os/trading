@@ -12,6 +12,9 @@ import { useAccounts, useCreateWorld, useDeleteWorld, useScenarios, useUpdateWor
 import { useSelect } from './useSelect'
 import { SPEED_OPTIONS, WorldClockControls } from './WorldClockControls'
 
+/** From this day on every live source of US stock history has prices; before it only Nasdaq does. */
+const FULL_HISTORY_START = '2007-03-01'
+
 function Failure({ error, title }: { error: unknown; title: string }) {
   if (!error) return null
   const fields = isApiError(error) ? Object.values(error.fieldErrors) : []
@@ -45,6 +48,8 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
   const chosen = scenarios.data?.find((item) => item.key === scenario)
   const startError = source === 'date' ? (!start ? 'Choose the first day of the replay.' : start >= today ? 'The start date must be in the past.' : undefined) : undefined
   const endError = source === 'date' && end && start && end <= start ? 'The end date must be after the start date.' : undefined
+  const firstDay = source === 'date' ? start : (chosen?.start ?? '')
+  const historyMayBeMissing = dataMode === 'market' && meta.data?.data_mode === 'live' && firstDay !== '' && firstDay < FULL_HISTORY_START
   const scenarioError = source === 'scenario' && !scenario ? 'Choose a scenario.' : undefined
   const valid = !startError && !endError && !scenarioError
 
@@ -130,6 +135,11 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
             <Select value={speed} onValueChange={setSpeed} options={SPEED_OPTIONS} />
           </Field>
         </div>
+        {historyMayBeMissing ? (
+          <Callout tone="warning" title="Real prices may be missing">
+            Not every data source reaches back before March 2007. When none that does is answering, instruments have no price at the start of this world and cannot be traded. The synthetic market covers every start date.
+          </Callout>
+        ) : null}
         <Failure error={create.error} title="The world was not created" />
       </form>
     </Dialog>
