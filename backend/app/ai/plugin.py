@@ -3,7 +3,7 @@
 Listed in ``app.main.PLUGIN_MODULES`` after the LLM factory, the simulator and the workbench. Services:
 ``ctx.services["llm_meter"]`` (:class:`UsageMeter`), ``["llm_providers"]`` (:class:`ProviderService`),
 ``["ai_llm"]`` (:class:`LLMService`, the entry point for model calls), ``["strategy_builder"]``,
-``["analyst"]``, ``["chat"]`` (:class:`ChatService`), ``["proposals"]`` (:class:`ProposalService`),
+``["analyst"]``, ``["analysis_outcomes"]`` (:class:`OutcomeService`), ``["scorecard"]`` (:class:`ScorecardService`), ``["chat"]`` (:class:`ChatService`), ``["proposals"]`` (:class:`ProposalService`),
 ``["agents"]`` (:class:`AgentService`), ``["agent_automation"]`` (:class:`AgentAutomation`) and
 ``["agent_trials"]`` (:class:`TrialService`).
 """
@@ -19,9 +19,11 @@ from app.ai.analyst import AnalystService
 from app.ai.builder import StrategyBuilder
 from app.ai.copilot import ChatService
 from app.ai.demo_handlers import register_demo_brains, unregister_demo_brains
+from app.ai.outcomes import OutcomeService
 from app.ai.proposals import ProposalService
 from app.ai.providers import ProviderService
 from app.ai.schedules import AUTOMATION_KIND, AgentAutomation
+from app.ai.scorecard import ScorecardService
 from app.ai.service import LLMService
 from app.ai.trials import CONCURRENT_TRIALS, TrialService
 from app.ai.trials import JOB_KIND as TRIAL_JOB
@@ -43,6 +45,9 @@ __all__ = ["register"]
 
 #: How often live-world agent schedules are evaluated.
 _AGENT_TICK_SECONDS = 30.0
+#: How often analyses are looked through for prices that have become due. A price is final some time after the
+#: close, so nobody waits for the minute.
+_OUTCOME_SECONDS = 900.0
 #: Backstop for one bar of a replay world, whose agents run one after the other; each run has its own,
 #: much shorter time budget.
 _AGENT_BAR_TIMEOUT_SECONDS = 1800.0
@@ -74,6 +79,10 @@ async def _start(ctx: AppContext) -> None:
     ctx.user_end_hooks.append(llm.cancel_user)
     ctx.services["strategy_builder"] = StrategyBuilder(llm, live_market)
     ctx.services["analyst"] = AnalystService(ctx.db, ctx.jobs, llm, simulator.market_for)
+    outcomes = OutcomeService(ctx.db, ctx.market_data, simulator.market_for)
+    simulator.replay.after_step = outcomes.clock_moved
+    ctx.services["analysis_outcomes"] = outcomes
+    ctx.services["scorecard"] = ScorecardService(ctx.db, simulator.worlds)
 
     async def notify_owner(user_id: int, kind: str, title: str, body: str, agent_id: int) -> None:
         await ctx.identity.notify(user_id, kind, title, body, ref_type="agent", ref_id=agent_id)
@@ -129,6 +138,15 @@ async def _stop(ctx: AppContext) -> None:
     agents = ctx.services.get("agents")
     if isinstance(agents, AgentService):
         await agents.shutdown()
+    outcomes = ctx.services.get("analysis_outcomes")
+    if isinstance(outcomes, OutcomeService):
+        await outcomes.stop()
+
+
+async def _analysis_outcomes(ctx: AppContext) -> None:
+    outcomes = ctx.services.get("analysis_outcomes")
+    if isinstance(outcomes, OutcomeService):
+        await outcomes.measure_due()
 
 
 async def _agent_schedules(ctx: AppContext) -> None:
@@ -150,6 +168,9 @@ async def _run_trial(job: JobContext) -> dict[str, Any] | None:
 def register(registry: Registry) -> None:
     registry.add_service("ai", _start, _stop)
     registry.add_periodic("agent_schedules", _agent_schedules, interval_seconds=_AGENT_TICK_SECONDS)
+    registry.add_periodic(
+        "analysis_outcomes", _analysis_outcomes, interval_seconds=_OUTCOME_SECONDS, run_immediately=True
+    )
     registry.add_job_handler(analyst.JOB_KIND, _run_analysis)
     registry.add_job_handler(
         TRIAL_JOB,

@@ -2288,6 +2288,136 @@
         "title": "AlternativeOut",
         "type": "object"
       },
+      "AnalysisDetailOut": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "data_pack": {
+            "additionalProperties": true,
+            "title": "Data Pack",
+            "type": "object"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "horizon": {
+            "title": "Horizon",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisOutcomeOut"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "provider_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Id"
+          },
+          "report_md": {
+            "title": "Report Md",
+            "type": "string"
+          },
+          "signal": {
+            "additionalProperties": true,
+            "title": "Signal",
+            "type": "object"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "refused"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "usage": {
+            "additionalProperties": true,
+            "title": "Usage",
+            "type": "object"
+          },
+          "world_id": {
+            "title": "World Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "symbol",
+          "world_id",
+          "as_of",
+          "provider_id",
+          "model",
+          "status",
+          "horizon",
+          "signal",
+          "report_md",
+          "data_pack",
+          "usage",
+          "error",
+          "job_id",
+          "created_at",
+          "finished_at",
+          "outcomes"
+        ],
+        "title": "AnalysisDetailOut",
+        "type": "object"
+      },
       "AnalysisIn": {
         "additionalProperties": false,
         "properties": {
@@ -2462,6 +2592,111 @@
           "finished_at"
         ],
         "title": "AnalysisOut",
+        "type": "object"
+      },
+      "AnalysisOutcomeOut": {
+        "description": "What the price did in the first ``sessions`` sessions after the analysis (returns are fractions).",
+        "properties": {
+          "benchmark_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Return"
+          },
+          "benchmark_symbol": {
+            "title": "Benchmark Symbol",
+            "type": "string"
+          },
+          "entry_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Day"
+          },
+          "entry_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Price"
+          },
+          "exit_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Day"
+          },
+          "exit_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Price"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "done",
+              "no_price",
+              "other_prices",
+              "open",
+              "world_gone"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol Return"
+          }
+        },
+        "required": [
+          "sessions",
+          "status",
+          "entry_day",
+          "exit_day",
+          "entry_price",
+          "exit_price",
+          "symbol_return",
+          "benchmark_symbol",
+          "benchmark_return"
+        ],
+        "title": "AnalysisOutcomeOut",
         "type": "object"
       },
       "ArtifactsOut": {
@@ -11953,6 +12188,338 @@
         "title": "Schedule",
         "type": "object"
       },
+      "ScorecardBandOut": {
+        "properties": {
+          "actual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "right": {
+            "title": "Right",
+            "type": "integer"
+          },
+          "stated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated"
+          }
+        },
+        "required": [
+          "low",
+          "high",
+          "count",
+          "right",
+          "stated",
+          "actual"
+        ],
+        "title": "ScorecardBandOut",
+        "type": "object"
+      },
+      "ScorecardDirectionOut": {
+        "description": "How often the direction of a rating was right. \"Hold\" names none.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "falls": {
+            "title": "Falls",
+            "type": "integer"
+          },
+          "frequent": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequent"
+          },
+          "frequent_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequent Share"
+          },
+          "right": {
+            "title": "Right",
+            "type": "integer"
+          },
+          "right_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right Share"
+          },
+          "rises": {
+            "title": "Rises",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "right",
+          "right_share",
+          "rises",
+          "falls",
+          "frequent",
+          "frequent_share"
+        ],
+        "title": "ScorecardDirectionOut",
+        "type": "object"
+      },
+      "ScorecardModelOut": {
+        "properties": {
+          "analyses": {
+            "title": "Analyses",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "analyses"
+        ],
+        "title": "ScorecardModelOut",
+        "type": "object"
+      },
+      "ScorecardOut": {
+        "description": "How the caller's analyses turned out. A median or a share of fewer than ``minimum`` measurements is null.",
+        "properties": {
+          "analyses": {
+            "title": "Analyses",
+            "type": "integer"
+          },
+          "minimum": {
+            "title": "Minimum",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardModelOut"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "no_price": {
+            "title": "No Price",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "other_prices": {
+            "title": "Other Prices",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ScorecardSummaryOut"
+          },
+          "world_gone": {
+            "title": "World Gone",
+            "type": "integer"
+          },
+          "worlds": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardWorldOut"
+            },
+            "title": "Worlds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions",
+          "analyses",
+          "no_price",
+          "other_prices",
+          "open",
+          "world_gone",
+          "summary",
+          "minimum",
+          "models",
+          "worlds"
+        ],
+        "title": "ScorecardOut",
+        "type": "object"
+      },
+      "ScorecardRatingOut": {
+        "properties": {
+          "beat": {
+            "title": "Beat",
+            "type": "integer"
+          },
+          "beat_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beat Share"
+          },
+          "compared": {
+            "title": "Compared",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "median_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Return"
+          },
+          "rating": {
+            "enum": [
+              "strong_buy",
+              "buy",
+              "hold",
+              "sell",
+              "strong_sell"
+            ],
+            "title": "Rating",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rating",
+          "count",
+          "median_return",
+          "compared",
+          "beat",
+          "beat_share"
+        ],
+        "title": "ScorecardRatingOut",
+        "type": "object"
+      },
+      "ScorecardSummaryOut": {
+        "properties": {
+          "confidence": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardBandOut"
+            },
+            "title": "Confidence",
+            "type": "array"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/ScorecardDirectionOut"
+          },
+          "measured": {
+            "title": "Measured",
+            "type": "integer"
+          },
+          "ratings": {
+            "items": {
+              "$ref": "#/components/schemas/ScorecardRatingOut"
+            },
+            "title": "Ratings",
+            "type": "array"
+          },
+          "symbols": {
+            "title": "Symbols",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "measured",
+          "symbols",
+          "ratings",
+          "direction",
+          "confidence"
+        ],
+        "title": "ScorecardSummaryOut",
+        "type": "object"
+      },
+      "ScorecardWorldOut": {
+        "properties": {
+          "analyses": {
+            "title": "Analyses",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "live",
+              "replay"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "analyses"
+        ],
+        "title": "ScorecardWorldOut",
+        "type": "object"
+      },
       "ScreenColumnIn": {
         "additionalProperties": false,
         "properties": {
@@ -20251,6 +20818,110 @@
         ]
       }
     },
+    "/api/v1/ai/analyses/scorecard": {
+      "get": {
+        "description": "How the ratings of the caller's analyses turned out: per rating, per band of stated confidence, and against\nalways naming the more frequent direction. `world_id` narrows the filter down to one world.",
+        "operationId": "get_scorecard",
+        "parameters": [
+          {
+            "description": "After how many sessions the price is compared: 5, 21 or 63.",
+            "in": "query",
+            "name": "sessions",
+            "required": false,
+            "schema": {
+              "default": 21,
+              "description": "After how many sessions the price is compared: 5, 21 or 63.",
+              "title": "Sessions",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "world",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "live",
+                "replay"
+              ],
+              "title": "World",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "world_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "World Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScorecardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Get Scorecard",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/ai/analyses/{analysis_id}": {
       "delete": {
         "description": "Delete an analysis; one that is still at work is cancelled first.",
@@ -20297,6 +20968,7 @@
         ]
       },
       "get": {
+        "description": "One analysis with its report, the data it rests on and what the price did afterwards.",
         "operationId": "get_analysis",
         "parameters": [
           {
@@ -20314,7 +20986,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnalysisOut"
+                  "$ref": "#/components/schemas/AnalysisDetailOut"
                 }
               }
             },

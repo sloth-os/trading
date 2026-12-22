@@ -151,6 +151,8 @@ class ReplayService:
         self._respawn: set[int] = set()
         #: Called with the world of a competition after each of its steps, automations included.
         self.on_competition_step: Callable[[int], Awaitable[None]] | None = None
+        #: Told the world after each step of a world that people see. Returns at once; its work goes on by itself.
+        self.after_step: Callable[[int], None] | None = None
 
     # ------------------------------------------------------------------ public controls
 
@@ -379,6 +381,8 @@ class ReplayService:
             await self._complete_automations(world_id)
             if plan.competition and self.on_competition_step is not None:
                 await self.on_competition_step(world_id)
+            if not plan.hidden and self.after_step is not None:
+                self.after_step(world_id)
             return _Outcome(advanced=True, finished=plan.last_step)
 
     async def _complete_automations(self, world_id: int) -> None:

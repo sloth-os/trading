@@ -6,6 +6,7 @@ key field (responses carry ``has_key`` and ``api_key_hint``).
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import Field, SecretStr
@@ -287,6 +288,104 @@ class AnalysisOut(ApiModel):
     job_id: int | None
     created_at: UtcDateTime
     finished_at: UtcDateTime | None
+
+
+class AnalysisOutcomeOut(ApiModel):
+    """What the price did in the first ``sessions`` sessions after the analysis (returns are fractions)."""
+
+    sessions: int
+    #: ``open``: not due yet, or the price is still awaited. ``no_price``: it never came. ``other_prices``: the
+    #: installation has changed between real and generated prices since. ``world_gone``: the replay was deleted.
+    status: Literal["done", "no_price", "other_prices", "open", "world_gone"]
+    #: The session whose open is the first price after the analysis, and the last session that counts.
+    entry_day: date | None
+    exit_day: date | None
+    #: Adjusted for splits up to the day of the measurement.
+    entry_price: float | None
+    exit_price: float | None
+    #: With dividends reinvested.
+    symbol_return: float | None
+    #: Empty when there is nothing to compare with.
+    benchmark_symbol: str
+    benchmark_return: float | None
+
+
+class AnalysisDetailOut(AnalysisOut):
+    #: After 5, 21 and 63 sessions; empty until the analysis is done.
+    outcomes: list[AnalysisOutcomeOut]
+
+
+class ScorecardRatingOut(ApiModel):
+    rating: Literal["strong_buy", "buy", "hold", "sell", "strong_sell"]
+    count: int
+    median_return: float | None
+    #: Measurements with a benchmark beside them, and those that did better than it.
+    compared: int
+    beat: int
+    beat_share: float | None
+
+
+class ScorecardDirectionOut(ApiModel):
+    """How often the direction of a rating was right. "Hold" names none."""
+
+    count: int
+    right: int
+    right_share: float | None
+    rises: int
+    falls: int
+    #: The direction that was more frequent among the same analyses, and what always naming it would have reached.
+    frequent: Literal["up", "down"] | None
+    frequent_share: float | None
+
+
+class ScorecardBandOut(ApiModel):
+    #: The band of confidence: from ``low`` to below ``high``; the last one includes 1.
+    low: float
+    high: float
+    count: int
+    right: int
+    #: Mean stated confidence, and the share that was right.
+    stated: float | None
+    actual: float | None
+
+
+class ScorecardSummaryOut(ApiModel):
+    measured: int
+    #: Distinct symbols among them. Analyses of one symbol within the same sessions are not independent.
+    symbols: int
+    ratings: list[ScorecardRatingOut]
+    direction: ScorecardDirectionOut
+    confidence: list[ScorecardBandOut]
+
+
+class ScorecardModelOut(ApiModel):
+    model: str
+    analyses: int
+
+
+class ScorecardWorldOut(ApiModel):
+    id: int
+    #: Empty when the world was deleted.
+    name: str
+    kind: Literal["live", "replay"]
+    analyses: int
+
+
+class ScorecardOut(ApiModel):
+    """How the caller's analyses turned out. A median or a share of fewer than ``minimum`` measurements is null."""
+
+    sessions: int
+    #: Finished analyses the filters let through; those not measured are counted by their reason.
+    analyses: int
+    no_price: int
+    other_prices: int
+    open: int
+    world_gone: int
+    summary: ScorecardSummaryOut
+    minimum: int
+    #: What the filters can be set to, with the number of finished analyses.
+    models: list[ScorecardModelOut]
+    worlds: list[ScorecardWorldOut]
 
 
 # --------------------------------------------------------------------------------------------------

@@ -9,7 +9,7 @@ from app.ai.prompts.common import DATA_RULES, PLATFORM_NOTE, UNTRUSTED_RULES, fe
 __all__ = ["FEATURE", "VERSION", "analysis_system_prompt"]
 
 FEATURE: Final = "analysis"
-VERSION: Final = "analysis-v1"
+VERSION: Final = "analysis-v2"
 
 _TASK: Final = """\
 You are an equity research analyst. You receive one data pack about a single instrument, computed by the \
@@ -20,8 +20,9 @@ How to work:
 simple comparisons, and never bring prices, dates or events from memory.
 - Weigh trend, momentum, volatility, drawdown and relative strength against each other; say what would \
 change your view.
-- `rating` is your overall stance for the requested horizon; `confidence` (0 to 1) reflects how well the \
-data supports it. With thin or conflicting data choose "hold" and a low confidence.
+- `rating` is your overall stance for the requested horizon; `confidence` (0 to 1) is how likely \
+you think it is that the price then moves the way the rating says, 0.5 being a coin toss; the platform compares it \
+with what happened. With thin or conflicting data choose "hold" and a low confidence.
 - `key_levels`: a few support and resistance prices taken from the data (moving averages, 52-week range, \
 recent highs and lows), all near the last price.
 - `plan`: an optional trade idea consistent with the rating. For a long idea the stop is below the entry \

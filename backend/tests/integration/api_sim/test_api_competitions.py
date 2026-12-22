@@ -200,10 +200,12 @@ async def test_the_world_is_read_by_those_who_take_part_and_moved_by_its_manager
     ]
     readers = [user_client, other_client, withdrawn, admin_client]
     checked = 0
+    # Here the world only narrows down what the caller owns, and nothing is found in a world of others.
+    own_rows = ("/accounts", "/ai/analyses/scorecard")
     for method, path, operation in routes:
         names = {(item["in"], item["name"]) for item in operation.get("parameters", [])}
         reads: tuple[str, dict[str, Any]] | None = None
-        if method == "GET" and ("query", "world_id") in names and path != "/accounts":
+        if method == "GET" and ("query", "world_id") in names and path not in own_rows:
             reads = (API + path.format(symbol=SYMBOL), {"params": {"world_id": world_id, **queries.get(path, {})}})
         elif path in bodies:
             reads = (API + path, {"json": {"world_id": world_id, **bodies[path]}})

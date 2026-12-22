@@ -97,6 +97,8 @@ class Reference:
     #: ``not_found``: the id must resolve to a row of the caller. ``empty``: a list filter that matches
     #: nothing. ``opaque``: only stored or ignored; a foreign id must be treated like an absent one.
     outcome: str = "not_found"
+    #: What an ``empty`` answer holds: the field and its value.
+    nothing: tuple[str, Any] = ("items", [])
 
 
 def _query(parameter: str, /, **others: Any) -> Callable[[int], dict[str, Any]]:
@@ -144,6 +146,9 @@ REFERENCES: dict[tuple[Route, str], Reference] = {
     (("POST", "/ai/strategy"), "provider_id"): Reference("provider_id", _query("provider_id", prompt="Buy dips")),
     (("POST", "/ai/analyses"), "provider_id"): Reference("provider_id", _query("provider_id", symbol=SYMBOL)),
     (("POST", "/ai/analyses"), "world_id"): Reference("world_id", _query("world_id", symbol=SYMBOL)),
+    (("GET", "/ai/analyses/scorecard"), "world_id"): Reference(
+        "world_id", _query("world_id"), "empty", ("analyses", 0)
+    ),
     (("POST", "/chat/threads"), "provider_id"): Reference("provider_id", _query("provider_id")),
     (("PATCH", "/chat/threads/{thread_id}"), "provider_id"): Reference("provider_id", _query("provider_id")),
     (("GET", "/proposals"), "account_id"): Reference("account_id", _query("account_id", status="all"), "empty"),
@@ -510,7 +515,8 @@ async def test_every_id_in_a_query_or_body_is_checked_for_ownership(
             assert foreign.status_code == 404, where
             assert foreign.json() == absent.json(), where
         elif reference.outcome == "empty":
-            assert foreign.status_code == 200 and foreign.json()["items"] == [], where
+            field_name, nothing = reference.nothing
+            assert foreign.status_code == 200 and foreign.json()[field_name] == nothing, where
         else:
             assert "Secret of alice" not in foreign.text, where
     assert await owned_rows(context, user_client.user["id"]) == before

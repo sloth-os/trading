@@ -13,11 +13,20 @@ from starlette.responses import StreamingResponse
 
 from app.ai.analyst import AnalystService
 from app.ai.builder import BuildRequest, StrategyBuilder
+from app.ai.outcomes import OutcomeService
+from app.ai.scorecard import ScorecardService, WorldFilter
 from app.ai.service import ModelCall
 from app.api.deps import Context, Pagination, id_page, rate_limit_user, require_scope
 from app.api.routers.llm import ai_service
 from app.api.routers.stream import format_event
-from app.api.schemas.ai import AnalysisIn, AnalysisOut, StrategyBuildIn
+from app.api.schemas.ai import (
+    AnalysisDetailOut,
+    AnalysisIn,
+    AnalysisOut,
+    AnalysisOutcomeOut,
+    ScorecardOut,
+    StrategyBuildIn,
+)
 from app.api.schemas.common import Page
 from app.core.errors import AppError
 from app.core.events import Event
@@ -31,6 +40,8 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 
 Builder = Annotated[StrategyBuilder, ai_service("strategy_builder")]
 Analyst = Annotated[AnalystService, ai_service("analyst")]
+Outcomes = Annotated[OutcomeService, ai_service("analysis_outcomes")]
+Scorecards = Annotated[ScorecardService, ai_service("scorecard")]
 
 _STREAM_HEADERS = {"Cache-Control": "no-store", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 _INTERNAL_ERROR = {"code": "internal_error", "message": "Something went wrong on the server."}
@@ -164,9 +175,31 @@ async def list_analyses(
     return id_page([AnalysisOut.model_validate(row) for row in rows], next_id)
 
 
-@router.get("/analyses/{analysis_id}", response_model=AnalysisOut)
-async def get_analysis(analysis_id: int, user: Annotated[User, require_scope("read")], analyst: Analyst) -> AnalysisOut:
-    return AnalysisOut.model_validate(await analyst.get(user.id, analysis_id))
+@router.get("/analyses/scorecard", response_model=ScorecardOut)
+async def get_scorecard(
+    user: Annotated[User, require_scope("read")],
+    scorecards: Scorecards,
+    sessions: Annotated[int, Query(description="After how many sessions the price is compared: 5, 21 or 63.")] = 21,
+    model: Annotated[str | None, Query(max_length=128)] = None,
+    world: WorldFilter = "all",
+    world_id: int | None = None,
+) -> ScorecardOut:
+    """How the ratings of the caller's analyses turned out: per rating, per band of stated confidence, and against
+    always naming the more frequent direction. `world_id` narrows the filter down to one world."""
+    card = await scorecards.scorecard(user.id, sessions=sessions, model=model, world=world, world_id=world_id)
+    return ScorecardOut.model_validate(card)
+
+
+@router.get("/analyses/{analysis_id}", response_model=AnalysisDetailOut)
+async def get_analysis(
+    analysis_id: int, user: Annotated[User, require_scope("read")], analyst: Analyst, outcomes: Outcomes
+) -> AnalysisDetailOut:
+    """One analysis with its report, the data it rests on and what the price did afterwards."""
+    row = await analyst.get(user.id, analysis_id)
+    return AnalysisDetailOut(
+        **AnalysisOut.model_validate(row).model_dump(),
+        outcomes=[AnalysisOutcomeOut.model_validate(item) for item in await outcomes.followed(user.id, row)],
+    )
 
 
 @router.delete(

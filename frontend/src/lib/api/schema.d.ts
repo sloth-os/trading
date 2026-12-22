@@ -1033,6 +1033,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/analyses/scorecard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Scorecard
+         * @description How the ratings of the caller's analyses turned out: per rating, per band of stated confidence, and against
+         *     always naming the more frequent direction. `world_id` narrows the filter down to one world.
+         */
+        get: operations["get_scorecard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/analyses/{analysis_id}": {
         parameters: {
             query?: never;
@@ -1040,7 +1061,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Analysis */
+        /**
+         * Get Analysis
+         * @description One analysis with its report, the data it rests on and what the price did afterwards.
+         */
         get: operations["get_analysis"];
         put?: never;
         post?: never;
@@ -3787,6 +3811,58 @@ export interface components {
             /** Total Return */
             total_return: number | null;
         };
+        /** AnalysisDetailOut */
+        AnalysisDetailOut: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Data Pack */
+            data_pack: {
+                [key: string]: unknown;
+            };
+            /** Error */
+            error: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Horizon */
+            horizon: string;
+            /** Id */
+            id: number;
+            /** Job Id */
+            job_id: number | null;
+            /** Model */
+            model: string;
+            /** Outcomes */
+            outcomes: components["schemas"]["AnalysisOutcomeOut"][];
+            /** Provider Id */
+            provider_id: number | null;
+            /** Report Md */
+            report_md: string;
+            /** Signal */
+            signal: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "failed" | "refused";
+            /** Symbol */
+            symbol: string;
+            /** Usage */
+            usage: {
+                [key: string]: unknown;
+            };
+            /** World Id */
+            world_id: number;
+        };
         /** AnalysisIn */
         AnalysisIn: {
             /**
@@ -3856,6 +3932,33 @@ export interface components {
             };
             /** World Id */
             world_id: number;
+        };
+        /**
+         * AnalysisOutcomeOut
+         * @description What the price did in the first ``sessions`` sessions after the analysis (returns are fractions).
+         */
+        AnalysisOutcomeOut: {
+            /** Benchmark Return */
+            benchmark_return: number | null;
+            /** Benchmark Symbol */
+            benchmark_symbol: string;
+            /** Entry Day */
+            entry_day: string | null;
+            /** Entry Price */
+            entry_price: number | null;
+            /** Exit Day */
+            exit_day: string | null;
+            /** Exit Price */
+            exit_price: number | null;
+            /** Sessions */
+            sessions: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "done" | "no_price" | "other_prices" | "open" | "world_gone";
+            /** Symbol Return */
+            symbol_return: number | null;
         };
         /**
          * ArtifactsOut
@@ -7118,6 +7221,117 @@ export interface components {
              * @description HH:MM in UTC, for kind 'daily'.
              */
             time?: string | null;
+        };
+        /** ScorecardBandOut */
+        ScorecardBandOut: {
+            /** Actual */
+            actual: number | null;
+            /** Count */
+            count: number;
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** Right */
+            right: number;
+            /** Stated */
+            stated: number | null;
+        };
+        /**
+         * ScorecardDirectionOut
+         * @description How often the direction of a rating was right. "Hold" names none.
+         */
+        ScorecardDirectionOut: {
+            /** Count */
+            count: number;
+            /** Falls */
+            falls: number;
+            /** Frequent */
+            frequent: ("up" | "down") | null;
+            /** Frequent Share */
+            frequent_share: number | null;
+            /** Right */
+            right: number;
+            /** Right Share */
+            right_share: number | null;
+            /** Rises */
+            rises: number;
+        };
+        /** ScorecardModelOut */
+        ScorecardModelOut: {
+            /** Analyses */
+            analyses: number;
+            /** Model */
+            model: string;
+        };
+        /**
+         * ScorecardOut
+         * @description How the caller's analyses turned out. A median or a share of fewer than ``minimum`` measurements is null.
+         */
+        ScorecardOut: {
+            /** Analyses */
+            analyses: number;
+            /** Minimum */
+            minimum: number;
+            /** Models */
+            models: components["schemas"]["ScorecardModelOut"][];
+            /** No Price */
+            no_price: number;
+            /** Open */
+            open: number;
+            /** Other Prices */
+            other_prices: number;
+            /** Sessions */
+            sessions: number;
+            summary: components["schemas"]["ScorecardSummaryOut"];
+            /** World Gone */
+            world_gone: number;
+            /** Worlds */
+            worlds: components["schemas"]["ScorecardWorldOut"][];
+        };
+        /** ScorecardRatingOut */
+        ScorecardRatingOut: {
+            /** Beat */
+            beat: number;
+            /** Beat Share */
+            beat_share: number | null;
+            /** Compared */
+            compared: number;
+            /** Count */
+            count: number;
+            /** Median Return */
+            median_return: number | null;
+            /**
+             * Rating
+             * @enum {string}
+             */
+            rating: "strong_buy" | "buy" | "hold" | "sell" | "strong_sell";
+        };
+        /** ScorecardSummaryOut */
+        ScorecardSummaryOut: {
+            /** Confidence */
+            confidence: components["schemas"]["ScorecardBandOut"][];
+            direction: components["schemas"]["ScorecardDirectionOut"];
+            /** Measured */
+            measured: number;
+            /** Ratings */
+            ratings: components["schemas"]["ScorecardRatingOut"][];
+            /** Symbols */
+            symbols: number;
+        };
+        /** ScorecardWorldOut */
+        ScorecardWorldOut: {
+            /** Analyses */
+            analyses: number;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "live" | "replay";
+            /** Name */
+            name: string;
         };
         /** ScreenColumnIn */
         ScreenColumnIn: {
@@ -11305,6 +11519,50 @@ export interface operations {
             };
         };
     };
+    get_scorecard: {
+        parameters: {
+            query?: {
+                /** @description After how many sessions the price is compared: 5, 21 or 63. */
+                sessions?: number;
+                model?: string | null;
+                world?: "all" | "live" | "replay";
+                world_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScorecardOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_analysis: {
         parameters: {
             query?: never;
@@ -11322,7 +11580,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AnalysisOut"];
+                    "application/json": components["schemas"]["AnalysisDetailOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

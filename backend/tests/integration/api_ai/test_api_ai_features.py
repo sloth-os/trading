@@ -195,6 +195,19 @@ async def test_an_analysis_runs_as_a_job_end_to_end(
 
     listed = (await user_client.get(f"{API}/ai/analyses?symbol={SYMBOL}")).json()["items"]
     assert [item["id"] for item in listed] == [done["id"]]
+    assert "outcomes" not in listed[0]
+    assert [(item["sessions"], item["status"]) for item in done["outcomes"]] == [
+        (5, "open"),
+        (21, "open"),
+        (63, "open"),
+    ]
+    assert all(item["entry_day"] < item["exit_day"] and item["symbol_return"] is None for item in done["outcomes"])
+    card = (await user_client.get(f"{API}/ai/analyses/scorecard", params={"sessions": 5, "world": "live"})).json()
+    assert (card["analyses"], card["open"], card["summary"]["measured"], card["minimum"]) == (1, 1, 0, 20)
+    assert [item["analyses"] for item in card["models"]] == [1] and card["worlds"][0]["kind"] == "live"
+    assert (await other_client.get(f"{API}/ai/analyses/scorecard")).json()["analyses"] == 0
+    refused = await user_client.get(f"{API}/ai/analyses/scorecard", params={"sessions": 7})
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid_sessions"
     # Another user sees nothing of it.
     assert (await other_client.get(f"{API}/ai/analyses")).json()["items"] == []
     assert (await other_client.get(f"{API}/ai/analyses/{done['id']}")).status_code == 404
