@@ -87,6 +87,43 @@ def test_env_example_holds_no_secret_and_passes_as_configuration(env_example: Mo
     assert [error.split(" ")[0] for error in production_config_errors(loaded, {})] == ["SQ_SECRET_KEY", "SQ_PUBLIC_URL"]
 
 
+#: Settings of earlier versions that never had an effect and are gone.
+FORMER_SETTINGS = ("HTTP_CONTACT", "ALPHAVANTAGE_API_KEY", "FINNHUB_API_KEY", "TIINGO_API_KEY", "TWELVEDATA_API_KEY",
+                   "FRED_API_KEY")  # fmt: skip
+
+
+@pytest.mark.parametrize("place", ["environment", "file"])
+async def test_a_deployment_that_still_has_the_former_settings_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    current = {
+        "SQ_ENV": "production",
+        "SQ_SECRET_KEY": Fernet.generate_key().decode("ascii"),
+        "SQ_PUBLIC_URL": "https://quant.example.test",
+        "SQ_REGISTRATION_MODE": "closed",
+        "SQ_DATA_DIR": str(tmp_path / "data"),
+        "SQ_MARKET_DATA_MODE": "synthetic",
+        "SQ_MARKET_POLLER_ENABLED": "false",
+        "SQ_SCHEDULER_ENABLED": "false",
+    }
+    former = {f"SQ_{name}": f"former-value-{number}" for number, name in enumerate(FORMER_SETTINGS)}
+    monkeypatch.chdir(tmp_path)
+    if place == "environment":
+        for name, value in {**current, **former}.items():
+            monkeypatch.setenv(name, value)
+    else:
+        lines = [f"{name}={value}" for name, value in {**current, **former}.items()]
+        (tmp_path / ".env").write_text("\n".join(lines), encoding="utf-8")
+
+    settings = Settings()
+    assert settings.registration_mode == "closed" and "former-value" not in repr(settings)
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        transport = httpx2.ASGITransport(app=application)
+        async with httpx2.AsyncClient(transport=transport, base_url="https://quant.example.test") as client:
+            assert (await client.get("/api/v1/health")).status_code == 200
+
+
 # --- backup and restore -------------------------------------------------------------------------------
 
 
@@ -148,6 +185,51 @@ async def test_backup_of_a_running_server_restores_into_a_fresh_directory(backup
             )
             assert login.status_code == 200, login.text
     assert usernames(fresh_dir / "slothquant.db") == {"alice"}
+
+
+async def test_backup_files_are_readable_by_their_owner_only_from_the_start(
+    backup: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = app_settings(tmp_path / "live")
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        pass
+
+    modes: dict[str, set[int]] = {}
+
+    def watch(directory: Path) -> None:
+        for path in directory.rglob("*"):
+            if path.is_file():
+                modes.setdefault(path.name, set()).add(path.stat().st_mode & 0o777)
+
+    def traced(function: Any, directory: Path) -> Any:
+        """Looks at the files before and after each step that writes them."""
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            watch(directory)
+            result = function(*args, **kwargs)
+            watch(directory)
+            return result
+
+        return call
+
+    monkeypatch.setattr(backup.sqlite3, "connect", traced(sqlite3.connect, tmp_path / "backups"))
+    copy = backup.shutil.copyfileobj
+    monkeypatch.setattr(backup.shutil, "copyfileobj", traced(copy, tmp_path / "backups"))
+    previous = os.umask(0)  # nothing but the script itself restricts the files
+    try:
+        written = backup.create_backup(settings, tmp_path / "backups")
+        watch(written)
+        assert modes == {"slothquant.db": {0o600}, "secret.key": {0o600}}
+        assert written.stat().st_mode & 0o777 == 0o700
+
+        modes.clear()
+        monkeypatch.setattr(backup.shutil, "copyfileobj", traced(copy, tmp_path / "fresh"))
+        backup.restore_backup(app_settings(tmp_path / "fresh"), written)
+        watch(tmp_path / "fresh")
+        assert modes == {"slothquant.db": {0o600}, "secret.key": {0o600}}
+    finally:
+        os.umask(previous)
 
 
 async def test_restore_never_overwrites_existing_data(backup: ModuleType, tmp_path: Path) -> None:

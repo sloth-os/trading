@@ -46,7 +46,8 @@ It prints the temporary password. Changing `SQ_ADMIN_PASSWORD` does not help: it
 
 ## Back up
 
-The backup may run while the server does. It copies the database consistently, checks the copy and creates a directory per backup:
+The backup may run while the server does. It copies the database consistently, checks the copy and creates a directory per backup.
+The files can be read by the user who made the backup only; keep it that way when you copy them elsewhere:
 
 ```bash
 make backup BACKUP_DIR=/var/backups/slothquant

@@ -94,16 +94,8 @@ class Settings(BaseSettings):
     http_user_agent: str = (
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     )
-    #: Contact string that some public APIs require automated clients to declare (SEC EDGAR). Set by
-    #: the operator; sources that need it stay disabled while it is empty.
-    http_contact: str = ""
     #: Provider ids to switch off, for example ``nasdaq,coinbase``.
     market_providers_disabled: CsvList = Field(default_factory=list)
-    alphavantage_api_key: SecretStr | None = None
-    finnhub_api_key: SecretStr | None = None
-    tiingo_api_key: SecretStr | None = None
-    twelvedata_api_key: SecretStr | None = None
-    fred_api_key: SecretStr | None = None
     #: Seconds between live simulator ticks (quote refresh and order matching).
     live_tick_seconds: float = 15.0
     quote_ttl_seconds: float = 15.0

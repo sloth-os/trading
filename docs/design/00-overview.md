@@ -168,7 +168,7 @@ and accounting code; only the market-data clock differs.
 
 | Item | State |
 |---|---|
-| Market-data adapters for Sina, Kraken, FRED, SEC EDGAR and Nasdaq Trader; optional keyed vendors (Alpha Vantage, Finnhub, Tiingo, Twelve Data) | not built. Their settings (`SQ_ALPHAVANTAGE_API_KEY`, `SQ_FINNHUB_API_KEY`, `SQ_TIINGO_API_KEY`, `SQ_TWELVEDATA_API_KEY`, `SQ_FRED_API_KEY`, `SQ_HTTP_CONTACT`) are accepted and have no effect. Shipped are Nasdaq, Tencent, Coinbase, US Treasury and the synthetic market |
+| Market-data adapters for Sina, Kraken, FRED, SEC EDGAR and Nasdaq Trader; optional keyed vendors (Alpha Vantage, Finnhub, Tiingo, Twelve Data) | not built, and there are no settings for them. Shipped are Nasdaq, Tencent, Coinbase, US Treasury and the synthetic market |
 | Intraday bar recorder | not built: intraday bars come from the source's chart of the day and are held in memory only |
 | `POST /ai/explain`, stored conversations of the strategy builder, the agent tools `get_market_overview` and `rebalance_to_weights` | not built |
 | Internationalization | the interface is English only |

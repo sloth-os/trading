@@ -2,7 +2,8 @@
 
 ``create`` takes a consistent copy while the server runs (SQLite online backup API, never a copy of the live
 file), verifies it and stores the key file next to it. ``restore`` puts a backup into a data directory that
-has no database yet; the server must be stopped. PostgreSQL deployments use the PostgreSQL tools instead.
+has no database yet; the server must be stopped. Every file is created with mode 0600. PostgreSQL deployments
+use the PostgreSQL tools instead.
 
 When the encryption key comes from ``SQ_SECRET_KEY`` there is no key file: keep that value with the
 deployment configuration, apart from the database backups.
@@ -51,10 +52,14 @@ def _verify(path: Path) -> None:
         raise BackupError(f"{path} failed the integrity check")
 
 
+def _create_private(target: Path) -> int:
+    """Create a file that only its owner may read or write, and return its descriptor."""
+    return os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
+
 def _copy_private(source: Path, target: Path) -> None:
-    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(source.read_bytes())
+    with open(source, "rb") as original, os.fdopen(_create_private(target), "wb") as copy:
+        shutil.copyfileobj(original, copy)
 
 
 def create_backup(settings: Settings, root: Path, *, now: datetime | None = None) -> Path:
@@ -71,6 +76,7 @@ def create_backup(settings: Settings, root: Path, *, now: datetime | None = None
         raise BackupError(f"{target_dir} already exists") from exc
     target = target_dir / DATABASE_NAME
     try:
+        os.close(_create_private(target))  # SQLite would create it with the permissions of the umask
         with (
             contextlib.closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as live,
             contextlib.closing(sqlite3.connect(target)) as copy,
@@ -121,7 +127,7 @@ def restore_backup(settings: Settings, backup_dir: Path) -> Path:
         raise BackupError(f"{key_target} differs from the key in the backup: move it away first")
     data_dir.mkdir(parents=True, exist_ok=True)
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, target)
+    _copy_private(source, target)
     if key_source.is_file() and not key_target.exists():
         _copy_private(key_source, key_target)
     return target

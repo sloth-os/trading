@@ -77,8 +77,8 @@ independence. Its adapter is therefore not part of this version.
 
 Yahoo Finance is deliberately absent: it throttles datacenter addresses for long periods and has no documented
 terms for this use. Kraken, FRED, SEC EDGAR and Nasdaq Trader adapters and the optional keyed vendors are
-**deferred**: the adapter contract allows for them, version 1 does not ship them, and their settings
-(`SQ_HTTP_CONTACT`, `SQ_*_API_KEY`) have no effect yet.
+**deferred**: the adapter contract allows for them, version 1 does not ship them and has no
+settings for them.
 
 **Modes** (`SQ_MARKET_DATA_MODE`): `auto` (start-up self-test; `live` when any quote source and any history source
 answer, otherwise `synthetic` with a banner; the history probe starts with the source that answered the quotes), `live`, `hybrid`, `synthetic`. Operators can switch off individual

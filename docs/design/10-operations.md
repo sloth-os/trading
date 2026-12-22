@@ -71,7 +71,6 @@ usually touch:
 | `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | bootstrap administrator; set both for the first production start |
 | `SQ_MARKET_DATA_MODE` | `auto` | `auto`, `live`, `hybrid`, `synthetic` |
 | `SQ_MARKET_PROVIDERS_DISABLED` | empty | for example `nasdaq,coinbase` |
-| `SQ_HTTP_CONTACT` | empty | reserved for sources that require a declared client; no effect in version 1 |
 | `SQ_OUTBOUND_PROXY`, `SQ_CA_BUNDLE` | empty | egress proxy and extra trust anchors |
 | `SQ_DEMO_LLM_ENABLED` | `true` | built-in demo model for users without a provider |
 | `SQ_SYSTEM_LLM_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_MODEL` | empty | optional shared provider for all users |
@@ -106,8 +105,8 @@ docker compose run --rm --no-deps app python scripts/backup.py restore /data/bac
 docker compose up -d                                                      # migrations run at start-up
 ```
 
-A backup directory holds `slothquant.db` (a self-contained file, no WAL) and `secret.key` when the key was
-generated into the data directory. With `SQ_SECRET_KEY` set there is no key file: keep that value with the
+A backup directory (mode 0700) holds `slothquant.db` (a self-contained file, no WAL) and `secret.key` when the key was
+generated into the data directory. Both files, and the restored ones, are created with mode 0600. With `SQ_SECRET_KEY` set there is no key file: keep that value with the
 deployment configuration. `restore` never overwrites: it refuses when the target already has a database, when
 a different key file is present or when a production server holds the data directory.
 

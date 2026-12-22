@@ -128,15 +128,7 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
         (
             Entry("market_data_mode", "auto (probe, else synthetic), live, hybrid or synthetic (no network)."),
             Entry("http_user_agent", "User-Agent for public data endpoints; must not identify a person."),
-            Entry(
-                "http_contact", "Reserved for sources that require a contact (SEC EDGAR); no effect in this version."
-            ),
             Entry("market_providers_disabled", "Comma-separated provider ids to switch off, e.g. nasdaq,coinbase."),
-            Entry("alphavantage_api_key", "Reserved for an Alpha Vantage source; no effect in this version.", SECRET),
-            Entry("finnhub_api_key", "Reserved for a Finnhub source; no effect in this version.", SECRET),
-            Entry("tiingo_api_key", "Reserved for a Tiingo source; no effect in this version.", SECRET),
-            Entry("twelvedata_api_key", "Reserved for a Twelve Data source; no effect in this version.", SECRET),
-            Entry("fred_api_key", "Reserved for an FRED source; no effect in this version.", SECRET),
             Entry("live_tick_seconds", "Seconds between live simulator ticks (quote refresh, order matching)."),
             Entry("quote_ttl_seconds", "How long a cached quote counts as fresh."),
             Entry("market_poller_enabled", "Background quote polling and data refresh."),
