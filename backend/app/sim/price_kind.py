@@ -137,6 +137,8 @@ async def bind(session: AsyncSession, account: Account, symbol: str, mode: str, 
     if present() != mode:
         raise Conflict("The server has just changed its price source. Try again.", code="prices_changed")
     if account.price_kind is not None:
+        if (still := standstill(account.price_kind, mode)) is not None:
+            raise still.refusal()  # it traded when the request began
         return
     account.price_kind = kind_of_mode(mode)
     if account.competition_id is not None:

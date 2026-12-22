@@ -192,6 +192,8 @@ _BATCH_BACKOFF_TTL: Final = 3600.0
 _MAX_SINGLE_QUOTES: Final = 3
 #: Without a quote and a history by then ``auto`` means generated data.
 _SELF_TEST_TIMEOUT: Final = 8.0
+#: Pause before the decision is repeated after it could not be made or stored.
+_DECISION_RETRY: Final = 2.0
 #: Pause before the sources are asked again, and its upper limit; it doubles with every attempt.
 _ASK_AGAIN: Final = (30.0, 1800.0)
 _CALENDAR_WARNING_DAYS: Final = 60
@@ -829,7 +831,13 @@ class MarketDataService:
         return self.mode
 
     async def _connect(self) -> None:
-        await self.self_test()
+        while True:
+            try:
+                await self.self_test()
+                break
+            except Exception:  # the live market, the bots and the jobs wait for the decision: there has to be one
+                logger.exception("could not decide between real and generated prices; trying again")
+                await asyncio.sleep(_DECISION_RETRY)
         if self._started:
             try:
                 await self._read_stored()

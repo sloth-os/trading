@@ -123,6 +123,50 @@ async def test_prices_of_two_kinds_never_meet_in_one_order(h: Harness, monkeypat
     assert orders == [] and await kind_of(h, account_id) is None
 
 
+async def test_an_order_that_crosses_the_change_is_not_taken_by_a_bound_account(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mode changes after the account was found to trade and before the price of its order is read."""
+    h.market.mode = "synthetic"
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, account_id, 1)
+    assert await kind_of(h, account_id) == "generated"
+    prepare = h.sim.orders._prepare
+
+    async def changed_meanwhile(*args: object, **kwargs: object) -> object:
+        h.market.mode = "live"
+        return await prepare(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(h.sim.orders, "_prepare", changed_meanwhile)
+    with pytest.raises(Conflict) as refused:
+        await h.sim.orders.submit(h.alice, account_id, OrderRequest("AAA", Side.BUY, qty=D(1)))
+    assert refused.value.code == "price_kind_mismatch"
+    assert len((await h.sim.orders.list(h.alice, account_id))[0]) == 1
+
+
+async def test_an_account_is_not_valued_at_prices_read_during_the_change(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, account_id, 10)
+    h.market.set_quote("AAA", 103.0, open=100.0)
+    await tick(h, 301)
+    quotes = h.market.quotes
+
+    async def changed_meanwhile(symbols: list[str], **kwargs: object) -> object:
+        h.market.mode = "synthetic"
+        h.market.set_quote("AAA", 7.0, open=7.0)
+        return await quotes(symbols, max_age=0.0)
+
+    monkeypatch.setattr(h.market, "quotes", changed_meanwhile)
+    detail = await h.sim.accounts.detail(h.alice, account_id)
+    assert detail.still is not None and detail.valuation.equity == D("10030.00")
+    h.market.mode = "live"
+    with pytest.raises(Conflict) as refused:
+        await h.sim.accounts.deposit(h.alice, account_id, D(100))
+    assert refused.value.code == "price_kind_mismatch"
+
+
 async def test_an_account_stands_still_and_goes_on(h: Harness) -> None:
     account_id = (await open_account(h, h.alice, LIVE, kind="margin")).account.id
     await bought(h, account_id, 10)

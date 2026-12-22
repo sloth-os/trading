@@ -156,6 +156,9 @@ async def open_account(
             still = dataclasses.replace(still, as_of=await last_valued(session, [account_id]))
     elif with_marks and wanted:
         marks = await market.marks(wanted)
+        if account.price_kind is not None and deps.market_data.mode != mode:
+            # The prices changed their kind while they were read.
+            return await open_account(deps, user_id, account_id, extra_symbols=extra_symbols, with_marks=with_marks)
     if with_marks and competition is not None and competition.closing_prices is not None:
         # The books of the competition are closed at these prices; the market goes on without them.
         marks |= {symbol: Decimal(price) for symbol, price in competition.closing_prices.items() if symbol in wanted}

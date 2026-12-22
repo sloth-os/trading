@@ -20,6 +20,7 @@ from app.marketdata import registry
 from app.marketdata.providers.base import Capability
 from app.marketdata.service import MarketDataService
 from app.marketdata.synthetic import SyntheticProvider
+from app.sim.price_kind import PriceKinds
 from tests.unit.marketdata.fakes import FakeProvider, wait_until
 
 pytestmark = pytest.mark.settings(market_data_mode="auto", market_poller_enabled=True, scheduler_enabled=True)
@@ -94,3 +95,28 @@ async def test_the_server_can_be_stopped_while_the_sources_are_silent(settings: 
     async with running(settings) as (application, _client):
         jobs = application.state.context.jobs
     assert not jobs.started
+
+
+async def test_a_decision_that_could_not_be_stored_is_repeated(
+    settings: Settings, silent: FakeProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database that is busy for a moment must not leave a server that takes orders and never matches them."""
+    decided, failures = PriceKinds._rule, 1
+
+    async def rule(self: PriceKinds, answered: bool | None, apply: Any) -> None:
+        nonlocal failures
+        if answered is not None and failures:
+            failures -= 1
+            raise OSError("database is locked")
+        await decided(self, answered, apply)
+
+    monkeypatch.setattr(PriceKinds, "_rule", rule)
+    monkeypatch.setattr("app.marketdata.service._DECISION_RETRY", 0.01)
+    async with running(settings) as (application, client):
+        ctx = application.state.context
+        await asyncio.sleep(0)
+        assert silent.gate is not None
+        silent.gate.set()
+        await wait_until(lambda: ctx.jobs.started)
+        assert (await client.get("/meta")).json()["data_mode"] == "live"
+        assert not ctx.simulator.live._loop_task.done()
