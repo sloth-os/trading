@@ -6,7 +6,7 @@ consumers: the quant package receives bars as :class:`BarData` arrays, the simul
 
 Conventions
 -----------
-* Symbols are canonical and upper case (``AAPL``, ``BRK-B``, ``^GSPC``, ``BTC-USD``, ``SYN-ALFA``).
+* Symbols are canonical and upper case (``AAPL``, ``BRK.B``, ``^SPX``, ``BTC-USD``, ``SYN-ALFA``).
 * Bars are **split-adjusted and not dividend-adjusted**; dividends are separate cash events.
 * A daily bar is keyed by its session date at 00:00 UTC. ``BarData.ts`` holds epoch seconds (int64).
 * Instants are timezone-aware UTC ``datetime`` values.

@@ -21,12 +21,12 @@ Every account lives in exactly one **world**. The world owns the clock and the p
 
 | | Live world | Replay world |
 |---|---|---|
-| Count | one (id 1), shared by all users | many; owned by a user (or by a competition) |
+| Count | one (id 1), shared by all users | many; each owned by a user |
 | Clock | wall clock | virtual clock = close of the last completed bar (`cursor_ts`) |
 | Prices | latest quotes from the market-data service | historical or synthetic **daily bars**, one bar per step |
 | Advances | continuously | on demand: *step*, *step N*, *play/pause* at a chosen speed, *run to date* |
 | Orders fill | on quotes, during the instrument’s session | on the next bar |
-| Typical use | day-to-day paper trading, live leaderboards, scheduled agents | practising on history (“time machine”), fast agent and bot evaluation, accelerated competitions, offline use |
+| Typical use | day-to-day paper trading, the live leaderboard, scheduled agents | practising on history (“time machine”), fast agent and bot evaluation, offline use |
 
 A replay world is created from a start date, an optional end date, a data mode (`market` = real history,
 `synthetic` = generated market, see `02-market-data.md`) and a calendar. Preset scenarios (for example
@@ -65,7 +65,8 @@ A scheduler loop (`live_tick`, default every 15 s, adaptive to provider pacing) 
 4. On session boundaries per calendar: at the open, fill queued market orders at the official open; at the
    close, expire `day` orders, apply the next session’s corporate actions, accrue financing, evaluate margin and
    write end-of-day snapshots. Intraday equity snapshots are written every 5 minutes for accounts with
-   positions.
+   positions. The close maintenance runs on the XNYS calendar for every account, including accounts that hold
+   round-the-clock instruments; `day` orders follow their own instrument's session.
 
 ## 2. Orders
 
@@ -117,7 +118,7 @@ Checks run in this order; the first failure rejects the order with a machine-rea
 2. instrument exists, is tradable, has market data in this world, and is quoted in the account currency;
 3. field shape per order type; prices positive; quantity respects the quantum (whole shares unless the account
    and the instrument allow fractions);
-4. liquidity guard (when enabled for the account, always for competition and public-leaderboard accounts):
+4. liquidity guard (when enabled for the account, always for accounts on the public leaderboard):
    reference price ≥ 1.00 and order quantity ≤ 10 % of the 20-day average daily volume;
 5. **sells**: quantity beyond the available long position (held minus quantity reserved by other working sell
    orders) requires a margin account with shorting enabled and a shortable instrument;
@@ -137,8 +138,8 @@ less). All fill prices are rounded to the instrument’s price tick, away from t
 
 ### 3.1 Quote matching (live world)
 
-An order can be matched only by a quote whose **observation time** is later than the order’s acceptance time
-and whose session state is *regular* (24×7 instruments are always in session).
+An order can be matched only by a quote that the platform **observed** at or after the order’s acceptance, whose
+price was made in the current session, and whose session state is *regular* (24×7 instruments are always in session).
 
 | Type | Rule |
 |---|---|
@@ -229,7 +230,7 @@ the actual fill price, so it never overspends.
 
 | Model | Parameters | Default |
 |---|---|---|
-| commission | `none` · `per_share` (rate, minimum, cap as % of notional) · `percent` (bps of notional) · `flat` (per order) | `none` |
+| commission | `none` · `per_share` (rate, minimum, cap as % of notional) · `percent` (fraction of notional: 0.001 = 0.1 %, minimum) · `flat` (per order) | `none` |
 | slippage | basis points on every market/stop fill | 1 bp (equities), 5 bp (crypto) |
 | spread | used only when the source has no bid/ask: half-spread in bps added to market fills | 0 |
 | financing | margin interest (APR on negative cash) and stock-borrow fee (APR on short market value), accrued daily on an actual/360 basis | 8 % / 1 % |
@@ -240,6 +241,7 @@ the actual fill price, so it never overspends.
 
 * **Cash account**: `buying_power = cash − reserved`, where `reserved` is the estimated cost of working buy
   orders. Cash can never go negative; short selling is not available.
+* Orders without a limit price are reserved at the reference price plus 2 %.
 * **Margin account**: with long market value `LMV`, short market value `SMV`, initial margin rate `im`
   (default 0.5, i.e. 2× leverage): `excess = equity − im × (LMV + SMV) − im × reserved_notional` and
   `buying_power = max(0, excess / im)`.
@@ -254,9 +256,9 @@ trader rule, no intraday-versus-overnight margin distinction.
 1. the account is flagged (`margin_call_since`), a notification is published, and only risk-reducing orders are
    accepted;
 2. if the deficit persists at the next evaluation point (live: the next session open or 60 minutes, whichever
-   comes first; replay: the next bar), the system cancels all working opening orders and submits `system`
+   comes first; replay: the next bar), the system cancels all open orders that are not reduce-only and submits `system`
    market orders that reduce positions pro rata until `equity ≥ 1.1 × maintenance`;
-3. if equity is negative after liquidation, cash is reset to zero with an `adjustment` ledger entry and the
+3. if cash is still negative once every position is closed, it is set to zero with an `adjustment` ledger entry and the
    account is marked as *blown up* in its statistics (it stays usable; rankings show the event).
 
 ### 5.3 Financing
@@ -278,8 +280,9 @@ continuous across splits and dividends appear as explicit cash events.
   unchanged, fractional remainders paid out in cash at the previous close when the account does not allow
   fractions), and the quantities and prices of working orders are adjusted. Stored bars are refreshed with the
   new adjustment.
-* Symbol changes, mergers, spin-offs and delistings are not automated. An instrument that stops receiving data
-  is marked stale after 10 sessions; an administrator can retire it, which closes positions at the last price.
+* Symbol changes, mergers, spin-offs and delistings are not automated. An instrument that stops receiving
+  data matches nothing and stays valued at its last close. (A staleness mark and an administrator action that
+  retires an instrument are deferred.)
 
 ## 7. Automation on an account
 
@@ -293,15 +296,14 @@ At most one automation may be active on an account at a time:
 The account owner can always trade manually on the same account and can pause the automation, which cancels
 its working orders on request.
 
-## 8. Leaderboards and competitions
+## 8. Leaderboard
 
 * **Global leaderboard**: live-world accounts whose owner opted in (`public = true`). Ranked by time-weighted
   return over 1 month, 3 months, year-to-date and since inception; a minimum age of 5 sessions and the
   liquidity guard apply; resets are shown. Maximum drawdown and Sharpe are displayed next to the return.
-* **Competitions**: a world (live, or a replay world advanced by the organizer or on a schedule), fixed
-  starting cash and account type, a time window, optional rules (allowed universe, shorting, leverage). Joining
-  creates one dedicated account per member; these accounts cannot be reset or funded. Ranking is by equity
-  return inside the window.
+* A reset erases the track record: the account must complete five sessions again before it is ranked, and its
+  number of resets is shown. Deposits and withdrawals are neutralized by the time-weighted return.
+* **Competitions are deferred.** The tables exist; nothing creates a competition in version 1.
 
 ## 9. Concurrency and failure behaviour
 
@@ -311,6 +313,9 @@ its working orders on request.
   cash and ledger rows commit together.
 * The live loop is idempotent: a quote can only fill an order that is still working when the guard re-reads it,
   so a crash between quote fetch and commit loses nothing and duplicates nothing.
+* If the application was down across several live session closes, the latest close is maintained at the next
+  start: dividends and financing cover the whole gap, end-of-day snapshots of the missed sessions are not
+  back-filled.
 * A replay step is atomic per account and records the cursor last; after a crash the step is repeated only for
   accounts that have not yet processed that bar (`accounts.last_bar_ts`).
 

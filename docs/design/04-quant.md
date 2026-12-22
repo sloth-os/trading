@@ -1,8 +1,9 @@
 # Quant Workbench
 
 `app.quant` turns a **strategy specification** into decisions, and decisions into evidence: backtests,
-optimizations, walk-forward reports. It is a pure package — no database, no network — so it can run in worker
-processes and be tested exhaustively. Orders are executed by the same engine the simulator uses
+optimizations. It is a pure package — no database, no network — so it can run in worker processes and be tested
+exhaustively. `app.workbench` adds what needs a database: the strategy library, the backtest and optimization
+jobs, the bots and the screener. Orders are executed by the same engine the simulator uses
 (`app.engine`, see `03-simulator.md`).
 
 ## 1. Strategies are data
@@ -54,7 +55,7 @@ and reuse (the same document drives backtests, replay worlds and live bots).
 | `indicators` | named series. A string is evaluated on each traded symbol; the object form evaluates on one fixed symbol (market filters, inter-market signals) and is aligned by date. Indicators may reference earlier indicators |
 | `signals` | boolean expressions evaluated at each bar close; `rank_by` orders simultaneous entry candidates (highest first) |
 | `sizing` | `percent_equity` (fraction of equity per position), `fixed_notional`, `fixed_qty`, or `risk_based` (`risk_pct` of equity divided by the stop distance); `max_positions`; `max_position_pct` cap |
-| `risk` | protective exits attached to each entry as bracket orders (fixed or ATR-based stop, take-profit, trailing stop), a time stop, and a strategy-level drawdown stop that flattens and halts |
+| `risk` | protective exits attached to each entry as bracket orders (fixed or ATR-based stop, take-profit, trailing stop, which replaces the fixed stop), a time stop, and a strategy-level drawdown stop that flattens and halts |
 | `plots` | indicator names to draw over the price chart in results |
 
 ### 1.2 Signals mode semantics
@@ -103,7 +104,8 @@ On each rebalance bar — the **first bar of a new period** (`daily`, `weekly`, 
    skipped when the weight drift is below `drift_threshold`.
 
 Orders execute at the next open, sells before buys; the funds check at fill time (`03-simulator.md` §4.3)
-absorbs opening gaps. Rebalance mode is long-only in v1.
+absorbs opening gaps. Buys use at most 99.5 % of buying power (room for commissions) and are scaled down together
+when they exceed it. Rebalance mode is long-only in v1; an existing short position is left alone with a note.
 
 ### 1.4 Validation
 
@@ -238,7 +240,7 @@ Computed from daily equity returns `r` with `A` periods per year (252 for exchan
 | trade statistics | count, win rate, average win/loss, payoff ratio, profit factor, expectancy, average bars held, best/worst trade |
 | exposure, turnover | mean gross exposure ÷ equity; traded notional ÷ average equity per year |
 | versus benchmark | beta, annualized alpha, correlation, tracking error, information ratio, excess return |
-| statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for the number of trials) |
+| statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for the number of trials). It is reported with the optimization and measures the in-sample Sharpe of the winner |
 
 ## 6. Optimization and robustness
 
@@ -247,9 +249,8 @@ Computed from daily equity returns `r` with `A` periods per year (252 for exchan
   minimum-trades constraint. Trials run in parallel in the process pool.
 * **In-sample / out-of-sample**: the last *x* % of the window (default 30 %) is held out. Parameters are chosen
   on the in-sample part only; the report shows both parts side by side for the top candidates.
-* **Walk-forward**: rolling or anchored train/test windows; the best in-sample parameters of each train window
-  are applied to the following test window, and the test segments are stitched into one out-of-sample equity
-  curve with its own metrics (walk-forward efficiency = OOS ÷ IS annualized return).
+* **Walk-forward** (rolling or anchored train/test windows, stitched into one out-of-sample curve) is
+  **deferred**: the configuration has the field, and a request that uses it answers `422 walk_forward_unavailable`.
 * **Diagnostics and warnings**: fewer than 30 trades; out-of-sample Sharpe below half the in-sample value;
   best parameters on the edge of the search range; a sharp peak in the parameter surface (neighbours much
   worse than the optimum); Deflated Sharpe below 0.95; more than three optimized parameters on short data.

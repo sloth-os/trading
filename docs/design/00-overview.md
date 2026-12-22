@@ -1,19 +1,20 @@
 # SlothQuant — Design Overview
 
-> Status: **v1 design** (see the change log at the bottom). Companion documents in this folder specify each
-> subsystem; `docs/research/` holds the evidence the decisions are based on.
+> Status: **v1 as built**, reconciled with the code on 2026-12-22. What was designed but is not part of
+> version 1 is listed in §7 and marked *deferred* where the companion documents mention it. Companion documents
+> in this folder specify each subsystem; `docs/research/` holds the evidence the decisions are based on.
 
 SlothQuant is a self-hosted, multi-user web platform for **AI-assisted quantitative trading on simulated money**:
 
 * a **Stock Market Simulator** — paper accounts with virtual cash that trade against real public market data
   (live world), against a replay of history at any speed (replay worlds), or against deterministic synthetic
   markets (offline / teaching / testing);
-* a **quant workbench** — a safe declarative strategy language, backtesting, parameter optimization and
-  walk-forward analysis, and one-click deployment of a strategy as a rule-based bot on a paper account;
+* a **quant workbench** — a safe declarative strategy language, backtesting, parameter optimization
+  with an out-of-sample check, and one-click deployment of a strategy as a rule-based bot on a paper account;
 * **AI features on the user's own LLM endpoint** — any OpenAI-compatible (Chat Completions) or
   Claude-compatible (Anthropic Messages) API: natural language → strategy, an AI analyst, a tool-using copilot
   chat, and autonomous LLM trading agents that operate a paper account under hard server-side risk limits;
-* **multi-user** — accounts, roles, tenant isolation, leaderboards, competitions, a public strategy gallery.
+* **multi-user** — accounts, roles, tenant isolation, a leaderboard, a public strategy gallery.
 
 No real money moves anywhere in the system. There is deliberately no brokerage connectivity in v1.
 
@@ -26,7 +27,7 @@ No real money moves anywhere in the system. There is deliberately no brokerage c
 | **G3** | Provider neutrality for LLMs: both wire protocols are first-class; nothing depends on one vendor. |
 | **G4** | AI that is grounded and bounded: numbers come from tools and code, not from the model's memory; every agent action passes server-side validation and risk limits; everything is journaled. |
 | **G5** | Multi-tenant safety by construction: every resource is owned, every query is scoped, secrets are encrypted at rest, user-supplied URLs cannot reach internal networks. |
-| **G6** | Honest research tooling: look-ahead-free backtests, realistic costs, out-of-sample and walk-forward evaluation, overfitting warnings. |
+| **G6** | Honest research tooling: look-ahead-free backtests, realistic costs, out-of-sample evaluation, overfitting warnings. |
 | **N1** | No live trading with real money, no broker integrations (the order model leaves a seam for one). |
 | **N2** | No options, futures, FX or multi-currency accounts; an account trades instruments quoted in its own currency. |
 | **N3** | No execution of user- or LLM-authored code. Strategies are data (a declarative spec), never Python. |
@@ -68,7 +69,8 @@ flowchart LR
 
 **Modular monolith.** One Python 3.13 FastAPI application, one database, one container. The API serves the
 compiled React SPA. CPU-bound work (backtests, optimizations) runs in spawned worker processes; everything else is
-asyncio. There is no mandatory broker, cache or queue service; Postgres is optional.
+asyncio. There is no mandatory broker, cache or queue service. The schema is written to run on Postgres too, but
+only SQLite is tested and shipped (`10-operations.md` §1).
 
 | Package | Responsibility | May depend on |
 |---|---|---|
@@ -78,13 +80,16 @@ asyncio. There is no mandatory broker, cache or queue service; Postgres is optio
 | `app.marketdata` | provider adapters, pacing, caching, instruments, bars, quotes, news, fundamentals, calendars, synthetic data | core, db |
 | `app.engine` | the simulation engine: order validation, bar and quote matching, fills, exact accounting, margin, corporate actions — **pure**, no I/O, no clock | core |
 | `app.quant` | expression language, indicators, strategy spec, strategy runner, backtester, metrics, optimizer — **pure**, no I/O | core, engine, marketdata value types |
-| `app.sim` | simulator services on top of the engine: accounts, orders, worlds and clocks, the live tick, corporate actions, snapshots, bots, leaderboards, competitions | core, db, engine, marketdata (through the `MarketData` facade), quant (strategy runner for bots) |
+| `app.sim` | simulator services on top of the engine: accounts, orders, worlds and clocks, the live tick, corporate actions, snapshots, automation slots, the leaderboard | core, db, engine, marketdata (through the `MarketData` facade) |
+| `app.workbench` | quant services with persistence: the strategy library and gallery, backtest and optimization jobs, bots, the screener and the market overview | core, db, quant, sim, marketdata, jobs |
 | `app.llm` | provider-neutral LLM wire layer: OpenAI-compatible and Claude-compatible adapters, demo provider, tool loop, structured output, egress guard — **no DB access** | core |
-| `app.ai` | provider rows and key storage, usage metering, tools exposed to models, prompts, strategy builder, analyst, copilot, trading agents | llm, marketdata, sim, quant, identity, db |
+| `app.ai` | provider rows and key storage, usage metering, tools exposed to models, prompts, strategy builder, analyst, copilot, trade proposals, trading agents | llm, marketdata, sim, quant, workbench, identity, db |
 | `app.api` | HTTP routers, request/response schemas, SSE | everything above |
-| `app.jobs` | scheduler loops (live tick, snapshots, agents, bots, maintenance, replay auto-play) and the DB-backed job queue | everything above |
+| `app.jobs` | primitives for background work: the periodic scheduler with its database lease, the DB-backed job queue, the worker-process helper | core, db |
 
-Dependency rules are enforced by a test: `engine`, `quant` and `llm` never import `db`; nothing imports `api`.
+`engine`, `quant` and `llm` never import `db`. `app.main` assembles the application: each package exposes a
+`register(registry)` function that adds its services, job handlers and periodic tasks to the application context
+(`PLUGIN_MODULES`), and routers are listed in `app.api.routers`.
 
 ### Runtime model
 
@@ -116,11 +121,11 @@ and accounting code; only the market-data clock differs.
 
 | # | Decision | Why (short) |
 |---|---|---|
-| D1 | Python/FastAPI backend, React/TypeScript/Vite SPA, SQLite default + optional Postgres | Python is the lingua franca of quant work; a single container with an embedded DB satisfies G2. |
+| D1 | Python/FastAPI backend, React/TypeScript/Vite SPA, SQLite | Python is the lingua franca of quant work; a single container with an embedded DB satisfies G2. |
 | D2 | Strategies are a **declarative JSON spec with a small expression language**, parsed by our own parser and evaluated by a whitelisted vectorized interpreter | N3/G5: no `eval`, no sandbox to escape; LLMs generate constrained JSON far more reliably than free-form code; the same spec drives backtest, replay and bots. |
 | D3 | **Exact decimals** (`Decimal`, stored as canonical text) for cash, quantities, fills and cost basis; floats only for market data and analytics | Ledgers must reconcile exactly; portable across SQLite and Postgres. |
 | D4 | One pure simulation engine for backtest, replay and live | Backtest/live parity (G1). |
-| D5 | **Worlds**: every account lives in a world that owns the clock and the price source: the singleton live world, or a replay world (historical or synthetic) with a virtual clock | Lets users and agents “time travel” without waiting for the market; makes the whole stack testable offline; enables accelerated competitions. |
+| D5 | **Worlds**: every account lives in a world that owns the clock and the price source: the singleton live world, or a replay world (historical or synthetic) with a virtual clock | Lets users and agents “time travel” without waiting for the market; makes the whole stack testable offline. |
 | D6 | All market-data reads accept an `as_of` instant; replay contexts can never see past their clock | Point-in-time correctness for replay and agent evaluation (no peeking). |
 | D7 | LLM access through a provider-neutral gateway with two adapters (official `openai` and `anthropic` SDKs), normalized messages plus verbatim provider-native replay, and a deterministic demo provider | G3; correct handling of provider-specific rules (for example Claude’s append-only conversation history and refusal stop reason) without leaking them into features. |
 | D8 | Agents own their loop inside the platform (manual tool loop), not a vendor-hosted agent runtime | The loop must work on any compatible endpoint, execute tools against the tenant’s simulator state, and enforce risk limits and budgets between steps. |
@@ -136,11 +141,11 @@ and accounting code; only the market-data clock differs.
 | Area | Capabilities |
 |---|---|
 | Accounts & identity | registration modes (open / invite / closed), admin bootstrap, sessions, API tokens, profile & preferences, audit log |
-| Market | symbol search, instrument pages (candles, volume, indicator overlays, trade markers), quotes, news, fundamentals, market overview, watchlists |
+| Market | symbol search, instrument pages (candles, volume, indicator overlays), quotes, news, fundamentals, market overview, watchlists, an expression-based screener |
 | Simulator | cash and margin paper accounts; market/limit/stop/stop-limit/trailing-stop orders; DAY/GTC/IOC/FOK; fractional and notional orders; long and short; commissions, slippage, margin interest, borrow fees; dividends and splits; positions, P&L, cash ledger, equity curve, performance analytics; account reset |
 | Worlds | live world; replay worlds over history or synthetic data with step / play / pause / speed; point-in-time data |
-| Social | global opt-in leaderboard; competitions (live or accelerated replay) with join codes; public strategy gallery with forking |
-| Quant | strategy editor (form + spec), templates, validation, backtests with benchmark comparison, optimization (grid/random), walk-forward, overfitting diagnostics, bots (deployments) |
+| Social | global opt-in leaderboard; public strategy gallery with forking |
+| Quant | strategy editor (form + spec), templates, validation, backtests with benchmark comparison, optimization (grid/random) with out-of-sample check and overfitting diagnostics, bots (deployments) |
 | AI | LLM provider profiles (both protocols, model discovery, connection test); strategy builder; AI analyst (structured signal + report); copilot chat with tools and trade proposals; autonomous agents with schedules, budgets, risk limits, journals and run transcripts; usage metering |
 | Admin | users, invites, registration mode, system-wide LLM providers and quotas, data-provider health, jobs |
 
@@ -158,3 +163,17 @@ and accounting code; only the market-data clock differs.
 | `08-frontend.md` | information architecture, design system, charts, state management |
 | `09-security.md` | threat model, controls, tenant isolation tests |
 | `10-operations.md` | configuration, deployment, scheduler, jobs, observability, testing strategy |
+
+## 7. Deferred: designed, not part of version 1
+
+| Item | State |
+|---|---|
+| Market-data adapters for Sina, Kraken, FRED, SEC EDGAR and Nasdaq Trader; optional keyed vendors (Alpha Vantage, Finnhub, Tiingo, Twelve Data) | not built. Their settings (`SQ_ALPHAVANTAGE_API_KEY`, `SQ_FINNHUB_API_KEY`, `SQ_TIINGO_API_KEY`, `SQ_TWELVEDATA_API_KEY`, `SQ_FRED_API_KEY`, `SQ_HTTP_CONTACT`) are accepted and have no effect. Shipped are Nasdaq, Tencent, Coinbase, US Treasury and the synthetic market |
+| Intraday bar recorder | not built: intraday bars come from the source's chart of the day and are held in memory only |
+| Competitions | tables exist (`competitions`, `competition_members`); no service, route or page |
+| Walk-forward analysis | the request field exists; a request that uses it answers `422 walk_forward_unavailable`. The Probabilistic and the Deflated Sharpe Ratio **are** computed |
+| `POST /ai/explain`, stored conversations of the strategy builder, the agent tools `get_market_overview` and `rebalance_to_weights` | not built |
+| Internationalization | the interface is English only |
+| Administrator action to retire an instrument; staleness mark | not built |
+| PostgreSQL | portable models and migrations, but no driver in the lockfile and no test run on it |
+| Password reset, e-mail verification, second factor | not built |

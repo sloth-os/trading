@@ -15,7 +15,7 @@ the host's network are real assets. This document lists the threats considered a
 | Sessions, passwords, personal API tokens | account takeover |
 | The server's network position | user-supplied URLs could reach metadata services or internal hosts |
 | Tenant data: accounts, orders, strategies, chats, agent journals | confidentiality between users |
-| Simulation integrity: ledgers, leaderboards, competitions | fairness and trust in results |
+| Simulation integrity: ledgers, leaderboard | fairness and trust in results |
 | Operator resources: CPU, upstream data quotas, shared model budgets | availability, cost |
 
 Actors: anonymous visitors, authenticated users (possibly malicious), administrators, the configured model
@@ -39,7 +39,7 @@ they return (untrusted), and models themselves (their output is untrusted input)
 * Every tenant table carries `user_id`; routers obtain rows only through owned loaders that filter by the
   acting user, and a resource that belongs to someone else answers `404`, not `403`.
 * The event stream delivers an event only to the user it is addressed to; broadcast events carry no tenant data.
-* Public objects (gallery strategies, leaderboard entries, competitions) are explicit opt-ins and expose a
+* Public objects (gallery strategies, leaderboard entries) are explicit opt-ins and expose a
   reduced projection.
 * Background work (jobs, bots, agents) runs with the owner's identity and the same owned loaders.
 * Per-user quotas bound resource use: accounts, worlds, agents, bots, strategies, open orders, concurrent jobs,
@@ -58,8 +58,8 @@ the operator configures an explicit outbound proxy, name resolution happens at t
 policy then has to be enforced there (documented residual risk).
 
 **Market data (operator-controlled hosts).** Fixed host list, paced, with circuit breakers. Requests carry a
-generic User-Agent and never any user data; sources that require a declared contact stay disabled until the
-operator provides one.
+generic User-Agent and never any user data; sources that require a declared contact are not part of
+version 1.
 
 ## 5. Secrets
 
@@ -103,8 +103,9 @@ operator provides one.
 * Ledgers are exact decimals with reconciliation invariants (cash movements sum to the balance; positions
   reconcile with fills) covered by tests.
 * Orders are matched only against prices observed after the order was accepted; replay worlds cannot be
-  stepped backwards; accounts that are reset or funded are excluded from rankings for the period.
-* Leaderboards and competitions are opt-in and only cover the live world, where every participant sees the
+  stepped backwards; a reset account starts a new track record and shows its number of resets, and deposits do
+  not count as performance.
+* The leaderboard is opt-in and only covers the live world, where every participant sees the
   same market.
 
 ## 9. Privacy
@@ -118,7 +119,10 @@ operator provides one.
 
 ## 10. Known limitations
 
-* No second factor, e-mail verification or password reset by e-mail in v1 (an administrator resets passwords).
+* A locked or disabled account answers with its own error code at sign-in, which reveals that the name exists.
+* Changing the password does not revoke personal API tokens; revoke them separately.
+* No second factor, e-mail verification or password reset by e-mail in v1, and no password reset by
+  an administrator either: a user who forgets the password needs a new account.
 * Rate limits and concurrency limits are per process; a multi-process deployment needs a shared store.
 * The keyless public data sources are undocumented endpoints; their availability and terms are outside the
   platform's control.

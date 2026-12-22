@@ -8,8 +8,8 @@ the Tencent endpoints for as-traded bars were verified on 2026-12-18 and 2026-12
 
 ## 1. Principles
 
-1. **Public, keyless sources by default.** The default chain needs no account and no key. Optional keyed vendors
-   are an operator decision; the product never depends on one.
+1. **Public, keyless sources by default.** The default chain needs no account and no key; the product never
+   depends on a keyed vendor (none is implemented in version 1).
 2. **Users never fan out to upstream sources.** Browsers and features read the platform's cache. Upstream load
    depends on the number of distinct symbols in use, not on the number of users: one shared, paced poller and
    single-flight fetches per key.
@@ -63,8 +63,9 @@ for that time, and its quote host answers only requests that carry a forged `Ref
 independence. Its adapter is therefore not part of this version.
 
 Yahoo Finance is deliberately absent: it throttles datacenter addresses for long periods and has no documented
-terms for this use. Kraken, FRED and SEC EDGAR adapters are designed (same adapter contract) but not shipped
-in v1; SEC additionally requires the operator's declared contact string (`SQ_HTTP_CONTACT`).
+terms for this use. Kraken, FRED, SEC EDGAR and Nasdaq Trader adapters and the optional keyed vendors are
+**deferred**: the adapter contract allows for them, version 1 does not ship them, and their settings
+(`SQ_HTTP_CONTACT`, `SQ_*_API_KEY`) have no effect yet.
 
 **Modes** (`SQ_MARKET_DATA_MODE`): `auto` (start-up self-test; `live` when any quote source and any history source
 answer, otherwise `synthetic` with a banner; the history probe starts with the source that answered the quotes), `live`, `hybrid`, `synthetic`. Operators can switch off individual
@@ -99,6 +100,7 @@ ordinary failures.
 |---|---|---|
 | Quotes of *hot* symbols (open orders or positions, visible charts) | memory, snapshot in SQL | every live tick (default 15 s) while the market is open |
 | Quotes of *warm* symbols (watchlists) | memory | about once a minute |
+| Intraday bars | memory only, 60 s for today and an hour for past days; there is no recorder that builds up an intraday history (deferred) | on request |
 | Daily bars | SQL, immutable once stored | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20); afterwards one incremental fetch after each session close, retried until the new bar is published |
 | Corporate actions, profile, financials, news | SQL with `fetched_at` | TTLs from hours (news) to weeks (profile) |
 | Risk-free rate | SQL | daily, forward-filled |

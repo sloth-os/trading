@@ -11,7 +11,7 @@ Design stance, in order of priority:
 2. **Model output is untrusted input.** It is parsed, schema-validated and policy-checked before anything
    happens. Orders pass the same validation as a human order *plus* agent risk limits.
 3. **The simplest structure that works.** A single structured call where the inputs can be prepared up front
-   (analyst, strategy builder, explanations); a tool loop only where the model must explore (copilot, agents).
+   (analyst, strategy builder); a tool loop only where the model must explore (copilot, agents).
 4. **Everything is attributable.** Each call is metered per user and feature; each agent order carries the
    model’s rationale; each run keeps its transcript.
 
@@ -22,7 +22,7 @@ Design stance, in order of priority:
 1. the requested provider if the user owns it or it is a shared system provider;
 2. else the user’s default provider;
 3. else the default shared system provider;
-4. else the built-in **demo provider** when `DEMO_LLM_ENABLED` (default on) — a deterministic rule-based
+4. else the built-in **demo provider** when `SQ_DEMO_LLM_ENABLED` (default on) — a deterministic rule-based
    stand-in that exercises every feature without a key and is labelled “Demo model (not an LLM)” in the UI;
 5. else `409 no_llm_provider`.
 
@@ -47,27 +47,29 @@ is returned inside an `untrusted` envelope.
 |---|---|---|
 | market | `search_symbols(query, limit)` | resolve names to tradable symbols |
 | market | `get_quotes(symbols[≤20])` | price, change, day range, volume, session state, data timestamp |
-| market | `get_price_history(symbol, timeframe, bars≤250)` | summary statistics for the window plus the most recent ≤ 60 OHLCV rows |
-| market | `get_indicators(symbol, timeframe, expressions[≤8])` | evaluates strategy-language expressions (e.g. `rsi(close, 14)`); latest value and last 5 values each |
+| market | `get_price_history(symbol, bars, rows)` | summary statistics for the window plus the most recent OHLCV rows (daily bars) |
+| market | `get_indicators(symbol, expressions[≤8])` | evaluates strategy-language expressions (e.g. `rsi(close, 14)`); latest value and last 5 values each |
 | market | `get_fundamentals(symbol)` | normalized key figures with their reporting dates |
 | market | `get_news(symbol, limit≤10)` | headlines with source, time and URL (untrusted envelope) |
-| market | `get_market_overview()` | index/sector ETF performance, volatility proxy, treasury yields |
-| market | `screen_symbols(expression, universe, limit)` | evaluate a boolean expression over a bounded universe |
+| market | `screen_symbols(expression, universe, rank, direction, limit≤25)` | filter and rank a bounded universe (a preset name or tickers) with strategy-language expressions |
+| account | `list_accounts()`, `get_orders(status, symbol, limit≤50)` | the user’s accounts in this world; orders, newest first |
 | account | `get_account()` | cash, equity, buying power, positions with weights and P&L, open orders, remaining risk headroom |
 | account | `get_trade_history(limit≤50)` | recent fills |
 | account | `get_performance()` | return, drawdown, volatility, benchmark comparison |
 | trade | `place_order(symbol, side, quantity, notional, order_type, limit_price, stop_price, trail_percent, time_in_force, rationale)` | one order; exactly one of `quantity` / `notional` |
-| trade | `rebalance_to_weights(targets[{symbol, weight}], rationale)` | move the portfolio to target weights (sells first, then buys) |
+| trade | `preview_order(…)` | estimate an order without placing it: cost, buying power, verdict of the simulator and of the risk limits |
 | trade | `close_position(symbol, rationale)` | flatten one position |
 | trade | `cancel_order(order_id)` | cancel a working order |
 | research | `get_dsl_reference()` | the strategy-language catalogue |
 | research | `validate_strategy(spec)` | schema + expression validation with precise errors |
-| research | `run_backtest(spec, symbols[≤10], start, end, initial_capital)` | bounded synchronous backtest; returns key metrics and the stored backtest id |
+| research | `run_backtest(spec, symbols[≤10], start, end, initial_capital)` | bounded synchronous backtest of at most five years; returns key metrics, stores nothing |
 | research | `list_strategies()`, `get_strategy(id)`, `save_strategy(name, spec, note)` | the user’s library |
 | agent | `write_journal(note)` | persist a note for future runs |
 | agent | `finish_run(summary, market_view, actions, confidence)` | the structured end-of-run report |
 
-Feature → scopes: copilot = market + account + research + trade (`propose`); agents = market + account +
+The designed tools `get_market_overview` and `rebalance_to_weights` are deferred.
+
+Feature → scopes: copilot = market + account + research + trade (`none` or `propose`, chosen per thread; the API default is `none`); agents = market + account +
 trade (`execute` or `propose`) + agent; strategy builder = research (validate only, called by the platform, not
 the model); analyst = none (inputs are prepared up front).
 
@@ -114,8 +116,9 @@ One structured call, plus at most two repair rounds.
   cached or synthetic bars (does it produce any signal? does every indicator have enough warm-up?) → issues.
   Errors go back to the model verbatim for a repair round; warnings are shown to the user.
 * The result is returned to the editor as an unsaved draft; saving creates a `strategy_version` with
-  `source = ai`. The conversation is kept in a `strategy` chat thread so follow-ups (“tighten the stop”, “add a
-  regime filter”) are edits of the current spec.
+  `source = ai`. The builder is stateless: a follow-up (“tighten the stop”, “add a regime filter”) sends the
+  current spec, and optionally its backtest metrics, along with the new request. (Stored builder conversations are
+  deferred.)
 
 ## 5. AI analyst (symbol research with a structured signal)
 
@@ -150,8 +153,11 @@ a pre-filled order ticket — it never places an order by itself.
   replay no earlier turns.
 * A client disconnect cancels the upstream request; completed tool rounds stay persisted.
 
-Short single-call helpers reuse the same machinery without tools: *explain this backtest*, *explain this
-portfolio*, *explain this order rejection* (`POST /ai/explain`, streamed markdown).
+Single-call explanations (*explain this backtest*, *explain this order rejection*; `POST /ai/explain`) are
+**deferred**; the copilot can be asked instead.
+
+Copilot proposals are checked against the default risk limits of §3 (for example 10 % of equity per order); there
+is no per-thread setting for them.
 
 ## 7. Autonomous trading agents
 
@@ -161,7 +167,9 @@ An agent = instructions (the user’s strategy/persona in prose) + provider/mode
 ### Run algorithm
 
 1. **Trigger**: schedule, manual “run now”, or a replay-world step. One run per agent at a time; a trigger that
-   arrives while a run is active is recorded as `skipped`.
+   arrives while a run is active is recorded as `skipped`. Runs are background tasks of the agent service, not rows
+   of the job queue. Only an active agent holds the automation slot of its account; *run now* on a paused agent
+   borrows it for that run.
 2. **Context assembly** (code): world time and session state; account snapshot; universe quotes with 1d/5d/1m
    changes; open orders; the last run’s summary; the most recent journal notes (≤ 10); risk headroom.
 3. **Conversation**: stable system prompt = platform preamble + the user’s instructions + the risk limits in
@@ -180,8 +188,8 @@ An agent = instructions (the user’s strategy/persona in prose) + provider/mode
 
 | World | Schedule kinds |
 |---|---|
-| live | `interval` (every N ≥ 5 minutes, optionally only during the regular session), `market_open` (+N minutes), `market_close` (−N minutes), `daily` (HH:MM UTC, for 24×7 universes) |
-| replay | `bars` (every N bars). After a step, the world is `settling` until due agents finish (timeout 180 s each); auto-play waits for them |
+| live | `after_close` (default: two minutes after each session close), `interval` (every N ≥ 5 minutes, optionally only during the regular session), `market_open` (+N minutes), `market_close` (−N minutes), `daily` (HH:MM UTC, for 24×7 universes) |
+| replay | `every_bars` (every N bars, whatever the kind). After a step, the world is `settling` until due agents finish (each within its own run budget; agents of one world run one after the other); auto-play waits for them |
 
 Running an agent in a replay world over a historical window is the platform’s **agent backtest**. The UI states
 the caveat prominently: a model may already “know” the period from its training data, so historical agent
@@ -189,7 +197,7 @@ results are optimistic; synthetic worlds avoid that leak.
 
 ### Limits (defaults, admin-configurable)
 
-5 agents per user · minimum interval 5 minutes · run timeout 180 s · journal note ≤ 1 000 chars, 200 notes kept ·
+5 agents per user · minimum interval 5 minutes · run timeout 180 s (10 to 600) · at most 3 journal notes per run · journal note ≤ 1 000 chars, 200 notes kept ·
 transcript tool results stored truncated to 4 KB.
 
 ## 8. Prompt-injection and misuse defences

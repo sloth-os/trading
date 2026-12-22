@@ -19,7 +19,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | Pagination | `?limit=` (default 50, max 200) and `?cursor=`; responses are `{"items": [...], "next_cursor": "…" \| null}`, newest first. |
 | Idempotency | `client_order_id` on orders. Other creations are not idempotent. |
 | Rate limits | Token buckets per IP (authentication routes) and per user (writes, expensive reads, model calls). `429` with `Retry-After`. |
-| Long work | Backtests, optimizations, analyses and agent runs are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. |
+| Long work | Backtests, optimizations and analyses are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. An agent run answers `202` with the run in status `running`; it has `agent_run` events and is not listed under `/jobs`. |
 
 ### Errors
 
@@ -35,7 +35,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | 401 | not authenticated (`not_authenticated`, `invalid_credentials`, `session_expired`) |
 | 403 | authenticated but not allowed (`forbidden`, `csrf_failed`, `registration_closed`, `account_locked`) |
 | 404 | not found or not yours |
-| 409 | state conflict (`world_busy`, `automation_active`, `no_llm_provider`, `already_exists`) |
+| 409 | state conflict or a per-user quota (`world_running`, `automation_active`, `account_limit_reached`, `no_llm_provider`, `already_exists`) |
 | 422 | validation: field errors in `details.fields`, order rejections with the simulator’s `reject_reason` as `code` |
 | 429 | rate limit or quota (`rate_limited`, `llm_quota_exceeded`) |
 | 502 / 503 | upstream failure (`llm_upstream_error`, `market_data_unavailable`) — the message says which upstream |
@@ -78,7 +78,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `POST /market/indicators` | evaluate strategy-language expressions for chart overlays |
 | `GET /market/news?symbol=` · `GET /market/fundamentals/{symbol}` | headlines; key figures |
 | `GET /market/overview` · `GET /market/clock` | indices, sectors, movers; session state and next open/close |
-| `POST /market/screen` | rank or filter a universe with an expression |
+| `POST /market/screen` | filter and rank up to 200 symbols with expressions, with up to six extra columns |
 | `GET /watchlists` · `POST /watchlists` · `PATCH/DELETE /watchlists/{id}` · `PUT/DELETE /watchlists/{id}/items/{symbol}` | watchlists |
 
 ### Worlds
@@ -103,7 +103,6 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /accounts/{id}/fills` · `/ledger` · `/trades` | executions; cash ledger; round trips |
 | `GET /accounts/{id}/equity?range=` · `GET /accounts/{id}/performance` | equity curve; metrics with benchmark |
 | `GET /leaderboard?period=` | opt-in ranking of live accounts |
-| `GET /competitions` · `POST /competitions` · `GET/PATCH/DELETE /competitions/{id}` · `POST /competitions/{id}/join` | competitions and standings |
 
 ### Quant
 
@@ -115,7 +114,8 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /strategies/{id}/versions` · `POST /strategies/{id}/fork` · `GET /strategies/public` | history; copy; gallery |
 | `POST /backtests` · `GET /backtests` · `GET/DELETE /backtests/{id}` · `POST /backtests/{id}/cancel` | run and manage backtests |
 | `GET /backtests/{id}/artifacts?parts=` | equity, trades, orders, series, logs |
-| `POST /optimizations` · `GET /optimizations` · `GET/DELETE /optimizations/{id}` · `POST /optimizations/{id}/cancel` | parameter search and walk-forward |
+| `POST /optimizations` · `GET /optimizations` · `GET/DELETE /optimizations/{id}` · `POST /optimizations/{id}/cancel` | parameter search with an out-of-sample check |
+| `POST /optimizations/{id}/apply` | save a parameter set as a new strategy version |
 | `GET /deployments` · `POST /deployments` · `GET/PATCH/DELETE /deployments/{id}` · `GET /deployments/{id}/runs` · `POST /deployments/{id}/run` | bots |
 
 ### LLM providers
@@ -126,6 +126,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /llm/providers` · `POST /llm/providers` · `PATCH/DELETE /llm/providers/{id}` | provider profiles. The API key is write-only; responses carry only `api_key_hint` |
 | `POST /llm/providers/probe` | test a protocol / base URL / key **before** saving (egress-guarded) |
 | `POST /llm/providers/{id}/test` · `GET /llm/providers/{id}/models` | connection test; model discovery |
+| `POST /llm/providers/{id}/capabilities` | probe what the endpoint supports and store the flags |
 | `GET /llm/usage?range=` | the caller’s token usage by day, feature and model |
 
 ### AI features
@@ -133,7 +134,6 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | Method & path | Purpose |
 |---|---|
 | `POST /ai/strategy` | natural language → strategy draft. **Streams** status and the final draft |
-| `POST /ai/explain` | explain a backtest, optimization, portfolio or order. **Streams** markdown |
 | `POST /ai/analyses` · `GET /ai/analyses` · `GET/DELETE /ai/analyses/{id}` | AI analyst reports (jobs) |
 | `GET /chat/threads` · `POST /chat/threads` · `GET/PATCH/DELETE /chat/threads/{id}` | copilot threads with their messages |
 | `POST /chat/threads/{id}/messages` | send a message. **Streams** the assistant turn |
@@ -157,9 +157,11 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas |
 | `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations |
 | `GET/PATCH /admin/settings` | registration mode, defaults, limits |
-| `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` | system-wide providers |
+| `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` · `POST /admin/llm/providers/{id}/test` | system-wide providers |
 | `GET /admin/market/providers` · `POST /admin/market/providers/{name}/reset` | data-provider health, cooldown reset |
 | `GET /admin/jobs` · `GET /admin/audit` | operations |
+
+Deferred, so not part of the API: competitions (`/competitions`) and `POST /ai/explain`.
 
 ## 3. Event stream
 
@@ -183,19 +185,18 @@ A comment line is sent every 15 seconds as a heartbeat. Each user may hold at mo
 
 ### Streaming responses
 
-`POST /chat/threads/{id}/messages`, `POST /ai/strategy` and `POST /ai/explain` answer with
-`text/event-stream` on the same request:
+`POST /chat/threads/{id}/messages` and `POST /ai/strategy` answer with `text/event-stream` on the same request:
 
 | Event | Data |
 |---|---|
 | `message.start` | `{message_id, provider, model}` |
-| `status` | `{stage}` — for example `calling_model`, `validating`, `repairing` |
+| `status` | `{stage}` — for example `calling_model`, `validating`, `repairing`, `compacting` |
 | `text.delta` | `{text}` |
 | `tool.start` / `tool.end` | `{call_id, name, arguments}` / `{call_id, ok, summary}` |
 | `proposal.created` | the trade proposal |
 | `draft` | strategy builder result: `{spec, explanation, assumptions, issues}` |
 | `usage` | `{input_tokens, output_tokens, cache_read_tokens}` |
-| `message.end` | `{stop_reason}` — `end_turn`, `max_tokens`, `refusal`, `tool_budget`, `canceled` |
+| `message.end` | `{stop_reason}` — `end_turn`, `max_tokens`, `refusal`, `tool_budget`, `timeout`, `canceled` |
 | `error` | the standard error object; the stream then ends |
 
 Closing the connection cancels the model request.
@@ -218,6 +219,7 @@ X-CSRF-Token: …
  "legs": [{"id": 346, "type": "stop", "status": "held"}, {"id": 347, "type": "limit", "status": "held"}]}
 ```
 
-A rejected order returns `422` with the simulator’s reason (`insufficient_buying_power`, `market_closed`,
-`not_shortable`, `fractional_not_allowed`, `liquidity_guard`, …) and is also stored with status `rejected`, so
-the order history shows what was attempted.
+A rejected order returns `422` with the simulator’s reason (`insufficient_buying_power`,
+`insufficient_position`, `not_shortable`, `fractional_not_allowed`, `liquidity_guard`, …) and is also stored with status `rejected`, so
+the order history shows what was attempted. There is no `market_closed` rejection: an order accepted while the
+market is closed waits for the next open.

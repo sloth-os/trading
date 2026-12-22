@@ -66,7 +66,7 @@ usually touch:
 | `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | bootstrap administrator; set both for the first production start |
 | `SQ_MARKET_DATA_MODE` | `auto` | `auto`, `live`, `hybrid`, `synthetic` |
 | `SQ_MARKET_PROVIDERS_DISABLED` | empty | for example `nasdaq,coinbase` |
-| `SQ_HTTP_CONTACT` | empty | contact string for sources that require a declared client |
+| `SQ_HTTP_CONTACT` | empty | reserved for sources that require a declared client; no effect in version 1 |
 | `SQ_OUTBOUND_PROXY`, `SQ_CA_BUNDLE` | empty | egress proxy and extra trust anchors |
 | `SQ_DEMO_LLM_ENABLED` | `true` | built-in demo model for users without a provider |
 | `SQ_SYSTEM_LLM_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_MODEL` | empty | optional shared provider for all users |
@@ -114,8 +114,8 @@ a different key file is present or when a production server holds the data direc
 | Bots | after each completed session | evaluate deployed strategies |
 | Agents | per agent schedule | run model-driven agents within their budgets |
 | Market data | continuous, paced | quote polling, incremental bar refresh, corporate-action checks |
-| Housekeeping | hourly | session expiry, proposal expiry, job retention |
-| Job runner | continuous | backtests and optimizations in worker processes, analyses and agent runs as async tasks |
+| Housekeeping | sessions every 6 hours, proposals every 30 s | removal of expired sessions, expiry of trade proposals |
+| Job runner | continuous | backtests and optimizations in worker processes, analyses as async tasks |
 
 Jobs that were running when the process stopped are marked failed (or re-queued where safe) at the next start.
 

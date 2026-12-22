@@ -3,8 +3,8 @@
 > The column-level reference generated from the code is `01a-schema-reference.md`; where it differs from
 > the tables in this document, the generated reference is authoritative.
 
-One relational schema, defined once in `backend/app/db/models/` and migrated with Alembic. The same models run
-on SQLite (default) and PostgreSQL.
+One relational schema, defined once in `backend/app/db/models/` and migrated with Alembic. The models are
+portable to PostgreSQL, but version 1 is built and tested on SQLite only.
 
 ## 1. Conventions
 
@@ -34,11 +34,12 @@ on SQLite (default) and PostgreSQL.
 
 | Table | Columns (PK first) | Notes |
 |---|---|---|
-| `users` | `id`, `username` (unique, lowercase, 3–32 chars `[a-z0-9_.-]`), `email` (nullable, unique), `display_name`, `password_hash`, `role` (`admin`\|`user`), `status` (`active`\|`disabled`), `locale`, `settings` JSON, `llm_daily_token_limit` (nullable; quota on system providers), `failed_logins`, `locked_until`, `last_login_at`, `created_at`, `updated_at` | the first registered user (or the bootstrap env user) becomes `admin` |
-| `auth_sessions` | `id`, `user_id`, `token_hash` (unique SHA-256 of the cookie value), `csrf_secret`, `created_at`, `expires_at`, `last_seen_at`, `ip`, `user_agent`, `revoked_at` | opaque server-side sessions |
+| `users` | `id`, `username` (unique, lowercase, 3–32 chars `[a-z0-9_.-]`), `email` (nullable, unique), `display_name`, `password_hash`, `role` (`admin`\|`user`), `status` (`active`\|`disabled`), `locale`, `settings` JSON, `llm_daily_token_limit` (nullable; quota on system providers), `failed_logins`, `locked_until`, `last_login_at`, `created_at`, `updated_at` | the bootstrap env user becomes `admin`; outside production the first registered user does too |
+| `auth_sessions` | `id`, `user_id`, `token_hash` (unique SHA-256 of the cookie value), `csrf_token`, `created_at`, `expires_at`, `last_seen_at`, `ip`, `user_agent`, `revoked_at` | opaque server-side sessions |
 | `api_tokens` | `id`, `user_id`, `name`, `prefix`, `token_hash` (unique), `scopes` JSON, `created_at`, `last_used_at`, `expires_at`, `revoked_at` | bearer tokens for programmatic access; shown once |
 | `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `max_uses`, `uses`, `expires_at`, `revoked_at`, `created_at` | used when registration mode is `invite` |
 | `audit_log` | `id`, `ts`, `user_id` (nullable), `action`, `target_type`, `target_id`, `ip`, `meta` JSON | security-relevant events |
+| `notifications` | `id`, `user_id`, `kind`, `title`, `body`, `ref_type`, `ref_id`, `read_at`, `created_at` | in-app notifications |
 | `app_settings` | `key`, `value` JSON, `updated_at`, `updated_by` | admin-editable runtime settings (registration mode, defaults, quotas) |
 
 ## 3. LLM
@@ -64,6 +65,9 @@ on SQLite (default) and PostgreSQL.
 | `watchlist_items` | PK (`watchlist_id`, `instrument_id`); `position`, `added_at` | |
 
 ## 5. Simulator
+
+The two `competition` tables and `accounts.competition_id` are reserved for a deferred feature: version 1 has no
+competition service, route or page.
 
 | Table | Columns | Notes |
 |---|---|---|
@@ -93,7 +97,7 @@ on SQLite (default) and PostgreSQL.
 | Table | Columns | Notes |
 |---|---|---|
 | `strategies` | `id`, `user_id`, `name`, `description`, `spec` JSON, `version`, `visibility` (`private`\|`public`), `forked_from_id`, `tags` JSON, `archived`, `created_at`, `updated_at` | |
-| `strategy_versions` | `id`, `strategy_id`, `version`, `spec` JSON, `note`, `source` (`user`\|`ai`\|`template`\|`fork`), `created_at`; unique (`strategy_id`, `version`) | immutable history |
+| `strategy_versions` | `id`, `strategy_id`, `version`, `spec` JSON, `note`, `source` (`user`\|`ai`\|`template`\|`fork`\|`optimizer`), `created_at`; unique (`strategy_id`, `version`) | immutable history |
 | `backtests` | `id`, `user_id`, `strategy_id` (nullable, `SET NULL`), `strategy_version`, `name`, `spec` JSON (snapshot), `config` JSON, `status` (`queued`\|`running`\|`done`\|`failed`\|`canceled`), `progress`, `metrics` JSON, `error`, `job_id`, `created_at`, `started_at`, `finished_at` | |
 | `backtest_artifacts` | PK `backtest_id`; `equity` JSON, `trades` JSON, `orders` JSON, `series` JSON, `logs` JSON | large payloads, loaded on demand |
 | `optimizations` | `id`, `user_id`, `strategy_id`, `spec` JSON, `config` JSON, `status`, `progress`, `summary` JSON, `trials` JSON, `error`, `job_id`, `created_at`, `started_at`, `finished_at` | |
@@ -104,7 +108,7 @@ on SQLite (default) and PostgreSQL.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `chat_threads` | `id`, `user_id`, `title`, `kind` (`copilot`\|`strategy`), `context` JSON (account, symbol, strategy), `provider_id`, `model`, `archived`, `created_at`, `updated_at` | |
+| `chat_threads` | `id`, `user_id`, `title`, `kind` (`copilot`; `strategy` is reserved), `context` JSON (account, symbol, strategy), `provider_id`, `model`, `archived`, `created_at`, `updated_at` | |
 | `chat_messages` | `id`, `thread_id`, `seq`, `role` (`user`\|`assistant`\|`tool`), `parts` JSON (normalized), `provider_raw` JSON (verbatim assistant content for same-model replay), `provider_key`, `stop_reason`, `usage` JSON, `error`, `created_at`; unique (`thread_id`, `seq`) | append-only |
 | `analyses` | `id`, `user_id`, `instrument_id`, `symbol`, `as_of`, `provider_id`, `model`, `status`, `horizon`, `signal` JSON, `report_md`, `data_pack` JSON, `usage` JSON, `error`, `job_id`, `created_at`, `finished_at` | |
 | `agents` | `id`, `user_id`, `account_id`, `name`, `instructions`, `provider_id`, `model`, `config` JSON (universe, schedule, autonomy, budgets, risk limits, tools), `status` (`active`\|`paused`\|`stopped`\|`error`), `next_run_at` (wall), `last_run_at`, `last_world_ts`, `consecutive_failures`, `error`, `created_at`, `updated_at` | at most one active automation (agent or deployment) per account |
@@ -116,7 +120,7 @@ on SQLite (default) and PostgreSQL.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `jobs` | `id`, `user_id` (nullable), `kind`, `payload` JSON, `status` (`queued`\|`running`\|`done`\|`failed`\|`canceled`), `progress`, `message`, `result` JSON, `error`, `cancel_requested`, `attempts`, `created_at`, `started_at`, `finished_at`, `heartbeat_at` | DB-backed queue for backtests, optimizations, analyses, agent runs |
+| `jobs` | `id`, `user_id` (nullable), `kind`, `payload` JSON, `status` (`queued`\|`running`\|`done`\|`failed`\|`canceled`), `progress`, `message`, `result` JSON, `error`, `cancel_requested`, `attempts`, `created_at`, `started_at`, `finished_at`, `heartbeat_at` | DB-backed queue for backtests, optimizations and analyses (agent runs are tracked in `agent_runs`) |
 | `scheduler_leases` | PK `name`; `owner`, `expires_at` | ensures a single scheduler when several processes share a database |
 
 ## 9. Ownership and scoping
@@ -130,9 +134,8 @@ missing row and a foreign row are indistinguishable (`404`).
 | fill, position, cash transaction, equity snapshot, order event | via `account.user_id` |
 | chat message | via `thread.user_id` |
 | LLM provider | `user_id == me`, or `user_id IS NULL AND shared` (read-only, key never exposed) |
-| world | live world: everyone (read); replay world: `owner_user_id == me`, or membership in a competition that runs in it (read-only; only the owner/admin controls the clock) |
+| world | live world: everyone (read); replay world: `owner_user_id == me` |
 | public strategy | read/fork by anyone; write by owner |
-| competition | public: anyone may read/join; private: join code |
 | instruments, bars, quotes, news | shared reference data (authenticated users) |
 | admin resources | `role == admin` |
 

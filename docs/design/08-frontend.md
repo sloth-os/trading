@@ -20,8 +20,7 @@ Versions were resolved together on 2026-12-10 (`docs/research/06-web-stack-archi
 | Tests | Vitest + Testing Library for units, Playwright for end-to-end flows against the demo provider and synthetic data | |
 
 Not used in v1: a global client-state library (React context is enough for session, theme and the selected
-account), a form library, internationalization (strings are English; components keep text out of logic so a
-translation layer can be added).
+account) and a form library. Internationalization is **deferred**: all interface text is English.
 
 ## 2. Application shell
 
@@ -43,8 +42,9 @@ translation layer can be added).
 ```
 
 * The **world** and **account** selectors are global context: every market read and every trade applies to the
-  selected world (live, or one of the user's replay worlds) and account. A replay world shows its virtual date
-  and clock controls in the header, and a persistent banner makes simulated time unmistakable.
+  selected world (live, or one of the user's replay worlds) and account. A persistent banner shows the virtual
+  date of a replay world on every page; the clock controls are at the top of the Dashboard, Trade and Simulator
+  worlds pages.
 * A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply.
 * The copilot panel can be docked beside any page and receives the page's context (symbol, account, strategy).
 
@@ -53,24 +53,24 @@ translation layer can be added).
 | Area | Pages and what they do |
 |---|---|
 | Access | sign in, register (invite code when required) |
-| Dashboard | equity and day change of the selected account, equity curve, positions, open orders, recent fills, watchlist with quotes, market clock, latest agent and bot activity |
-| Markets | symbol search; symbol page with candlestick chart (ranges, indicator overlays written in the strategy expression language), quote panel, key figures, headlines, "Analyze with AI"; watchlists; market overview |
+| Dashboard | equity and day change of the selected account, equity curve, positions, open orders, recent fills, watchlist with quotes, market clock, the automation that trades the account |
+| Markets | symbol search; symbol page with candlestick chart (ranges, indicator overlays written in the strategy expression language), quote panel, key figures, headlines; watchlists; market overview; screener (universe, filter, rank and extra columns written in the expression language) |
 | Trade | order ticket (market, limit, stop, stop-limit, trailing stop; quantity or notional; time in force; bracket take-profit / stop-loss) with a server-side preview of cost, fees and buying-power effect; positions with close buttons; orders with status timeline and cancel/replace; fills; cash ledger; round-trip trades |
-| Simulator | paper accounts (create, settings for commissions, slippage, margin and shorting, reset, deposit/withdraw); worlds (create a replay world from a start date or preset scenario, real or synthetic data; step, play at a speed, pause, run to a date); performance report per account versus the benchmark; leaderboard; competitions |
+| Simulator | paper accounts (create, settings for commissions, slippage, margin and shorting, reset, deposit/withdraw); worlds (create a replay world from a start date or preset scenario, real or synthetic data; step, play at a speed, pause, run to a date); performance report per account versus the benchmark; leaderboard |
 | Strategies | library with templates and the public gallery; editor with three synchronized views — **AI builder** (describe the idea, review the generated spec and its explanation), **form** (universe, parameters, indicators, entry/exit rules, sizing, risk) and **JSON**; live validation with issues linked to fields; version history; fork |
-| Backtests | run form (symbols, period, capital, account kind, costs, benchmark); result page with metric tiles, equity versus benchmark, drawdown, monthly-returns heat map, trade list with markers on the price chart, per-symbol contribution, warnings; optimization runs with in-sample / out-of-sample table, parameter heat map and walk-forward equity |
+| Backtests | run form (symbols, period, capital, account kind, costs, benchmark); result page with metric tiles, equity versus benchmark, drawdown, monthly-returns heat map, trade list with markers on the price chart, per-symbol contribution, warnings; optimization runs with in-sample / out-of-sample table, parameter heat map and overfitting warnings |
 | Bots | deployments of a strategy version on an account: status, last signals, run log, pause/resume |
-| AI | copilot conversations (streaming text, visible tool calls, trade proposals to approve or reject); analyst reports (signal card with confidence and horizon, evidence, risks, the data pack used); trading agents (instructions, universe, schedule, autonomy level, risk limits, journal, run transcripts, pause) |
+| AI | copilot conversations (streaming text, visible tool calls, trade proposals to approve or reject), with an inbox for proposals; analyst reports (signal card with confidence and horizon, evidence, risks, the data pack used); trading agents (instructions, universe, schedule, autonomy level, risk limits, journal, run transcripts, pause) |
 | Settings | profile and password; **model providers** (presets, protocol, base URL with the effective request URL, key, model, connection test, capability check, default); API tokens; sessions; appearance |
-| Admin | users and invites, registration mode, shared model providers and quotas, market-data source status, jobs |
+| Admin | users and invites, registration mode, shared model providers and quotas, market-data source status, jobs, audit log |
 
 Every long operation (backtest, optimization, analysis, agent run) is a job: the page shows progress from the
 event stream and stays usable; results are addressable by URL.
 
 ## 4. Data flow
 
-* `GET /stream` (Server-Sent Events) is opened once per tab after sign-in. Events are hints (`order.updated`,
-  `account.updated`, `world.updated`, `job.updated`, `quote`, `notification`, …): handlers update or invalidate
+* `GET /stream` (Server-Sent Events) is opened once per tab after sign-in. Events are hints (`order`, `fill`,
+  `account`, `world`, `job`, `quote`, `notification`, …; `07-api.md` §3): handlers update or invalidate
   the matching queries. REST stays the source of truth; on every reconnect the visible queries are refetched.
 * Streaming POST responses (copilot, strategy builder) are read with `fetch` and a small SSE parser.
 * Exact numbers (cash, quantities, fill prices) arrive as decimal strings and are formatted without converting
