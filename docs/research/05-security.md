@@ -47,3 +47,61 @@ Ten weaknesses were small enough to repair at once. Each was shown before the re
 
 TALLY
 
+## 2. Passwords and sign-in
+
+The two main sources differ in one number. The OWASP standard (ASVS 5.0.0, May 2025) asks for 8 characters and recommends 15.
+NIST SP 800-63B-4 requires 15 when the password is the only factor, as it is here.
+
+| # | The guidance asks for | Source | What the code does | Verdict |
+|---|---|---|---|---|
+| A1 | At least 8 characters, better 15; at least 15 when there is no second factor | [ASVS 6.2.1][V6], [NIST 3.1.1.1][NA] | At least 10, adjustable by the operator (`app/core/config.py:64`, `app/identity/service.py:138-140`) | Partly: enough for ASVS, too short for NIST |
+| A2 | Refuse the most common passwords (at least the top 3000) | [ASVS 6.2.4][V6], [NIST 3.1.1.2][NA] | Only a password equal to the user name is refused (`app/identity/service.py:141`) | **Not met** |
+| A3 | Refuse words that belong to the service, and passwords known from breaches | [ASVS 6.2.11, 6.2.12][V6] | No such list | **Not met** |
+| A4 | No rules about character types, no cutting, long passwords and pasting allowed | [ASVS 6.2.5 to 6.2.9][V6] | No composition rules; up to 256 bytes, longer ones are never matched instead of being cut (`app/core/security.py:26,39`); normal password fields that password managers fill (`frontend/src/features/auth/SignInPage.tsx:93`) | Met |
+| A5 | Store passwords with a slow, memory-hungry hash; Argon2id with at least 19 MiB and 2 rounds | [Password storage][CSP], [ASVS 11.4.2][V11] | Argon2id with 64 MiB, 3 rounds, 4 lanes; hashes are renewed at sign-in when the settings change (`app/core/security.py:20-39`, `app/identity/service.py:217,230`) | Met |
+| A6 | Bring Unicode passwords into one standard form before hashing (a recommendation) | [NIST 3.1.1.2][NA] | The text is hashed as it arrives (`app/core/security.py:33-39`). An accented password typed on another system can fail [I] | Not met |
+| A7 | Limit wrong attempts; at most 100 in a row, then the password must be renewed | [NIST 3.2.2][NA], [ASVS 6.3.1][V6] | 8 failures lock the account for 15 minutes, then counting starts again (`app/identity/service.py:209-212`); 30 requests in 5 minutes per address (`app/api/state.py:40`) | Partly: slowed down, never stopped |
+| A8 | A lock must not become a way to keep others out | [Authentication][CSA] | The lock applies to everybody who uses the name, whatever address or browser they come from (`app/identity/service.py:201,240-244`) | **Not met** |
+| A9 | Do not reveal which user names exist | [ASVS 6.3.8][V6] | Unknown names cost the same time and get the same answer (`app/identity/service.py:197-199`). A locked account answers differently before the password is checked (`:201`), and registration must say that a name is taken | Partly |
+| A10 | Offer a second factor | [ASVS 6.3.3][V6], [NIST 2.1][NL] | None | **Not met**, known limitation |
+| A11 | Temporary passwords are random and expire soon | [ASVS 6.4.1][V6] | 99 random bits, 72 hours, must be replaced before anything else works (`app/core/security.py:63`, `app/identity/service.py:59,247-254`, `app/api/deps.py:281-285`) | Met |
+| A12 | An administrator can start a reset but cannot choose the password | [ASVS 6.4.6][V6] | The server chooses it (`app/identity/service.py:754`). The administrator does see it once, because there is no e-mail | Met |
+| A13 | Changing the password needs the old one | [ASVS 6.2.3][V6] | Yes (`app/identity/service.py:454-479`) | Met |
+| A14 | No built-in accounts | [ASVS 6.3.2][V6] | The first administrator comes from the operator's settings; there is no default password (`app/identity/service.py:635-668`) | Met |
+
+A9 is a common compromise. A site with open registration cannot hide names without e-mail. In `invite` mode only people with an
+invitation can ask, because the invitation is checked first.
+
+## 3. Sessions and API tokens
+
+| # | The guidance asks for | Source | What the code does | Verdict |
+|---|---|---|---|---|
+| S1 | Random session values of at least 128 bits, checked on the server | [ASVS 7.2][V7] | 256 random bits; the database holds only a hash (`app/core/security.py:54,68`, `app/identity/service.py:259-275`) | Met |
+| S2 | The cookie is hidden from scripts, sent over TLS only, and not sent along with foreign requests | [ASVS 3.3.2, 3.3.4][V3], [NIST 5.1.1][NS] | `HttpOnly`, `Secure` whenever the public address is https, `SameSite=Lax` (`app/api/routers/auth.py:49-58`) | Met |
+| S3 | The cookie name starts with `__Host-`, so that a neighbouring subdomain cannot plant one | [ASVS 3.3.1, 3.3.3][V3], [NIST 5.1.1][NS] | The name is `sq_session` (`app/api/deps.py:90`) | **Not met** |
+| S4 | A session ends after a fixed time, at most 30 days for a single factor | [NIST 2.1.3][NL], [ASVS 7.3][V7] | 30 days at most, 7 days without use (`app/core/config.py:61-62`, `app/identity/service.py:329-341`) | Met |
+| S5 | Signing in creates a new session and ends the one it replaces | [ASVS 7.2.4][V7] | A new one is created. The previous session of the same browser stays valid until it expires, unless the user signed out (`app/api/routers/auth.py:85-91`) | Partly |
+| S6 | Signing out makes the session useless on the server | [ASVS 7.4.1][V7] | Yes (`app/api/routers/auth.py:95-106`) | Met |
+| S7 | Disabling or deleting a user ends all their sessions | [ASVS 7.4.2][V7] | Every request reads the user's state (`app/identity/service.py:329-332,369-371`); an open event stream ends within a minute (`app/api/routers/stream.py:29,53`) | Met |
+| S8 | After a password change the other sessions can be ended | [ASVS 7.4.3][V7] | They are ended always (`app/identity/service.py:477`). API tokens stay valid | Partly |
+| S9 | Users see their sessions and can end them | [ASVS 7.5.2][V7] | Yes, but without asking for the password again (`app/api/routers/auth.py:143-165`) | Partly |
+| S10 | Ask for the password again before the e-mail address or another way into the account changes | [ASVS 7.5.1][V7], [Authentication][CSA] | Not for the e-mail address (`app/identity/service.py:434-441`) nor for a new API token (`app/identity/service.py:583-615`). Deleting the account does ask (`:481`) | **Not met** |
+| S11 | Long-lived access keys are limited in rights and time | [Secrets][CSS] | Tokens have scopes, are stored as a hash and never reach credentials or administration (`app/api/deps.py:268-278,306`). Without a choice by the user they never expire (`app/identity/service.py:610`) | Partly |
+
+## 4. Browser protection
+
+| # | The guidance asks for | Source | What the code does | Verdict |
+|---|---|---|---|---|
+| W1 | Foreign pages cannot make the browser send valid commands: a secret per session in a header of its own | [CSRF][CSC], [ASVS 3.5.1][V3] | Token per session in `X-CSRF-Token`, compared in constant time (`app/api/deps.py:249-255`) | Met |
+| W2 | Also check where the request comes from | [CSRF][CSC] | `Origin` must be the configured public address (`app/api/deps.py:182-209`) | Met |
+| W3 | A content policy that blocks foreign scripts, with `object-src 'none'` and `base-uri 'none'` | [ASVS 3.4.3][V3] | Own scripts only, no inline scripts (`app/api/middleware.py:40-54`). Inline styles are allowed because the chart library needs them | Met since this review |
+| W4 | The policy names an address for reports of violations (highest level only) | [ASVS 3.4.7][V3] | None | Not met, not needed here |
+| W5 | Browsers must use TLS for a year | [ASVS 3.4.1][V3] | Sent when the public address is https (`app/api/middleware.py:110-111`) | Met |
+| W6 | No guessing of content types, no leaking of addresses, no embedding in foreign pages | [ASVS 3.4.4 to 3.4.6][V3] | `nosniff`, `no-referrer`, `frame-ancestors 'none'` on every answer (`app/api/middleware.py:103-107`) | Met |
+| W7 | Other sites cannot hold on to the window or load protected data | [ASVS 3.4.8, 3.5.8][V3] | `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`, both `same-origin` (`app/api/middleware.py:107-108`) | Met since this review |
+| W8 | Access from other sites only for listed ones | [ASVS 3.4.2][V3] | No other site is allowed; the feature does not exist in the server (`app/main.py`) | Met |
+| W9 | Scripts from foreign servers only with a fixed checksum | [ASVS 3.6.1][V3] | The client is self-contained. The documentation page of the API is the exception, and is now off in production (`app/core/config.py:173`, `app/api/middleware.py:56-68`) | Met since this review |
+| W10 | Text is shown as text, and only safe kinds of links work | [ASVS 1.2.2][V1], [ASVS 3.2.2][V3] | React escapes; Markdown drops HTML and filters links (`frontend/src/ui/Markdown.tsx:105`); no place inserts raw HTML | Met |
+| W11 | No private data in the browser's permanent storage; private data is dropped at sign-out | [ASVS 14.3.1, 14.3.3][V14] | Only display settings and order numbers are stored (`frontend/src/lib/hooks/useLocalSetting.ts:14`). Data in memory is dropped when the session ends or another user signs in (`frontend/src/lib/session.tsx:95-102`) | Met |
+| W12 | Private answers are not kept in caches | [ASVS 14.3.2][V14] | `no-store` on every API answer (`app/api/middleware.py:112-113`) | Met |
+
