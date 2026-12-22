@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router'
 import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
 import { formatPrice } from '@/lib/format'
-import { Card, Change, EmptyState, ErrorState, PageHeader, Skeleton, SymbolInput } from '@/ui'
+import { Button, Card, Change, EmptyState, ErrorState, PageHeader, SearchIcon, Skeleton, SymbolInput } from '@/ui'
 
 import type { Mover } from '../trade/types'
 import { useOverview } from './api'
@@ -37,7 +37,15 @@ export function MarketsPage() {
 
   return (
     <>
-      <PageHeader title="Markets" description={isReplay && world ? `Prices as of the simulated time of ${world.name}. Nothing after that moment is shown.` : 'Search instruments, follow watchlists and open a symbol to chart it.'} />
+      <PageHeader
+        title="Markets"
+        description={isReplay && world ? `Prices as of the simulated time of ${world.name}. Nothing after that moment is shown.` : 'Search instruments, follow watchlists and open a symbol to chart it.'}
+        actions={
+          <Button asChild leftIcon={<SearchIcon size={14} />}>
+            <Link to="/markets/screener">Screener</Link>
+          </Button>
+        }
+      />
       <div className="mb-4 max-w-xl">
         <SymbolInput aria-label="Find a symbol" placeholder="Find a symbol or a company" controlSize="lg" value={term} onValueChange={setTerm} worldId={worldId} clearOnSelect onSelect={(hit) => navigate(`/markets/${encodeURIComponent(hit.symbol)}`)} />
       </div>

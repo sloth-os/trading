@@ -8,6 +8,7 @@ import { stopNotice, type ToolStatus, type TurnItem } from './stream'
 
 const TOOL_TITLES: Record<string, string> = {
   search_symbols: 'Search symbols',
+  screen_symbols: 'Screen symbols',
   get_quotes: 'Get quotes',
   get_price_history: 'Get price history',
   get_indicators: 'Compute indicators',

@@ -19,10 +19,10 @@ function makeSource(overrides: Partial<MarketSource> = {}): MarketSource {
     error_count: 0,
     last_ok_at: '2026-03-02T15:00:00Z',
     last_error_at: null,
-    last_error: null,
+    last_error: '',
     cooldown_until: null,
     requires_key: false,
-    note: null,
+    note: '',
     ...overrides,
   }
 }

@@ -3,10 +3,12 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useMemo } from 'react'
 
 import { api, unwrap } from '@/lib/api/client'
+import { ApiError } from '@/lib/api/errors'
 import { useEventStream } from '@/lib/hooks'
 import { createKeys, marketKeys } from '@/lib/query'
 
 import { LIVE_WORLD_ID, type Bars, type Fundamentals, type Indicators, type Instrument, type MarketClock, type News, type Overview, type Page, type Quote, type Quotes, type Watchlist } from '../trade/types'
+import type { ScreenRequest, ScreenResult } from './screen'
 
 export const watchlistKeys = createKeys('watchlists')
 
@@ -141,12 +143,51 @@ export function useMarketClock(worldId: number | null) {
   })
 }
 
+/** While histories are being fetched the answer is incomplete: ask again until every symbol is there. */
+const SCREEN_POLL_MS = 5_000
+
+/**
+ * Run a screen. Its key lies outside the world's scope on purpose: a screen is a heavy, rate-limited read, so a
+ * running replay clock does not repeat it with every session; the page says when the result is out of date.
+ */
+export function useScreen(request: ScreenRequest | null) {
+  return useQuery({
+    queryKey: marketKeys.scope('screen', request),
+    queryFn: (): Promise<ScreenResult> => unwrap(api.POST('/api/v1/market/screen', { body: request as ScreenRequest })),
+    enabled: request !== null,
+    staleTime: Infinity,
+    refetchInterval: (query) => (query.state.data?.loading ? SCREEN_POLL_MS : false),
+    retry: false,
+  })
+}
+
 /* ---- Watchlists ---- */
+
+const MAX_CREATE_SYMBOLS = 100
+
+export type WatchlistTarget = { id: number } | { name: string }
+
+async function fetchWatchlists(): Promise<Watchlist[]> {
+  return ((await unwrap(api.GET('/api/v1/watchlists'))) as Page<Watchlist>).items
+}
+
+/** Add symbols to a list, or to a new one, keeping what it already holds. */
+async function addToWatchlist({ target, symbols }: { target: WatchlistTarget; symbols: readonly string[] }): Promise<Watchlist> {
+  const list =
+    'id' in target
+      ? (await fetchWatchlists()).find((candidate) => candidate.id === target.id)
+      : await unwrap(api.POST('/api/v1/watchlists', { body: { name: target.name, symbols: symbols.slice(0, MAX_CREATE_SYMBOLS) } }))
+  if (!list) throw new ApiError({ status: 404, code: 'watchlist_not_found', message: 'This watchlist no longer exists.' })
+  const held = list.items.map((item) => item.symbol)
+  const missing = symbols.filter((symbol) => !held.includes(symbol))
+  if (missing.length === 0) return list
+  return unwrap(api.PATCH('/api/v1/watchlists/{watchlist_id}', { params: { path: { watchlist_id: list.id } }, body: { symbols: [...held, ...missing] } }))
+}
 
 export function useWatchlists() {
   return useQuery({
     queryKey: watchlistKeys.list(),
-    queryFn: async (): Promise<Watchlist[]> => ((await unwrap(api.GET('/api/v1/watchlists'))) as Page<Watchlist>).items,
+    queryFn: fetchWatchlists,
   })
 }
 
@@ -179,5 +220,6 @@ export function useWatchlistMutations() {
       unwrap(api.DELETE('/api/v1/watchlists/{watchlist_id}/items/{symbol}', { params: { path: { watchlist_id: id, symbol } } })),
     onSuccess: done,
   })
-  return { create, rename, remove, addSymbol, removeSymbol }
+  const addSymbols = useMutation({ mutationFn: addToWatchlist, onSuccess: done })
+  return { create, rename, remove, addSymbol, addSymbols, removeSymbol }
 }
