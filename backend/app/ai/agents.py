@@ -41,7 +41,7 @@ from app.ai.prompts.assistant import AGENT_FEATURE
 from app.ai.proposals import ProposalService
 from app.ai.risk import headroom
 from app.ai.schedules import AUTOMATION_KIND, Schedule, next_run_at
-from app.ai.service import LLMService
+from app.ai.service import LLMService, ModelCall
 from app.ai.settling import uninterrupted
 from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure
 from app.ai.tools.portfolio import order_row
@@ -432,6 +432,14 @@ class _Record:
     peak_equity: float | None = None
     world_ts: datetime | None = None
     call_usage: Callable[[], Mapping[str, Any]] = dict
+
+
+def _run_usage(call: ModelCall) -> dict[str, Any]:
+    """The tokens a run used and, once a request was answered, the provider and model that answered."""
+    usage = call.usage.to_dict()
+    if call.served_model:
+        usage |= {"provider": call.provider.describe(), "model": call.model}
+    return usage
 
 
 # --------------------------------------------------------------------------------------------------
@@ -1031,7 +1039,7 @@ class AgentService:
             ref_id=run.id,
             background=True,
         )
-        record.call_usage = lambda: call.usage.to_dict()
+        record.call_usage = lambda: _run_usage(call)
         state = _RunState(agent_id=row.id)
         executor = ToolExecutor(
             ctx, tools_for("agent", permission=config.permission, extra=_agent_tools(self._db, state))

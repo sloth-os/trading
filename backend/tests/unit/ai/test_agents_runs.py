@@ -71,6 +71,9 @@ async def test_a_run_trades_inside_the_limits_and_leaves_a_decision_record(env: 
     assert decision["reported"] and decision["stopped_by"] == "finish_run" and decision["confidence"] == 0.6
     assert [block["limit"] for block in decision["risk_blocks"]] == ["max_order_pct", "allowed_symbols"]
     assert run.usage["output_tokens"] > 0 and run.finished_at is not None
+    # The provider that answered is part of the record, whatever the model wrote.
+    assert run.usage["provider"].keys() == {"id", "name", "protocol", "demo"} and run.usage["model"]
+    assert run.usage["provider"]["demo"] is (run.usage["provider"]["protocol"] == "demo")
     # Exactly the order inside the limits reached the book, tagged with the run.
     orders, _next = await env.h.sim.orders.list(alice, account_id)
     (order,) = orders
@@ -176,6 +179,7 @@ async def test_three_failures_or_refusals_in_a_row_pause_the_agent_and_notify_th
     env.script(ScriptStep(error=LLMError("server", "upstream is down", status=503)))
     first = await env.agents.run_to_completion(agent.id, "replay")
     assert first.status == "failed" and "upstream is down" in first.error
+    assert "provider" not in first.usage, "nobody answered this run"
     env.script(ScriptStep(text="I will not trade.", stop=StopReason.REFUSAL))
     second = await env.agents.run_to_completion(agent.id, "replay")
     assert second.status == "refused" and second.summary == "I will not trade." and second.order_ids == []

@@ -389,6 +389,8 @@ class AgentRunOut(ApiModel):
     #: risk limits refused.
     decision: dict[str, Any]
     order_ids: list[int]
+    #: Tokens used; once a request was answered also ``provider`` (``id``, ``name``, ``protocol``, ``demo``)
+    #: and ``model``.
     usage: dict[str, Any]
     steps: int
     error: str

@@ -1,5 +1,6 @@
 import { Badge, type Tone } from '@/ui'
 
+import { answeredByDemo } from '../providers/usage'
 import type { Analysis } from './api'
 
 const STATUS: Record<Analysis['status'], { label: string; tone: Tone }> = {
@@ -21,6 +22,5 @@ export function AnalysisStatusBadge({ status }: { status: Analysis['status'] }) 
 
 /** Whether the analysis was written by the scripted demo (recorded with its usage). */
 export function isDemoAnalysis(analysis: Pick<Analysis, 'usage' | 'model'>): boolean {
-  const provider = (analysis.usage as { provider?: { demo?: unknown } }).provider
-  return provider?.demo === true || analysis.model === 'demo'
+  return answeredByDemo(analysis.usage) || analysis.model === 'demo'
 }

@@ -179,7 +179,8 @@ An agent = instructions (the user’s strategy/persona in prose) + provider/mode
    200 000). Parallel tool calls are executed concurrently and answered together. When a budget is exhausted
    the model gets one final turn with tools disabled to summarize.
 5. **Finish**: `finish_run` (or the final text if the model never calls it) becomes the run summary and
-   decision record. Orders placed during the run are linked; usage is recorded.
+   decision record. Orders placed during the run are linked; usage is recorded, with the
+   provider and model that answered: the label “Demo output” of a run comes from there, not from its wording.
 6. **Failure policy**: provider errors are retried by the gateway; a failed run increments
    `consecutive_failures`; three in a row set the agent to `error` (paused) with the reason. A model refusal
    ends the run with status `refused` and no further action.

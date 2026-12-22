@@ -12,6 +12,7 @@ import { useProposals, type ChatMessage, type Proposal } from '../copilot/api'
 import { ProposalCard } from '../copilot/ProposalCard'
 import { historyEntries } from '../copilot/stream'
 import { TurnView } from '../copilot/TurnView'
+import { answeredByDemo } from '../providers/usage'
 import { useAccounts } from '../simulator/api'
 import { useOrderDetail } from '../trade/api'
 import { useAgent, useAgentRun, type AgentRunDetail } from './api'
@@ -175,7 +176,7 @@ export function AgentRunPage() {
   const reference = `agent:${data.agent_id}:run:${data.id}`
   const runProposals: Proposal[] = (proposals.data?.items ?? []).filter((proposal) => proposal.source_id === reference || decision.proposalIds.includes(proposal.id))
   const tokens = (value: unknown) => (typeof value === 'number' ? value.toLocaleString('en-US') : '0')
-  const demo = data.summary.startsWith('Demo AI')
+  const demo = answeredByDemo(usage)
 
   return (
     <AiPage>
@@ -259,6 +260,7 @@ export function AgentRunPage() {
               { label: 'Started', value: <Time value={data.started_at} seconds /> },
               { label: 'Finished', value: data.finished_at ? <Time value={data.finished_at} seconds /> : 'Not yet' },
               { label: replay ? 'Simulated time' : 'Market time', value: <Time value={data.world_ts} world={replay} /> },
+              ...(text(usage.model) ? [{ label: 'Model', value: demo ? 'Demo model (not an LLM)' : text(usage.model) }] : []),
               { label: 'Steps', value: data.steps },
               { label: 'Ended because', value: decision.stoppedBy ? (STOPPED_BY[decision.stoppedBy] ?? decision.stoppedBy.replace(/_/g, ' ')) : 'Not recorded' },
               { label: 'Stated confidence', value: decision.confidence === null ? 'Not stated' : formatPercent(decision.confidence, { decimals: 0 }) },
