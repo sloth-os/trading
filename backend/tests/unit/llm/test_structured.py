@@ -100,6 +100,23 @@ async def test_anthropic_protocol_without_native_schema_uses_the_prompt_rung() -
     assert client.requests[0].response_schema is None
 
 
+async def test_a_schema_with_free_keys_is_pasted_into_the_prompt_on_the_anthropic_protocol() -> None:
+    class Document(BaseModel):
+        body: dict[str, Any]
+
+    answer = '{"body": {"any": "key"}}'
+    official = EndpointConfig(protocol="anthropic", base_url="https://api.anthropic.com", api_key="", model="m")
+    client = ScriptedClient([answer], endpoint=official, capabilities=NATIVE)
+    document, _ = await structured(client, ask(), Document)
+    assert isinstance(document, Document) and document.body == {"any": "key"}
+    assert client.requests[0].response_schema is None and '"body"' in client.requests[0].system
+
+    # The OpenAI protocol has a non-strict form of the native parameter.
+    client = scripted([answer])
+    await structured(client, ask(), Document)
+    assert client.requests[0].response_schema is not None
+
+
 async def test_one_repair_turn_feeds_the_validation_errors_back() -> None:
     client = scripted([ScriptStep(text=BAD, usage=USAGE), ScriptStep(text=GOOD, usage=USAGE)])
     upstream: list[LLMResult] = []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -119,6 +120,16 @@ def test_anthropic_strict_transform_moves_bounds_into_descriptions() -> None:
     recursive = {"type": "object", "properties": {"child": {"$ref": "#"}}}
     with pytest.raises(SchemaNotStrictable):
         to_anthropic_strict(recursive)
+
+
+@pytest.mark.parametrize("open_object", [{"type": "object", "additionalProperties": True}, {"type": "object"}])
+@pytest.mark.parametrize("transform", [to_openai_strict, to_anthropic_strict])
+def test_an_object_with_free_keys_has_no_strict_form(
+    transform: Callable[[dict[str, Any]], dict[str, Any]], open_object: dict[str, Any]
+) -> None:
+    # Closing it would leave the empty object as the only valid answer.
+    with pytest.raises(SchemaNotStrictable):
+        transform({"type": "object", "properties": {"spec": open_object}, "required": ["spec"]})
 
 
 def test_portable_subset_check() -> None:

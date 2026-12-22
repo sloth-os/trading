@@ -102,7 +102,9 @@ A ladder — native JSON Schema where flagged, then JSON mode, then prompt plus 
 validation after every rung (Pydantic model), one truncation retry with a doubled limit and one repair turn that
 feeds the validation errors back. Schemas are authored in a portable subset (object root, every property
 required, optional values nullable, `additionalProperties: false`, no `oneOf` / `allOf` / recursion) so both
-strict modes can be derived mechanically. "Force a tool call" is deliberately not a strategy: it is impossible
+strict modes can be derived mechanically. A schema with a free-form object (the strategy builder's `spec`) has no
+strict form: it travels as a non-strict JSON Schema on the OpenAI protocol and in the prompt on the Anthropic
+protocol. "Force a tool call" is deliberately not a strategy: it is impossible
 on current Claude models and the least portable parameter elsewhere.
 
 ### Tool loop

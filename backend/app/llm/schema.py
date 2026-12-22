@@ -79,6 +79,13 @@ def _is_object(node: dict[str, Any]) -> bool:
     return node.get("type") == "object" or "properties" in node
 
 
+def _reject_free_keys(node: dict[str, Any]) -> None:
+    """Strict modes only know closed objects. Closing an object that is meant to take any key would leave
+    ``{}`` as its only valid value, so such a schema has no strict form."""
+    if node.get("additionalProperties") or "patternProperties" in node or "properties" not in node:
+        raise SchemaNotStrictable("an object with free keys cannot be expressed in strict mode")
+
+
 def check_portable(schema: dict[str, Any]) -> list[str]:
     """Problems that keep ``schema`` out of the portable subset; empty when it is portable.
 
@@ -208,7 +215,8 @@ def to_openai_strict(schema: dict[str, Any]) -> dict[str, Any]:
 
     Every property is listed in ``required`` (previously optional ones become nullable), every object
     gets ``additionalProperties: false`` and ``oneOf`` is rewritten to ``anyOf``. Raises
-    :class:`SchemaNotStrictable` for a non-object root and for keywords outside the documented subset.
+    :class:`SchemaNotStrictable` for a non-object root, for objects with free keys and for keywords outside
+    the documented subset.
     """
     out = copy.deepcopy(schema)
     if out.get("type") != "object" or "anyOf" in out:
@@ -221,7 +229,8 @@ def to_openai_strict(schema: dict[str, Any]) -> dict[str, Any]:
         if "oneOf" in node:
             node["anyOf"] = node.pop("oneOf")
         if _is_object(node):
-            properties = node.setdefault("properties", {})
+            _reject_free_keys(node)
+            properties = node["properties"]
             required = set(node.get("required") or [])
             for name in list(properties):
                 if name not in required and isinstance(properties[name], dict):
@@ -240,7 +249,8 @@ def to_anthropic_strict(schema: dict[str, Any]) -> dict[str, Any]:
 
     Every object gets ``additionalProperties: false``; numeric, string-length and item-count bounds are
     moved into ``description`` (they stay guidance for the model and are enforced by application-side
-    validation). Raises :class:`SchemaNotStrictable` for recursive or unresolvable references.
+    validation). Raises :class:`SchemaNotStrictable` for recursive or unresolvable references and for
+    objects with free keys.
     """
     inline_refs(schema)  # raises for recursive references; the references themselves are kept
     out = copy.deepcopy(schema)
@@ -254,6 +264,7 @@ def to_anthropic_strict(schema: dict[str, Any]) -> dict[str, Any]:
             described = str(node.get("description", ""))
             node["description"] = f"{described} Constraints: {', '.join(notes)}".strip()
         if _is_object(node):
+            _reject_free_keys(node)
             node["additionalProperties"] = False
         for child in _children(node):
             walk(child)

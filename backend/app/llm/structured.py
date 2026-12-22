@@ -29,8 +29,9 @@ from pydantic import BaseModel, ValidationError
 
 from app.llm.capabilities import Capabilities, capabilities_for, structured_output_mode
 from app.llm.parsing import JSONExtractError, extract_json
-from app.llm.schema import SchemaNotStrictable, inline_refs
+from app.llm.schema import SchemaNotStrictable, inline_refs, to_anthropic_strict
 from app.llm.types import (
+    PROTOCOL_ANTHROPIC,
     EventSink,
     LLMClient,
     LLMError,
@@ -292,6 +293,18 @@ def _capabilities(client: LLMClient) -> Capabilities:
     return flags if isinstance(flags, Capabilities) else capabilities_for(client.endpoint)
 
 
+def _has_native_form(protocol: str, schema: dict[str, Any]) -> bool:
+    """Whether the protocol's schema parameter can carry ``schema``. The Anthropic protocol only has a
+    strict form; the OpenAI protocol also takes a schema as it is."""
+    if protocol != PROTOCOL_ANTHROPIC:
+        return True
+    try:
+        to_anthropic_strict(schema)
+    except SchemaNotStrictable:
+        return False
+    return True
+
+
 async def structured[M: BaseModel](
     client: LLMClient,
     request: LLMRequest,
@@ -332,7 +345,7 @@ async def structured[M: BaseModel](
     messages = list(request.messages)
     limit = request.max_output_tokens
     truncation_retried = False
-    forced_prompt = False
+    forced_prompt = not _has_native_form(protocol, schema)
     repairs_left = max_repairs
     pauses = 0
     descents = 0
