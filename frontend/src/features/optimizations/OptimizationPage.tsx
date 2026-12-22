@@ -10,7 +10,7 @@ import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, 
 
 import { periodOf } from '../backtests/BacktestsPage'
 import { RunProgress, RunStatusBadge } from '../backtests/RunStatus'
-import { TriesCard } from '../backtests/TriesCard'
+import { againstLuck, TriesCard } from '../backtests/TriesCard'
 import { isActive } from '../backtests/types'
 import { useJobMessage, useOptimization, useOptimizationMutations } from './api'
 import { CandidatesTable } from './CandidatesTable'
@@ -128,6 +128,7 @@ function Result({ optimization, onApply }: { optimization: OptimizationDetail; o
   const top = summary.top ?? []
   const warnings = summary.warnings ?? []
   const best = summary.best_params ?? null
+  const luck = againstLuck(optimization.tries)
   if (summary.walk_forward && optimization.walk_forward) {
     const benchmark = (optimization.config.backtest as { benchmark?: string | null } | undefined)?.benchmark ?? null
     return (
@@ -183,8 +184,9 @@ function Result({ optimization, onApply }: { optimization: OptimizationDetail; o
           </ul>
         </Callout>
       ) : (
-        <Callout tone="success" title="No overfitting warning">
+        <Callout tone={luck?.beats ? 'success' : 'info'} title="No overfitting warning">
           The usual checks found nothing: enough trades, a stable out-of-sample result and a best set inside the search range.
+          {luck ? ` ${luck.text}` : null}
         </Callout>
       )}
       <Card title="Top candidates, in sample versus out of sample" description="Parameters are ranked on the in-sample part only. The out-of-sample columns are the honest test: a set that only shines in sample has probably been fitted to noise." flush>

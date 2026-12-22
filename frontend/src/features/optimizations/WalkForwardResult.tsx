@@ -7,7 +7,7 @@ import { Badge, Button, Callout, Card, Change, DataTable, NotGiven, StatTile, ty
 
 import { DrawdownSection } from '../backtests/ResultSections'
 import { equitySeries } from '../backtests/result'
-import { TriesCard, type Tries } from '../backtests/TriesCard'
+import { againstLuck, TriesCard, type Tries } from '../backtests/TriesCard'
 import { paramsLabel } from './search'
 import { isPercentObjective, objectiveLabel, type OptimizationSummary, type WalkForwardFigures, type WalkForwardReport, type WalkForwardWindow } from './types'
 import { movementOf, parameterSteps, verdictOf } from './walkForward'
@@ -153,7 +153,7 @@ export interface WalkForwardResultProps {
 
 export function WalkForwardResult({ summary, report, benchmark, tries, onApplyBest, children }: WalkForwardResultProps) {
   const figures = summary.walk_forward
-  const verdict = verdictOf(figures)
+  const verdict = verdictOf(figures, againstLuck(tries))
   const warnings = summary.warnings ?? []
   const series = useMemo(() => equitySeries({ ...report.curve, benchmark: report.curve.benchmark ?? undefined }, benchmark), [report.curve, benchmark])
   return (

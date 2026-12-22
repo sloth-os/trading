@@ -3,6 +3,7 @@ import type { SeriesPoint } from '@/charts'
 import { formatDecimal, formatPercent } from '@/lib/format'
 
 import { dayOf } from '../backtests/result'
+import type { againstLuck } from '../backtests/TriesCard'
 import type { WalkForwardFigures, WalkForwardReport, WalkForwardWindow } from './types'
 
 /** Below this share of the training return the search probably fits noise (the server warns at the same value). */
@@ -36,8 +37,11 @@ export interface Verdict {
 
 const perYear = (value: number) => `${formatPercent(value, { decimals: 1, sign: 'always' })} a year`
 
-/** What the analysis says, for someone who meets the term for the first time. */
-export function verdictOf(figures: WalkForwardFigures): Verdict {
+/**
+ * What the analysis says, for someone who meets the term for the first time. It is good news only when the result
+ * also beats what luck would give the best of all tries (`luck`), which the card "Skill or luck?" explains.
+ */
+export function verdictOf(figures: WalkForwardFigures, luck: ReturnType<typeof againstLuck>): Verdict {
   const { efficiency, in_sample_annual_return: trained, out_of_sample_annual_return: tested } = figures
   if (trained === null) {
     return { tone: 'warning', title: 'No parameter set could be chosen', text: 'No training part produced enough trades to rank a parameter set, so the account never traded.' }
@@ -53,9 +57,9 @@ export function verdictOf(figures: WalkForwardFigures): Verdict {
   if (efficiency < LOW_EFFICIENCY) return { tone: 'warning', title: 'Most of the return was lost on unseen data', text: `${compared} That is ${formatPercent(efficiency, { decimals: 0 })} of it; below half, the search probably fits noise.` }
   const thin = figures.windows < ENOUGH.windows || figures.trades < ENOUGH.trades
   return {
-    tone: thin ? 'info' : 'success',
+    tone: !thin && luck?.beats ? 'success' : 'info',
     title: 'A good part of the return carried over to unseen data',
-    text: `${compared} That is ${formatPercent(efficiency, { decimals: 0 })} of it. ${thin ? `With ${figures.windows} windows and ${figures.trades} closed trades this can still be luck.` : 'It is one path through the past, not a promise.'}`,
+    text: `${compared} That is ${formatPercent(efficiency, { decimals: 0 })} of it. ${thin ? `With ${figures.windows} windows and ${figures.trades} closed trades this can still be luck.` : 'It is one path through the past, not a promise.'}${luck ? ` ${luck.text}` : ''}`,
   }
 }
 

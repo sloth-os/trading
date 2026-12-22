@@ -24,6 +24,15 @@ export function luckSentence(tries: number, luck: Luck | null): string {
   return luck.sharpe > luck.lucky_sharpe ? `${setting} This result, ${ratio(luck.sharpe)}, is better than that. It can still be luck: the yardstick is what to expect, not the most that can happen.` : `${setting} This result, ${ratio(luck.sharpe)}, is no better, so it is no evidence of skill.`
 }
 
+/** Whether a result beats the yardstick of luck, with the sentence for a verdict elsewhere on the page; null: nothing to compare. */
+export function againstLuck(tries: Tries | null | undefined): { beats: boolean; text: string } | null {
+  const luck = tries?.luck
+  if (!tries || !luck || tries.total === 1) return null
+  const beats = luck.sharpe > luck.lucky_sharpe
+  const yardstick = `the ${ratio(luck.lucky_sharpe)} that luck alone would give the best of ${count(tries.total)} tries`
+  return { beats, text: beats ? `The Sharpe ratio of this result, ${ratio(luck.sharpe)}, is also better than ${yardstick}.` : `But the Sharpe ratio of this result, ${ratio(luck.sharpe)}, is no better than ${yardstick}, so it is no evidence of skill.` }
+}
+
 function Assumptions({ tries, kind }: { tries: Tries; kind: ReportKind }) {
   const luck = tries.luck
   return (

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockApi } from '@/features/trade/testing'
 import { renderRoutes, renderWithProviders } from '@/test/render'
 
+import { againstLuck } from '../backtests/TriesCard'
 import { NewOptimizationPage } from './NewOptimizationPage'
 import { DEFAULT_SEARCH, toOptimizationConfig, validateSearch } from './search'
 import type { OptimizationPlan, WalkForwardFigures, WalkForwardReport, WalkForwardWindow } from './types'
@@ -111,13 +112,18 @@ describe('the walk-forward report', () => {
   })
 
   it('judges what carried over in words', () => {
-    expect(verdictOf({ ...figures, windows: 8, trades: 60 }).tone).toBe('success')
-    expect(verdictOf(figures)).toMatchObject({ tone: 'info', text: expect.stringContaining('With 4 windows and 12 closed trades this can still be luck.') as string })
-    expect(verdictOf({ ...figures, efficiency: 0.3, out_of_sample_annual_return: 0.06 }).title).toBe('Most of the return was lost on unseen data')
-    expect(verdictOf({ ...figures, efficiency: -0.2, out_of_sample_annual_return: -0.04 }).title).toBe('Nothing carried over to unseen data')
-    expect(verdictOf({ ...figures, efficiency: null, in_sample_annual_return: -0.1 }).title).toBe('The strategy did not work even in training')
-    expect(verdictOf({ ...figures, efficiency: null, in_sample_annual_return: null }).title).toBe('No parameter set could be chosen')
-    expect(verdictOf({ ...figures, efficiency: null, out_of_sample_annual_return: null }).title).toBe('Too few unseen sessions for a verdict')
+    const long = { ...figures, windows: 8, trades: 60 }
+    const tries = (sharpe: number) => ({ own: 49, earlier: 0, total: 49, origin: '', luck: { days: 504, sharpe, lucky_sharpe: 1.6, spread: 'search' as const } })
+    expect(verdictOf(long, againstLuck(tries(1.9)))).toMatchObject({ tone: 'success', text: expect.stringContaining('1.90, is also better than the 1.60 that luck alone') as string })
+    // One verdict on the page: the card "Skill or luck?" calls the same result no evidence of skill.
+    expect(verdictOf(long, againstLuck(tries(0.46)))).toMatchObject({ tone: 'info', text: expect.stringContaining('0.46, is no better than the 1.60 that luck alone would give the best of 49 tries, so it is no evidence of skill.') as string })
+    expect(verdictOf(long, null).tone).toBe('info')
+    expect(verdictOf(figures, null)).toMatchObject({ tone: 'info', text: expect.stringContaining('With 4 windows and 12 closed trades this can still be luck.') as string })
+    expect(verdictOf({ ...figures, efficiency: 0.3, out_of_sample_annual_return: 0.06 }, null).title).toBe('Most of the return was lost on unseen data')
+    expect(verdictOf({ ...figures, efficiency: -0.2, out_of_sample_annual_return: -0.04 }, null).title).toBe('Nothing carried over to unseen data')
+    expect(verdictOf({ ...figures, efficiency: null, in_sample_annual_return: -0.1 }, null).title).toBe('The strategy did not work even in training')
+    expect(verdictOf({ ...figures, efficiency: null, in_sample_annual_return: null }, null).title).toBe('No parameter set could be chosen')
+    expect(verdictOf({ ...figures, efficiency: null, out_of_sample_annual_return: null }, null).title).toBe('Too few unseen sessions for a verdict')
   })
 })
 
