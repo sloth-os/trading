@@ -114,6 +114,7 @@ _CENT_ROUNDING: Final = 0.005
 #: the vendor delivers in the same response, do not cost three downloads.
 _REUSE: Final = timedelta(minutes=5)
 _REUSE_CODES: Final = 8
+_RECENT: Final = timedelta(days=7)
 
 
 def create(settings: Settings, fetcher: Fetcher) -> TencentProvider:
@@ -555,10 +556,13 @@ class TencentProvider(BaseProvider):
             or known.end < end
             or (not_before is not None and known.at < not_before)
         ):
-            rows = await self._pages(RAW_URL, code, start, end, _RAW_PAGE, priority)
-            known = _Download(start, end, now, rows)
+            today = self._today()
+            # Corporate actions are asked for up to today: the running session is downloaded along.
+            until = today if timedelta(0) <= today - end <= _RECENT else end
+            rows = await self._pages(RAW_URL, code, start, until, _RAW_PAGE, priority)
+            known = _Download(start, until, now, rows)
             previous = self._downloads.get(code)
-            if previous is None or previous.end - previous.start <= end - start:
+            if previous is None or previous.end - previous.start <= until - start:
                 self._downloads.pop(code, None)
                 while len(self._downloads) >= _REUSE_CODES:
                     del self._downloads[next(iter(self._downloads))]

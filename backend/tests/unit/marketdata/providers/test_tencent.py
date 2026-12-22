@@ -263,6 +263,19 @@ async def test_long_ranges_are_read_backwards_and_reused() -> None:
     assert len(vendor.params()) == 3
 
 
+async def test_bars_and_actions_of_one_instrument_share_a_download() -> None:
+    days = weekdays(date(2026, 12, 1), 16)  # through Tuesday the 22nd, today
+    vendor = Vendor()
+    vendor.rows["raw", "usAAPL.OQ", "day"] = generated(
+        [(day, 100.0) for day in days], notes={days[-1]: {"FHcontent": "每股分配0.5美元"}}
+    )
+    provider = make(vendor)
+    assert (await provider.daily_bars(AAPL, days[0], days[-2])).last_date == days[-2]
+    found = await provider.dividends(AAPL, days[0], date(2027, 2, 20))
+    assert [(item.ex_date, item.value) for item in found] == [(days[-1], 0.5)]
+    assert vendor.params() == ["usAAPL.OQ,day,2026-12-01,2026-12-22,2000"]
+
+
 async def test_the_forming_session_is_left_out() -> None:
     days = weekdays(date(2026, 12, 14), 6)  # through Monday the 21st
     vendor = Vendor()

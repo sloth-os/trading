@@ -309,3 +309,21 @@ async def test_equities_stay_live_when_nasdaq_does_not_answer(
     assert await service.actions("SPY") == []
     status = {entry.name: entry for entry in await service.status()}
     assert status["nasdaq"].ok_count == 0 and status["tencent"].error_count == 0
+
+
+async def test_a_silent_source_is_asked_last_for_a_while(
+    clock: FakeClock, build: Callable[..., MarketDataService]
+) -> None:
+    first = FakeProvider("first", [Capability.QUOTES, Capability.LOOKUP], clock=clock)
+    second = FakeProvider("second", [Capability.QUOTES, Capability.LOOKUP], clock=clock)
+    first.errors["lookup"] = [UnavailableError("timed out")]
+    service = build([first, second])
+    assert (await service.quotes(["AAPL", "KO"]))["AAPL"].source == "second"
+    assert (first.count("quotes"), first.count("lookup")) == (0, 1)
+    await service.resolve("MSFT")
+    assert first.count("lookup") == 1
+    clock.advance(301)
+    assert (await service.quotes(["AAPL"], max_age=0))["AAPL"].source == "first"
+    second.errors["quotes"] = UnavailableError("timed out")
+    clock.advance(1)
+    assert (await service.quotes(["AAPL"], max_age=0))["AAPL"].source == "first"

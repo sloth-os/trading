@@ -119,6 +119,8 @@ _UNCERTAIN_SYMBOL_TTL: Final = 300.0
 _UNSUPPORTED_TTL: Final = 24 * 3600.0
 _NO_DATA_TTL: Final = 300.0
 _RETRY_TTL: Final = 600.0
+#: How long a source that did not answer is asked after the others.
+_SILENT_SOURCE_TTL: Final = 300.0
 _BAR_RETRY_TTL: Final = 900.0
 _BAR_RETRY_SLOW_TTL: Final = 6 * 3600.0
 _ACTIONS_TTL: Final = timedelta(hours=24)
@@ -419,6 +421,8 @@ class _Stats:
     last_ok_at: datetime | None = None
     last_error_at: datetime | None = None
     last_error: str = ""
+    #: When a request last went unanswered (timeout, connection failure, HTTP 5xx) without a success since.
+    silent_since: datetime | None = None
     dirty: bool = False
 
 
@@ -579,6 +583,8 @@ class MarketDataService:
             return _Outcome(_ERROR)  # nothing was sent: no new entry in the provider's error log
         except ProviderError as exc:
             self._record_error(stats, exc)
+            if isinstance(exc, UnavailableError):
+                stats.silent_since = self._now()
             logger.info("market data provider %s failed for %s: %s", provider.name, capability.value, _describe(exc))
             return _Outcome(_ERROR)
         except Exception as exc:  # an adapter bug must not take the request down while others can answer
@@ -586,6 +592,7 @@ class MarketDataService:
             logger.exception("market data provider %s raised an unexpected error for %s", provider.name, capability)
             return _Outcome(_ERROR)
         stats.ok_count += 1
+        stats.silent_since = None
         stats.last_ok_at = self._now()
         stats.dirty = True
         return _Outcome(_OK, value)
@@ -715,7 +722,13 @@ class MarketDataService:
             if instrument is not None and provider.provider_symbol(instrument) is None:
                 continue
             (generated if is_generator else real).append(provider)
+        # Waiting for the timeout of a source that has just not answered would delay every request.
+        real.sort(key=lambda provider: self._is_silent(provider.name))
         return real + generated
+
+    def _is_silent(self, provider_name: str) -> bool:
+        since = self._stats_for(provider_name).silent_since
+        return since is not None and (self._now() - since).total_seconds() < _SILENT_SOURCE_TTL
 
     async def self_test(self) -> str:
         """Probes the real sources once: a batch quote and a few daily bars of well-known symbols.
@@ -953,6 +966,7 @@ class MarketDataService:
         if self._pacer is not None:
             for group in provider.host_groups:
                 self._pacer.reset(group)
+        self._stats_for(name).silent_since = None
         # Downloads that failed while the source was cooling down are due again.
         self._bar_retry.clear()
 
@@ -1918,6 +1932,9 @@ class MarketDataService:
         histories = [provider for provider in chain if provider.complete_split_history]
         calendars = [provider for provider in chain if not provider.complete_split_history]
         splits, split_answered, split_errors = await ask(Capability.SPLITS, histories, _SPLITS_START, _SPLIT_HISTORY)
+        if split_answered:
+            # The calendar only adds announced splits then: not worth waiting for a silent source.
+            calendars = [provider for provider in calendars if not self._is_silent(provider.name)]
         announced, announced_answered, announced_errors = await ask(
             Capability.SPLITS, calendars, backfill_start, _SPLIT_HISTORY
         )
