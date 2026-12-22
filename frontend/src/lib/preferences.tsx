@@ -89,13 +89,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [stored, setStored] = useLocalSetting<StoredPrefs>('prefs', DEFAULTS, { validate: isStoredPrefs })
   const system = useSystemTheme()
 
-  // The profile is the source of truth once it is known: mirror it locally.
+  // The profile is the source of truth once it is known: mirror it locally. What the user never chose gets
+  // the default, not what an earlier user of this browser chose.
   const serverPrefs = useMemo(() => (user ? preferencesOf(user) : null), [user])
   useEffect(() => {
     if (!serverPrefs) return
     const next: StoredPrefs = {
-      theme: serverPrefs.theme ?? stored.theme,
-      color_convention: serverPrefs.color_convention ?? stored.color_convention,
+      theme: serverPrefs.theme ?? DEFAULTS.theme,
+      color_convention: serverPrefs.color_convention ?? DEFAULTS.color_convention,
       // The server drops a key set to null, so an absent zone means "follow the browser".
       timezone: serverPrefs.timezone ?? null,
     }

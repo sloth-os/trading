@@ -4,7 +4,7 @@
  * form field its JSON path names.
  */
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
@@ -153,6 +153,14 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
+  // Leaving inside the application discards the edits as surely as closing the tab does.
+  const leaving = useRef(false)
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !leaving.current && currentLocation.pathname !== nextLocation.pathname)
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return
+    void confirm({ title: 'Discard the unsaved changes?', description: 'The strategy has edits that are not saved as a version yet.', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', tone: 'danger' }).then((ok) => (ok ? blocker.proceed() : blocker.reset()))
+  }, [blocker, confirm])
+
   const change = (action: Parameters<typeof dispatch>[0]) => {
     setSaveIssues(null)
     dispatch(action)
@@ -195,6 +203,7 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
           onSuccess: (result) => {
             setSaved(spec)
             toast.success('Strategy saved', `${result.name} is in your library.`)
+            leaving.current = true
             void navigate(`/strategies/${result.id}`, { replace: true })
           },
           onError: onSaveError,
@@ -257,6 +266,7 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
               remove.mutate(strategy.id, {
                 onSuccess: () => {
                   toast.success('Strategy deleted')
+                  leaving.current = true
                   void navigate('/strategies')
                 },
                 onError: (error) => toast.error('Could not delete the strategy', error),

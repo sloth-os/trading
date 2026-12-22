@@ -45,6 +45,39 @@ describe('StrategyEditor', () => {
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
   })
 
+  it('asks before unsaved changes are left behind, and not after they were saved', async () => {
+    mockApi((call) => {
+      if (call.path === '/quant/reference') return { body: reference }
+      if (call.path.endsWith('/openapi.json')) return { body: { paths: {} } }
+      if (call.path === '/quant/validate') return { body: { valid: true, issues: [], normalized: null } }
+      if (call.path === '/strategies' && call.method === 'POST') return { status: 201, body: { id: 4, name: 'Trend follower', version: 1, spec: (call.body as { spec: object }).spec } }
+      return undefined
+    })
+    const { router } = renderRoutes(
+      [
+        { path: '/strategies/new', element: <StrategyEditor strategy={null} initialSpec={{ ...STARTER_SPEC, universe: ['AAPL'] }} /> },
+        { path: '/strategies/:id', element: <p>Saved strategy</p> },
+        { path: '/strategies', element: <p>Library</p> },
+      ],
+      { path: '/strategies/new' },
+    )
+    const user = userEvent.setup()
+    const name = await screen.findByRole('textbox', { name: 'Name' })
+    await user.type(name, ' two')
+    // Switching the view is not leaving.
+    await user.click(screen.getByRole('tab', { name: 'JSON' }))
+    await user.click(screen.getByRole('tab', { name: 'Form' }))
+    await user.click(screen.getByRole('link', { name: 'Strategies' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Discard the unsaved changes?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Keep editing' }))
+    expect(router.state.location.pathname).toBe('/strategies/new')
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${STARTER_SPEC.name} two`)
+
+    await user.click(screen.getByRole('button', { name: 'Save strategy' }))
+    expect(await screen.findByText('Saved strategy')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
   it('reports a syntax error of the JSON text and holds the form until it is fixed', async () => {
     const calls = mockEditorApi()
     renderEditor()
