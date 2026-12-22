@@ -223,14 +223,15 @@ def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
         return OverlapCheck(VERDICT_MISMATCH)
     head = ratios[:rewritten]
     ratio = float(np.median(head))
-    # One source rewrites all sessions by exactly the same factor; only rounding to cents on both
-    # sides may blur it, which matters more the lower the price is.
-    lower = np.minimum(stored.close[in_stored], fresh.close[in_fresh])[:rewritten]
-    common = bool(np.all(np.abs(head / ratio - 1.0) <= np.maximum(RATIO_TOLERANCE, 0.011 / lower)))
+    # One source rewrites all sessions by exactly the same factor; only rounding to cents on both sides
+    # may blur it, which matters more the lower the price is. The median is itself such a blurred value.
+    rounding = (0.0051 / stored.close[in_stored] + 0.0051 / fresh.close[in_fresh])[:rewritten]
+    blur = float(rounding.max())
+    common = bool(np.all(np.abs(head / ratio - 1.0) <= np.maximum(RATIO_TOLERANCE, rounding + blur)))
     if not common or not math.isfinite(ratio) or ratio <= 0 or abs(math.log(ratio)) < math.log1p(MIN_SPLIT_CHANGE):
         return OverlapCheck(VERDICT_MISMATCH)
     ex_date = epoch_to_date(int(stored.ts[in_stored[rewritten]])) if rewritten < len(same) else None
-    return OverlapCheck(VERDICT_SPLIT, ratio=snap_ratio(ratio), ex_date=ex_date)
+    return OverlapCheck(VERDICT_SPLIT, ratio=snap_ratio(ratio, precision=blur), ex_date=ex_date)
 
 
 def adjust_for_splits(bars: BarData, splits: Iterable[ActionData]) -> BarData:

@@ -101,17 +101,22 @@ def parse_positive(value: object) -> float | None:
     return number if number is not None and number > 0 else None
 
 
-def snap_ratio(ratio: float) -> float:
+def snap_ratio(ratio: float, *, precision: float = 0.0) -> float:
     """The simple split ratio next to a measured one (``6.98`` is 7, ``0.1251`` is 1/8, ``1.499`` is 3/2,
     ``1.0498`` is 21/20) or, when there is none within 0.5 %, the measured value with four decimals: the
-    factor of a spin-off."""
+    factor of a spin-off.
+
+    ``precision`` is the relative error the measurement may have. A whole number within it wins over a
+    fraction that happens to be closer (``50.25`` measured from prices near one dollar is 50)."""
     size = ratio if ratio >= 1 else 1 / ratio
     candidates = [Fraction(size).limit_denominator(4)]
     if 1 < size < 1.3:  # stock dividends: one new share for every n held
         held = round(1 / (size - 1))
         candidates.append(Fraction(held + 1, held))
     best = float(min(candidates, key=lambda candidate: abs(float(candidate) - size)))
-    if abs(best / size - 1) > 0.005:
+    if round(size) >= 2 and abs(round(size) / size - 1) <= precision:
+        best = float(round(size))
+    if abs(best / size - 1) > max(0.005, precision):
         return round(ratio, 4)
     return best if ratio >= 1 else 1 / best
 

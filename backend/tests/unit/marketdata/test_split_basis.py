@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from app.core.config import Settings
@@ -339,14 +339,20 @@ async def test_a_silent_source_is_asked_last_for_a_while(
     moves=st.lists(st.floats(-0.08, 0.08), min_size=10, max_size=10),
     ex_index=st.none() | st.integers(1, 9),
 )
+@example(ratio=50, base=1.16, moves=[0.0] * 10, ex_index=4)
+@example(ratio=1.5, base=1.005, moves=[0.0] * 10, ex_index=None)
 def test_a_split_is_measured_exactly_from_prices_rounded_to_cents(
     ratio: float, base: float, moves: list[float], ex_index: int | None
 ) -> None:
-    """The ratio multiplies share counts, so rounding noise must not end up in it."""
+    """The ratio multiplies share counts, so rounding noise must not end up in it.
+
+    Below one dollar whole cents no longer tell 50 from 51; such ratios come from the reported splits.
+    """
     days = get_calendar("XNYS").sessions_between(date(2026, 12, 1), date(2026, 12, 14))[:10]
     traded = [
         base * max(1.0, ratio, 1 / ratio) * float(np.prod([1 + move for move in moves[: n + 1]])) for n in range(10)
     ]
+    assume(min(traded) / max(1.0, ratio) >= 1.0 and min(traded) >= 1.0)
     rows = [(date_to_epoch(day), price) for day, price in zip(days, traded, strict=True)]
     first_new = 10 if ex_index is None else ex_index
     stored = [(ts, price if n < first_new else price / ratio) for n, (ts, price) in enumerate(rows)]
