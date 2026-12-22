@@ -8,6 +8,7 @@ import { Card, ErrorState, KeyValueList, StatTile } from '@/ui'
 import { useStats } from './api'
 
 const count = (value: number | undefined) => (value === undefined ? '' : formatNumber(value, { decimals: 0 }))
+const plural = (value: number, one: string, many: string) => `${count(value)} ${value === 1 ? one : many}`
 
 export function OverviewPanel() {
   const stats = useStats()
@@ -19,13 +20,13 @@ export function OverviewPanel() {
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Users" value={count(data?.users.total)} hint={data ? `${count(data.users.active)} active · ${count(data.users.admins)} administrators · ${count(data.users.disabled)} disabled` : undefined} loading={loading} />
-        <StatTile label="Simulated accounts" value={count(data?.accounts)} hint={data ? `${count(data.orders)} orders placed` : undefined} loading={loading} />
-        <StatTile label="Jobs running now" value={count(data?.jobs_running_now)} hint={data ? `${count(data.open_streams)} open live streams` : undefined} loading={loading} />
+        <StatTile label="Users" value={count(data?.users.total)} hint={data ? `${count(data.users.active)} active · ${plural(data.users.admins, 'administrator', 'administrators')} · ${count(data.users.disabled)} disabled` : undefined} loading={loading} />
+        <StatTile label="Simulated accounts" value={count(data?.accounts)} hint={data ? `${plural(data.orders, 'order', 'orders')} placed` : undefined} loading={loading} />
+        <StatTile label="Jobs running now" value={count(data?.jobs_running_now)} hint={data ? `${plural(data.open_streams, 'open live stream', 'open live streams')}` : undefined} loading={loading} />
         <StatTile
           label="Model requests, last 24 hours"
           value={count(data?.model_usage.requests_24h)}
-          hint={data ? `${formatCompact(data.model_usage.input_tokens_24h)} tokens in · ${formatCompact(data.model_usage.output_tokens_24h)} out · ${count(data.model_usage.requests_total)} requests in total` : undefined}
+          hint={data ? `${formatCompact(data.model_usage.input_tokens_24h)} tokens in · ${formatCompact(data.model_usage.output_tokens_24h)} out · ${plural(data.model_usage.requests_total, 'request', 'requests')} in total` : undefined}
           loading={loading}
         />
       </div>

@@ -34,7 +34,7 @@ export function AuditPanel() {
       description="Sign-ins, account and role changes, provider and settings changes. Entries cannot be edited or removed here."
       actions={
         <div className="w-56">
-          <Input aria-label="Filter by action" placeholder="Action, e.g. auth.login" prefix={<SearchIcon size={14} />} controlSize="sm" value={text} onChange={(event) => { setText(event.target.value); pager.reset() }} />
+          <Input aria-label="Filter by action" placeholder="Action, e.g. user.login" prefix={<SearchIcon size={14} />} controlSize="sm" value={text} onChange={(event) => { setText(event.target.value); pager.reset() }} />
         </div>
       }
       flush
