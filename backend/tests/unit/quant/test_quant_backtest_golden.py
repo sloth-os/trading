@@ -357,6 +357,26 @@ def test_a_rebalance_never_sells_a_stock_because_its_market_is_closed(schedule):
     ]
 
 
+@pytest.mark.parametrize("kind", ["cash", "margin"])
+def test_a_rotation_over_a_weekend_buys_with_the_proceeds_of_its_sale(kind):
+    # The monthly rotation from the stock to the coin is decided on Friday 2024-03-01 (day 60). The stock can be
+    # sold on Monday only; the coin, which trades on Saturday, is paid for by that sale.
+    coin = flat("BTC-USD", [50.0] * 50 + [200.0] * 40)
+    spec = {
+        "name": "rotation",
+        "mode": "rebalance",
+        "universe": ["AAA", "BTC-USD"],
+        "rebalance": {"schedule": "monthly", "rank_by": "close", "top_n": 1},
+    }
+    result = run_backtest(spec, config(account_kind=kind), {"AAA": weekdays("AAA", [100.0] * 64), "BTC-USD": coin})
+    assert [(o.symbol, o.side, o.ts, o.status) for o in result.orders[1:]] == [
+        ("AAA", "sell", stamp(60), "filled"),
+        ("BTC-USD", "buy", stamp(60), "filled"),
+    ]
+    assert [f.ts for f in result.fills[1:]] == [stamp(63), stamp(63)]
+    assert max(result.equity.exposure) <= 1.0
+
+
 def test_a_rebalance_goes_on_after_the_data_of_the_only_stock_has_ended():
     # The stock stops trading on day 11; more than a week later its silence is no holiday any more.
     bars = {"AAA": weekdays("AAA", [100.0] * 10), "BTC-USD": flat("BTC-USD", [50.0 + (d % 9) for d in range(60)])}

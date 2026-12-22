@@ -148,8 +148,9 @@ def run_backtest(
         for symbol, per_share in payouts.get(index, ()):
             book.apply_dividend(state, symbol, per_share, ts, effects)
 
+        waiting = _waiting_symbols(prepared, index, state, rotation=runner.spec.mode == "rebalance")
         if state.orders:
-            session = _bars_at(prepared, index, ts, {order.symbol for order in state.orders.values()})
+            session = _bars_at(prepared, index, ts, {order.symbol for order in state.orders.values()} - waiting)
             book.process_bar(state, instrument_map, session, marks, ts, ts, effects)
 
         marks = _marks_at(prepared, index, state.positions)
@@ -165,8 +166,7 @@ def run_backtest(
         exposure[offset] = float(valuation.gross_value / valuation.equity) if valuation.equity > 0 else 0.0
 
         seen_events = len(effects.events)
-        no_session = {symbol for symbol in prepared.traded if not prepared.data[symbol].session[index]}
-        book.end_of_bar(state, ts, effects, closed=no_session)
+        book.end_of_bar(state, ts, effects, closed=waiting)
         if len(effects.events) != seen_events or effects.new_orders:
             valuation = book.valuation(state, marks)  # expiries and liquidation orders change buying power
 
@@ -299,6 +299,16 @@ def _bars_at(prepared: Prepared, index: int, ts: datetime, symbols: Iterable[str
                 float(data.volume[index]),
             )
     return out
+
+
+def _waiting_symbols(prepared: Prepared, index: int, state: AccountState, *, rotation: bool) -> set[str]:
+    """Symbols whose orders wait on this bar: their market holds no session. With ``rotation`` the buys of a
+    rebalance wait together with a sale that cannot be made yet, because it pays for them."""
+    waiting = {symbol for symbol in prepared.traded if not prepared.data[symbol].session[index]}
+    working = [order for order in state.orders.values() if order.is_working]
+    if rotation and any(order.side is Side.SELL and order.symbol in waiting for order in working):
+        waiting |= {order.symbol for order in working if order.side is Side.BUY}
+    return waiting
 
 
 def _marks_at(prepared: Prepared, index: int, symbols: Iterable[str]) -> dict[str, Decimal]:
