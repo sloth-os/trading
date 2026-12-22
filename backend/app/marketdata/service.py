@@ -33,7 +33,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Hasha
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from fractions import Fraction
 from typing import Any, Final, Protocol, cast
 
 import numpy as np
@@ -63,6 +62,7 @@ from app.marketdata.providers.base import (
     UnavailableError,
     UnknownBatchSymbolError,
 )
+from app.marketdata.providers.common import snap_ratio
 from app.marketdata.store import (
     INTERNAL_EXCHANGE,
     MarketStore,
@@ -204,14 +204,6 @@ class OverlapCheck:
     ex_date: date | None = None
 
 
-def _snap_ratio(ratio: float) -> float:
-    """Rounds a measured split ratio to the nearby simple fraction (1.9996 becomes 2, 0.1001 becomes 1/10)."""
-    simple = Fraction(ratio).limit_denominator(20)
-    if simple > 0 and abs(float(simple) / ratio - 1.0) <= 0.005:
-        return float(simple)
-    return ratio
-
-
 def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
     """Detects a rewritten history.
 
@@ -238,7 +230,7 @@ def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
     if not common or not math.isfinite(ratio) or ratio <= 0 or abs(math.log(ratio)) < math.log1p(MIN_SPLIT_CHANGE):
         return OverlapCheck(VERDICT_MISMATCH)
     ex_date = epoch_to_date(int(stored.ts[in_stored[rewritten]])) if rewritten < len(same) else None
-    return OverlapCheck(VERDICT_SPLIT, ratio=_snap_ratio(ratio), ex_date=ex_date)
+    return OverlapCheck(VERDICT_SPLIT, ratio=snap_ratio(ratio), ex_date=ex_date)
 
 
 def adjust_for_splits(bars: BarData, splits: Iterable[ActionData]) -> BarData:

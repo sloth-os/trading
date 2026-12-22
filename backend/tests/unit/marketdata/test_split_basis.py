@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from app.core.config import Settings
 from app.db.base import Base
@@ -22,7 +24,7 @@ from app.marketdata.providers.base import (
     Capability,
     UnavailableError,
 )
-from app.marketdata.service import MarketDataService, restate_dividends, without_known_splits
+from app.marketdata.service import MarketDataService, compare_overlap, restate_dividends, without_known_splits
 from app.marketdata.store import MarketStore
 from app.marketdata.types import ActionData, BarData, InstrumentRef, date_to_epoch
 
@@ -327,3 +329,31 @@ async def test_a_silent_source_is_asked_last_for_a_while(
     second.errors["quotes"] = UnavailableError("timed out")
     clock.advance(1)
     assert (await service.quotes(["AAPL"], max_age=0))["AAPL"].source == "first"
+
+
+@given(
+    ratio=st.sampled_from(
+        [1.5, 2, 3, 4, 5, 7, 10, 15, 20, 25, 50, 1 / 2, 1 / 3, 1 / 8, 1 / 10, 1 / 15, 1 / 25, 1 / 40]
+    ),
+    base=st.floats(0.8, 900),
+    moves=st.lists(st.floats(-0.08, 0.08), min_size=10, max_size=10),
+    ex_index=st.none() | st.integers(1, 9),
+)
+def test_a_split_is_measured_exactly_from_prices_rounded_to_cents(
+    ratio: float, base: float, moves: list[float], ex_index: int | None
+) -> None:
+    """The ratio multiplies share counts, so rounding noise must not end up in it."""
+    days = get_calendar("XNYS").sessions_between(date(2026, 12, 1), date(2026, 12, 14))[:10]
+    traded = [
+        base * max(1.0, ratio, 1 / ratio) * float(np.prod([1 + move for move in moves[: n + 1]])) for n in range(10)
+    ]
+    rows = [(date_to_epoch(day), price) for day, price in zip(days, traded, strict=True)]
+    first_new = 10 if ex_index is None else ex_index
+    stored = [(ts, price if n < first_new else price / ratio) for n, (ts, price) in enumerate(rows)]
+
+    def series(values: list[tuple[int, float]]) -> BarData:
+        return BarData.from_rows("X", [(ts, *[round(price, 2)] * 4, 1.0) for ts, price in values])
+
+    check = compare_overlap(series(stored), series([(ts, price / ratio) for ts, price in rows]))
+    assert (check.verdict, check.ratio) == ("split", pytest.approx(ratio, rel=1e-12))
+    assert check.ex_date == (None if ex_index is None else days[ex_index])

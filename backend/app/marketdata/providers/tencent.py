@@ -27,7 +27,6 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from fractions import Fraction
 from statistics import median
 from string import capwords
 from typing import ClassVar, Final, NamedTuple
@@ -54,6 +53,7 @@ from app.marketdata.providers.common import (
     parse_float,
     parse_iso_instant,
     parse_positive,
+    snap_ratio,
 )
 from app.marketdata.symbols import guess_asset_class
 from app.marketdata.types import ActionData, BarData, InstrumentRef, QuoteData, SearchHit, date_to_epoch
@@ -323,21 +323,6 @@ def parse_kline(payload: object, code: str, period: str) -> list[KlineRow]:
 
 
 # ---------------------------------------------------------------------------------------------- splits
-
-
-def snap_ratio(ratio: float) -> float:
-    """The simple split ratio next to a measured one (``6.98`` is 7, ``0.1251`` is 1/8, ``1.499`` is 3/2,
-    ``1.0498`` is 21/20) or, when there is none within 0.5 %, the measured value with four decimals: the
-    factor of a spin-off."""
-    size = ratio if ratio >= 1 else 1 / ratio
-    candidates = [Fraction(size).limit_denominator(4)]
-    if 1 < size < 1.3:  # stock dividends: one new share for every n held
-        held = round(1 / (size - 1))
-        candidates.append(Fraction(held + 1, held))
-    best = float(min(candidates, key=lambda candidate: abs(float(candidate) - size)))
-    if abs(best / size - 1) > 0.005:
-        return round(ratio, 4)
-    return best if ratio >= 1 else 1 / best
 
 
 @dataclass(frozen=True, slots=True)

@@ -14,6 +14,7 @@ import unicodedata
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from typing import Final
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
@@ -98,6 +99,21 @@ def parse_positive(value: object) -> float | None:
     """A strictly positive price, or ``None`` (vendors write a missing price as ``0`` or as text)."""
     number = parse_float(value)
     return number if number is not None and number > 0 else None
+
+
+def snap_ratio(ratio: float) -> float:
+    """The simple split ratio next to a measured one (``6.98`` is 7, ``0.1251`` is 1/8, ``1.499`` is 3/2,
+    ``1.0498`` is 21/20) or, when there is none within 0.5 %, the measured value with four decimals: the
+    factor of a spin-off."""
+    size = ratio if ratio >= 1 else 1 / ratio
+    candidates = [Fraction(size).limit_denominator(4)]
+    if 1 < size < 1.3:  # stock dividends: one new share for every n held
+        held = round(1 / (size - 1))
+        candidates.append(Fraction(held + 1, held))
+    best = float(min(candidates, key=lambda candidate: abs(float(candidate) - size)))
+    if abs(best / size - 1) > 0.005:
+        return round(ratio, 4)
+    return best if ratio >= 1 else 1 / best
 
 
 # ------------------------------------------------------------------------------------------- timestamps
