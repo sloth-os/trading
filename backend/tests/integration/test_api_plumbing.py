@@ -89,6 +89,8 @@ async def test_security_headers_and_request_ids(client: ApiClient) -> None:
     assert policy["script-src"] == "'self'"  # no inline or third-party scripts
     assert policy["frame-ancestors"] == "'none'" and policy["object-src"] == "'none'"
     assert policy["connect-src"] == "'self'"
+    assert policy["base-uri"] == "'none'"  # injected markup cannot redirect the relative addresses of the page
+    assert headers["cross-origin-resource-policy"] == "same-origin"
     request_id = headers["x-request-id"]
     assert request_id != "bad id\twith spaces" and len(request_id) == 16
     assert (await client.get(f"{API}/meta")).headers["x-request-id"] != request_id

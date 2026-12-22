@@ -47,7 +47,7 @@ CONTENT_SECURITY_POLICY: Final = "; ".join(
         "connect-src 'self'",
         "worker-src 'self' blob:",
         "object-src 'none'",
-        "base-uri 'self'",
+        "base-uri 'none'",
         "form-action 'self'",
         "frame-ancestors 'none'",
     ]
@@ -62,7 +62,7 @@ _DOCS_CONTENT_SECURITY_POLICY: Final = "; ".join(
         "font-src 'self' data: https://fonts.gstatic.com",
         "worker-src 'self' blob:",
         "object-src 'none'",
-        "base-uri 'self'",
+        "base-uri 'none'",
         "frame-ancestors 'none'",
     ]
 )
@@ -105,6 +105,7 @@ class RequestContextMiddleware:
                 headers["Referrer-Policy"] = "no-referrer"
                 headers["Content-Security-Policy"] = csp
                 headers["Cross-Origin-Opener-Policy"] = "same-origin"
+                headers["Cross-Origin-Resource-Policy"] = "same-origin"
                 headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(), payment=()"
                 if self._hsts:
                     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"

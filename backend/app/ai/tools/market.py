@@ -42,7 +42,7 @@ async def search_symbols(ctx: ToolContext, args: SearchSymbolsArgs) -> dict[str,
         "results": [
             {
                 "symbol": hit.symbol,
-                "name": hit.name[:80],
+                "name": untrusted(hit.name, limit=80),
                 "asset_class": hit.asset_class,
                 "exchange": hit.exchange,
                 "currency": hit.currency,
@@ -286,7 +286,7 @@ async def get_fundamentals(ctx: ToolContext, args: GetFundamentalsArgs) -> dict[
     financials = await ctx.market.financials(instrument.symbol)
     return {
         "symbol": instrument.symbol,
-        "name": instrument.name[:80],
+        "name": untrusted(instrument.name, limit=80),
         "asset_class": instrument.asset_class,
         "notice": UNTRUSTED_NOTICE,
         "profile": scalar_figures(profile),
