@@ -325,7 +325,7 @@ async def test_leaving_before_and_after_the_start(user_client: ApiClient, other_
 
     joined = await join(other_client, created["id"])
     await step(user_client, created["world_id"])
-    await submit(other_client, joined["account_id"], qty="200")
+    await submit(other_client, joined["account_id"], qty="100")
     await step(user_client, created["world_id"])
     held = (await other_client.get(f"{API}/accounts/{joined['account_id']}")).json()
     assert (await other_client.post(f"{path}/leave")).status_code == 204

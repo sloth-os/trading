@@ -51,7 +51,11 @@ async def submit(client: ApiClient, account_id: int, **order: Any) -> dict[str, 
 
 
 async def create_competition(client: ApiClient, **fields: Any) -> dict[str, Any]:
-    """A private competition on a generated market of its own: ten sessions from 6 to 17 March 2023."""
+    """A private competition on a generated market of its own: ten sessions from 6 to 17 March 2023.
+
+    Its prices are new every time: ``SYMBOL`` costs between about 15 and 800, so 100 units are what the starting
+    cash always pays for.
+    """
     body = {
         "name": "Spring cup",
         "market": "generated",
