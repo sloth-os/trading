@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import math
+import multiprocessing
+import time
 from concurrent.futures import Future
 from datetime import UTC, date, datetime
 from typing import Any
@@ -299,3 +302,38 @@ def test_issue_round_trip_for_the_api() -> None:
     error = InvalidStrategy([Issue("warning", "$.risk", "no stop"), Issue("error", "$.universe", "empty")])
     assert [item["level"] for item in error.details["issues"]] == ["warning", "error"]
     assert [item["field"] for item in error.details["fields"]] == ["$.universe"]
+
+
+async def test_a_cancelled_search_ends_at_once_and_leaves_no_worker_behind() -> None:
+    # Eight trials of many seconds each: the first batch would keep a worker busy for minutes.
+    slow = {
+        **TREND,
+        "indicators": {
+            "fast_ma": " + ".join(f"pct_rank(close * (fast + {k}), 2400)" for k in range(5)),
+            "slow_ma": "sma(close, slow)",
+        },
+    }
+    symbols = [f"S{n}" for n in range(12)]
+    bars = {symbol: wave_bars(symbol, date(2000, 1, 3), 6000) for symbol in symbols}
+    config = {
+        "backtest": {"start": "2012-01-02", "end": "2022-01-03", "symbols": symbols, "benchmark": None},
+        "params": {"fast": {"min": 1, "max": 8, "step": 1}},
+    }
+    control = SearchControl(budget_seconds=3600)
+    data = RunData(bars=bars)
+    before = set(multiprocessing.active_children())
+    search = asyncio.create_task(asyncio.to_thread(run_search, slow, config, data, 1, control))
+    for _ in range(400):
+        await asyncio.sleep(0.05)
+        if set(multiprocessing.active_children()) - before:
+            break
+    await asyncio.sleep(3)
+    assert not search.done()
+    asked = time.monotonic()
+    control.cancel()
+    with pytest.raises(BacktestCancelled):
+        await search
+    assert time.monotonic() - asked < 3
+    for worker in set(multiprocessing.active_children()) - before:
+        worker.join(5)
+        assert not worker.is_alive()

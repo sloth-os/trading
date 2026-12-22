@@ -199,3 +199,17 @@ async def test_three_failed_runs_stop_the_bot_and_notify_the_owner(
     monkeypatch.setattr(bots, "_evaluate", healthy)
     resumed = await user_client.patch(f"{API}/deployments/{bot['id']}", json={"status": "active"})
     assert resumed.json()["status"] == "active" and resumed.json()["consecutive_failures"] == 0
+
+
+async def test_a_text_that_is_no_symbol_is_refused(user_client: ApiClient) -> None:
+    strategy = await create_strategy(user_client)
+    account = (await user_client.post(f"{API}/accounts", json={"name": "Desk", "world_id": 1})).json()
+    body = {"name": "Bot", "strategy_id": strategy["id"], "account_id": account["id"]}
+    response = await user_client.post(f"{API}/deployments", json=body | {"symbols": ["not a symbol!"]})
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "invalid_symbols"
+    created = (
+        await user_client.post(f"{API}/deployments", json=body | {"symbols": ["SYN-ALFA"], "active": False})
+    ).json()
+    response = await user_client.patch(f"{API}/deployments/{created['id']}", json={"symbols": ["!!"]})
+    assert response.status_code == 422, response.text

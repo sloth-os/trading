@@ -16,7 +16,7 @@ import math
 import random
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import Executor, Future, as_completed
+from concurrent.futures import FIRST_COMPLETED, Executor, Future, wait
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -36,6 +36,8 @@ from app.quant.spec import BacktestConfig, OptimizationConfig, ParamRange, Strat
 TOP_CANDIDATES = 10
 #: Parameter sets per executor task (the bars are pickled once per task).
 TRIAL_BATCH = 8
+#: How often a search looks for a request to stop while trials are running.
+CANCEL_POLL_SECONDS = 0.5
 MAX_VALUES_PER_PARAM = 2000
 FEW_TRADES = 30
 SHORT_SAMPLE_BARS = 5 * 252
@@ -451,10 +453,13 @@ def _evaluate(
     }
     results: dict[int, list[Trial]] = {}
     try:
-        for future in as_completed(futures):
+        pending = set(futures)
+        while pending:
+            finished, pending = wait(pending, timeout=CANCEL_POLL_SECONDS, return_when=FIRST_COMPLETED)
             check()
-            results[futures[future]] = future.result()
-            advance(len(chunks[futures[future]]))
+            for future in finished:
+                results[futures[future]] = future.result()
+                advance(len(chunks[futures[future]]))
     except BaseException:
         for future in futures:
             future.cancel()

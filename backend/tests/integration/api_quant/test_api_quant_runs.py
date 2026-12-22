@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from app.api.state import AppContext
@@ -187,3 +189,30 @@ async def test_optimization_of_an_unsaved_spec_and_refused_requests(user_client:
     assert strategy["version"] == 1 and strategy["name"] == "Crossover"
     versions = (await user_client.get(f"{API}/strategies/{strategy['id']}/versions")).json()["items"]
     assert versions[0]["source"] == "optimizer"
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"slippage_bps": -500},  # every fill better than the market
+        {"commission": {"kind": "percent", "rate": -1}},
+        {"slippage_bps": "abc"},
+        {"slippage_bps": "1e999999"},
+        {"commission": {"kind": "weird", "rate": 1}},
+        {"initial_margin": 0},
+        {"no_such_setting": 1},
+    ],
+)
+async def test_runs_check_their_account_settings_like_an_account(user_client: ApiClient, rules: dict[str, Any]):
+    config = BACKTEST_CONFIG | {"settings": rules, "account_kind": "margin"}
+    for path, body in (("backtests", config), ("optimizations", {"backtest": config})):
+        response = await user_client.post(f"{API}/{path}", json={"spec": spec(), "config": body})
+        assert response.status_code == 422, (path, response.text)
+        assert response.json()["error"]["code"] == "invalid_settings"
+
+
+async def test_a_run_on_a_text_that_is_no_symbol_is_refused(user_client: ApiClient):
+    config = BACKTEST_CONFIG | {"symbols": ["not a symbol!"]}
+    for path, body in (("backtests", config), ("optimizations", {"backtest": config})):
+        response = await user_client.post(f"{API}/{path}", json={"spec": spec(), "config": body})
+        assert response.status_code == 422, (path, response.text)

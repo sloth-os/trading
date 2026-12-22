@@ -107,6 +107,13 @@ class SharedDataExecutor(Executor):
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         self._pool.shutdown(wait=wait, cancel_futures=cancel_futures)
 
+    def terminate(self) -> None:
+        """Stop the worker processes at once; the results of running trials are lost."""
+        workers = list((self._pool._processes or {}).values())
+        self._pool.shutdown(wait=False, cancel_futures=True)
+        for worker in workers:
+            worker.kill()
+
 
 class SearchControl:
     """Shared between the event loop and the thread coordinating an optimization."""
@@ -141,7 +148,7 @@ def run_search(
     """Run an optimization, fanning the trials out to ``workers`` processes. Blocking: call in a thread.
 
     Raises :class:`~app.quant.BacktestCancelled` when ``control`` asks to stop (cancel or time budget);
-    trial batches already running finish in the background and their results are dropped.
+    the worker processes are stopped with it.
     """
     executor = SharedDataExecutor(workers, data)
     finished = False
@@ -160,6 +167,9 @@ def run_search(
         )
         finished = True
     finally:
-        executor.shutdown(wait=finished, cancel_futures=not finished)
+        if finished:
+            executor.shutdown()
+        else:
+            executor.terminate()
     document: dict[str, Any] = json_safe(result.to_dict())
     return document

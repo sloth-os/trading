@@ -9,15 +9,17 @@ the simulator's order service like anybody else's orders, tagged ``source = bot`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, utcnow
@@ -25,6 +27,7 @@ from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
 from app.core.money import ZERO
 from app.db.models.quant import Deployment, DeploymentRun
+from app.db.models.sim import LIVE_WORLD_ID, Account
 from app.db.session import Database
 from app.engine import book
 from app.engine.types import InstrumentInfo, OrderRequest
@@ -33,13 +36,16 @@ from app.marketdata.types import BarData, epoch_to_date
 from app.quant import (
     Decision,
     OrderIntent,
+    Prepared,
     SpecError,
     StrategyRunner,
     expected_proceeds,
     portfolio_view,
     to_order_request,
 )
+from app.quant.expr import EvaluationStopped
 from app.sim.automation import AutomationContext
+from app.sim.guard import KeyedLocks
 from app.sim.mapping import instrument_info, load_state
 from app.sim.market_view import WorldMarket
 from app.sim.orders import OrderRejected
@@ -65,6 +71,11 @@ AUTOMATION_KIND: Final = "bot"
 MAX_CONSECUTIVE_FAILURES: Final = 3
 _FUNDS_REJECTIONS: Final = frozenset({"insufficient_buying_power", "insufficient_funds"})
 _LOG_MAX: Final = 8000
+#: Live bots evaluated at the same time, and the longest evaluation of one bot's rules.
+_LIVE_CONCURRENCY: Final = 4
+_EVALUATION_SECONDS: Final = 30.0
+#: A symbol whose last bar is older than this has stopped trading: its next bar is not waited for.
+_ENDED_AFTER: Final = timedelta(days=7)
 
 DeploymentStatus = Literal["active", "paused", "stopped"]
 Notify = Callable[[int, str, str, str, int], Awaitable[None]]
@@ -130,7 +141,10 @@ def _name(value: str) -> str:
 def _symbols(values: Sequence[str] | None) -> list[str]:
     out: list[str] = []
     for raw in values or ():
-        symbol = normalize_symbol(str(raw))
+        try:
+            symbol = normalize_symbol(str(raw))
+        except ValueError:
+            raise ValidationFailed(f"{str(raw)[:40]!r} is not a symbol.", code="invalid_symbols") from None
         if symbol and symbol not in out:
             out.append(symbol)
     return out
@@ -157,16 +171,19 @@ class BotService:
         self._notify = notify
         self._retry_seconds = live_retry_seconds
         self._retry_window = live_retry_window_seconds
-        self._locks: dict[int, asyncio.Lock] = {}
+        self._locks = KeyedLocks()
         self._retries: dict[int, asyncio.Task[None]] = {}
+        #: Live-world evaluations in progress; they outlive the hook call that started them.
+        self._live_runs: set[asyncio.Task[None]] = set()
+        self._live_slots = asyncio.Semaphore(_LIVE_CONCURRENCY)
 
     @property
     def mode(self) -> Literal["sync", "async"]:
         return "sync"
 
     async def stop(self) -> None:
-        """Cancel the pending live-world retries."""
-        tasks = list(self._retries.values())
+        """Cancel the live-world evaluations and their pending retries."""
+        tasks = [*self._live_runs, *self._retries.values()]
         self._retries.clear()
         for task in tasks:
             task.cancel()
@@ -314,8 +331,13 @@ class BotService:
 
         Only an ``active`` bot holds the account's automation slot: activating claims it (409
         ``automation_active`` when taken), pausing and stopping give it back. ``cancel_orders`` also
-        cancels the orders the bot still has working.
+        cancels the orders the bot still has working. A run in progress is waited for, so nothing is
+        ordered after the call has returned.
         """
+        async with self._lock(deployment_id):
+            return await self._update(user_id, deployment_id, changes)
+
+    async def _update(self, user_id: int, deployment_id: int, changes: DeploymentUpdate) -> Deployment:
         row = await self.get(user_id, deployment_id)
         values: dict[str, Any] = {}
         if changes.name is not None:
@@ -355,16 +377,20 @@ class BotService:
 
     async def delete(self, user_id: int, deployment_id: int, *, cancel_orders: bool = True) -> None:
         """Delete a bot and its run history, giving the account back."""
-        row = await self.get(user_id, deployment_id)
-        await self._sim.automation.release(row.account_id, AUTOMATION_KIND, row.id)
-        self._drop_retry(row.id)
-        if cancel_orders:
-            await self._sim.automation.cancel_automation_orders(
-                row.account_id, user_id=user_id, source_ref=source_ref(row.id)
-            )
-        async with self._db.write_session() as session:
-            await session.delete(await self._owned(session, user_id, deployment_id))
-        self._locks.pop(deployment_id, None)
+        async with self._lock(deployment_id):
+            row = await self.get(user_id, deployment_id)
+            await self._sim.automation.release(row.account_id, AUTOMATION_KIND, row.id)
+            self._drop_retry(row.id)
+            if cancel_orders:
+                await self._sim.automation.cancel_automation_orders(
+                    row.account_id, user_id=user_id, source_ref=source_ref(row.id)
+                )
+            async with self._db.write_session() as session:
+                await session.delete(await self._owned(session, user_id, deployment_id))
+
+    def _lock(self, deployment_id: int) -> contextlib.AbstractAsyncContextManager[None]:
+        """Held while a bot is evaluated or changed. Taken before any lock of the simulator."""
+        return self._locks.hold(deployment_id)
 
     def _drop_retry(self, deployment_id: int) -> None:
         task = self._retries.pop(deployment_id, None)
@@ -402,11 +428,56 @@ class BotService:
                     .order_by(Deployment.id)
                 )
             )
+        if ctx.world.is_live:
+            # The bots of all users: they run on when the simulator stops waiting for this call.
+            started = [self._start_live(deployment_id, ctx.world, ctx.bar_ts) for deployment_id in ids]
+            if started:
+                await asyncio.wait(started)
+            return
         for deployment_id in ids:
-            try:
-                await self._run(deployment_id, ctx.world, ctx.bar_ts, manual=False)
-            except _BarsPending:
-                self._schedule_retry(deployment_id, ctx.world.id, ctx.bar_ts)
+            await self._run(deployment_id, ctx.world, ctx.bar_ts, manual=False)
+
+    async def resume_live(self) -> None:
+        """After a start: evaluate the last session of the live world for the active bots that have not
+        been evaluated on it (the process ended while they waited for its bars), as long as those retries
+        would still be running."""
+        view = await self._sim.worlds.view(None, LIVE_WORLD_ID)
+        info = None
+        if view.last_session is not None:
+            info = self._sim.market_data.calendar(view.calendar).session(view.last_session)
+        if info is None or view.now - info.close > timedelta(seconds=self._retry_window):
+            return
+        bar_ts = day_start(info.day)
+        async with self._db.read_session() as session:
+            missed = await session.scalars(
+                select(Deployment.id)
+                .join(Account, Account.id == Deployment.account_id)
+                .where(
+                    Account.world_id == LIVE_WORLD_ID,
+                    Account.status == "active",
+                    Deployment.status == "active",
+                    or_(Deployment.last_run_ts.is_(None), Deployment.last_run_ts < bar_ts),
+                )
+                .order_by(Deployment.id)
+            )
+            ids = list(missed)
+        for deployment_id in ids:
+            self._start_live(deployment_id, view, bar_ts)
+
+    def _start_live(self, deployment_id: int, view: WorldView, bar_ts: datetime) -> asyncio.Task[None]:
+        task = asyncio.create_task(self._live_run(deployment_id, view, bar_ts), name=f"bot-live-{deployment_id}")
+        self._live_runs.add(task)
+        task.add_done_callback(self._live_runs.discard)
+        return task
+
+    async def _live_run(self, deployment_id: int, view: WorldView, bar_ts: datetime) -> None:
+        try:
+            async with self._live_slots:
+                await self._run(deployment_id, view, bar_ts, manual=False)
+        except _BarsPending:
+            self._schedule_retry(deployment_id, view.id, bar_ts)
+        except Exception:
+            log.exception("bot %s: the evaluation of %s failed", deployment_id, bar_ts.date())
 
     def _schedule_retry(self, deployment_id: int, world_id: int, bar_ts: datetime) -> None:
         self._drop_retry(deployment_id)
@@ -428,7 +499,8 @@ class BotService:
             view = await self._sim.worlds.view(None, world_id)
             final = asyncio.get_running_loop().time() >= deadline
             try:
-                await self._run(deployment_id, view, bar_ts, manual=False, give_up=final)
+                async with self._live_slots:
+                    await self._run(deployment_id, view, bar_ts, manual=False, give_up=final)
                 return
             except _BarsPending:
                 continue
@@ -441,8 +513,7 @@ class BotService:
         Raises :class:`_BarsPending` in the live world while the bar of ``bar_ts`` is incomplete, unless
         ``manual`` or ``give_up`` (then the run is recorded as skipped).
         """
-        lock = self._locks.setdefault(deployment_id, asyncio.Lock())
-        async with lock:
+        async with self._lock(deployment_id):
             async with self._db.read_session() as session:
                 row = await session.get(Deployment, deployment_id)
             if row is None or row.status != "active":
@@ -467,8 +538,9 @@ class BotService:
             if manual:
                 outcome.signals["manual"] = True
             run, errored = await self._record(deployment_id, bar_ts, started, outcome, failed=failed, manual=manual)
+            if errored:
+                await self._sim.automation.release(row.account_id, AUTOMATION_KIND, deployment_id)
         if errored:
-            await self._sim.automation.release(row.account_id, AUTOMATION_KIND, deployment_id)
             await self._notify(
                 row.user_id,
                 "bot_error",
@@ -539,6 +611,15 @@ class BotService:
                 instruments[symbol] = dataclasses.replace(instrument_info(ref), symbol=symbol)
         return bars, instruments
 
+    @staticmethod
+    async def _late_symbols(market: WorldMarket, bars: Mapping[str, BarData], day: date) -> list[str]:
+        """Traded and reference symbols whose market had a session on ``day`` but whose bar is not there."""
+        behind = [symbol for symbol, series in bars.items() if day - _ENDED_AFTER <= (series.last_date or day) < day]
+        refs = await market.resolve_many(behind) if behind else {}
+        return sorted(
+            symbol for symbol in behind if symbol in refs and market.calendar_for(refs[symbol]).is_session(day)
+        )
+
     async def _evaluate(
         self,
         row: Deployment,
@@ -554,14 +635,12 @@ class BotService:
         bars, instruments = await self._bars(market, runner, bar_ts)
         day = bar_ts.date()
         if view.is_live:
-            late = sorted(
-                symbol for symbol in runner.traded_symbols if symbol in bars and (bars[symbol].last_date or day) < day
-            )
+            late = await self._late_symbols(market, bars, day)
             if late and wait_for_bars:
                 raise _BarsPending(late)
             if late:
                 return _Outcome("skipped", {}, [], ["The final daily bar is not available for: " + ", ".join(late)])
-        prepared = runner.prepare(bars)
+        prepared = await _prepare(runner, bars)
         index = prepared.index_at_or_before(day)
         if index < 0 or epoch_to_date(int(prepared.ts[index])) != day:
             return _Outcome("skipped", {}, [], [f"No traded symbol has a bar on {day.isoformat()}."])
@@ -576,13 +655,15 @@ class BotService:
         lines.extend(decision.notes)
         order_ids: list[int] = []
         rejections: list[dict[str, Any]] = []
-        # Scheduled runs are idempotent per bar; a manual run gets order ids of its own.
+        # Scheduled runs are idempotent per bar and symbol (a decision has at most one intent per symbol),
+        # also when a repeated run decides on less because some orders are there already. A manual run gets
+        # order ids of its own.
         key = f"bot-{row.id}-{int(bar_ts.timestamp())}"
         if manual:
             key = f"{key}-m{int(started.timestamp())}"
         accepted_sell = False
         proceeds = ZERO
-        for number, intent in enumerate(decision.intents):
+        for intent in decision.intents:
             request = to_order_request(
                 intent,
                 instruments.get(intent.symbol) or InstrumentInfo(intent.symbol),
@@ -590,7 +671,7 @@ class BotService:
                 source="bot",
                 source_ref=source_ref(row.id),
             )
-            result = await self._submit(row, intent, request, f"{key}-{number}", proceeds)
+            result = await self._submit(row, intent, request, f"{key}-{intent.symbol}", proceeds)
             if isinstance(result, int):
                 order_ids.append(result)
                 accepted_sell = accepted_sell or intent.side == "sell"
@@ -633,9 +714,20 @@ class BotService:
             )
         except OrderRejected as exc:
             return {**described, "reason": exc.reason, "order_id": exc.order_id}
-        except (NotFound, ValidationFailed, Conflict) as exc:
+        except AppError as exc:
             return {**described, "reason": exc.code, "order_id": None}
         return result.order.id
+
+
+async def _prepare(runner: StrategyRunner, bars: Mapping[str, BarData]) -> Prepared:
+    """Evaluate the strategy's series in a thread, within a time budget: rules can be slow."""
+    deadline = time.monotonic() + _EVALUATION_SECONDS
+    try:
+        return await asyncio.to_thread(runner.prepare, bars, should_stop=lambda: time.monotonic() > deadline)
+    except EvaluationStopped:
+        raise AppError(
+            f"The rules could not be evaluated within {_EVALUATION_SECONDS:.0f} seconds.", code="strategy_too_slow"
+        ) from None
 
 
 def _next_state(

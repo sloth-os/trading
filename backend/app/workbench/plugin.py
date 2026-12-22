@@ -42,6 +42,8 @@ async def _start(ctx: AppContext) -> None:
     ctx.services["screener"] = Screener(ctx.db)
     simulator.automation.register(AUTOMATION_KIND, bots)
     ctx.features["quant"] = True
+    if ctx.settings.scheduler_enabled:
+        await bots.resume_live()
 
 
 async def _stop(ctx: AppContext) -> None:

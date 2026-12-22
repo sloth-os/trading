@@ -205,6 +205,16 @@ for each bar date t:
   indicators warm up on bars loaded before the start date. The result lists data warnings (late listings, gaps,
   short histories) and a standing note that a hand-picked universe of today’s listings carries survivorship
   bias.
+* **Mixed calendars** (exchange-traded and 24×7 instruments in one universe): on a weekend or exchange holiday only
+  the 24×7 instruments have a bar. Orders of the others wait for their next session (a `day` order does not expire
+  on such a bar), and a rebalance is postponed to the next bar on which every market is open: a holding is never
+  sold because its market is closed. Holding periods count the symbol’s own bars.
+* **Inside a bar** market orders fill first, at the open; stop, limit and bracket levels are reached afterwards.
+  An exit decided at the close of *t* is therefore filled at the open of *t+1* even when that bar later touches the
+  position’s take-profit.
+* **Financing** (margin interest, borrow fees) is charged for the nights a position is held, from the bar on which
+  it was marked to the next one.
+* **Settings** are checked like those of an account: a run with rules no account could have is refused.
 * **Benchmark**: buy-and-hold of the benchmark symbol on a total-return basis (dividends reinvested), indexed
   to the same starting capital.
 
@@ -265,7 +275,11 @@ A deployment binds one strategy version, a symbol list and parameter values to o
 
 * **Replay worlds**: the bot runs inside every world step, right after the new bar is processed.
 * **Live world**: the bot runs once per session after the close, as soon as the final daily bar of every
-  symbol is available (retrying for up to six hours); 24×7 instruments use the 00:00 UTC bar boundary.
+  symbol it trades or refers to is available (retrying for up to six hours, also after a restart; a symbol without
+  a bar for more than a week has stopped trading and is not waited for); 24×7 instruments use the 00:00 UTC bar
+  boundary. The bots of all users are evaluated independently, so a slow one does not cost the others their session.
+* Orders are idempotent per bot, bar and symbol: a run that is repeated after an interruption places exactly the
+  orders that are still missing. Pausing, stopping or deleting a bot waits for a run in progress.
 * Each run stores what was evaluated (`deployment_runs`: bar time, signal values that fired, intents, resulting
   order ids, rejections), so every bot order can be traced to the rule that produced it.
 * Orders go through normal validation with `source = bot`. A bot never bypasses buying-power or margin rules.
