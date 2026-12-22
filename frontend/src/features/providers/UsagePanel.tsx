@@ -51,7 +51,7 @@ export function UsagePanel() {
   const usage = useUsage(range)
   const data = usage.data
   const totals = (data?.totals ?? {}) as Record<string, number>
-  const series = useMemo(() => (data ? dailyTokens(data.buckets, data.start, data.end) : []), [data])
+  const series = useMemo(() => (data && data.buckets.length > 0 ? dailyTokens(data.buckets, data.start, data.end) : []), [data])
   const byFeature = useMemo(() => sumBy(data?.buckets ?? [], (bucket) => bucket.feature), [data])
   const byModel = useMemo(() => sumBy(data?.buckets ?? [], (bucket) => bucket.model || 'Unknown model'), [data])
   const quota = data?.quota

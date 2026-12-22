@@ -16,6 +16,7 @@ import { DEMO_LABEL } from './ProviderPicker'
 const CAPABILITY_NAMES: Record<string, string> = {
   stream_usage: 'Token usage in streams',
   tools: 'Tool calling',
+  parallel_tools: 'Parallel tool calls',
   json_schema: 'Structured output (JSON schema)',
   json_mode: 'JSON mode',
   strict_tools: 'Strict tool schemas',
@@ -61,7 +62,7 @@ function CapabilityDialog({ provider, report, pending, error, onClose }: { provi
             {probesOf(report).map((probe) => (
               <li key={probe.name} className="flex flex-col gap-1 py-2 sm:flex-row sm:items-start sm:gap-3">
                 <span className="w-56 shrink-0 text-sm font-medium">{capabilityName(probe.name)}</span>
-                <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex min-w-0 flex-col items-start gap-0.5">
                   <Badge tone={probe.passed === true ? 'success' : probe.passed === false ? 'warning' : 'neutral'} icon={probe.passed !== null}>
                     {probe.passed === true ? 'Supported' : probe.passed === false ? 'Not supported' : 'Not determined'}
                   </Badge>
@@ -196,7 +197,7 @@ export function ProvidersPanel({ scope = 'user' }: { scope?: ProviderScope }) {
           </div>
         ) : null}
         {tested ? (
-          <div className="flex flex-col gap-2 px-4 pt-3">
+          <div className="flex flex-col gap-2 px-4 py-3">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-medium">Connection test: {tested.provider.name}</p>
               <Button size="sm" variant="ghost" onClick={() => setTested(null)}>

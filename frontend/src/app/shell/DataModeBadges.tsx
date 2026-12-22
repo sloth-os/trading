@@ -1,3 +1,5 @@
+import { resolveDefaultProvider } from '@/features/providers/ProviderPicker'
+import { useProviders } from '@/features/providers/api'
 import { useEventStreamStatus } from '@/lib/hooks/useEventStream'
 import type { Meta } from '@/lib/api/types'
 import { Badge, Tooltip } from '@/ui'
@@ -11,8 +13,8 @@ export interface DataBadge {
   help: string
 }
 
-/** Which labels apply for the server's data mode and feature flags. */
-export function dataBadges(meta: Pick<Meta, 'data_mode' | 'features'> | undefined): DataBadge[] {
+/** Which labels apply for the server's data mode; `demoAi`: the demo model answers for this user. */
+export function dataBadges(meta: Pick<Meta, 'data_mode'> | undefined, demoAi: boolean): DataBadge[] {
   if (!meta) return []
   const badges: DataBadge[] = []
   if (meta.data_mode === 'synthetic') {
@@ -28,7 +30,7 @@ export function dataBadges(meta: Pick<Meta, 'data_mode' | 'features'> | undefine
           : 'Prices come from public market-data sources and can be delayed or incomplete.',
     })
   }
-  if (meta.features.demo_llm) {
+  if (demoAi) {
     badges.push({ id: 'demo-ai', label: 'Demo AI', tone: 'accent', help: 'AI features answer with a built-in demo model until you add your own model provider in Settings.' })
   }
   return badges
@@ -38,7 +40,8 @@ export function dataBadges(meta: Pick<Meta, 'data_mode' | 'features'> | undefine
 export function DataModeBadges() {
   const meta = useMeta()
   const stream = useEventStreamStatus()
-  const badges = dataBadges(meta.data)
+  const providers = useProviders()
+  const badges = dataBadges(meta.data, resolveDefaultProvider(providers.data ?? [])?.demo === true)
   if (badges.length === 0 && stream !== 'reconnecting') return null
   return (
     <ul aria-label="Data sources" className="hidden items-center gap-1.5 md:flex">

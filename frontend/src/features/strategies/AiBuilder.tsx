@@ -123,6 +123,7 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [stopReason, setStopReason] = useState<string | null>(null)
+  const [demo, setDemo] = useState(false)
   const controller = useRef<AbortController | null>(null)
 
   useEffect(() => () => controller.current?.abort(), [])
@@ -141,7 +142,9 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
     if (refine && route.specField) body[route.specField] = currentSpec
     try {
       for await (const event of postStream('/ai/strategy', body, { signal: abort.signal })) {
-        if (event.event === 'status') {
+        if (event.event === 'message.start') {
+          setDemo((event.data as { provider: { demo?: boolean } }).provider.demo === true)
+        } else if (event.event === 'status') {
           const stage = (event.data as { stage: string }).stage
           setStages((current) => (current[current.length - 1] === stage ? current : [...current, stage]))
         } else if (event.event === 'text.delta') {
@@ -166,7 +169,7 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Card title="Describe the idea" description="A model on your own provider turns the description into a strategy document. It is a draft: review it, then accept it into the editor.">
+      <Card title="Describe the idea" description="Your default model provider turns the description into a strategy document. It is a draft: review it, then accept it into the editor.">
         <form
           className="flex flex-col gap-3"
           onSubmit={(event) => {
@@ -234,6 +237,8 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium text-fg">{draft.spec.name ?? 'Unnamed strategy'}</span>
+              <Badge tone="info">AI-generated</Badge>
+              {demo ? <Badge tone="warning">Demo output</Badge> : null}
               {draftErrors > 0 ? (
                 <Badge tone="danger" icon>
                   {draftErrors} {draftErrors === 1 ? 'error' : 'errors'}
