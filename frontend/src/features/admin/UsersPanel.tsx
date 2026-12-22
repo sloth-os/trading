@@ -1,11 +1,11 @@
-/** Users and roles: search, change a role, disable or enable, set a token allowance, end sessions. */
+/** Users and roles: search, change a role, disable or enable, set a token allowance, end sessions, reset a password. */
 import { useState, type FormEvent } from 'react'
 
 import { useDebounce, useSession } from '@/lib/hooks'
 import { formatCompact } from '@/lib/format'
-import { Badge, Button, Card, DataTable, Dialog, EmptyState, Field, Input, SearchIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
+import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, SearchIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
-import { useAdminUsers, useUserMutations, type AdminUser } from './api'
+import { useAdminUsers, useUserMutations, type AdminUser, type PasswordReset } from './api'
 
 function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; defaultLimit: number | null; onClose: () => void }) {
   const { update } = useUserMutations()
@@ -49,6 +49,56 @@ function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; default
   )
 }
 
+const counted = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`
+
+/** Shows the temporary password, once: it cannot be asked for again. */
+function TemporaryPasswordDialog({ user, reset, onClose }: { user: AdminUser; reset: PasswordReset; onClose: () => void }) {
+  return (
+    <Dialog
+      open
+      modalOnly
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      title={`Temporary password of ${user.username}`}
+      footer={
+        <Button variant="primary" onClick={onClose}>
+          Done
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Callout tone="warning" title="Copy the password now">
+          It is shown only this once. If it is lost, reset the password again.
+        </Callout>
+        <Field label="Temporary password">
+          <Input readOnly value={reset.temporary_password} className="font-mono" onFocus={(event) => event.target.select()} />
+        </Field>
+        <div>
+          <CopyButton text={reset.temporary_password} label="Copy password" />
+        </div>
+        <p className="text-sm">
+          Valid until <Time value={reset.expires_at} />. Give it to {user.username} in a way nobody else can read. After signing in they have to choose a new password.
+        </p>
+        <p className="text-sm text-muted">
+          Ended: {counted(reset.revoked_sessions, 'session')} and {counted(reset.revoked_tokens, 'API token')}.
+        </p>
+        {user.status === 'disabled' ? <Callout tone="info">This account is disabled. Enable it, or {user.username} cannot sign in.</Callout> : null}
+      </div>
+    </Dialog>
+  )
+}
+
+function passwordNote(row: AdminUser) {
+  if (!row.must_change_password || !row.temporary_password_expires_at) return null
+  if (new Date(row.temporary_password_expires_at).getTime() <= Date.now()) return <span className="text-xs text-muted">Temporary password expired</span>
+  return (
+    <span className="text-xs text-muted">
+      Temporary password until <Time value={row.temporary_password_expires_at} />
+    </span>
+  )
+}
+
 export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | null }) {
   const { user: me } = useSession()
   const toast = useToast()
@@ -57,8 +107,9 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
   const q = useDebounce(search.trim(), 300)
   const pager = useCursorPagination(50)
   const users = useAdminUsers({ q, cursor: pager.cursor, limit: pager.limit })
-  const { update, revokeSessions } = useUserMutations()
+  const { update, revokeSessions, resetPassword } = useUserMutations()
   const [limitFor, setLimitFor] = useState<AdminUser | null>(null)
+  const [passwordReset, setPasswordReset] = useState<{ user: AdminUser; reset: PasswordReset } | null>(null)
 
   const setRole = async (row: AdminUser, role: 'admin' | 'user') => {
     const ok = await confirm(
@@ -80,6 +131,20 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
     const ok = await confirm({ title: `Sign ${row.username} out everywhere?`, description: 'All browser sessions of the user end. API tokens keep working.', confirmLabel: 'End sessions', tone: 'danger' })
     if (!ok) return
     revokeSessions.mutate(row.id, { onSuccess: () => toast.success(`Sessions of ${row.username} ended`), onError: (error) => toast.error('Could not end the sessions', error) })
+  }
+  const onResetPassword = async (row: AdminUser) => {
+    const ok = await confirm({
+      title: `Reset the password of ${row.username}?`,
+      description: `${row.username} gets a temporary password, valid for 72 hours, and has to choose a new one after signing in. The current password stops working, every session ends and all API tokens are revoked. Accounts, strategies, bots and agents stay as they are.`,
+      confirmLabel: 'Reset password',
+      tone: 'danger',
+    })
+    if (!ok) return
+    resetPassword.mutate(row.id, { onSuccess: (reset) => setPasswordReset({ user: row, reset }), onError: (error) => toast.error('Could not reset the password', error) })
+  }
+  const closePasswordReset = () => {
+    setPasswordReset(null)
+    resetPassword.reset() // forgets the answer
   }
 
   const columns: Column<AdminUser>[] = [
@@ -110,6 +175,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
               Locked until <Time value={row.locked_until} />
             </span>
           ) : null}
+          {passwordNote(row)}
         </span>
       ),
     },
@@ -121,7 +187,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
   return (
     <Card
       title="Users"
-      description="Everyone with an account on this server. You cannot change your own role or disable yourself."
+      description="Everyone with an account on this server. You cannot change your own role, disable yourself or reset your own password here."
       actions={
         <div className="w-56">
           <Input
@@ -156,12 +222,14 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
             { label: row.role === 'admin' ? 'Remove administrator rights' : 'Make administrator', disabled: self, onSelect: () => void setRole(row, row.role === 'admin' ? 'user' : 'admin') },
             { label: 'Set daily token allowance', onSelect: () => setLimitFor(row) },
             { label: 'Sign out everywhere', onSelect: () => void signOut(row) },
+            { label: 'Reset password', disabled: self || resetPassword.isPending, onSelect: () => void onResetPassword(row) },
             row.status === 'active' ? { label: 'Disable', tone: 'danger' as const, disabled: self, onSelect: () => void setStatus(row, 'disabled') } : { label: 'Enable', disabled: self, onSelect: () => void setStatus(row, 'active') },
           ]
         }}
         pagination={pager.bind(users.data, users.isFetching)}
       />
       {limitFor ? <LimitDialog user={limitFor} defaultLimit={defaultLimit} onClose={() => setLimitFor(null)} /> : null}
+      {passwordReset ? <TemporaryPasswordDialog user={passwordReset.user} reset={passwordReset.reset} onClose={closePasswordReset} /> : null}
     </Card>
   )
 }

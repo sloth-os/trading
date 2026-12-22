@@ -4,7 +4,7 @@ import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 import { RouteError } from './ErrorBoundary'
 import { discoverFeatures } from './discover'
 import { buildRegistry, type FeatureModule, type Registry } from './feature'
-import { RequireAdmin, RequireAnonymous, RequireAuth } from './guards'
+import { RequireAdmin, RequireAnonymous, RequireAuth, RequireTemporaryPassword } from './guards'
 import { NotFoundPage } from './NotFoundPage'
 import { AppShell } from './shell/AppShell'
 import { SettingsLayout } from './shell/SettingsLayout'
@@ -19,6 +19,7 @@ export function buildRoutes(features: readonly FeatureModule[]): { routes: Route
   const featureRoutes = features.flatMap((feature) => feature.routes ?? [])
   const adminRoutes = features.flatMap((feature) => feature.adminRoutes ?? [])
   const publicRoutes = features.flatMap((feature) => feature.publicRoutes ?? [])
+  const passwordChangeRoutes = features.flatMap((feature) => feature.passwordChangeRoutes ?? [])
   // A feature that registers an index route owns the start page; until then the first navigation entry is it.
   const hasIndex = featureRoutes.some((route) => route.index === true)
   const firstSection = registry.settings[0]
@@ -44,6 +45,7 @@ export function buildRoutes(features: readonly FeatureModule[]): { routes: Route
       errorElement: <RouteError />,
       children: [
         { element: <RequireAnonymous />, children: publicRoutes },
+        { element: <RequireTemporaryPassword />, children: passwordChangeRoutes },
         { element: <RequireAuth />, children: [{ path: '/', element: <AppShell registry={registry} />, children: shellChildren }] },
       ],
     },

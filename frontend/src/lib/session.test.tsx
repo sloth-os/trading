@@ -26,7 +26,7 @@ const bob = { user: makeUser({ id: 2, username: 'bob' }), csrf_token: 'token-bob
 
 /** Shows who is signed in and one private read, with the actions the tests need. */
 function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
-  const { status, user, signOut } = useSession()
+  const { status, user, signOut, changePassword } = useSession()
   const stream = useEventStreamStatus()
   const lists = useQuery({
     queryKey: ['watchlists', 'list'],
@@ -39,8 +39,10 @@ function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
       <p>status: {status}</p>
       <p>user: {user?.username ?? 'nobody'}</p>
       <p>stream: {stream}</p>
+      <p>password: {user?.must_change_password ? 'temporary' : 'own'}</p>
       <p>list of: {lists.data?.owner ?? 'nothing'}</p>
       <button onClick={() => signOut().catch(onFailure)}>Sign out</button>
+      <button onClick={() => changePassword('temporary', 'chosen-by-herself').catch(onFailure)}>Change password</button>
       <button onClick={() => void unwrap(api.POST('/api/v1/watchlists', { body: { name: 'New' } })).catch(onFailure)}>Create</button>
     </div>
   )
@@ -141,6 +143,34 @@ describe('session', () => {
     })
     expect(screen.getByText('status: anonymous')).toBeInTheDocument()
     expect(getCsrfToken()).toBeNull()
+  })
+
+  it('opens the event stream only after a temporary password was replaced', async () => {
+    SilentSource.latest = null
+    const { user } = setup((call) => {
+      if (call.path === '/auth/me') return { body: { ...alice, user: { ...alice.user, must_change_password: true } } }
+      if (call.path === '/auth/password') return { body: { revoked: 0 } }
+      return undefined
+    })
+    await screen.findByText('password: temporary')
+    expect(SilentSource.latest).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(await screen.findByText('password: own')).toBeInTheDocument()
+    expect(SilentSource.latest).not.toBeNull()
+    expect(getCsrfToken()).toBe('token-alice')
+  })
+
+  it('notices that another tab signed in with a temporary password', async () => {
+    let temporary = false
+    const { user } = setup((call) => {
+      if (call.path === '/auth/me') return { body: { ...alice, user: { ...alice.user, must_change_password: temporary } } }
+      if (call.method === 'POST') return apiError(403, 'password_change_required', 'Choose a new password before you continue.')
+      return { body: { owner: 'alice' } }
+    })
+    await screen.findByText('list of: alice')
+    temporary = true
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    expect(await screen.findByText('password: temporary')).toBeInTheDocument()
   })
 
   it('signs out an idle tab whose session was revoked: the server ends its event stream', async () => {

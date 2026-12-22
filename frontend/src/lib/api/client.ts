@@ -15,6 +15,7 @@ export const API_BASE = '/api/v1'
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 /** 401 codes that describe the request (wrong password), not the session. */
 const CREDENTIAL_CODES = new Set(['invalid_credentials'])
+const STALE_SESSION_CODES = new Set(['csrf_failed', 'password_change_required'])
 
 type UnauthorizedHandler = (error: ApiError) => void
 
@@ -38,8 +39,9 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): () 
 }
 
 /**
- * Called when a request was refused because its CSRF token is not the session's: another tab of this browser
- * signed in, so the token (and possibly the user) known here is out of date. Returns the removal function.
+ * Called when a request was refused because its CSRF token is not the session's or because the user has to
+ * change a temporary password first: another tab of this browser signed in, so the token (and possibly the user)
+ * known here is out of date. Returns the removal function.
  */
 export function setStaleTokenHandler(handler: (() => void) | null): () => void {
   staleTokenHandler = handler
@@ -67,7 +69,7 @@ export function apiHeaders(method: string, extra?: HeadersInit): Headers {
 export async function failFromResponse(response: Response): Promise<never> {
   const error = await errorFromResponse(response)
   if (error.status === 401 && !CREDENTIAL_CODES.has(error.code)) unauthorizedHandler?.(error)
-  if (error.status === 403 && error.code === 'csrf_failed') staleTokenHandler?.()
+  if (error.status === 403 && STALE_SESSION_CODES.has(error.code)) staleTokenHandler?.()
   throw error
 }
 

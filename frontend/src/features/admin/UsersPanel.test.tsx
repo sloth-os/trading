@@ -12,7 +12,7 @@ import { UsersPanel } from './UsersPanel'
 afterEach(() => vi.unstubAllGlobals())
 
 function makeAdminUser(overrides: Partial<AdminUser> = {}): AdminUser {
-  return { id: 2, username: 'bob', display_name: 'Bob', email: 'bob@example.test', role: 'user', status: 'active', llm_daily_token_limit: null, locked_until: null, created_at: '2026-12-01T10:00:00Z', last_login_at: null, ...overrides } as AdminUser
+  return { id: 2, username: 'bob', display_name: 'Bob', email: 'bob@example.test', role: 'user', status: 'active', llm_daily_token_limit: null, locked_until: null, created_at: '2026-12-01T10:00:00Z', last_login_at: null, must_change_password: false, temporary_password_expires_at: null, ...overrides } as AdminUser
 }
 
 const ME = makeAdminUser({ id: 1, username: 'alice', display_name: 'Alice', role: 'admin' })
@@ -43,6 +43,7 @@ describe('admin user table', () => {
     await userEvent.click(within(alice).getByRole('button'))
     expect(await screen.findByRole('menuitem', { name: 'Remove administrator rights' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('menuitem', { name: 'Disable' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('menuitem', { name: 'Reset password' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('asks before making a user an administrator, then sends the change', async () => {
@@ -58,6 +59,39 @@ describe('admin user table', () => {
     const dialog = await screen.findByRole('alertdialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Make administrator' }))
     await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ role: 'admin' }))
+  })
+
+  it('resets a password after a confirmation and shows the temporary one exactly once', async () => {
+    let waiting = false
+    const calls = renderPanel((call) => {
+      if (call.method === 'GET' && call.path === '/admin/users') {
+        return { body: { items: [ME, makeAdminUser(waiting ? { must_change_password: true, temporary_password_expires_at: '2999-01-04T10:00:00Z' } : {})], next_cursor: null } }
+      }
+      if (call.method === 'POST' && call.path === '/admin/users/2/reset-password') {
+        waiting = true
+        return { body: { temporary_password: 'abcde-fghjk-mnpqr-stuvw', expires_at: '2999-01-04T10:00:00Z', revoked_sessions: 2, revoked_tokens: 1, closed_streams: 1 } }
+      }
+      return undefined
+    })
+    const bob = await rowOf('bob')
+    await userEvent.click(within(bob).getByRole('button'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Reset password' }))
+    const question = await screen.findByRole('alertdialog', { name: 'Reset the password of bob?' })
+    expect(question).toHaveTextContent('all API tokens are revoked')
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+    await userEvent.click(within(question).getByRole('button', { name: 'Reset password' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Temporary password of bob' })
+    expect(within(dialog).getByLabelText('Temporary password')).toHaveValue('abcde-fghjk-mnpqr-stuvw')
+    expect(within(dialog).getByRole('button', { name: 'Copy password' })).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Ended: 2 sessions and 1 API token.')
+    await userEvent.keyboard('{Escape}')
+    expect(dialog).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(document.body.innerHTML).not.toContain('abcde-fghjk')
+    expect(await screen.findByText(/Temporary password until/)).toBeInTheDocument()
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 
   it('clears a user allowance with null and rejects a negative one', async () => {

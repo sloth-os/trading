@@ -103,6 +103,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   })
   const me = query.data ?? null
   const userId = me?.user.id ?? null
+  const mustChangePassword = me?.user.must_change_password ?? false
   // A direct change of user starts the page anew: drafts and open conversations belong to the previous one.
   const [seen, setSeen] = useState({ userId, changes: 0 })
   if (seen.userId !== userId) setSeen({ userId, changes: seen.changes + (seen.userId !== null && userId !== null ? 1 : 0) })
@@ -156,7 +157,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // One event stream per tab while signed in. The server ends the stream of a session that is over, and an
   // EventSource does not tell why it failed: the session is read again, which signs an idle tab out.
   useEffect(() => {
-    if (userId === null) return
+    if (userId === null || mustChangePassword) return // refused until the user has replaced a temporary password
     const unsubscribe = eventStream.onStatus((status) => {
       if (status === 'reconnecting') void refetchMe({ cancelRefetch: false })
     })
@@ -165,7 +166,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       unsubscribe()
       eventStream.stop()
     }
-  }, [userId, queryClient, refetchMe])
+  }, [userId, mustChangePassword, queryClient, refetchMe])
 
   const value = useMemo<SessionValue>(() => {
     const loadAfterAuth = async (raw: unknown): Promise<User> => {
@@ -206,6 +207,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       changePassword: async (currentPassword, newPassword) => {
         const result = await unwrap(api.POST('/api/v1/auth/password', { body: { current_password: currentPassword, new_password: newPassword } }))
+        const current = queryClient.getQueryData<Me | null>(ME_KEY)
+        if (current?.user.must_change_password) putMe({ ...current, user: { ...current.user, must_change_password: false } })
         return result.revoked
       },
       deleteAccount: async (password) => {

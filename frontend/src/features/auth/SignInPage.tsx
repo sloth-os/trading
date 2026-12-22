@@ -65,16 +65,19 @@ export function SignInPage() {
     <AuthLayout
       title="Sign in"
       aside={
-        canRegister ? (
-          <>
-            New here?{' '}
-            <Link to="/register" state={location.state} className="rounded-xs text-accent-text underline-offset-2 hover:underline">
-              Create an account
-            </Link>
-          </>
-        ) : meta.data ? (
-          'Registration is closed on this server. Ask its administrator for an account.'
-        ) : null
+        <div className="flex flex-col gap-2">
+          {canRegister ? (
+            <p>
+              New here?{' '}
+              <Link to="/register" state={location.state} className="rounded-xs text-accent-text underline-offset-2 hover:underline">
+                Create an account
+              </Link>
+            </p>
+          ) : meta.data ? (
+            <p>Registration is closed on this server. Ask its administrator for an account.</p>
+          ) : null}
+          <p>Forgot your password? Ask the administrator of this server for a temporary one.</p>
+        </div>
       }
     >
       <form onSubmit={submit} noValidate className="flex flex-col gap-3" aria-label="Sign in">

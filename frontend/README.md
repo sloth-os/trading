@@ -35,6 +35,7 @@ export default defineFeature({
   routes: [{ path: 'markets', element: <MarketsPage /> }, { path: 'markets/:symbol', element: <SymbolPage /> }],
   adminRoutes: [],                                 // inside the shell, administrators only
   publicRoutes: [],                                // for visitors who are not signed in
+  passwordChangeRoutes: [],                        // the only page open with a temporary password (the auth feature has it)
   nav: [{ id: 'markets', label: 'Markets', to: '/markets', icon: ChartIcon, order: NAV_ORDER.markets }],
   settings: [],                                    // tabs under /settings: { id, label, path, order, element }
   symbolPath: (symbol) => `/markets/${symbol}`,    // turns on the header's symbol search

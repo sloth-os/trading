@@ -27,6 +27,9 @@ export function describeAuthError(error: unknown): FormFailure {
       retryAfter: error.retryAfter,
     }
   }
+  if (error.code === 'temporary_password_expired') {
+    return { title: 'Temporary password expired', message: error.message, tone: 'warning', fields: {}, retryAfter: null }
+  }
   if (error.isRateLimited) {
     const wait = error.retryAfter ? ` Try again in ${formatDuration(error.retryAfter * 1000)}.` : ' Wait a moment and try again.'
     return { title: 'Too many attempts', message: `This address sent too many requests.${wait}`, tone: 'warning', fields: {}, retryAfter: error.retryAfter }

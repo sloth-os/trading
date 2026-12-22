@@ -5,10 +5,11 @@ import { ApiError } from '@/lib/api/errors'
 import { makeUser, renderRoutes } from '@/test/render'
 
 import { buildRegistry, defineFeature } from './feature'
-import { RequireAdmin, RequireAnonymous, RequireAuth } from './guards'
+import { RequireAdmin, RequireAnonymous, RequireAuth, RequireTemporaryPassword } from './guards'
 
 const routes = [
   { element: <RequireAnonymous />, children: [{ path: '/sign-in', element: <p>Sign-in page</p> }] },
+  { element: <RequireTemporaryPassword />, children: [{ path: '/new-password', element: <p>New password page</p> }] },
   {
     element: <RequireAuth />,
     children: [
@@ -48,6 +49,24 @@ describe('route guards', () => {
     const { router } = renderRoutes(routes, { path: '/sign-in', session: { status: 'authenticated', user: makeUser() } })
     expect(router.state.location.pathname).toBe('/')
     expect(screen.getByText('Start page')).toBeInTheDocument()
+  })
+
+  it('opens nothing but the new password page to a user with a temporary password', () => {
+    const user = makeUser({ role: 'admin', must_change_password: true })
+    for (const path of ['/', '/trade?tab=orders', '/admin', '/sign-in', '/new-password']) {
+      const { router, unmount } = renderRoutes(routes, { path, session: { status: 'authenticated', user, isAdmin: true } })
+      expect(router.state.location.pathname).toBe('/new-password')
+      expect(screen.getByText('New password page')).toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('has no new password page for anybody else', () => {
+    const signedIn = renderRoutes(routes, { path: '/new-password', session: { status: 'authenticated', user: makeUser() } })
+    expect(signedIn.router.state.location.pathname).toBe('/')
+    signedIn.unmount()
+    const visitor = renderRoutes(routes, { path: '/new-password', session: { status: 'anonymous', user: null } })
+    expect(visitor.router.state.location.pathname).toBe('/sign-in')
   })
 
   it('keeps non-administrators out of admin routes', () => {

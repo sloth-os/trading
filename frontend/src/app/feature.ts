@@ -71,6 +71,8 @@ export interface FeatureModule {
   adminRoutes?: RouteObject[]
   /** Pages for visitors who are not signed in (sign-in, registration). Signed-in users are sent home. */
   publicRoutes?: RouteObject[]
+  /** The page of a user who signed in with a temporary password; the only one open until they replace it. */
+  passwordChangeRoutes?: RouteObject[]
   /** Sidebar entries. */
   nav?: NavEntry[]
   /** Tabs of the settings area. */

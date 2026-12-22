@@ -7,6 +7,7 @@ import { createKeys, metaKeys } from '@/lib/query'
 
 type Schemas = components['schemas']
 export type AdminUser = Schemas['AdminUserOut']
+export type PasswordReset = Schemas['PasswordResetOut']
 export type Invite = Schemas['InviteOut']
 export type CreatedInvite = Schemas['InviteCreated']
 export type RuntimeSettings = Schemas['RuntimeSettingsOut']
@@ -58,7 +59,12 @@ export function useUserMutations() {
   const revokeSessions = useMutation({
     mutationFn: (id: number): Promise<Schemas['RevokedSessions']> => unwrap(api.POST('/api/v1/admin/users/{user_id}/revoke-sessions', { params: { path: { user_id: id } } })),
   })
-  return { update, revokeSessions }
+  const resetPassword = useMutation({
+    mutationFn: (id: number): Promise<PasswordReset> => unwrap(api.POST('/api/v1/admin/users/{user_id}/reset-password', { params: { path: { user_id: id } } })),
+    onSuccess: refresh,
+    gcTime: 0, // the answer holds a password
+  })
+  return { update, revokeSessions, resetPassword }
 }
 
 export function useInvites(params: { cursor?: string; limit?: number }) {

@@ -50,6 +50,7 @@ describe('sign-in form', () => {
     await waitFor(() => expect(signIn).toHaveBeenCalledWith({ username: 'alice', password: 'correct-horse-battery' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute('href', '/register')
+    expect(screen.getByText('Forgot your password? Ask the administrator of this server for a temporary one.')).toBeInTheDocument()
   })
 
   it('asks for missing fields without calling the server', async () => {
@@ -98,6 +99,17 @@ describe('sign-in form', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(await screen.findByText('Account locked')).toBeInTheDocument()
     expect(screen.getByText(/The account is locked for a while\./)).toBeInTheDocument()
+  })
+
+  it('says that a temporary password has expired', async () => {
+    const user = userEvent.setup()
+    const message = 'This temporary password has expired. Ask the administrator of this server for a new one.'
+    setup(vi.fn().mockRejectedValue(new ApiError({ status: 403, code: 'temporary_password_expired', message })))
+    await user.type(screen.getByLabelText(/User name/), 'alice')
+    await user.type(screen.getByLabelText(/Password/), 'abcde-fghjk-mnpqr-stuvw')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText('Temporary password expired')).toBeInTheDocument()
+    expect(screen.getByText(message)).toBeInTheDocument()
   })
 
   it('blocks further attempts while rate limited', async () => {
