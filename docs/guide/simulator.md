@@ -158,5 +158,5 @@ display name, the account name and these figures, never your positions or orders
 
 Options, futures, extended-hours trading, settlement delay, intraday margin rules, regulatory fees on sales, the minimum equity of a margin account (2,000
 dollars in the United States), trading halts, hard-to-borrow lists, market impact and taxes. Without a settlement delay, money from a sale can be used at once; in
-a real cash account, selling shares before they were paid for leads to a freeze of 90 days. Public quotes can be delayed. Results in a simulator are usually better than in a market, because real orders move
+a real cash account, selling shares before they were paid for can lead to a freeze of 90 days. Public quotes can be delayed. Results in a simulator are usually better than in a market, because real orders move
 prices and real money moves people.

@@ -1,3 +1,30 @@
+# Simulator and quant engine: rules and formulas checked against their sources
+
+Section 1 was written before the platform was designed (December 2026) and is a proposal: how orders could work, after a survey of
+other simulators. Sections 2 to 6 were written on 22 December 2026, after the platform was built. They compare its
+rules and formulas with regulators, papers and documentation, and give test vectors. What the platform does is specified
+in [`03-simulator.md`](../design/03-simulator.md) and [`04-quant.md`](../design/04-quant.md).
+
+## Findings
+
+1. **The formulas are right.** Every measure and indicator that was checked follows a published definition. The platform reproduces the
+   printed example of the Deflated Sharpe Ratio paper (0.9004, 0.9505, 0.9505) and the two printed examples of the
+   minimum backtest length.
+2. **Two defects were found and fixed.** The benchmark in an account's report left out its dividends, although the account
+   receives them, so an account that simply held the index seemed to beat it by the dividend yield every year (section 3.2). And an account's return was
+   annualized after 30 days, which turns a good month into a spectacular year (section 3.3).
+3. **The rule on pattern day trading is gone.** Since 4 June 2026 the 25,000 dollar minimum and the count of day trades no longer exist.
+   An intraday margin requirement replaces them; brokers may phase it in until 20 October 2027. The documentation still named the old rule and was corrected.
+4. **Some simplifications favour the trader and were not written down.** The important ones are the low margin on
+   cheap short positions, the missing settlement delay in cash accounts and the borrow fee on the plain market value. They are now stated in the
+   design document and the user guide.
+5. **The Deflated Sharpe Ratio is a strict test here, not a complete one.** It treats all parameter sets as independent, which makes it
+   harder to pass, but it only knows the tries of one optimization. The probability of backtest overfitting is not computed.
+
+**How to read the marks.** [V]: read on the linked page. [D]: stated by a secondary source only. [I]: our own inference. Verdicts: *same*;
+*simplified* (deliberate, with the place where it is documented); *defect* (with the fix). Line numbers are those of 22 December 2026 in
+`backend/app`; `book.py` and `matching.py` are in `engine`, `metrics.py` and `optimize.py` in `quant`, `functions.py` in `quant/expr`, `snapshots.py` in `sim`.
+
 ## 1. Order lifecycle, order types and fill models
 
 ### 1.1 How mainstream simulators fill orders (survey)
@@ -35,7 +62,7 @@ Lessons that drive the design below:
 |---|---|---|
 | `id` | UUID | Server-generated |
 | `client_order_id` | string <= 128, unique per account | Idempotency key: a repeated submit with the same key returns the existing order |
-| `account_id`, `instrument_id`, `symbol` | | Positions and orders reference the stable `instrument_id`, never the ticker (section 2.9) |
+| `account_id`, `instrument_id`, `symbol` | | Positions and orders reference the stable `instrument_id`, never the ticker |
 | `side` | `buy` / `sell` | The position effect (`buy_to_open`, `sell_to_close`, `sell_to_open`, `buy_to_cover`) is derived at validation time; one order has exactly one effect (no long-to-short flips in one order) |
 | `qty` xor `notional` | Decimal | `notional` only for market DAY orders (fractional) |
 | `type` | `market`, `limit`, `stop`, `stop_limit`, `trailing_stop` | |
@@ -240,7 +267,7 @@ Short positions mirror every inequality. The same four cases apply to OCO pairs.
 | `volume_share` | `p = p_ref x (1 + side_sign x k x (q / V_bar)^2)`, `q <= limit x V_bar` | Zipline `VolumeShareSlippage`: `k = 0.1`, `limit = 0.025` |
 | `sqrt_impact` | `p = p_ref x (1 + side_sign x (h + Y x sigma_d x sqrt(q / ADV)))` | Square-root law of market impact; `sigma_d` = 20-day standard deviation of daily returns, `ADV` = 20-day average daily volume, `Y` in [0.5, 1.0], default 1.0 [documented: Almgren et al. 2005; Toth et al. 2011] |
 
-Worked numbers (also in the generated vectors): `p_ref = 100`, buy. `fixed_bps` 5 -> 100.05. `sqrt_impact` with `h = 2 bps`, `sigma_d = 0.02`, `q = 10,000`, `ADV = 1,000,000`, `Y = 1`: impact = `0.02 x sqrt(0.01) = 0.002` -> fill `100 x (1 + 0.0002 + 0.002) = 100.22`. `volume_share` with `q / V_bar = 0.025`: `0.1 x 0.000625 = 0.0000625` -> 100.00625.
+Worked numbers: `p_ref = 100`, buy. `fixed_bps` 5 -> 100.05. `sqrt_impact` with `h = 2 bps`, `sigma_d = 0.02`, `q = 10,000`, `ADV = 1,000,000`, `Y = 1`: impact = `0.02 x sqrt(0.01) = 0.002` -> fill `100 x (1 + 0.0002 + 0.002) = 100.22`. `volume_share` with `q / V_bar = 0.025`: `0.1 x 0.000625 = 0.0000625` -> 100.00625.
 
 Rounding: the slipped price is rounded to the instrument tick (0.01 for prices >= 1, 0.0001 below) against the trader (buys up, sells down). Slippage never moves a limit fill beyond its limit and never moves a price outside the bar's `[L, H]` range in bar mode (clamp), except for gap fills at the open where `O` already is the bar extreme candidate.
 
@@ -291,21 +318,24 @@ Because these rates change roughly yearly, store them in a dated `fee_schedule` 
 
 For each price event, per account:
 
-1. Apply corporate actions effective at this session open (splits, dividends, symbol changes), adjusting or cancelling open orders (section 2.8).
+1. Apply corporate actions effective at this session open (splits, dividends, symbol changes), adjusting or cancelling open orders.
 2. Release `accepted` orders whose session has started; expire orders whose TIF has elapsed.
 3. Evaluate orders eligible at the open (market, OPG, gapped stops and limits) in `working_at`, then `id` order.
 4. Evaluate intrabar candidates: protective stops first, then other stops, then limits (pessimistic ordering), each group in `working_at` order; after each fill update cash, positions, reservations and OCO siblings before evaluating the next order.
-5. At the event end: CLS orders at the close; mark-to-market; margin checks (section 2.3); end-of-day jobs after the last event of the session (expiry, interest and borrow accruals, snapshots).
+5. At the event end: CLS orders at the close; mark-to-market; margin checks (section 2); end-of-day jobs after the last event of the session (expiry, interest and borrow accruals, snapshots).
 
-Strategy-generated rebalances submit sells before buys; when sells and buys execute at the same open in a backtest, buys are sized from the cash actually available after the sells and scaled down pro rata if needed (section 4.7).
+Strategy-generated rebalances submit sells before buys; when sells and buys execute at the same open in a backtest, buys are sized from the cash actually available after the sells and scaled down pro rata if needed.
 
-### 1.15 Fill-model test vectors
+### 1.15 What was built differently from this section
 
-Generated by the reference implementation in Appendix C (`misc_vectors.py`); each row is one order evaluated against one bar under the default configuration (`limit_fill_rule = touch`, `intrabar_path = pessimistic`, no slippage).
+| Proposal above | What the platform does |
+|---|---|
+| Nine order states, `opg` and `cls` orders, extended hours (1.4, 1.6, 1.12) | Seven states; no auction orders and no extended hours |
+| Trailing stop tested three times inside a bar, also against the moved stop (1.7.3) | Tested against the old stop only, then moved. A bar that rises and closes below the moved stop fills at the next open (vector F24) |
+| Exit legs evaluated from the close of the entry bar (1.8, case 3) | A target never fills on the entry bar when the entry filled inside it; a stop can |
+| Regulatory fees on sales (1.11) | Not modelled: 1.03 dollars SEC fee and 0.20 dollars trading activity fee on a sale of 1,000 shares at 50 dollars |
+| Slippage of 5 basis points, half-spread by liquidity, impact models (1.10) | One slippage rate per account (1 basis point; 5 for crypto) and an optional half-spread |
+| At most 10 % of a bar's volume (1.9) | Optional, off by default |
 
-_(generated block `fill_vectors` pending)_
+The test vectors for fills are in section 6.1.
 
-
----
-
-_Work in progress: sections not yet written: 00, 02, 03, 04, 05, 06, 07, 08, 09._

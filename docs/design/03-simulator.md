@@ -261,7 +261,7 @@ Simplifications against the United States rules, checked at the source in
 [`docs/research/03`](../research/03-simulator-backtest-engineering.md) section 2 (the first is stated in the UI):
 
 * No settlement delay: proceeds are available immediately. Real trades settle one business day later, and selling shares
-  before they were paid for freezes a real cash account for 90 days.
+  before they were paid for can freeze a real cash account for 90 days.
 * No intraday margin rule. Margin is checked on marks at the evaluation points of §5.2, not after every trade. (The former
   pattern-day-trader rule ended on 4 June 2026; brokers may phase in its successor, an intraday margin
   requirement, until 20 October 2027.)
