@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { HeatmapGrid } from '@/charts'
 import { formatNumber, formatPercent } from '@/lib/format'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, PageHeader, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
 
 import { periodOf } from '../backtests/BacktestsPage'
@@ -200,6 +200,7 @@ export function OptimizationPage() {
   const confirm = useConfirm()
   const { cancel, remove, apply } = useOptimizationMutations()
   const [target, setTarget] = useState<ApplyTarget | null>(null)
+  const whenGone = useWhenGone(target !== null)
   const [note, setNote] = useState('')
   const data = optimization.data
   const jobMessage = useJobMessage(data && isActive(data.status) && data.config.walk_forward ? data.job_id : null)
@@ -243,6 +244,7 @@ export function OptimizationPage() {
       onSuccess: (strategy) => {
         toast.toast({ tone: 'success', title: `Saved as version ${strategy.version} of ${strategy.name}`, description: 'The optimizer never changes a strategy on its own: this version was created by you.', action: { label: 'Open strategy', onClick: () => void navigate(`/strategies/${strategy.id}`) } })
       },
+      onError: whenGone((error) => toast.error('Could not save the parameters', error)),
     })
   }
 

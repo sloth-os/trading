@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { renderWithProviders } from '@/test/render'
 import { useToast } from '@/ui'
 
-import { announce } from './mutations'
+import { announce, useWhenGone } from './mutations'
 
 function Row({ request, leave }: { request: () => Promise<string>; leave: () => void }) {
   const remove = useMutation({ mutationFn: request })
@@ -38,4 +38,33 @@ it.each([
   answer()
   expect(await screen.findByText(notice)).toBeInTheDocument()
   expect(leave).not.toHaveBeenCalled()
+})
+
+function Form({ shown, answer }: { shown: boolean; answer: Promise<void> }) {
+  const toast = useToast()
+  const whenGone = useWhenGone(shown)
+  return <button onClick={() => announce(answer, { onError: whenGone((error) => toast.error('Could not save', error)) })}>Save</button>
+}
+
+it('shows the failure of a form as a notice only when the form is not on screen any more', async () => {
+  let fail = () => {}
+  const answer = new Promise<void>((_, reject) => (fail = () => reject(new Error('offline'))))
+  const refused = Promise.reject(new Error('refused'))
+  refused.catch(() => {})
+  function Host() {
+    const [shown, setShown] = useState(true)
+    return (
+      <>
+        <button onClick={() => setShown(false)}>Close</button>
+        <Form shown answer={refused} />
+        <Form shown={shown} answer={answer} />
+      </>
+    )
+  }
+  renderWithProviders(<Host />)
+  for (const button of screen.getAllByRole('button', { name: 'Save' })) fireEvent.click(button)
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  fail()
+  expect(await screen.findByText('Could not save')).toBeInTheDocument()
+  expect(screen.getAllByText('Could not save')).toHaveLength(1)
 })

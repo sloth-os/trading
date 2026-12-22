@@ -191,6 +191,67 @@ describe('OrderTicket', () => {
     expect(sent()[1]).not.toBe(sent()[0])
   })
 
+  it('keeps the id of an unanswered order while another ticket is submitted and the page is left', async () => {
+    let answered = false
+    const calls = mockApi((call) => {
+      if (call.path === '/market/search') return { body: [] }
+      if (call.path === '/market/quotes') return { body: { world_id: 1, quotes: [makeQuote()], missing: [] } }
+      if (call.path.endsWith('/orders/preview')) return { body: makePreview() }
+      if (call.path === '/accounts/12/orders') {
+        const { qty } = call.body as { qty: string }
+        if (qty === '10' && !answered) return { status: 502, body: null }
+        return { status: qty === '10' ? 200 : 201, body: { id: qty === '10' ? 345 : 346, symbol: 'AAPL', side: 'buy', type: 'market' } }
+      }
+      return undefined
+    })
+    const user = userEvent.setup()
+    const sent = () => calls.filter((call) => call.path === '/accounts/12/orders' && call.method === 'POST').map((call) => call.body as { qty: string; client_order_id: string })
+    const place = async (qty: string) => {
+      const ticket = screen.getByRole('form', { name: 'Order ticket' })
+      const quantity = within(ticket).getByLabelText(/^Quantity/)
+      await user.clear(quantity)
+      await user.type(quantity, qty)
+      const before = sent().length
+      const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+      await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+      await user.click(submit)
+      await waitFor(() => expect(sent()).toHaveLength(before + 1))
+    }
+    const first = renderWithProviders(<OrderTicket accountId={12} worldId={1} symbol="AAPL" />)
+    await place('10')
+    expect(await screen.findByText(/The order may have been placed/)).toBeInTheDocument()
+    await place('3')
+    expect(await screen.findByText('Order submitted')).toBeInTheDocument()
+    first.unmount()
+
+    answered = true
+    renderWithProviders(<OrderTicket accountId={12} worldId={1} symbol="AAPL" />)
+    await place('10')
+    expect(await screen.findByText('This order had already been placed')).toBeInTheDocument()
+    expect(sent()[2]?.client_order_id).toBe(sent()[0]?.client_order_id)
+    // Answered: the same ticket is a new order from here on.
+    await place('10')
+    expect(sent()[3]?.client_order_id).not.toBe(sent()[0]?.client_order_id)
+  }, 20_000)
+
+  it('keeps the id when the repeated attempt is turned away before the order is looked at', async () => {
+    const replies: MockReply[] = [{ status: 504, body: null }, apiError(429, 'rate_limited', 'Too many requests.'), { status: 200, body: { id: 345, symbol: 'AAPL', side: 'buy', type: 'market' } }]
+    const { calls, user, ticket } = setup((call) => {
+      if (call.path === '/accounts/12/orders/preview') return { body: makePreview() }
+      if (call.path === '/accounts/12/orders') return replies.shift()
+      return undefined
+    })
+    const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+    const sent = () => calls.filter((call) => call.path === '/accounts/12/orders' && call.method === 'POST').map((call) => (call.body as { client_order_id: string }).client_order_id)
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    for (const attempt of [1, 2, 3]) {
+      await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+      await user.click(submit)
+      await waitFor(() => expect(sent()).toHaveLength(attempt))
+    }
+    expect(new Set(sent()).size).toBe(1)
+  })
+
   it('does not show the rejection of one account under another, and keeps the typed order', async () => {
     mockApi((call) => {
       if (call.path === '/market/search') return { body: [] }

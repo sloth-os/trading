@@ -6,7 +6,7 @@ import { useState, type FormEvent } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { errorMessage } from '@/lib/api'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Switch, useToast } from '@/ui'
 
 import { useProviderMutations, type ConnectionResult, type Preset, type Protocol, type Provider, type ProviderScope } from './api'
@@ -47,6 +47,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
   const [errors, setErrors] = useState<ProviderFormErrors>({})
   const [failure, setFailure] = useState<string | null>(null)
   const toast = useToast()
+  const whenGone = useWhenGone()
   const [result, setResult] = useState<ConnectionResult | null>(null)
   const [models, setModels] = useState<string[]>(provider?.models ?? [])
   const [discovering, setDiscovering] = useState(false)
@@ -113,7 +114,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
       setFailure(errorMessage(error, 'The provider could not be saved.'))
     }
     const answer = provider ? update.mutateAsync({ id: provider.id, changes: toPatchBody(state, provider, system) }, { onSuccess: onSaved, onError }) : create.mutateAsync(toCreateBody(state, system), { onSuccess: onSaved, onError })
-    announce(answer, { onSuccess: (saved) => toast.success(`${saved.name} saved`) })
+    announce(answer, { onSuccess: (saved) => toast.success(`${saved.name} saved`), onError: whenGone((error) => toast.error('Could not save the provider', error)) })
   }
 
   const presetOptions = [...presets.map((preset) => ({ value: presetKey(preset), label: presetLabel(preset, presets) })), { value: CUSTOM_PRESET, label: 'Custom endpoint' }]

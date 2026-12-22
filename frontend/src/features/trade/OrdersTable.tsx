@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 
 import { errorMessage, isApiError } from '@/lib/api'
 import { dec, formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, SegmentedControl, SkeletonText, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
 import { useCancelAllOrders, useCancelOrder, useOrderDetail, useOrders, useReplaceOrder } from './api'
@@ -45,6 +45,7 @@ function sizeOf(order: Pick<Order, 'qty' | 'notional'>, currency: string): strin
 function ReplaceDialog({ accountId, order, currency, onClose }: { accountId: number; order: Order | OrderLeg; currency: string; onClose: () => void }) {
   const replace = useReplaceOrder(accountId)
   const toast = useToast()
+  const whenGone = useWhenGone()
   const [qty, setQty] = useState(order.qty ?? '')
   const [limitPrice, setLimitPrice] = useState(order.limit_price ?? '')
   const [stopPrice, setStopPrice] = useState(order.stop_price ?? '')
@@ -68,7 +69,7 @@ function ReplaceDialog({ accountId, order, currency, onClose }: { accountId: num
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
     if (!hasChange || invalid) return
-    announce(replace.mutateAsync({ orderId: order.id, body }, { onSuccess: onClose }), { onSuccess: () => toast.success('Order replaced', `Order #${order.id} was updated.`) })
+    announce(replace.mutateAsync({ orderId: order.id, body }, { onSuccess: onClose }), { onSuccess: () => toast.success('Order replaced', `Order #${order.id} was updated.`), onError: whenGone((error) => toast.error(`Could not replace order #${order.id}`, error)) })
   }
 
   return (

@@ -9,6 +9,7 @@ import { useId, useMemo, useState, type FormEvent } from 'react'
 import { isApiError, type ApiError } from '@/lib/api'
 import { formatMoney, formatPrice, formatQty } from '@/lib/format'
 import { useDebounce } from '@/lib/hooks'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Card, Change, Checkbox, Field, Input, KeyValueList, NumberInput, SegmentedControl, Select, Spinner, Switch, SymbolInput, useToast, type KeyValueItem } from '@/ui'
 
 import { useQuote } from '../markets/api'
@@ -30,6 +31,7 @@ import {
   type TicketState,
 } from './ticket'
 import { humanizeCode, ORDER_TYPE_LABELS, TIF_LABELS, type OrderPreview, type OrderType, type Position, type TimeInForce } from './types'
+import { isUnanswered } from './unanswered'
 
 export interface OrderTicketProps {
   accountId: number | null
@@ -50,16 +52,6 @@ const EXECUTES: Record<OrderPreview['executes'], string> = {
 }
 
 const TYPE_OPTIONS = (Object.keys(ORDER_TYPE_LABELS) as OrderType[]).map((value) => ({ value, label: ORDER_TYPE_LABELS[value] }))
-
-function newClientOrderId(): string {
-  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`
-  return `web-${random}`
-}
-
-/** The request may have been carried out although no usable answer arrived (connection lost, server failure). */
-function isUnanswered(error: unknown): boolean {
-  return !isApiError(error) || error.isNetwork || error.status >= 500
-}
 
 /** The reason an order was refused, from the preview or from the error envelope. */
 function Rejection({ code, message, details, currency }: { code: string; message?: string; details: Record<string, unknown>; currency: string }) {
@@ -118,10 +110,9 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
   const [showAll, setShowAll] = useState(false)
   const [refused, setRefused] = useState<{ accountId: number | null; error: ApiError } | null>(null)
   const rejection = refused?.accountId === accountId ? refused.error : null
-  /** The submission that got no answer. The order may have been placed, so repeating it must reuse its id. */
-  const [unanswered, setUnanswered] = useState<{ order: string; id: string } | null>(null)
   const formId = useId()
   const toast = useToast()
+  const whenGone = useWhenGone()
   const submit = useSubmitOrder(accountId)
 
   // Follow the page's symbol (a click on a position, the address bar).
@@ -168,26 +159,22 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
     setShowAll(true)
     if (!canSubmit || !request) return
     setRefused(null)
-    const order = `${accountId}:${requestKey}`
-    const id = unanswered?.order === order ? unanswered.id : newClientOrderId()
-    submit.mutate(
-      { ...request, client_order_id: id },
-      {
-        onSuccess: (order) => {
-          toast.success('Order submitted', `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.symbol}, ${ORDER_TYPE_LABELS[order.type].toLowerCase()} order #${order.id}.`)
-          setUnanswered(null)
-          setState((current) => ({ ...current, qty: '', notional: '', note: '' }))
-          setTouched({})
-          setShowAll(false)
-        },
-        onError: (error) => {
-          // A refusal is an answer (a rejected order is stored with its id): the next attempt is a new order.
-          setUnanswered(isUnanswered(error) ? { order, id } : null)
-          if (isApiError(error)) setRefused({ accountId, error })
-          else toast.error('Could not submit the order', error)
-        },
+    const clear = () => {
+      setState((current) => ({ ...current, qty: '', notional: '', note: '' }))
+      setTouched({})
+      setShowAll(false)
+    }
+    announce(submit.mutateAsync(request, { onSuccess: clear, onError: (error) => isApiError(error) && setRefused({ accountId, error }) }), {
+      onSuccess: ({ order, repeated }) => {
+        const what = `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.symbol}, ${ORDER_TYPE_LABELS[order.type].toLowerCase()} order #${order.id}.`
+        if (repeated) toast.toast({ title: 'This order had already been placed', description: `${what} The earlier submission had arrived; nothing was placed twice.`, tone: 'info' })
+        else toast.success('Order submitted', what)
       },
-    )
+      onError: (error) => {
+        if (!isApiError(error)) toast.error('Could not submit the order', error)
+        else whenGone(() => toast.error(isUnanswered(error) ? 'No answer from the simulator: the order may have been placed' : 'Order rejected', error))(error)
+      },
+    })
   }
 
   const tifOptions = (Object.keys(TIF_LABELS) as TimeInForce[]).map((value) => ({ value, label: TIF_LABELS[value], disabled: (value === 'ioc' || value === 'fok') && !allowsImmediate(state.type) }))

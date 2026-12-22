@@ -8,7 +8,7 @@ import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
 
 import { AiBuilder, useAiBuilderRoute } from './AiBuilder'
@@ -40,6 +40,7 @@ interface SettingsDialogProps {
 function SettingsDialog({ strategy, open, onOpenChange }: SettingsDialogProps) {
   const { update } = useStrategyMutations()
   const toast = useToast()
+  const whenGone = useWhenGone(open)
   const [name, setName] = useState(strategy.name)
   const [description, setDescription] = useState(strategy.description)
   const [tags, setTags] = useState(strategy.tags.join(', '))
@@ -71,7 +72,7 @@ function SettingsDialog({ strategy, open, onOpenChange }: SettingsDialogProps) {
       {
         onSuccess: () => onOpenChange(false),
       },
-    ), { onSuccess: () => toast.success('Strategy settings saved') })
+    ), { onSuccess: () => toast.success('Strategy settings saved'), onError: whenGone((error) => toast.error('Could not save the strategy settings', error)) })
   return (
     <Dialog
       open={open}
@@ -114,6 +115,7 @@ interface EditorProps {
 export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
   const navigate = useNavigate()
   const toast = useToast()
+  const whenGone = useWhenGone()
   const confirm = useConfirm()
   const [searchParams, setSearchParams] = useSearchParams()
   const [state, dispatch] = useReducer(editorReducer, initialSpec, initEditor)
@@ -210,7 +212,7 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
           },
           onError: onSaveError,
         },
-      ), { onSuccess: (result) => toast.success('Strategy saved', `${result.name} is in your library.`) })
+      ), { onSuccess: (result) => toast.success('Strategy saved', `${result.name} is in your library.`), onError: whenGone((error) => toast.error('Could not save the strategy', error)) })
     } else {
       announce(update.mutateAsync(
         { id: strategy.id, changes: { spec: spec as Record<string, unknown>, note: note.trim() } },
@@ -224,6 +226,7 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
         },
       ), {
         onSuccess: (result) => toast.success(`Saved as version ${result.version}`, result.version > base.version + 1 ? `It continues from version ${base.version}. What was saved in between is in the version history.` : undefined),
+        onError: whenGone((error) => toast.error('Could not save the strategy', error)),
       })
     }
   }

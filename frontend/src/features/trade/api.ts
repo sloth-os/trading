@@ -5,6 +5,7 @@ import { api, unwrap } from '@/lib/api/client'
 import { accountKeys, keepPreviousWithin } from '@/lib/query'
 
 import type { AccountDetail, EquityCurve, EquityRange, Fill, LedgerEntry, Order, OrderDetail, OrderPreview, OrderReplace, OrderRequest, Page, Performance, Position, RoundTrip } from './types'
+import { forgetOrder, isDecision, rememberOrder } from './unanswered'
 
 /**
  * Everything about one account lives under `['accounts', 'of', id]`, so an `account` event (which
@@ -122,10 +123,29 @@ export function previewOrder(accountId: number, body: OrderRequest, signal?: Abo
   return unwrap(api.POST('/api/v1/accounts/{account_id}/orders/preview', { params: { path: path(accountId) }, body, signal }))
 }
 
+export interface Submission {
+  order: Order
+  /** An earlier submission of this ticket, which got no answer, had placed the order already. */
+  repeated: boolean
+}
+
+/** Submit a ticket. While its outcome is unknown, submitting the same ticket again cannot place it twice (see `unanswered.ts`). */
 export function useSubmitOrder(accountId: number | null) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (body: OrderRequest): Promise<Order> => unwrap(api.POST('/api/v1/accounts/{account_id}/orders', { params: { path: path(accountId as number) }, body })),
+    mutationFn: async (request: OrderRequest): Promise<Submission> => {
+      const account = accountId as number
+      const body = { ...request, client_order_id: rememberOrder(account, request) }
+      try {
+        const answer = await api.POST('/api/v1/accounts/{account_id}/orders', { params: { path: path(account) }, body })
+        const order = await unwrap(Promise.resolve(answer))
+        forgetOrder(account, request)
+        return { order, repeated: answer.response.status === 200 }
+      } catch (error) {
+        if (isDecision(error)) forgetOrder(account, request)
+        throw error
+      }
+    },
     // A rejected order is stored too, so the lists are refreshed on failure as well.
     onSettled: () => {
       if (accountId !== null) invalidateAccount(queryClient, accountId)

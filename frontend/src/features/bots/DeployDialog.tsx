@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { tryDecimal } from '@/lib/format'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Dialog, ErrorState, Field, Input, NumberInput, Select, Switch, useToast } from '@/ui'
 
 import { useAccounts, useWorlds } from '../simulator/api'
@@ -28,6 +28,7 @@ export function parseSymbols(text: string): string[] {
 
 export function DeployDialog({ open, onOpenChange, initial, accountId, onDeployed }: DeployDialogProps) {
   const toast = useToast()
+  const whenGone = useWhenGone(open)
   const [picked, setPicked] = useState<PickedStrategy>(initial ?? { strategyId: null, version: null })
   const [account, setAccount] = useState<string>(accountId ? String(accountId) : '')
   const [name, setName] = useState('')
@@ -84,6 +85,7 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
     const bot = { name: name.trim() || strategyName || 'Bot', strategy_id: picked.strategyId, version: picked.version, account_id: Number(account), symbols: overrides.length > 0 ? overrides : null, params: Object.fromEntries(typedParams.map(([key, text]) => [key, Number(text)])), active }
     announce(create.mutateAsync(bot, { onSuccess: onDeployed }), {
       onSuccess: (deployment) => toast.success('Bot deployed', deployment.status === 'active' ? 'It evaluates the next completed bar.' : 'It is paused: resume it to start trading.'),
+      onError: whenGone((error) => toast.error('Could not deploy the bot', error)),
     })
   }
 

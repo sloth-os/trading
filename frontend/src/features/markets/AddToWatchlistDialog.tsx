@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from 'react'
 
 import { errorMessage } from '@/lib/api'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Dialog, Field, Input, Select, useToast } from '@/ui'
 
 import { useWatchlistMutations, useWatchlists } from './api'
@@ -13,6 +13,7 @@ export function AddToWatchlistDialog({ symbols, onClose }: { symbols: readonly s
   const lists = useWatchlists()
   const { addSymbols } = useWatchlistMutations()
   const toast = useToast()
+  const whenGone = useWhenGone()
   const [choice, setChoice] = useState<string | null>(null)
   const [name, setName] = useState('')
   const all = lists.data ?? []
@@ -22,7 +23,7 @@ export function AddToWatchlistDialog({ symbols, onClose }: { symbols: readonly s
   const submit = (event: FormEvent) => {
     event.preventDefault()
     const addition = { target: target === NEW_LIST ? { name: name.trim() } : { id: Number(target) }, symbols }
-    announce(addSymbols.mutateAsync(addition, { onSuccess: onClose }), { onSuccess: (list) => toast.success(`${what} added to ${list.name}`) })
+    announce(addSymbols.mutateAsync(addition, { onSuccess: onClose }), { onSuccess: (list) => toast.success(`${what} added to ${list.name}`), onError: whenGone((error) => toast.error(`Could not add ${what} to the watchlist`, error)) })
   }
 
   return (

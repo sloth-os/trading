@@ -4,7 +4,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { useSelection } from '@/app/selection'
 import { errorMessage, isApiError } from '@/lib/api'
 import { formatMoney } from '@/lib/format'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, Checkbox, ConfirmDialog, DataTable, Dialog, EmptyState, Field, Input, NumberInput, PlusIcon, SegmentedControl, Select, Switch, useToast, type Column } from '@/ui'
 
 import type { Account, World } from '../trade/types'
@@ -143,6 +143,7 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
   const [rules, setRules] = useState<RulesState>(DEFAULT_RULES)
   const [showRules, setShowRules] = useState(false)
   const toast = useToast()
+  const whenGone = useWhenGone()
   const world = worlds.find((item) => String(item.id) === worldId)
   const live = world?.kind === 'live'
 
@@ -157,7 +158,10 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
         settings: showRules ? rulesToSettings(rules, kind) : null,
       },
       { onSuccess: onCreated },
-    ), { onSuccess: (account) => toast.success('Account created', `${account.name} is ready with ${formatMoney(account.cash, { currency: account.currency })}.`) })
+    ), {
+      onSuccess: (account) => toast.success('Account created', `${account.name} is ready with ${formatMoney(account.cash, { currency: account.currency })}.`),
+      onError: whenGone((error) => toast.error('Could not create the account', error)),
+    })
 
   return (
     <FormDialog title="New paper account" description="An account holds simulated cash in one world. Nothing here involves real money." formId="create-account" submitLabel="Create account" pending={create.isPending} disabled={!name.trim()} onClose={onClose} onSubmit={submit} size="lg">
@@ -198,6 +202,7 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
 function SettingsDialog({ account, live, onClose }: { account: Account; live: boolean; onClose: () => void }) {
   const { update } = useAccountMutations()
   const toast = useToast()
+  const whenGone = useWhenGone()
   const [name, setName] = useState(account.name)
   const [isPublic, setIsPublic] = useState(account.is_public)
   const [rules, setRules] = useState<RulesState>(() => rulesFromSettings(account.settings))
@@ -206,7 +211,7 @@ function SettingsDialog({ account, live, onClose }: { account: Account; live: bo
     announce(update.mutateAsync(
       { accountId: account.id, body: { name: name.trim(), ...(fixed ? {} : { settings: rulesToSettings(rules, account.kind), is_public: live ? isPublic : undefined }) } },
       { onSuccess: onClose },
-    ), { onSuccess: () => toast.success('Account settings saved') })
+    ), { onSuccess: () => toast.success('Account settings saved'), onError: whenGone((error) => toast.error('Could not save the account settings', error)) })
   return (
     <FormDialog title={`Settings of ${account.name}`} description="New rules apply to orders submitted from now on." formId="account-settings" submitLabel="Save settings" pending={update.isPending} disabled={!name.trim()} onClose={onClose} onSubmit={submit} size="lg">
       <Field label="Name" required>
@@ -228,12 +233,14 @@ function SettingsDialog({ account, live, onClose }: { account: Account; live: bo
 function CashDialog({ account, onClose }: { account: Account; onClose: () => void }) {
   const { cash } = useAccountMutations()
   const toast = useToast()
+  const whenGone = useWhenGone()
   const [action, setAction] = useState<'deposit' | 'withdraw'>('deposit')
   const [amount, setAmount] = useState('')
   const [memo, setMemo] = useState('')
   const submit = () =>
     announce(cash.mutateAsync({ accountId: account.id, action, amount, memo: memo.trim() }, { onSuccess: onClose }), {
       onSuccess: (updated) => toast.success(action === 'deposit' ? 'Cash deposited' : 'Cash withdrawn', `Cash is now ${formatMoney(updated.cash, { currency: updated.currency })}.`),
+      onError: whenGone((error) => toast.error(action === 'deposit' ? 'Could not deposit the cash' : 'Could not withdraw the cash', error)),
     })
   return (
     <FormDialog
@@ -270,10 +277,12 @@ function CashDialog({ account, onClose }: { account: Account; onClose: () => voi
 function ResetDialog({ account, onClose }: { account: Account; onClose: () => void }) {
   const { reset } = useAccountMutations()
   const toast = useToast()
+  const whenGone = useWhenGone()
   const [startingCash, setStartingCash] = useState('')
   const submit = () =>
     announce(reset.mutateAsync({ accountId: account.id, startingCash: startingCash.trim() || null }, { onSuccess: onClose }), {
       onSuccess: () => toast.success('Account reset', `${account.name} starts over.`),
+      onError: whenGone((error) => toast.error('Could not reset the account', error)),
     })
   return (
     <FormDialog title={`Reset ${account.name}?`} description="All positions are removed, working orders are canceled and cash returns to the starting amount. The history stays, and the reset is counted and shown on leaderboards. This cannot be undone." formId="account-reset" submitLabel="Reset account" pending={reset.isPending} onClose={onClose} onSubmit={submit} tone="danger">
