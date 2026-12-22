@@ -19,6 +19,8 @@ from app.api.deps import (
     authenticate_request,
     enforce_csrf,
     enforce_origin,
+    limit_failures_by_address,
+    limit_registrations_by_address,
     rate_limit_ip,
     rate_limit_user,
     signed_in_with_scope,
@@ -44,7 +46,8 @@ from app.identity.service import PasswordProof, Principal, SessionGrant
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-_auth_limits = [Depends(rate_limit_ip("auth")), Depends(enforce_origin)]
+#: For every request that checks a password.
+_password_limits = [Depends(rate_limit_ip("auth")), Depends(limit_failures_by_address)]
 
 
 async def _confirmed(ctx: AppContext, principal: Principal, password: str, ip: str) -> PasswordProof:
@@ -69,7 +72,16 @@ def _signed_in(grant: SessionGrant) -> AuthState:
     )
 
 
-@router.post("/register", response_model=AuthState, status_code=status.HTTP_201_CREATED, dependencies=_auth_limits)
+@router.post(
+    "/register",
+    response_model=AuthState,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(rate_limit_ip("auth")),
+        Depends(limit_registrations_by_address),
+        Depends(enforce_origin),
+    ],
+)
 async def register(
     body: RegisterRequest, request: Request, response: Response, ctx: Context, ip: ClientAddress
 ) -> AuthState:
@@ -79,7 +91,7 @@ async def register(
     return _signed_in(grant)
 
 
-@router.post("/login", response_model=SignInState, dependencies=_auth_limits)
+@router.post("/login", response_model=SignInState, dependencies=[*_password_limits, Depends(enforce_origin)])
 async def login(
     body: LoginRequest, request: Request, response: Response, ctx: Context, ip: ClientAddress
 ) -> SignInState:
@@ -127,7 +139,7 @@ async def update_me(body: ProfileUpdate, principal: CurrentPrincipal, ctx: Conte
     return UserOut.model_validate(await ctx.identity.update_profile(principal.user.id, body, proof))
 
 
-@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(rate_limit_ip("auth"))])
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT, dependencies=_password_limits)
 async def delete_me(
     body: AccountDeletion, principal: CurrentPrincipal, response: Response, ctx: Context, ip: ClientAddress
 ) -> None:
@@ -137,7 +149,7 @@ async def delete_me(
     clear_session_cookie(response, ctx.settings)
 
 
-@router.post("/password", response_model=PasswordChangedOut, dependencies=[Depends(rate_limit_ip("auth"))])
+@router.post("/password", response_model=PasswordChangedOut, dependencies=_password_limits)
 async def change_password(
     body: PasswordChange, principal: SignedInPrincipal, ctx: Context, ip: ClientAddress
 ) -> PasswordChangedOut:

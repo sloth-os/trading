@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 
 import pytest
 
@@ -181,8 +184,11 @@ async def test_account_locks_after_repeated_failures(user_client: ApiClient, cli
     assert (await user_client.get(f"{API}/auth/me")).status_code == 200  # existing sessions keep working
 
 
-async def test_authentication_routes_are_rate_limited_per_address(client: ApiClient, context: AppContext) -> None:
-    context.limits.define("auth", capacity=2, period_seconds=60)
+@pytest.mark.parametrize("allowance", ["auth", "auth_failures"])
+async def test_authentication_routes_are_rate_limited_per_address(
+    client: ApiClient, context: AppContext, allowance: str
+) -> None:
+    context.limits.define(allowance, capacity=2, period_seconds=60)
 
     statuses = [(await client.login("nobody", "wrong-password")).status_code for _ in range(2)]
     limited = await client.login("nobody", "wrong-password")
@@ -191,6 +197,58 @@ async def test_authentication_routes_are_rate_limited_per_address(client: ApiCli
     assert limited.status_code == 429
     assert limited.json()["error"]["code"] == "rate_limited"
     assert int(limited.headers["retry-after"]) >= 1
+
+
+@pytest.fixture
+def still_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clock of the rate limits stands still: on a busy machine they would refill during the test."""
+    now = time.monotonic()
+    monkeypatch.setattr("app.core.ratelimit.time", SimpleNamespace(monotonic=lambda: now))
+
+
+@pytest.mark.usefixtures("still_limits")
+async def test_a_class_behind_one_address_registers_and_signs_in(
+    context: AppContext, client_factory: ClientFactory
+) -> None:
+    """Right passwords leave the allowance for guessing alone; wrong ones use it up, whatever comes in between."""
+    context.limits.define("auth_failures", capacity=3, period_seconds=300)
+    context.limits.define("register", capacity=6, period_seconds=3600)
+    pupils = [await client_factory() for _ in range(6)]
+    for number, pupil in enumerate(pupils):
+        assert (await pupil.register(f"pupil{number}")).status_code == 201
+    assert (await pupils[0].register("another")).status_code == 429  # each account counts when anybody may register
+
+    for number, pupil in enumerate(pupils):
+        assert (await pupil.login(f"pupil{number}")).status_code == 200
+    assert (await pupils[0].login("pupil0", "wrong-password")).status_code == 401
+    for number, pupil in enumerate(pupils):
+        assert (await pupil.login(f"pupil{number}")).status_code == 200
+    assert (await pupils[1].login("pupil1", "wrong-password")).status_code == 401
+    assert (await pupils[2].login("nobody", "wrong-password")).status_code == 401
+    assert (await pupils[3].login("pupil3")).status_code == 429
+
+
+@pytest.mark.usefixtures("still_limits")
+async def test_guesses_at_the_same_time_count_as_well(context: AppContext, client_factory: ClientFactory) -> None:
+    context.limits.define("auth_failures", capacity=4, period_seconds=300)
+    browsers = [await client_factory() for _ in range(10)]
+    answers = await asyncio.gather(*(browser.login("nobody", "wrong-password") for browser in browsers))
+    assert sorted(answer.status_code for answer in answers) == [401] * 4 + [429] * 6
+
+
+@pytest.mark.settings(registration_mode="invite")
+@pytest.mark.usefixtures("still_limits")
+async def test_accounts_created_with_an_invitation_do_not_use_up_the_allowance(
+    context: AppContext, admin_client: ApiClient, client_factory: ClientFactory
+) -> None:
+    context.limits.define("register", capacity=2, period_seconds=3600)
+    for number in range(5):
+        invited = await admin_client.post(f"{API}/admin/invites", json={"note": f"pupil {number}"})
+        pupil = await client_factory()
+        assert (await pupil.register(f"pupil{number}", invite_code=invited.json()["code"])).status_code == 201
+    stranger = await client_factory()
+    statuses = [(await stranger.register("stranger", invite_code=f"guess-{n}")).status_code for n in range(3)]
+    assert statuses == [403, 403, 429]
 
 
 async def test_password_change_and_session_management(user_client: ApiClient, client_factory: ClientFactory) -> None:

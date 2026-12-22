@@ -18,7 +18,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | Token scopes | `read`, `trade` (orders, accounts, worlds, competitions, watchlists), `quant` (strategies, backtests, bots), `ai` (analyses, chat, agents, trials). Whatever makes the platform place orders needs `trade` as well (table below). Credentials, sessions, tokens, LLM keys and admin routes are **never** reachable with an API token. |
 | Pagination | `?limit=` (default 50, max 200) and `?cursor=`; responses are `{"items": [...], "next_cursor": "…" \| null}`, newest first. |
 | Idempotency | `client_order_id` on orders. Other creations are not idempotent. |
-| Rate limits | Token buckets per IP (authentication routes) and per user (writes, expensive reads, model calls). `429` with `Retry-After`. |
+| Rate limits | Token buckets per IP (authentication routes; right passwords do not use up what is left for wrong ones, [09](09-security.md)) and per user (writes, expensive reads, model calls). `429` with `Retry-After`. |
 | Long work | Backtests, optimizations, analyses and agent trials are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. An agent run answers `202` with the run in status `running`; it has `agent_run` events and is not listed under `/jobs`. |
 
 ### Operations that need `trade` as well

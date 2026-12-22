@@ -37,7 +37,7 @@ import base64
 import binascii
 import ipaddress
 import json
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated, Any, Final
@@ -80,6 +80,8 @@ __all__ = [
     "ensure_scope",
     "get_context",
     "id_page",
+    "limit_failures_by_address",
+    "limit_registrations_by_address",
     "optional_user",
     "page_params",
     "principal_with_scope",
@@ -346,6 +348,25 @@ def rate_limit_ip(name: str = "auth", *, cost: float = 1.0) -> Callable[..., Awa
         ctx.limits.get(name).check(_address_key(request, ctx), cost)
 
     return dependency
+
+
+async def limit_failures_by_address(request: Request, ctx: Context) -> AsyncIterator[None]:
+    """Dependency: a request that fails uses up what is left for guessing from this address, one that succeeds does
+    not. The token is taken first, so that many guesses at the same time count as well."""
+    limiter, key = ctx.limits.get("auth_failures"), _address_key(request, ctx)
+    limiter.check(key)
+    yield  # raises here when the request failed
+    limiter.give_back(key)
+
+
+async def limit_registrations_by_address(request: Request, ctx: Context) -> AsyncIterator[None]:
+    """Dependency: attempts to create an account. One that was created with an invitation does not count: an
+    administrator has decided about it."""
+    limiter, key = ctx.limits.get("register"), _address_key(request, ctx)
+    limiter.check(key)
+    yield
+    if ctx.effective_settings.registration_mode == "invite":
+        limiter.give_back(key)
 
 
 def rate_limit_user(name: str = "write", *, cost: float = 1.0) -> Callable[..., Awaitable[None]]:

@@ -63,6 +63,10 @@ signs in with the right one. Browsers in which the user signed in before are not
 A user who is locked out in a new browser can use an old one, wait, or ask you for a reset, which ends the lock.
 The answer never says that an account is locked, because that would tell strangers which names exist.
 
+**Many people behind one address**, as in a school or an office, share these limits: 30 failed sign-ins in five minutes, 300 sign-ins in
+five minutes altogether, and 120 registrations per hour. Successful sign-ins do not count towards the 30, and registrations with an
+invitation not towards the 120. Whoever is over a limit reads *Too many requests* and can try again a little later.
+
 **Admin → Audit log** shows the attempts: filter by `user.login_failed`. One entry counts the attempts on one account from one address in a quarter
 of an hour. Many entries with *Unknown name* or many accounts from few addresses mean that somebody is trying names and passwords; block the addresses at the
 proxy. A name that does not exist is not stored, because people sometimes type their password there. Wrong passwords of signed-in users

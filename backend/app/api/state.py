@@ -32,15 +32,20 @@ __all__ = ["AppContext", "RateLimits"]
 class RateLimits:
     """Named token buckets. Packages add their own with :meth:`define`.
 
-    Predefined: ``auth`` (per client address, sign-in and registration), ``write`` (per user, ordinary
-    writes), ``expensive`` (per user, heavy reads and job creation), ``model`` (per user, model calls), ``join`` (per user,
-    attempts with the join code of a competition: far too few to find one by guessing), ``standings`` (per user,
-    standings of competitions, which clients ask for again whenever a clock moves).
+    Predefined, per client address: ``auth`` (every request that checks or sets a password), ``auth_failures`` (those
+    of them that failed) and ``register`` (attempts to create an account). A school or an office has one address for
+    everybody, so right passwords must not use up what is left for guessing.
+
+    Predefined, per user: ``write`` (ordinary writes), ``expensive`` (heavy reads and job creation), ``model`` (model
+    calls), ``join`` (attempts with the join code of a competition: far too few to find one by guessing), ``standings``
+    (standings of competitions, which clients ask for again whenever a clock moves).
     """
 
     def __init__(self) -> None:
         self._limiters: dict[str, RateLimiter] = {}
-        self.define("auth", capacity=30, period_seconds=300)
+        self.define("auth", capacity=300, period_seconds=300)
+        self.define("auth_failures", capacity=30, period_seconds=300)
+        self.define("register", capacity=120, period_seconds=3600)
         self.define("write", capacity=120, period_seconds=60)
         self.define("expensive", capacity=30, period_seconds=60)
         self.define("model", capacity=20, period_seconds=60)

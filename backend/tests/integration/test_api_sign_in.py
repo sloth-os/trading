@@ -181,7 +181,6 @@ async def test_failed_sign_ins_are_recorded_without_the_name_and_within_bounds(
 ) -> None:
     moment = utcnow().replace(minute=7)
     monkeypatch.setattr(attempts, "utcnow", lambda: moment)
-    context.limits.define("auth", capacity=10_000, period_seconds=1)
     monkeypatch.setattr(attempts, "_AUDIT_MAX_ENTRIES", 5)
 
     async def attempt(username: str, address: str) -> None:

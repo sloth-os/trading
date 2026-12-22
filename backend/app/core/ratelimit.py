@@ -53,6 +53,12 @@ class RateLimiter:
         if wait > 0:
             raise RateLimited(message, retry_after=wait)
 
+    def give_back(self, key: str, cost: float = 1.0) -> None:
+        """Return tokens that :meth:`check` took for a request that turned out not to count."""
+        bucket = self._buckets.get(key)
+        if bucket is not None:
+            bucket.tokens = min(self.capacity, bucket.tokens + cost)
+
     def reset(self, key: str | None = None) -> None:
         if key is None:
             self._buckets.clear()
