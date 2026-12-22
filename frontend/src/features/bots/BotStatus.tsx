@@ -1,4 +1,4 @@
-import { Badge, type Tone } from '@/ui'
+import { Badge, Time, type Tone } from '@/ui'
 
 import type { DeploymentStatus } from './types'
 
@@ -20,4 +20,12 @@ export function BotStatusBadge({ status }: { status: DeploymentStatus }) {
       {meta.label}
     </Badge>
   )
+}
+
+/**
+ * The session of a daily bar. Its key is midnight UTC, a label rather than a moment: shown as an instant it
+ * would fall on the previous day west of Greenwich.
+ */
+export function BarDay({ value }: { value: string }) {
+  return <Time value={value.slice(0, 10)} />
 }

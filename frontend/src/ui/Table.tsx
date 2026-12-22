@@ -88,6 +88,7 @@ export interface PaginationProps {
 
 /** Previous / next for the API's cursor pagination (total counts are not available by design). */
 export function Pagination({ hasPrevious, hasNext, onPrevious, onNext, page, pageSize, pageSizeOptions = [25, 50, 100, 200], onPageSizeChange, count, busy = false, className }: PaginationProps) {
+  const sizes = pageSize === undefined || pageSizeOptions.includes(pageSize) ? pageSizeOptions : [...pageSizeOptions, pageSize].sort((a, b) => a - b)
   return (
     <nav aria-label="Pagination" className={cn('flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted', className)}>
       <div className="flex items-center gap-3">
@@ -105,7 +106,7 @@ export function Pagination({ hasPrevious, hasNext, onPrevious, onNext, page, pag
               controlSize="sm"
               value={String(pageSize)}
               onValueChange={(value) => onPageSizeChange(Number(value))}
-              options={pageSizeOptions.map((size) => ({ value: String(size), label: String(size) }))}
+              options={sizes.map((size) => ({ value: String(size), label: String(size) }))}
             />
           </label>
         ) : null}

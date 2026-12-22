@@ -3,11 +3,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useSelection } from '@/app/selection'
-import { Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Time, useToast, type Column } from '@/ui'
+import { Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, useToast, type Column } from '@/ui'
 
 import { useAccounts } from '../simulator/api'
 import { useDeploymentMutations, useDeployments } from './api'
-import { BotStatusBadge } from './BotStatus'
+import { BarDay, BotStatusBadge } from './BotStatus'
 import { DeployDialog } from './DeployDialog'
 import { RemoveBotDialog } from './RemoveBotDialog'
 import type { Deployment } from './types'
@@ -73,7 +73,7 @@ export function BotsPage() {
         ),
     },
     { id: 'symbols', header: 'Symbols', align: 'right', hideBelow: 'lg', cell: (row) => <span title={row.symbols.join(', ')}>{row.symbols.length}</span> },
-    { id: 'last', header: 'Last evaluated bar', hideBelow: 'lg', nowrap: true, cell: (row) => (row.last_run_ts ? <Time value={row.last_run_ts} format="date" world /> : <span className="text-muted">Never</span>) },
+    { id: 'last', header: 'Last evaluated bar', hideBelow: 'lg', nowrap: true, cell: (row) => (row.last_run_ts ? <BarDay value={row.last_run_ts} /> : <span className="text-muted">Never</span>) },
   ]
 
   return (

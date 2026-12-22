@@ -187,7 +187,7 @@ function ParamsSection({ spec, onChange, disabled }: SectionProps) {
             const base = joinPath('params', name)
             const integer = param.type === 'int'
             return (
-              <li key={index} className="grid grid-cols-2 gap-2 rounded-md border border-line p-3 md:grid-cols-[minmax(7rem,1.2fr)_6rem_repeat(4,minmax(4.5rem,1fr))_auto]" aria-label={`Parameter ${name}`}>
+              <li key={index} className="grid grid-cols-2 gap-2 rounded-md border border-line p-3 md:grid-cols-[minmax(7rem,1.2fr)_7rem_repeat(4,minmax(4.5rem,1fr))_auto]" aria-label={`Parameter ${name}`}>
                 <SpecField path={base} exact label="Name">
                   <KeyNameInput name={name} label={`Name of parameter ${name}`} taken={names} disabled={disabled} onRename={(next) => onChange((current) => ({ ...current, params: renameKey(current.params ?? {}, name, next) }))} />
                 </SpecField>

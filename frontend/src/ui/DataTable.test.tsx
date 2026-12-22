@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api/errors'
 
 import { EmptyState } from './Display'
-import { DataTable, type Column, type PaginationProps } from './Table'
+import { DataTable, Pagination, type Column, type PaginationProps } from './Table'
 
 interface Row {
   id: number
@@ -98,6 +98,13 @@ describe('DataTable', () => {
     await user.click(screen.getByRole('button', { name: 'Actions: AAPL' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Close position' }))
     expect(close).toHaveBeenCalledWith('AAPL')
+  })
+
+  it('offers the page size in use even when it is not one of the usual ones', () => {
+    render(<Pagination hasPrevious={false} hasNext onPrevious={vi.fn()} onNext={vi.fn()} pageSize={20} onPageSizeChange={vi.fn()} />)
+    const select = screen.getByLabelText('Rows per page')
+    expect(select).toHaveValue('20')
+    expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(['20', '25', '50', '100', '200'])
   })
 
   it('pages with the cursor controls', async () => {

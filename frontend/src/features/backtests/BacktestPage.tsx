@@ -16,7 +16,9 @@ const text = (value: unknown, fallback = '—'): string => (typeof value === 'st
 
 function ConditionsCard({ backtest }: { backtest: Backtest }) {
   const config = backtest.config
-  const symbols = Array.isArray(config.symbols) ? (config.symbols as string[]) : []
+  const chosen = Array.isArray(config.symbols) ? (config.symbols as string[]) : []
+  const universe = (backtest.spec as { universe?: unknown }).universe
+  const symbols = chosen.length > 0 ? chosen : Array.isArray(universe) ? (universe as string[]) : []
   const params = Object.entries((config.params ?? {}) as Record<string, number>)
   const settings = (config.settings ?? {}) as Record<string, unknown>
   return (
@@ -30,7 +32,7 @@ function ConditionsCard({ backtest }: { backtest: Backtest }) {
           { label: 'Benchmark', value: <span className="font-mono">{text(config.benchmark, 'None')}</span> },
           { label: 'Risk-free rate', value: formatPercent(typeof config.risk_free_rate === 'number' ? config.risk_free_rate : 0) },
           { label: 'Costs and rules', value: Object.keys(settings).length > 0 ? 'Customized' : 'Simulator defaults' },
-          { label: 'Symbols', value: <span className="font-mono text-xs break-words">{symbols.join(', ') || '—'}</span> },
+          { label: 'Symbols', value: <span className="font-mono text-xs break-words">{symbols.join(', ') || '—'}</span>, hint: chosen.length === 0 && symbols.length > 0 ? 'The strategy’s universe' : undefined },
           { label: 'Parameter overrides', value: params.length > 0 ? <span className="font-mono text-xs">{params.map(([name, value]) => `${name} = ${value}`).join(', ')}</span> : 'None' },
           { label: 'Finished', value: backtest.finished_at ? <Time value={backtest.finished_at} /> : '—' },
         ]}

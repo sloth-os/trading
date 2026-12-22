@@ -8,7 +8,7 @@ import { Badge, Button, Callout, Card, DataTable, DropdownMenu, EmptyState, Erro
 
 import { useAccounts } from '../simulator/api'
 import { useDeployment, useDeploymentMutations, useDeploymentRuns } from './api'
-import { BotStatusBadge, botStatusHint } from './BotStatus'
+import { BarDay, BotStatusBadge, botStatusHint } from './BotStatus'
 import { RemoveBotDialog } from './RemoveBotDialog'
 import { firedCount, ruleLabel, signalsOf, type Deployment, type DeploymentRun, type RunSignals } from './types'
 
@@ -175,7 +175,7 @@ function ConfigurationCard({ bot, accountName }: { bot: Deployment; accountName:
           { label: 'Account', value: accountName },
           { label: 'Symbols', value: <span className="font-mono text-xs break-words">{symbols.join(', ') || '—'}</span>, hint: bot.symbols.length === 0 && symbols.length > 0 ? 'The strategy’s universe' : undefined },
           { label: 'Parameter overrides', value: params.length > 0 ? <span className="font-mono text-xs">{params.map(([name, value]) => `${name} = ${String(value)}`).join(', ')}</span> : 'None' },
-          { label: 'Last evaluated bar', value: bot.last_run_ts ? <Time value={bot.last_run_ts} /> : 'Not yet' },
+          { label: 'Last evaluated bar', value: bot.last_run_ts ? <BarDay value={bot.last_run_ts} /> : 'Not yet' },
           { label: 'Deployed', value: <Time value={bot.created_at} /> },
         ]}
       />
@@ -189,7 +189,7 @@ export function BotPage() {
   const valid = Number.isInteger(id) && id > 0
   const navigate = useNavigate()
   const toast = useToast()
-  const pager = useCursorPagination(20)
+  const pager = useCursorPagination(25)
   const bot = useDeployment(valid ? id : null)
   const runs = useDeploymentRuns(valid ? id : null, { cursor: pager.cursor, limit: pager.limit })
   const accounts = useAccounts(true)
@@ -235,7 +235,7 @@ export function BotPage() {
   ]
 
   const columns: Column<DeploymentRun>[] = [
-    { id: 'bar', header: 'Bar', nowrap: true, cell: (row) => <Time value={row.world_ts} /> },
+    { id: 'bar', header: 'Bar', nowrap: true, cell: (row) => <BarDay value={row.world_ts} /> },
     { id: 'status', header: 'Status', cell: (row) => <RunStatusLabel status={row.status} /> },
     {
       id: 'summary',
@@ -301,7 +301,7 @@ export function BotPage() {
             {data.error}
           </Callout>
         ) : null}
-        <Card title="Last signals" description={latest ? <>Bar of <Time value={latest.world_ts} /></> : undefined} actions={latest ? <RunStatusLabel status={latest.status} /> : undefined}>
+        <Card title="Last signals" description={latest ? <>Bar of <BarDay value={latest.world_ts} /></> : undefined} actions={latest ? <RunStatusLabel status={latest.status} /> : undefined}>
           {runs.isPending ? (
             <Skeleton className="h-16 w-full" />
           ) : runs.error ? (
