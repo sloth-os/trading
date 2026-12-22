@@ -52,7 +52,7 @@ account) and a form library. Internationalization is **deferred**: all interface
 
 | Area | Pages and what they do |
 |---|---|
-| Access | sign in, register (invite code when required) |
+| Access | sign in, register (invite code when required); *Choose a new password*, the only page open after signing in with a temporary password |
 | Dashboard | equity and day change of the selected account, equity curve, positions, open orders, recent fills, watchlist with quotes, market clock, the automation that trades the account |
 | Markets | symbol search; symbol page with candlestick chart (ranges, indicator overlays written in the strategy expression language), quote panel, key figures, headlines; watchlists; market overview; screener (universe, filter, rank and extra columns written in the expression language) |
 | Trade | order ticket (market, limit, stop, stop-limit, trailing stop; quantity or notional; time in force; bracket take-profit / stop-loss) with a server-side preview of cost, fees and buying-power effect; positions with close buttons; orders with status timeline and cancel/replace; fills; cash ledger; round-trip trades |
@@ -62,7 +62,7 @@ account) and a form library. Internationalization is **deferred**: all interface
 | Bots | deployments of a strategy version on an account: status, last signals, run log, pause/resume |
 | AI | copilot conversations (streaming text, visible tool calls, trade proposals to approve or reject), with an inbox for proposals; analyst reports (signal card with confidence and horizon, evidence, risks, the data pack used); trading agents (instructions, universe, schedule, autonomy level, risk limits, journal, run transcripts, pause) |
 | Settings | profile and password; **model providers** (presets, protocol, base URL with the effective request URL, key, model, connection test, capability check, default); API tokens; sessions; appearance |
-| Admin | users and invites, registration mode, shared model providers and quotas, market-data source status, jobs, audit log |
+| Admin | users (role, status, token allowance, sessions, password reset) and invites, registration mode, shared model providers and quotas, market-data source status, jobs, audit log |
 
 Every long operation (backtest, optimization, analysis, agent run) is a job: the page shows progress from the
 event stream and stays usable; results are addressable by URL.

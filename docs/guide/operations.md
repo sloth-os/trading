@@ -14,13 +14,32 @@ background task, observability and capacity. This page has what an operator need
    redistribution. `SQ_MARKET_DATA_MODE=synthetic` runs entirely without them.
 5. Run **one process**. Never use `--workers` or a second replica.
 
-There is no password reset, neither by e-mail nor by an administrator.
-
 ## Administration pages
 
-Administrators see **Admin** in the navigation: users (role, status, token allowance), invites, *Registration and limits* (settings that can
+Administrators see **Admin** in the navigation: users (role, status, token allowance, password reset), invites, *Registration and limits* (settings that can
 change while the server runs), shared model providers, the state of the market-data sources,
 the job queue and the audit log.
+
+## When somebody forgets their password
+
+There is no reset by e-mail: users ask you. Make sure that the request really comes from that user, then:
+
+1. Open **Admin → Users**, the menu of the user's row, **Reset password**, and confirm.
+2. Copy the temporary password. It is shown only once and is valid for 72 hours. If it is lost or expired, reset again.
+3. Pass it on in a way nobody else can read. After signing in with it, the user can do nothing but choose a new password.
+
+The reset also ends a lock after failed sign-ins. All sessions of the user end and their API tokens are revoked, so scripts need new
+tokens. Accounts, strategies, bots and agents are not touched and keep running. The audit log records who reset which user.
+
+You change your own password under **Settings → Password and sessions**. If you forgot it, another administrator can reset it. If there is no other
+administrator, use the command line on the server; it works for every user and while the server runs:
+
+```bash
+make reset-password USERNAME=ada                                   # run it with the same SQ_DATA_DIR as the server
+docker compose exec app python scripts/reset_password.py ada       # with Docker
+```
+
+It prints the temporary password. Changing `SQ_ADMIN_PASSWORD` does not help: it only counts when the account is created.
 
 ## Back up
 

@@ -7,7 +7,8 @@ it also works without network access. Installing the platform is described in th
 
 Open the address of your server (`http://localhost:5173` with `make dev`, `http://localhost:8000` with Docker), choose
 **Create an account**, and pick a username and a password of at least ten characters. An e-mail address is optional and
-is not used for anything yet. There is **no password reset** in this version, so keep the password in a password manager.
+is not used for anything yet. If you forget the password, the administrator of the server can give you a temporary one; you
+choose a new password after signing in with it.
 
 On a development server the first user becomes the administrator. In production the administrator comes from the
 configuration, and registration may need an invitation code.

@@ -33,7 +33,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 |---|---|
 | 400 | malformed request that is not a field error |
 | 401 | not authenticated (`not_authenticated`, `invalid_credentials`, `session_expired`) |
-| 403 | authenticated but not allowed (`forbidden`, `csrf_failed`, `registration_closed`, `account_locked`) |
+| 403 | authenticated but not allowed (`forbidden`, `csrf_failed`, `registration_closed`, `account_locked`, `temporary_password_expired`, `password_change_required`) |
 | 404 | not found or not yours |
 | 409 | state conflict or a per-user quota (`world_running`, `automation_active`, `account_limit_reached`, `no_llm_provider`, `already_exists`) |
 | 422 | validation: field errors in `details.fields`, order rejections with the simulator’s `reject_reason` as `code` |
@@ -60,10 +60,16 @@ Paths are relative to `/api/v1`. 🔓 = no authentication. 🛡 = admin.
 | 🔓 `POST /auth/register` | create a user (subject to registration mode / invite code); signs in |
 | 🔓 `POST /auth/login` · `POST /auth/logout` | session start / end |
 | `GET /auth/me` · `PATCH /auth/me` · `DELETE /auth/me` | profile, preferences, CSRF token; account deletion (password required) |
-| `POST /auth/password` | change password; revokes all other sessions |
+| `POST /auth/password` | change password; revokes all other sessions; ends the state after a password reset (below) |
 | `GET /auth/sessions` · `DELETE /auth/sessions/{id}` | list / revoke sessions |
 | `GET /auth/tokens` · `POST /auth/tokens` · `DELETE /auth/tokens/{id}` | personal API tokens (the secret is shown once) |
 | `GET /notifications` · `POST /notifications/read` | in-app notifications |
+
+After a password reset by an administrator `user.must_change_password` is `true` in the answers of `/auth/login` and
+`/auth/me`. Until the user has chosen a new password, the session can only use `GET /auth/me`, `POST /auth/password`,
+`POST /auth/logout` and the public routes; every other operation, the event stream included, answers
+`403 password_change_required`. The new password must differ from the temporary one. A temporary password that has
+expired answers `403 temporary_password_expired`, and only to a caller who presented the right one.
 
 ### Market data
 
@@ -155,6 +161,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 |---|---|
 | `GET /admin/stats` | users, accounts, orders, jobs, model usage |
 | `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas |
+| `POST /admin/users/{id}/reset-password` | replaces a forgotten password by a temporary one: `{temporary_password, expires_at, revoked_sessions, revoked_tokens, closed_streams}`. The password is part of this answer only. The administrator's own account answers `409 cannot_modify_self` |
 | `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations |
 | `GET/PATCH /admin/settings` | registration mode, defaults, limits |
 | `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` · `POST /admin/llm/providers/{id}/test` | system-wide providers |

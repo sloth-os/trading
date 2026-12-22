@@ -19,6 +19,7 @@ Run these in `backend/`; `make help` in the repository root lists shortcuts.
 | `uv run python scripts/gen_schema_doc.py` | rewrite the schema reference in the design documents after a change of the models |
 | `uv run alembic check` | tells whether the models have changes without a migration (needs a migrated database: start the server once) |
 | `uv run python scripts/backup.py create <directory>` | consistent backup of a running server |
+| `uv run python scripts/reset_password.py <username>` | temporary password for a user (the server may run) |
 
 `SQ_LIVE_TESTS=1 uv run pytest tests/live -q` also asks the public market-data sources, slowly and on purpose only.
 

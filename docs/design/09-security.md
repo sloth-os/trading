@@ -31,6 +31,7 @@ they return (untrusted), and models themselves (their output is untrusted input)
 | Sessions | opaque random tokens; only a SHA-256 hash is stored; cookie `sq_session` is `HttpOnly`, `SameSite=Lax`, `Secure` under TLS, host-only; sliding expiry (7 days) and absolute expiry (30 days); password change revokes other sessions; users can list and revoke sessions; disabling a user ends their sessions and jobs and suspends their bots, agents and playing replay worlds |
 | CSRF | every cookie-authenticated unsafe request needs the per-session `X-CSRF-Token` header **and** passes an `Origin` check against the configured public origin; bearer-authenticated requests are exempt because browsers never attach them automatically |
 | API tokens | `sqt_…` secrets shown once, stored hashed, scoped (`read`, `trade`, `quant`, `ai`), revocable; they can never reach credential, session, token, LLM-key or admin routes |
+| Password reset | an administrator (cookie session and CSRF token, rate limited, never for their own account) or the operator's command line replaces a forgotten password by a random temporary one: 99 bits, shown once, only its hash stored, valid for 72 hours, never logged or audited. The reset clears the lock and the failure counter, ends every session and event stream of the user and revokes their API tokens; it is recorded in the audit log and leaves data, bots and agents alone. Until the user has chosen a new password, the central dependency (`current_principal` in `app/api/deps.py`) refuses every operation except reading `/auth/me`, changing the password and signing out. That the temporary password has expired is said only to a caller who presented the right one |
 | Registration | `open`, `invite` or `closed`; invite codes are single-use and expire |
 | Administrator bootstrap | from environment variables at start-up (`SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD`); there is no default password. If the name already belongs to an ordinary user, that account is promoted only when the configured password is its own; otherwise the server refuses to start. Outside production the first registered user becomes the administrator, so that a local trial needs no configuration; in production registering never grants the role |
 
@@ -121,8 +122,12 @@ version 1.
 
 * A locked or disabled account answers with its own error code at sign-in, which reveals that the name exists.
 * Changing the password does not revoke personal API tokens; revoke them separately.
-* No second factor, e-mail verification or password reset by e-mail in v1, and no password reset by
-  an administrator either: a user who forgets the password needs a new account.
+* No second factor and no e-mail in v1: no verification of addresses and no password reset by the users themselves.
+  A user who forgets the password asks an administrator, who learns the temporary password and has to pass it on
+  over a channel of their own; an administrator could therefore sign in as any user, which ends that user's
+  sessions and leaves an audit entry.
+* A reset from the command line runs beside the server: sessions and tokens end at the next request, an event
+  stream that is already open within a minute.
 * Rate limits and concurrency limits are per process; a multi-process deployment needs a shared store.
 * The keyless public data sources are undocumented endpoints; their availability and terms are outside the
   platform's control.

@@ -106,6 +106,21 @@ generated into the data directory. With `SQ_SECRET_KEY` set there is no key file
 deployment configuration. `restore` never overwrites: it refuses when the target already has a database, when
 a different key file is present or when a production server holds the data directory.
 
+### Forgotten passwords
+
+Administrators reset the password of another user under Admin → Users. When nobody can sign in as an administrator
+any more, the operator does the same on the server (`backend/scripts/reset_password.py`, also in the image):
+
+```bash
+docker compose exec app python scripts/reset_password.py <username>       # or: make reset-password USERNAME=…
+```
+
+The script needs the server's settings (`SQ_DATA_DIR` or `SQ_DATABASE_URL`) and a database of the same version. It
+prints the temporary password to standard output and everything else to standard error, exits with status 1 for an
+unknown user and writes an audit entry marked `command_line`. The server may keep running: it holds no copy of users
+or sessions, so the old password, the sessions and the API tokens stop working with the next request; an event stream that
+is already open ends within a minute, when the server checks its session again.
+
 ## 4. Background work
 
 | Loop | Cadence | Work |
@@ -140,7 +155,7 @@ Jobs that were running when the process stopped are marked failed (or re-queued 
 ## 7. Development
 
 `make help` lists the common tasks (`install`, `dev`, `test`, `lint`, `build`, `e2e`, `generate`,
-`secret-key`, `backup`, `docker-build`, `docker-up`, …); the underlying commands:
+`secret-key`, `backup`, `reset-password`, `docker-build`, `docker-up`, …); the underlying commands:
 
 ```bash
 cd backend && uv sync && uv run pytest -q            # backend tests (offline)

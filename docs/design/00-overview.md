@@ -176,4 +176,4 @@ and accounting code; only the market-data clock differs.
 | Internationalization | the interface is English only |
 | Administrator action to retire an instrument; staleness mark | not built |
 | PostgreSQL | portable models and migrations, but no driver in the lockfile and no test run on it |
-| Password reset, e-mail verification, second factor | not built |
+| E-mail verification, second factor | not built |
