@@ -119,8 +119,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const forget = useCallback(() => {
     setCsrfToken(null)
-    eventStream.stop()
-    // Drop everything that belonged to the previous user, then record "signed out".
+    // Drop everything that belonged to the previous user, then record "signed out". The event stream ends with
+    // the user id (below): ending it here would render views that then read their dropped data again.
     dropPrivateData()
     queryClient.setQueryData(ME_KEY, null)
   }, [queryClient, dropPrivateData])

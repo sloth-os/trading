@@ -7,6 +7,7 @@ import { apiError, mockApi, type MockCall, type MockReply } from '@/features/tra
 import { makeUser } from '@/test/render'
 
 import { api, unwrap } from './api/client'
+import { useEventStreamStatus } from './hooks/useEventStream'
 import { SessionProvider, useSession } from './session'
 
 class SilentSource {
@@ -22,6 +23,7 @@ const bob = { user: makeUser({ id: 2, username: 'bob' }), csrf_token: 'token-bob
 /** Shows who is signed in and one private read, with the actions the tests need. */
 function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
   const { status, user, signOut } = useSession()
+  const stream = useEventStreamStatus()
   const lists = useQuery({
     queryKey: ['watchlists', 'list'],
     queryFn: async () => (await unwrap(api.GET('/api/v1/watchlists'))) as unknown as { owner: string },
@@ -32,6 +34,7 @@ function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
     <div>
       <p>status: {status}</p>
       <p>user: {user?.username ?? 'nobody'}</p>
+      <p>stream: {stream}</p>
       <p>list of: {lists.data?.owner ?? 'nothing'}</p>
       <button onClick={() => signOut().catch(onFailure)}>Sign out</button>
       <button onClick={() => void unwrap(api.POST('/api/v1/watchlists', { body: { name: 'New' } })).catch(onFailure)}>Create</button>
@@ -58,7 +61,7 @@ describe('session', () => {
 
   it('does not claim a sign-out that the server did not confirm', async () => {
     let reachable = false
-    const { onFailure, user } = setup((call) => {
+    const { calls, onFailure, user } = setup((call) => {
       if (call.path === '/auth/me') return { body: alice }
       if (call.path === '/watchlists') return { body: { owner: 'alice' } }
       if (call.path === '/auth/logout') return reachable ? { body: {} } : { status: 503, body: null }
@@ -74,6 +77,8 @@ describe('session', () => {
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByText('status: anonymous')).toBeInTheDocument()
     expect(screen.getByText('list of: nothing')).toBeInTheDocument()
+    // The end of the event stream must not make a mounted view read private data again without a session.
+    expect(calls.filter((call) => call.path === '/watchlists')).toHaveLength(1)
   })
 
   it('takes over the session another tab started, without the data of the previous user', async () => {
