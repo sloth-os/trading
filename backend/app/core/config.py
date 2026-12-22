@@ -133,6 +133,8 @@ class Settings(BaseSettings):
     #: Worker processes for backtests and optimizations (0 = number of CPUs minus one, at least 1).
     worker_processes: int = 0
     job_timeout_seconds: int = 900
+    #: Most backtests one walk-forward analysis may need (windows times parameter sets).
+    walk_forward_max_runs: int = 5000
 
     @field_validator("env", mode="before")
     @classmethod

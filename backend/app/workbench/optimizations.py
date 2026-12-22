@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import math
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import date
 from typing import Any, Final
 
@@ -27,9 +29,12 @@ from app.quant import (
     OptimizationError,
     SpecError,
     StrategyRunner,
+    WalkForwardTooShort,
     parameter_grid,
+    plan_windows,
 )
 from app.quant.compiler import require_spec
+from app.quant.spec import StrategySpec, WalkForward
 from app.sim.accounts import validate_settings
 from app.workbench.backtests import DATA_SHARE, ProgressWriter, RunFailed, resolve_run_spec, run_budget
 from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec_in_thread, reconcile_with_job, spec_error
@@ -37,14 +42,35 @@ from app.workbench.data import check_window, load_run_data
 from app.workbench.strategies import SavedStrategy, StrategyService
 from app.workbench.workers import SearchControl, run_search
 
-__all__ = ["JOB_KIND", "MAX_POOL_WORKERS", "OptimizationService"]
+__all__ = ["JOB_KIND", "MAX_POOL_WORKERS", "WALK_FORWARD_REPORT", "OptimizationService", "WalkForwardPlan"]
 
 log = logging.getLogger(__name__)
 
 JOB_KIND: Final = "optimization"
 #: Upper bound of worker processes one optimization uses.
 MAX_POOL_WORKERS: Final = 8
+#: Key of the summary that holds the windows and the curve of a walk-forward analysis (too bulky for lists).
+WALK_FORWARD_REPORT: Final = "walk_forward_report"
 _PROGRESS_POLL_SECONDS: Final = 0.25
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardPlan:
+    """What a walk-forward request amounts to, counted before any data is loaded."""
+
+    #: Sessions of the period by the trading calendar; instruments listed later have fewer.
+    sessions: int
+    windows: int
+    trials_per_window: int
+    max_runs: int
+    unused_sessions: int
+    #: Why the request would be refused: ``walk_forward_too_short``, ``walk_forward_too_large`` or empty.
+    problem: str = ""
+    message: str = ""
+
+    @property
+    def runs(self) -> int:
+        return self.windows * self.trials_per_window
 
 
 class OptimizationService:
@@ -82,21 +108,17 @@ class OptimizationService:
             self._strategies, user_id, spec=spec, strategy_id=strategy_id, version=version
         )
         parsed, _warnings = await check_spec_in_thread(document)
-        if config.walk_forward is not None:
-            raise ValidationFailed(
-                "Walk-forward analysis is not available in this version; use oos_fraction to hold out the end "
-                "of the window.",
-                code="walk_forward_unavailable",
-            )
-        try:
-            StrategyRunner(parsed, config.backtest.params, symbols=config.backtest.symbols)
-            grid = parameter_grid(parsed, config.params)
-        except SpecError as exc:
-            raise spec_error(exc) from None
-        except OptimizationError as exc:
-            raise ValidationFailed(str(exc), code="invalid_optimization") from None
+        runner, grid_size = _checked_search(parsed, config)
         check_window(config.backtest, self._today())
         validate_settings(config.backtest.settings, kind=config.backtest.account_kind, limits=self._settings())
+        if config.walk_forward is not None:
+            plan = await self._plan_windows(runner, config, config.walk_forward, grid_size)
+            if plan.problem:
+                raise ValidationFailed(
+                    plan.message,
+                    code=plan.problem,
+                    details={"windows": plan.windows, "runs": plan.runs, "max_runs": plan.max_runs},
+                )
         async with self._db.write_session() as session:
             row = Optimization(
                 user_id=user_id,
@@ -105,7 +127,7 @@ class OptimizationService:
                 spec=parsed.model_dump(mode="json", exclude_none=True),
                 config=config.model_dump(mode="json"),
                 status="queued",
-                summary={"grid_size": math.prod(len(values) for values in grid.values())},
+                summary={"grid_size": grid_size},
             )
             session.add(row)
             await session.flush()
@@ -123,6 +145,57 @@ class OptimizationService:
             await session.refresh(row)
             session.expunge(row)
         return row
+
+    async def plan(
+        self,
+        user_id: int,
+        config: OptimizationConfig,
+        *,
+        spec: Mapping[str, Any] | None = None,
+        strategy_id: int | None = None,
+        version: int | None = None,
+    ) -> WalkForwardPlan:
+        """Count the windows and backtests of a walk-forward request without starting it."""
+        if config.walk_forward is None:
+            raise ValidationFailed("Give walk_forward: only its windows need a plan.", code="invalid_optimization")
+        document, _strategy_id, _version = await resolve_run_spec(
+            self._strategies, user_id, spec=spec, strategy_id=strategy_id, version=version
+        )
+        try:
+            parsed = await asyncio.to_thread(require_spec, document)
+        except SpecError as exc:
+            raise spec_error(exc) from None
+        runner, grid_size = _checked_search(parsed, config)
+        check_window(config.backtest, self._today())
+        return await self._plan_windows(runner, config, config.walk_forward, grid_size)
+
+    async def _plan_windows(
+        self, runner: StrategyRunner, config: OptimizationConfig, options: WalkForward, grid_size: int
+    ) -> WalkForwardPlan:
+        """Divide the calendar's sessions of the period. The job divides the sessions that have data: never more."""
+        refs = await self._market_data.resolve_many(list(runner.traded_symbols))
+        calendars = {ref.calendar: self._market_data.calendar_for(ref) for ref in refs.values()}
+        end = min(config.backtest.end or self._today(), self._today())
+        days: set[date] = set()
+        for calendar in calendars.values():
+            days.update(calendar.sessions_between(config.backtest.start, end))
+        trials = min(grid_size, config.max_trials)
+        limit = self._settings().walk_forward_max_runs
+        try:
+            windows = plan_windows(len(days), options)
+        except WalkForwardTooShort as exc:
+            return WalkForwardPlan(len(days), 0, trials, limit, len(days), "walk_forward_too_short", str(exc))
+        plan = WalkForwardPlan(len(days), len(windows.windows), trials, limit, windows.unused_bars)
+        if plan.runs <= limit:
+            return plan
+        return dataclasses.replace(
+            plan,
+            problem="walk_forward_too_large",
+            message=(
+                f"{plan.windows} windows with {trials} parameter sets each are {plan.runs} backtests; the limit is "
+                f"{limit}. Use longer test parts, a coarser step or a lower number of trials."
+            ),
+        )
 
     # ------------------------------------------------------------------ reads
 
@@ -309,7 +382,7 @@ class OptimizationService:
                 await asyncio.wait({search}, timeout=_PROGRESS_POLL_SECONDS)
                 if job.cancel_requested:
                     control.cancel()
-                await report(DATA_SHARE + (1.0 - DATA_SHARE) * control.progress, "Running trials.")
+                await report(DATA_SHARE + (1.0 - DATA_SHARE) * control.progress, control.message)
             return search.result()
         except BacktestCancelled:
             if control.canceled:
@@ -325,6 +398,18 @@ class OptimizationService:
                 .where(Optimization.id == optimization_id, Optimization.status.in_(ACTIVE_RUN_STATUSES))
                 .values(status=status, error=error[:2000], finished_at=utcnow())
             )
+
+
+def _checked_search(spec: StrategySpec, config: OptimizationConfig) -> tuple[StrategyRunner, int]:
+    """The compiled strategy of a request and the size of its parameter grid."""
+    try:
+        runner = StrategyRunner(spec, config.backtest.params, symbols=config.backtest.symbols)
+        grid = parameter_grid(spec, config.params)
+    except SpecError as exc:
+        raise spec_error(exc) from None
+    except OptimizationError as exc:
+        raise ValidationFailed(str(exc), code="invalid_optimization") from None
+    return runner, math.prod(len(values) for values in grid.values())
 
 
 def _with_params(spec: Mapping[str, Any], values: Mapping[str, Any]) -> dict[str, Any]:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import itertools
+import math
 from typing import Any
 
 import pytest
@@ -172,9 +175,6 @@ async def test_optimization_job_with_out_of_sample_table_and_apply(user_client: 
 
 async def test_optimization_of_an_unsaved_spec_and_refused_requests(user_client: ApiClient) -> None:
     config = {"backtest": BACKTEST_CONFIG, "min_trades": 0, "oos_fraction": 0, "max_trials": 4, "seed": 7}
-    walk_forward = {**config, "walk_forward": {"train_bars": 120, "test_bars": 40}}
-    refused = await user_client.post(f"{API}/optimizations", json={"spec": spec(), "config": walk_forward})
-    assert refused.status_code == 422 and refused.json()["error"]["code"] == "walk_forward_unavailable"
     fixed = spec(params={}, indicators={"fast_ma": "sma(close, 5)", "slow_ma": "sma(close, 30)"})
     nothing = await user_client.post(f"{API}/optimizations", json={"spec": fixed, "config": config})
     assert nothing.status_code == 422 and nothing.json()["error"]["code"] == "invalid_optimization"
@@ -192,6 +192,110 @@ async def test_optimization_of_an_unsaved_spec_and_refused_requests(user_client:
     assert strategy["version"] == 1 and strategy["name"] == "Crossover"
     versions = (await user_client.get(f"{API}/strategies/{strategy['id']}/versions")).json()["items"]
     assert versions[0]["source"] == "optimizer"
+
+
+WALK_FORWARD = {
+    "backtest": BACKTEST_CONFIG,
+    "min_trades": 0,
+    "walk_forward": {"train_bars": 200, "test_bars": 60},
+}
+
+
+async def test_walk_forward_analysis_from_plan_to_applied_parameters(user_client: ApiClient) -> None:
+    strategy = await create_strategy(user_client)
+    body = {"strategy_id": strategy["id"], "config": WALK_FORWARD}
+    planned = await user_client.post(f"{API}/optimizations/plan", json=body)
+    assert planned.status_code == 200, planned.text
+    # 503 sessions from 2021-01-04 to 2022-12-30: five full test parts, three sessions are left.
+    assert planned.json() == {
+        "sessions": 503,
+        "windows": 5,
+        "trials_per_window": 9,
+        "runs": 45,
+        "max_runs": 5000,
+        "unused_sessions": 3,
+        "problem": "",
+        "message": "",
+    }
+    assert (await user_client.get(f"{API}/optimizations")).json()["items"] == []
+
+    created = await user_client.post(f"{API}/optimizations", json=body)
+    assert created.status_code == 202, created.text
+    done = await wait_done(user_client, f"/optimizations/{created.json()['id']}")
+    assert done["status"] == "done", done["error"]
+    figures, report = done["summary"]["walk_forward"], done["walk_forward"]
+    assert figures["windows"] == len(report["windows"]) == 5 and figures["trials_per_window"] == 9
+    assert "walk_forward_report" not in done["summary"]
+    for before, after in itertools.pairwise(report["windows"]):
+        assert before["train_end"] < before["test_start"] <= before["test_end"] < after["test_start"]
+        assert before["train_start"] < after["train_start"]
+        assert before["test_end"] == after["train_end"]  # rolling: training reaches up to the test part
+    assert all(window["params"] and window["chosen"] for window in report["windows"])
+    curve = report["curve"]
+    assert len(curve["t"]) == len(curve["equity"]) == len(curve["benchmark"]) == 5 * 60 + 1
+    assert curve["equity"][0] == 100_000
+    assert figures["total_return"] == pytest.approx(curve["equity"][-1] / 100_000 - 1, abs=1e-6)
+    grown = math.prod(1 + window["out_of_sample"]["total_return"] for window in report["windows"])
+    assert grown == pytest.approx(1 + figures["total_return"], abs=1e-4)
+    assert [path["name"] for path in report["parameters"]] == ["fast", "slow"]
+    assert [path["values"][-1] for path in report["parameters"]] == list(done["summary"]["best_params"].values())
+    assert len(done["trials"]) == 9 and done["trials"][0]["params"] == report["windows"][-1]["params"]
+
+    (listed,) = (await user_client.get(f"{API}/optimizations")).json()["items"]
+    assert listed["summary"]["walk_forward"] == figures and "walk_forward" not in listed
+    assert "walk_forward_report" not in listed["summary"]
+
+    applied = await user_client.post(f"{API}/optimizations/{done['id']}/apply")
+    assert applied.status_code == 201, applied.text
+    values = {name: item["value"] for name, item in applied.json()["spec"]["params"].items()}
+    assert values == done["summary"]["best_params"]
+
+
+@pytest.mark.settings(walk_forward_max_runs=44)
+async def test_walk_forward_requests_that_do_not_fit_are_refused_before_a_job_starts(user_client: ApiClient) -> None:
+    short = WALK_FORWARD | {"walk_forward": {"train_bars": 480, "test_bars": 60}}
+    for config, code, windows in (
+        (WALK_FORWARD, "walk_forward_too_large", 5),
+        (short, "walk_forward_too_short", 0),
+    ):
+        body = {"spec": spec(), "config": config}
+        refused = await user_client.post(f"{API}/optimizations", json=body)
+        assert refused.status_code == 422, refused.text
+        error = refused.json()["error"]
+        assert error["code"] == code and error["details"]["windows"] == windows
+        planned = (await user_client.post(f"{API}/optimizations/plan", json=body)).json()
+        assert (planned["problem"], planned["message"], planned["windows"]) == (code, error["message"], windows)
+    assert (
+        "5 windows with 9 parameter sets each are 45 backtests; the limit is 44"
+        in (await user_client.post(f"{API}/optimizations", json={"spec": spec(), "config": WALK_FORWARD})).text
+    )
+    fewer = WALK_FORWARD | {"max_trials": 8}
+    planned = (await user_client.post(f"{API}/optimizations/plan", json={"spec": spec(), "config": fewer})).json()
+    assert (planned["runs"], planned["problem"]) == (40, "")
+    assert (await user_client.get(f"{API}/optimizations")).json()["items"] == []
+    assert (await user_client.get(f"{API}/jobs")).json()["items"] == []
+
+    plain = {key: value for key, value in WALK_FORWARD.items() if key != "walk_forward"}
+    for config, code in ((plain, "invalid_optimization"), (WALK_FORWARD | {"params": {}}, "invalid_optimization")):
+        refused = await user_client.post(f"{API}/optimizations/plan", json={"spec": spec(), "config": config})
+        assert refused.status_code == 422 and refused.json()["error"]["code"] == code
+
+
+async def test_a_running_walk_forward_analysis_can_be_cancelled(user_client: ApiClient, context: AppContext) -> None:
+    wide = {"fast": {"min": 2, "max": 19, "step": 1}, "slow": {"min": 20, "max": 79, "step": 1}}
+    config = WALK_FORWARD | {"params": wide, "max_trials": 900}
+    created = (await user_client.post(f"{API}/optimizations", json={"spec": spec(), "config": config})).json()
+    for _ in range(600):
+        job = (await user_client.get(f"{API}/jobs/{created['job_id']}")).json()
+        if "window" in job["message"]:
+            break
+        await asyncio.sleep(0.05)
+    assert job["message"].startswith("Searching in window ") and job["message"].endswith(" of 5.")
+    response = await user_client.post(f"{API}/optimizations/{created['id']}/cancel")
+    assert response.status_code == 200, response.text
+    ended = await wait_done(user_client, f"/optimizations/{created['id']}")
+    assert ended["status"] == "canceled" and ended["walk_forward"] is None and ended["trials"] == []
+    assert (await context.jobs.wait(created["job_id"])).status == "canceled"
 
 
 @pytest.mark.parametrize(

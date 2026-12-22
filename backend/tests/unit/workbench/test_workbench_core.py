@@ -1,4 +1,4 @@
-"""Workbench helpers that need neither HTTP nor worker processes."""
+"""Workbench helpers that need no HTTP."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import math
 import multiprocessing
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -26,12 +26,16 @@ from app.quant import (
     Issue,
     OptimizationConfig,
     SpecError,
+    StitchTask,
     StrategyRunner,
     TrialBatch,
     run_optimization,
+    run_stitched,
     run_trial_batch,
+    run_walk_forward,
 )
 from app.quant.compiler import require_spec
+from app.quant.spec import ParamRange, WalkForward
 from app.workbench import workers
 from app.workbench.backtests import describe_remote_error, resolve_run_spec
 from app.workbench.common import InvalidStrategy, check_spec, check_spec_in_thread, json_safe, reconcile_with_job
@@ -164,9 +168,18 @@ def test_trial_batches_travel_without_market_data(monkeypatch: pytest.MonkeyPatc
     inline = run_optimization(TREND, None, opt, data.bars)
     assert fanned_out.to_dict() == inline.to_dict() and len(fanned_out.trials) == 4
 
-    assert pool.sent and all(fn is workers._run_shared_batch for fn, _args in pool.sent)
-    for _fn, (batch,) in pool.sent:
+    assert pool.sent and all(fn is workers._run_shared for fn, _args in pool.sent)
+    for _fn, (function, batch) in pool.sent:
+        assert function is run_trial_batch
         assert isinstance(batch, TrialBatch) and batch.bars == {} and batch.actions == ()
+
+    # The account of a walk-forward analysis travels the same way.
+    pool.sent.clear()
+    windows = opt.model_copy(update={"walk_forward": WalkForward(train_bars=120, test_bars=40)})
+    analysis = run_walk_forward(TREND, None, windows, data.bars, executor=executor)
+    assert analysis.to_dict() == run_walk_forward(TREND, None, windows, data.bars).to_dict()
+    function, task = pool.sent[-1][1]
+    assert function is run_stitched and isinstance(task, StitchTask) and task.bars == {}
 
     # A batch on other bars is not ours to complete: it is passed on untouched.
     other = TrialBatch(require_spec(TREND), CONFIG, ({"fast": 5},), {"AAA": wave_bars("AAA", START, 520)})
@@ -181,7 +194,7 @@ def test_a_worker_without_shared_data_refuses_batches(monkeypatch: pytest.Monkey
     monkeypatch.setattr(workers, "_shared", None)
     batch = TrialBatch(require_spec(TREND), CONFIG, ({"fast": 5},), {})
     with pytest.raises(RuntimeError, match="not initialized"):
-        workers._run_shared_batch(batch)
+        workers._run_shared(run_trial_batch, batch)
 
 
 def test_search_control_stops_a_search_on_cancel_and_on_its_time_budget() -> None:
@@ -196,6 +209,31 @@ def test_search_control_stops_a_search_on_cancel_and_on_its_time_budget() -> Non
     config = OptimizationConfig(backtest=CONFIG, min_trades=0).model_dump(mode="json")
     with pytest.raises(BacktestCancelled):
         run_search(TREND, config, run_data(), 1, expired)
+
+
+def test_cancelling_a_walk_forward_analysis_ends_its_worker_processes() -> None:
+    config = OptimizationConfig(
+        backtest=CONFIG,
+        min_trades=0,
+        params={"fast": ParamRange(min=2, max=60, step=0.1)},
+        max_trials=500,
+        walk_forward=WalkForward(train_bars=120, test_bars=20),
+    )
+    before = set(multiprocessing.active_children())
+    control = SearchControl(budget_seconds=3600)
+    with ThreadPoolExecutor(1) as thread:
+        search = thread.submit(run_search, TREND, config.model_dump(mode="json"), run_data(), 2, control)
+        deadline = time.monotonic() + 60
+        while control.progress == 0 and not search.done() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        pool = set(multiprocessing.active_children()) - before
+        assert pool and 0 < control.progress < 0.9 and control.message.startswith("Searching in window ")
+        control.cancel()
+        with pytest.raises(BacktestCancelled):
+            search.result(timeout=30)
+    for process in pool:
+        process.join(timeout=10)
+        assert not process.is_alive()
 
 
 async def test_resolve_run_spec_needs_exactly_one_source() -> None:

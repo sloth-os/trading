@@ -1920,10 +1920,35 @@ export interface paths {
          * Create Optimization
          * @description Queue a parameter search with an out-of-sample check of the best candidates.
          *
-         *     Answers 202 with the optimization in status `queued`. Walk-forward requests answer 422
-         *     `walk_forward_unavailable`.
+         *     With `config.walk_forward` the search is repeated in every window of a walk-forward analysis instead:
+         *     parameters are chosen on each training part and traded on the test part after it (`oos_fraction` is
+         *     ignored). Answers 202 with the optimization in status `queued`; 422 `walk_forward_too_short` when no
+         *     window fits into the period and `walk_forward_too_large` when windows times parameter sets exceed the
+         *     limit of the installation.
          */
         post: operations["create_optimization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/optimizations/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan Optimization
+         * @description Count the windows and backtests of a walk-forward request without starting anything.
+         *
+         *     A request that is too short or too large answers 200 with the reason in `problem` and `message`.
+         */
+        post: operations["plan_optimization"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1939,7 +1964,8 @@ export interface paths {
         };
         /**
          * Get Optimization
-         * @description The summary (best parameters, in-sample / out-of-sample table, warnings) and every trial.
+         * @description The summary (best parameters, in-sample / out-of-sample table, warnings), every trial and, for a
+         *     walk-forward analysis, its windows, parameter paths and joined out-of-sample curve.
          */
         get: operations["get_optimization"];
         put?: never;
@@ -4516,6 +4542,7 @@ export interface components {
             trials: {
                 [key: string]: unknown;
             }[];
+            walk_forward?: components["schemas"]["WalkForwardReportOut"] | null;
         };
         /** OptimizationIn */
         OptimizationIn: {
@@ -4574,6 +4601,31 @@ export interface components {
             summary: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * OptimizationPlanOut
+         * @description What a walk-forward request amounts to, before it is started.
+         */
+        OptimizationPlanOut: {
+            /** Max Runs */
+            max_runs: number;
+            /** Message */
+            message: string;
+            /**
+             * Problem
+             * @enum {string}
+             */
+            problem: "" | "walk_forward_too_short" | "walk_forward_too_large";
+            /** Runs */
+            runs: number;
+            /** Sessions */
+            sessions: number;
+            /** Trials Per Window */
+            trials_per_window: number;
+            /** Unused Sessions */
+            unused_sessions: number;
+            /** Windows */
+            windows: number;
         };
         /** OrderDetailOut */
         OrderDetailOut: {
@@ -5648,6 +5700,32 @@ export interface components {
             /** Registration Mode */
             registration_mode?: ("open" | "invite" | "closed") | null;
         };
+        /**
+         * SampleStatsOut
+         * @description The figures of one parameter set over one part of the period (returns are fractions).
+         */
+        SampleStatsOut: {
+            /** Cagr */
+            cagr: number | null;
+            /** Calmar */
+            calmar: number | null;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Profit Factor */
+            profit_factor: number | null;
+            /** Sharpe */
+            sharpe: number | null;
+            /** Sortino */
+            sortino: number | null;
+            /** Total Return */
+            total_return: number | null;
+            /** Trades */
+            trades: number;
+            /** Volatility */
+            volatility: number | null;
+            /** Win Rate */
+            win_rate: number | null;
+        };
         /** ScenarioOut */
         ScenarioOut: {
             /** Description */
@@ -6557,6 +6635,89 @@ export interface components {
             test_bars: number;
             /** Train Bars */
             train_bars: number;
+        };
+        /** WalkForwardCurveOut */
+        WalkForwardCurveOut: {
+            /** Benchmark */
+            benchmark: (number | null)[] | null;
+            /** Drawdown */
+            drawdown: (number | null)[];
+            /** Equity */
+            equity: (number | null)[];
+            /** T */
+            t: number[];
+        };
+        /** WalkForwardParameterOut */
+        WalkForwardParameterOut: {
+            /** Changes */
+            changes: number;
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** Name */
+            name: string;
+            /** Stability */
+            stability: number | null;
+            /** Values */
+            values: (number | null)[];
+        };
+        /** WalkForwardReportOut */
+        WalkForwardReportOut: {
+            curve: components["schemas"]["WalkForwardCurveOut"];
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
+            /** Parameters */
+            parameters: components["schemas"]["WalkForwardParameterOut"][];
+            /** Windows */
+            windows: components["schemas"]["WalkForwardWindowOut"][];
+        };
+        /** WalkForwardWindowOut */
+        WalkForwardWindowOut: {
+            /** Benchmark Return */
+            benchmark_return: number | null;
+            /** Chosen */
+            chosen: boolean;
+            in_sample: components["schemas"]["SampleStatsOut"] | null;
+            /** In Sample Objective */
+            in_sample_objective: number | null;
+            out_of_sample: components["schemas"]["SampleStatsOut"];
+            /** Out Of Sample Objective */
+            out_of_sample_objective: number | null;
+            /** Params */
+            params: {
+                [key: string]: number;
+            } | null;
+            /** Partial */
+            partial: boolean;
+            /** Test Bars */
+            test_bars: number;
+            /**
+             * Test End
+             * Format: date
+             */
+            test_end: string;
+            /**
+             * Test Start
+             * Format: date
+             */
+            test_start: string;
+            /** Train Bars */
+            train_bars: number;
+            /**
+             * Train End
+             * Format: date
+             */
+            train_end: string;
+            /**
+             * Train Start
+             * Format: date
+             */
+            train_start: string;
+            /** Valid Trials */
+            valid_trials: number;
         };
         /** WatchlistCreateIn */
         WatchlistCreateIn: {
@@ -11653,6 +11814,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OptimizationOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    plan_optimization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptimizationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptimizationPlanOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

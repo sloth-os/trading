@@ -164,6 +164,7 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
             Entry("scheduler_enabled", "Background ticks (live simulator, bots, agents, housekeeping)."),
             Entry("worker_processes", "Worker processes for backtests and optimizations (0 = CPUs minus one)."),
             Entry("job_timeout_seconds", "Time limit of one job."),
+            Entry("walk_forward_max_runs", "Most backtests of one walk-forward analysis (windows x parameter sets)."),
         ),
     ),
 )

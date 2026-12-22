@@ -14,6 +14,7 @@ from app.api.schemas.quant import (
     OptimizationDetailOut,
     OptimizationIn,
     OptimizationOut,
+    OptimizationPlanOut,
     RunStatus,
     StrategyOut,
     StrategySavedOut,
@@ -34,13 +35,30 @@ async def create_optimization(
 ) -> OptimizationOut:
     """Queue a parameter search with an out-of-sample check of the best candidates.
 
-    Answers 202 with the optimization in status `queued`. Walk-forward requests answer 422
-    `walk_forward_unavailable`.
+    With `config.walk_forward` the search is repeated in every window of a walk-forward analysis instead:
+    parameters are chosen on each training part and traded on the test part after it (`oos_fraction` is
+    ignored). Answers 202 with the optimization in status `queued`; 422 `walk_forward_too_short` when no
+    window fits into the period and `walk_forward_too_large` when windows times parameter sets exceed the
+    limit of the installation.
     """
     row = await optimizations.create(
         user.id, body.config, spec=body.spec, strategy_id=body.strategy_id, version=body.version, name=body.name
     )
     return OptimizationOut.model_validate(row)
+
+
+@router.post("/plan", response_model=OptimizationPlanOut, dependencies=[Depends(rate_limit_user("write"))])
+async def plan_optimization(
+    body: OptimizationIn, user: Annotated[User, require_scope("read")], optimizations: Optimizations
+) -> OptimizationPlanOut:
+    """Count the windows and backtests of a walk-forward request without starting anything.
+
+    A request that is too short or too large answers 200 with the reason in `problem` and `message`.
+    """
+    plan = await optimizations.plan(
+        user.id, body.config, spec=body.spec, strategy_id=body.strategy_id, version=body.version
+    )
+    return OptimizationPlanOut.model_validate(plan)
 
 
 @router.get("", response_model=Page[OptimizationOut])
@@ -62,8 +80,9 @@ async def list_optimizations(
 async def get_optimization(
     optimization_id: int, user: Annotated[User, require_scope("read")], optimizations: Optimizations
 ) -> OptimizationDetailOut:
-    """The summary (best parameters, in-sample / out-of-sample table, warnings) and every trial."""
-    return OptimizationDetailOut.model_validate(await optimizations.get(user.id, optimization_id))
+    """The summary (best parameters, in-sample / out-of-sample table, warnings), every trial and, for a
+    walk-forward analysis, its windows, parameter paths and joined out-of-sample curve."""
+    return OptimizationDetailOut.of(await optimizations.get(user.id, optimization_id))
 
 
 @router.delete(

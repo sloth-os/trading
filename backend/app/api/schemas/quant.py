@@ -6,12 +6,15 @@ every problem with a JSON path (``$.signals.long_entry``) instead of stopping at
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.api.schemas.common import ApiModel, RequestModel, UtcDateTime
+from app.db.models.quant import Optimization
 from app.quant.spec import BacktestConfig, OptimizationConfig
+from app.workbench.optimizations import WALK_FORWARD_REPORT
 
 __all__ = [
     "ArtifactsOut",
@@ -28,6 +31,7 @@ __all__ = [
     "OptimizationDetailOut",
     "OptimizationIn",
     "OptimizationOut",
+    "OptimizationPlanOut",
     "ReferenceOut",
     "StrategyIn",
     "StrategyOut",
@@ -37,6 +41,7 @@ __all__ = [
     "TemplateOut",
     "ValidateIn",
     "ValidationOut",
+    "WalkForwardReportOut",
 ]
 
 Spec = dict[str, Any]
@@ -242,7 +247,9 @@ class OptimizationOut(ApiModel):
     status: RunStatus
     progress: float
     #: Objective, method, ranges, best parameters, the in-sample / out-of-sample table of the top
-    #: candidates (``top``), the objective surface and warnings; only ``grid_size`` until done.
+    #: candidates (``top``), the objective surface and warnings; only ``grid_size`` until done. A
+    #: walk-forward analysis adds its key figures as ``walk_forward`` and has no ``top``; ``best_params``
+    #: and the surface are then those of the last window.
     summary: dict[str, Any]
     error: str
     job_id: int | None
@@ -250,10 +257,104 @@ class OptimizationOut(ApiModel):
     started_at: UtcDateTime | None
     finished_at: UtcDateTime | None
 
+    @field_validator("summary")
+    @classmethod
+    def _without_report(cls, summary: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in summary.items() if key != WALK_FORWARD_REPORT}
+
+
+class SampleStatsOut(ApiModel):
+    """The figures of one parameter set over one part of the period (returns are fractions)."""
+
+    total_return: float | None
+    cagr: float | None
+    volatility: float | None
+    sharpe: float | None
+    sortino: float | None
+    calmar: float | None
+    profit_factor: float | None
+    max_drawdown: float
+    trades: int
+    win_rate: float | None
+
+
+class WalkForwardWindowOut(ApiModel):
+    train_start: date
+    train_end: date
+    test_start: date
+    test_end: date
+    train_bars: int
+    test_bars: int
+    #: The test part is shorter than requested because the data ends.
+    partial: bool
+    #: The parameters that traded the test part; ``null`` while no window had found any (cash).
+    params: dict[str, float] | None
+    #: The parameters come from this window's own search; ``false`` when no trial was valid and those of
+    #: the window before stayed in force.
+    chosen: bool
+    valid_trials: int
+    in_sample_objective: float | None
+    out_of_sample_objective: float | None
+    in_sample: SampleStatsOut | None
+    out_of_sample: SampleStatsOut
+    benchmark_return: float | None
+
+
+class WalkForwardParameterOut(ApiModel):
+    name: str
+    low: float
+    high: float
+    #: The choice of each window; ``null`` for a window without a valid trial.
+    values: list[float | None]
+    changes: int
+    #: 1 = never moved, 0 = jumped across the whole range every time.
+    stability: float | None
+
+
+class WalkForwardCurveOut(ApiModel):
+    #: Epoch seconds; the first point is the close before the first test session.
+    t: list[int]
+    equity: list[float | None]
+    drawdown: list[float | None]
+    benchmark: list[float | None] | None
+
+
+class WalkForwardReportOut(ApiModel):
+    windows: list[WalkForwardWindowOut]
+    parameters: list[WalkForwardParameterOut]
+    #: The metrics of a backtest, for the joined test parts.
+    metrics: dict[str, Any]
+    curve: WalkForwardCurveOut
+
 
 class OptimizationDetailOut(OptimizationOut):
-    #: Every trial, best first: parameters, objective, eligibility and in-sample statistics.
+    #: Every trial, best first: parameters, objective, eligibility and in-sample statistics. For a
+    #: walk-forward analysis those of its last window.
     trials: list[dict[str, Any]]
+    #: Windows, parameter paths and the joined out-of-sample curve of a finished walk-forward analysis.
+    walk_forward: WalkForwardReportOut | None = None
+
+    @classmethod
+    def of(cls, row: Optimization) -> OptimizationDetailOut:
+        listed = OptimizationOut.model_validate(row).model_dump()
+        return cls(**listed, trials=row.trials, walk_forward=row.summary.get(WALK_FORWARD_REPORT))
+
+
+class OptimizationPlanOut(ApiModel):
+    """What a walk-forward request amounts to, before it is started."""
+
+    #: Sessions of the period by the trading calendar; instruments listed later have fewer.
+    sessions: int
+    windows: int
+    trials_per_window: int
+    #: Backtests of the whole analysis: windows times parameter sets.
+    runs: int
+    max_runs: int
+    #: Sessions at the end that are too few for another test part.
+    unused_sessions: int
+    #: Why ``POST /optimizations`` would refuse the request, if it would.
+    problem: Literal["", "walk_forward_too_short", "walk_forward_too_large"]
+    message: str
 
 
 class OptimizationApplyIn(RequestModel):

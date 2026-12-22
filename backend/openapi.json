@@ -5285,6 +5285,16 @@
             },
             "title": "Trials",
             "type": "array"
+          },
+          "walk_forward": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WalkForwardReportOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5472,6 +5482,60 @@
           "finished_at"
         ],
         "title": "OptimizationOut",
+        "type": "object"
+      },
+      "OptimizationPlanOut": {
+        "description": "What a walk-forward request amounts to, before it is started.",
+        "properties": {
+          "max_runs": {
+            "title": "Max Runs",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "problem": {
+            "enum": [
+              "",
+              "walk_forward_too_short",
+              "walk_forward_too_large"
+            ],
+            "title": "Problem",
+            "type": "string"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "trials_per_window": {
+            "title": "Trials Per Window",
+            "type": "integer"
+          },
+          "unused_sessions": {
+            "title": "Unused Sessions",
+            "type": "integer"
+          },
+          "windows": {
+            "title": "Windows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions",
+          "windows",
+          "trials_per_window",
+          "runs",
+          "max_runs",
+          "unused_sessions",
+          "problem",
+          "message"
+        ],
+        "title": "OptimizationPlanOut",
         "type": "object"
       },
       "OrderDetailOut": {
@@ -9098,6 +9162,121 @@
         "title": "RuntimeSettingsUpdate",
         "type": "object"
       },
+      "SampleStatsOut": {
+        "description": "The figures of one parameter set over one part of the period (returns are fractions).",
+        "properties": {
+          "cagr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cagr"
+          },
+          "calmar": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calmar"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown",
+            "type": "number"
+          },
+          "profit_factor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Factor"
+          },
+          "sharpe": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharpe"
+          },
+          "sortino": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sortino"
+          },
+          "total_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Return"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "volatility": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volatility"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Win Rate"
+          }
+        },
+        "required": [
+          "total_return",
+          "cagr",
+          "volatility",
+          "sharpe",
+          "sortino",
+          "calmar",
+          "profit_factor",
+          "max_drawdown",
+          "trades",
+          "win_rate"
+        ],
+        "title": "SampleStatsOut",
+        "type": "object"
+      },
       "ScenarioOut": {
         "properties": {
           "description": {
@@ -11499,6 +11678,286 @@
           "test_bars"
         ],
         "title": "WalkForward",
+        "type": "object"
+      },
+      "WalkForwardCurveOut": {
+        "properties": {
+          "benchmark": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark"
+          },
+          "drawdown": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Drawdown",
+            "type": "array"
+          },
+          "equity": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Equity",
+            "type": "array"
+          },
+          "t": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "T",
+            "type": "array"
+          }
+        },
+        "required": [
+          "t",
+          "equity",
+          "drawdown",
+          "benchmark"
+        ],
+        "title": "WalkForwardCurveOut",
+        "type": "object"
+      },
+      "WalkForwardParameterOut": {
+        "properties": {
+          "changes": {
+            "title": "Changes",
+            "type": "integer"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "stability": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stability"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "low",
+          "high",
+          "values",
+          "changes",
+          "stability"
+        ],
+        "title": "WalkForwardParameterOut",
+        "type": "object"
+      },
+      "WalkForwardReportOut": {
+        "properties": {
+          "curve": {
+            "$ref": "#/components/schemas/WalkForwardCurveOut"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "title": "Metrics",
+            "type": "object"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/WalkForwardParameterOut"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/WalkForwardWindowOut"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "windows",
+          "parameters",
+          "metrics",
+          "curve"
+        ],
+        "title": "WalkForwardReportOut",
+        "type": "object"
+      },
+      "WalkForwardWindowOut": {
+        "properties": {
+          "benchmark_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Return"
+          },
+          "chosen": {
+            "title": "Chosen",
+            "type": "boolean"
+          },
+          "in_sample": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SampleStatsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "in_sample_objective": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Sample Objective"
+          },
+          "out_of_sample": {
+            "$ref": "#/components/schemas/SampleStatsOut"
+          },
+          "out_of_sample_objective": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Out Of Sample Objective"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "test_bars": {
+            "title": "Test Bars",
+            "type": "integer"
+          },
+          "test_end": {
+            "format": "date",
+            "title": "Test End",
+            "type": "string"
+          },
+          "test_start": {
+            "format": "date",
+            "title": "Test Start",
+            "type": "string"
+          },
+          "train_bars": {
+            "title": "Train Bars",
+            "type": "integer"
+          },
+          "train_end": {
+            "format": "date",
+            "title": "Train End",
+            "type": "string"
+          },
+          "train_start": {
+            "format": "date",
+            "title": "Train Start",
+            "type": "string"
+          },
+          "valid_trials": {
+            "title": "Valid Trials",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "train_start",
+          "train_end",
+          "test_start",
+          "test_end",
+          "train_bars",
+          "test_bars",
+          "partial",
+          "params",
+          "chosen",
+          "valid_trials",
+          "in_sample_objective",
+          "out_of_sample_objective",
+          "in_sample",
+          "out_of_sample",
+          "benchmark_return"
+        ],
+        "title": "WalkForwardWindowOut",
         "type": "object"
       },
       "WatchlistCreateIn": {
@@ -19355,7 +19814,7 @@
         ]
       },
       "post": {
-        "description": "Queue a parameter search with an out-of-sample check of the best candidates.\n\nAnswers 202 with the optimization in status `queued`. Walk-forward requests answer 422\n`walk_forward_unavailable`.",
+        "description": "Queue a parameter search with an out-of-sample check of the best candidates.\n\nWith `config.walk_forward` the search is repeated in every window of a walk-forward analysis instead:\nparameters are chosen on each training part and traded on the test part after it (`oos_fraction` is\nignored). Answers 202 with the optimization in status `queued`; 422 `walk_forward_too_short` when no\nwindow fits into the period and `walk_forward_too_large` when windows times parameter sets exceed the\nlimit of the installation.",
         "operationId": "create_optimization",
         "requestBody": {
           "content": {
@@ -19400,6 +19859,58 @@
           }
         },
         "summary": "Create Optimization",
+        "tags": [
+          "optimizations"
+        ]
+      }
+    },
+    "/api/v1/optimizations/plan": {
+      "post": {
+        "description": "Count the windows and backtests of a walk-forward request without starting anything.\n\nA request that is too short or too large answers 200 with the reason in `problem` and `message`.",
+        "operationId": "plan_optimization",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptimizationIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizationPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Plan Optimization",
         "tags": [
           "optimizations"
         ]
@@ -19450,7 +19961,7 @@
         ]
       },
       "get": {
-        "description": "The summary (best parameters, in-sample / out-of-sample table, warnings) and every trial.",
+        "description": "The summary (best parameters, in-sample / out-of-sample table, warnings), every trial and, for a\nwalk-forward analysis, its windows, parameter paths and joined out-of-sample curve.",
         "operationId": "get_optimization",
         "parameters": [
           {

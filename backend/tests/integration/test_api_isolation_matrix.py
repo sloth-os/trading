@@ -120,6 +120,13 @@ REFERENCES: dict[tuple[Route, str], Reference] = {
     (("POST", "/optimizations"), "strategy_id"): Reference(
         "strategy_id", _query("strategy_id", config={"backtest": BACKTEST_CONFIG, "max_trials": 2})
     ),
+    (("POST", "/optimizations/plan"), "strategy_id"): Reference(
+        "strategy_id",
+        _query(
+            "strategy_id",
+            config={"backtest": BACKTEST_CONFIG, "walk_forward": {"train_bars": 60, "test_bars": 20}},
+        ),
+    ),
     (("GET", "/deployments"), "account_id"): Reference("account_id", _query("account_id"), "empty"),
     (("POST", "/deployments"), "account_id"): Reference("account_id", _query("account_id", name="Bot")),
     (("POST", "/deployments"), "strategy_id"): Reference("strategy_id", _query("strategy_id", name="Bot")),
@@ -173,6 +180,7 @@ READ_ONLY_POSTS: set[Route] = {
     ("POST", "/accounts/{account_id}/orders/preview"),
     ("POST", "/market/indicators"),
     ("POST", "/market/screen"),
+    ("POST", "/optimizations/plan"),
     ("POST", "/quant/validate"),
 }
 
