@@ -196,7 +196,8 @@ An agent = instructions (the user’s strategy/persona in prose) + provider/mode
 
 Running an agent in a replay world over a historical window is the platform’s **agent backtest**. The UI states
 the caveat prominently: a model may already “know” the period from its training data, so historical agent
-results are optimistic; synthetic worlds avoid that leak.
+results are optimistic; synthetic worlds avoid that leak. It also says that one run is a single sample and that the
+result is to be compared with holding the benchmark (`docs/research/02-prior-art.md` §4).
 
 ### Limits (defaults, admin-configurable)
 

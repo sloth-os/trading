@@ -154,7 +154,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
                 <Input inputMode="numeric" value={state.everyBars} onChange={(event) => set({ everyBars: event.target.value })} />
               </Field>
               <Callout tone="warning" title="An agent in a replay is an agent backtest, with a caveat">
-                A model may already know this historical period from its training data, so results over real history are optimistic. Synthetic worlds avoid that leak.
+                A model may already know this historical period from its training data, so results over real history are optimistic. Synthetic worlds avoid that leak. One run through the period is also a single sample: the same agent can end quite differently the next time. Compare it with simply holding the benchmark.
               </Callout>
             </>
           ) : (

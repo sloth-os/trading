@@ -215,7 +215,7 @@ function AgentView({ id }: { id: number }) {
       ) : null}
       {replay ? (
         <Callout tone="info" title="This agent runs in a replay world">
-          Results over real history are optimistic: the model may already know the period from its training data. Synthetic worlds avoid that leak.
+          Results over real history are optimistic: the model may already know the period from its training data. Synthetic worlds avoid that leak. This is one run: the same agent can end quite differently the next time, so compare it with holding the benchmark in the account’s performance report.
         </Callout>
       ) : null}
       <div className="grid gap-4 lg:grid-cols-2">
