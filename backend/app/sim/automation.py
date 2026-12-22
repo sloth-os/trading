@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict
+from app.db.models.identity import User
 from app.db.models.sim import Account
 from app.engine import book
 from app.engine.types import Effects
@@ -167,10 +168,11 @@ class AutomationService:
 
     @staticmethod
     async def claims_in(session: AsyncSession, world_id: int) -> dict[str, list[int]]:
-        """Active accounts of a world by the automation kind that holds them."""
+        """Active accounts of a world by the automation kind that holds them. Nothing runs for disabled users."""
         rows = await session.execute(
             select(Account.id, Account.settings)
-            .where(Account.world_id == world_id, Account.status == "active")
+            .join(User, User.id == Account.user_id)
+            .where(Account.world_id == world_id, Account.status == "active", User.status == "active")
             .order_by(Account.id)
         )
         claims: dict[str, list[int]] = {}

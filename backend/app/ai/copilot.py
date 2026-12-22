@@ -487,10 +487,10 @@ class ChatService:
 
     async def delete_thread(self, user_id: int, thread_id: int) -> None:
         """Delete a thread with its messages (409 ``thread_busy`` while a turn is running)."""
-        if thread_id in self._busy:
-            raise Conflict("The thread is answering right now.", code="thread_busy")
         async with self._db.write_session() as session:
             row = await self._owned(session, user_id, thread_id)
+            if thread_id in self._busy:
+                raise Conflict("The thread is answering right now.", code="thread_busy")
             await session.execute(delete(ChatMessage).where(ChatMessage.thread_id == thread_id))
             await session.delete(row)
 

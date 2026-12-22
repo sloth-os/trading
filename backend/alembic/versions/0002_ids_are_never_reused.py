@@ -35,9 +35,7 @@ def upgrade() -> None:
         return
     for table, definition in _tables(connection):
         if _PLAIN_ID in definition and _ID_CONSTRAINT.search(definition):
-            _rebuild(
-                connection, table, _ID_CONSTRAINT.sub("", definition, count=1).replace(_PLAIN_ID, _COUNTED_ID, 1)
-            )
+            _rebuild(connection, table, _ID_CONSTRAINT.sub("", definition, count=1).replace(_PLAIN_ID, _COUNTED_ID, 1))
 
 
 def downgrade() -> None:
@@ -59,7 +57,9 @@ def _tables(connection: Connection) -> Iterator[tuple[str, str]]:
 def _rebuild(connection: Connection, table: str, definition: str) -> None:
     """Replace a table by a copy with another definition (https://sqlite.org/lang_altertable.html#otheralter)."""
     if connection.exec_driver_sql("PRAGMA foreign_keys").scalar():
-        raise RuntimeError("foreign key enforcement must be off: dropping a table would delete the rows that refer to it")
+        raise RuntimeError(
+            "foreign key enforcement must be off: dropping a table would delete the rows that refer to it"
+        )
     indexes = connection.execute(
         sa.text("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = :table AND sql IS NOT NULL"),
         {"table": table},

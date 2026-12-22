@@ -28,7 +28,7 @@ they return (untrusted), and models themselves (their output is untrusted input)
 |---|---|
 | Passwords | Argon2id with library defaults, transparent re-hash on parameter changes; minimum length 10, maximum 256 bytes; verification runs against a dummy hash for unknown users so timing does not reveal accounts |
 | Brute force | per-account lockout after repeated failures (`SQ_LOGIN_MAX_FAILURES`, `SQ_LOGIN_LOCK_MINUTES`) plus per-IP token buckets on every authentication route |
-| Sessions | opaque random tokens; only a SHA-256 hash is stored; cookie `sq_session` is `HttpOnly`, `SameSite=Lax`, `Secure` under TLS, host-only; sliding expiry (7 days) and absolute expiry (30 days); password change revokes other sessions; users can list and revoke sessions |
+| Sessions | opaque random tokens; only a SHA-256 hash is stored; cookie `sq_session` is `HttpOnly`, `SameSite=Lax`, `Secure` under TLS, host-only; sliding expiry (7 days) and absolute expiry (30 days); password change revokes other sessions; users can list and revoke sessions; disabling a user ends their sessions and jobs and suspends their bots, agents and playing replay worlds |
 | CSRF | every cookie-authenticated unsafe request needs the per-session `X-CSRF-Token` header **and** passes an `Origin` check against the configured public origin; bearer-authenticated requests are exempt because browsers never attach them automatically |
 | API tokens | `sqt_…` secrets shown once, stored hashed, scoped (`read`, `trade`, `quant`, `ai`), revocable; they can never reach credential, session, token, LLM-key or admin routes |
 | Registration | `open`, `invite` or `closed`; invite codes are single-use and expire |

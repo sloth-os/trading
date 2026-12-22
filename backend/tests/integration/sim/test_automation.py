@@ -8,8 +8,11 @@ from decimal import Decimal
 from typing import Literal
 
 import pytest
+from sqlalchemy import update
 
+from app.core.clock import day_start
 from app.core.errors import Conflict
+from app.db.models import LIVE_WORLD_ID, User
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.sim.accounts import AccountUpdate
 from app.sim.automation import AutomationContext
@@ -93,6 +96,30 @@ async def test_runners_are_called_once_per_bar_for_their_claimed_accounts(h: Har
     await h.sim.replay.step(h.alice, world.id)
     assert len(bots.calls) == 2 and len(agents.calls) == 3
     await automation.claim(bot_account, "agent", 4)  # free for another automation now
+
+
+async def test_nothing_runs_for_a_disabled_user(h: Harness) -> None:
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", D0, [100.0] * 60)
+    world = await replay_world(h, h.alice)
+    live = (await open_account(h, h.alice, LIVE_WORLD_ID)).account.id
+    others = (await open_account(h, h.bob, LIVE_WORLD_ID)).account.id
+    bots = Recorder(h.sim)
+    h.sim.automation.register("bot", bots)
+    await h.sim.automation.claim(live, "bot", 1)
+    await h.sim.automation.claim(others, "bot", 2)
+    async with h.db.write_session() as session:
+        await session.execute(update(User).where(User.id == h.alice).values(status="disabled"))
+
+    view = await h.sim.worlds.view(None, LIVE_WORLD_ID)
+    await h.sim.automation.run_bar(view, day_start(D0))
+    assert [ctx.account_ids for ctx in bots.calls] == [(others,)]
+    # A replay world that was playing pauses instead of running on without its bots.
+    before = await h.sim.worlds.view(None, world.id)
+    await h.sim.replay.play(None, world.id, speed=50)
+    await asyncio.wait_for(h.sim.replay.wait(world.id), 5)
+    after = await h.sim.worlds.view(None, world.id)
+    assert after.status == "paused" and after.last_session == before.last_session
 
 
 async def test_a_bot_trades_on_each_bar_and_its_orders_can_be_cancelled(h: Harness) -> None:

@@ -62,16 +62,18 @@ class Database:
     def __init__(self, url: str, *, echo: bool = False) -> None:
         self.url = url
         self.is_sqlite = make_url(url).get_backend_name() == "sqlite"
+        # Errors are logged with their message: without this it quotes the row, e.g. hashes and private texts.
+        options: dict[str, Any] = {"echo": echo, "hide_parameters": True}
         if self.is_sqlite:
             database = make_url(url).database
             if database in (None, "", ":memory:"):
                 raise ValueError("SQLite needs a file path (in-memory databases are not supported)")
-            self.write_engine = create_async_engine(url, echo=echo, pool_size=1, max_overflow=0, pool_timeout=60)
-            self.read_engine = create_async_engine(url, echo=echo, pool_size=8, max_overflow=8, pool_timeout=60)
+            self.write_engine = create_async_engine(url, **options, pool_size=1, max_overflow=0, pool_timeout=60)
+            self.read_engine = create_async_engine(url, **options, pool_size=8, max_overflow=8, pool_timeout=60)
             _configure_sqlite(self.write_engine, immediate=True)
             _configure_sqlite(self.read_engine, immediate=False)
         else:
-            self.write_engine = create_async_engine(url, echo=echo, pool_size=10, max_overflow=20, pool_pre_ping=True)
+            self.write_engine = create_async_engine(url, **options, pool_size=10, max_overflow=20, pool_pre_ping=True)
             self.read_engine = self.write_engine
         for engine in {self.write_engine, self.read_engine}:
             _reject_unrepresentable_numbers(engine)

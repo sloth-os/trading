@@ -6,10 +6,12 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import update
 
 from app.ai.agents import AgentConfig, AgentUpdate
 from app.ai.schedules import AFTER_CLOSE_GRACE, Schedule, bars_due, next_run_at
 from app.core.config import Settings
+from app.db.models import User
 from app.db.session import Database
 from app.llm.demo import ScriptStep
 from app.marketdata.calendar import get_calendar
@@ -125,6 +127,28 @@ async def test_a_replay_world_settles_when_an_agent_times_out(db: Database, sett
         env.script(ScriptStep(tool_calls=[FINISH]))
         await env.h.sim.replay.step(alice, world.id)
         assert [item.status for item in (await env.agents.runs(alice, agent.id))[0]] == ["done", "canceled"]
+    finally:
+        await env.agents.shutdown()
+        await env.h.sim.stop()
+
+
+async def test_agents_of_a_disabled_user_rest_until_the_user_is_back(db: Database, settings: Settings) -> None:
+    """A disabled user's agents must not go on spending the operator's model allowance."""
+    env = await make_env(db, settings)
+    try:
+        alice = env.h.alice
+        await env.stack.add_provider(alice)
+        agent = await env.agent(alice, await env.account(alice), schedule={"kind": "after_close"})
+        await env.agents.start(alice, agent.id)
+        env.h.clock.set(CLOSE + timedelta(hours=1))
+        async with db.write_session() as session:
+            await session.execute(update(User).where(User.id == alice).values(status="disabled"))
+        assert await env.automation.tick() == [] and env.factory.requests == []
+        async with db.write_session() as session:
+            await session.execute(update(User).where(User.id == alice).values(status="active"))
+        env.script(ScriptStep(tool_calls=[FINISH]))
+        assert len(await env.automation.tick()) == 1
+        await env.agents.wait_idle()
     finally:
         await env.agents.shutdown()
         await env.h.sim.stop()

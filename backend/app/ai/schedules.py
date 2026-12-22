@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from app.core.clock import utcnow
-from app.db.models import Agent
+from app.db.models import Agent, User
 from app.db.session import Database
 from app.marketdata.api import TradingCalendar
 from app.sim.automation import AutomationContext
@@ -184,7 +184,13 @@ class AgentAutomation:
             rows = list(
                 await session.scalars(
                     select(Agent)
-                    .where(Agent.status == "active", Agent.next_run_at.is_not(None), Agent.next_run_at <= moment)
+                    .join(User, User.id == Agent.user_id)
+                    .where(
+                        Agent.status == "active",
+                        User.status == "active",  # the agents of a disabled user rest
+                        Agent.next_run_at.is_not(None),
+                        Agent.next_run_at <= moment,
+                    )
                     .order_by(Agent.next_run_at, Agent.id)
                 )
             )

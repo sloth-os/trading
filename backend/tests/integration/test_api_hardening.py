@@ -12,6 +12,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.api.routers.stream import MAX_STREAMS_PER_USER
 from app.api.state import AppContext
@@ -100,9 +101,7 @@ async def test_a_sign_in_that_overlaps_a_lock_is_refused(
     await asyncio.wait_for(paused.verified.wait(), 5)
     async with context.db.write_session() as session:
         await session.execute(
-            update(User)
-            .where(User.id == user_client.user["id"])
-            .values(locked_until=utcnow() + timedelta(minutes=15))
+            update(User).where(User.id == user_client.user["id"]).values(locked_until=utcnow() + timedelta(minutes=15))
         )
     paused.go_on.set()
     refused = await guess
@@ -123,6 +122,32 @@ async def test_two_password_changes_at_once_cannot_both_win(
     paused.go_on.set()
     assert (await thief).status_code == 401
     assert (await user_client.get(f"{API}/auth/me")).status_code == 200
+
+
+async def test_a_password_that_was_just_replaced_cannot_delete_the_account(
+    user_client: ApiClient, client_factory: ClientFactory, context: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thief = await client_factory()
+    assert (await thief.login("alice")).status_code == 200
+    paused = PausedVerification(context, monkeypatch)
+    deletion = asyncio.create_task(thief.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD}))
+    await asyncio.wait_for(paused.verified.wait(), 5)
+    changed = await user_client.post(
+        f"{API}/auth/password", json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}
+    )
+    assert changed.status_code == 200, changed.text
+    paused.go_on.set()
+
+    assert (await deletion).status_code == 401
+    assert (await user_client.get(f"{API}/auth/me")).status_code == 200
+
+
+async def test_database_errors_do_not_quote_the_values_of_a_row(context: AppContext, user_client: ApiClient) -> None:
+    """Unhandled errors are logged with their message: it must not carry hashes, sealed keys or private texts."""
+    with pytest.raises(IntegrityError) as caught:
+        async with context.db.write_session() as session:
+            session.add(User(username="alice", password_hash="a-password-hash"))
+    assert "users.username" in str(caught.value) and "a-password-hash" not in str(caught.value)
 
 
 @pytest.mark.settings(registration_mode="invite")
@@ -220,9 +245,10 @@ async def test_a_new_user_never_inherits_what_was_open_for_a_deleted_one(
     app: FastAPI, context: AppContext, user_client: ApiClient, client: ApiClient
 ) -> None:
     """User and job ids are not used again: open streams and running jobs are addressed by them."""
-    release = asyncio.Event()
+    started, release = asyncio.Event(), asyncio.Event()
 
     async def work(_job: JobContext) -> dict[str, Any]:
+        started.set()
         while not release.is_set():
             try:
                 await release.wait()
@@ -236,8 +262,7 @@ async def test_a_new_user_never_inherits_what_was_open_for_a_deleted_one(
     try:
         async with Stream(app, _cookie(user_client)) as stream:
             assert await stream.chunk() == ": connected\n\n"
-            while context.jobs.running_count(alice) == 0:
-                await asyncio.sleep(0.01)
+            await asyncio.wait_for(started.wait(), 5)
             gone = await user_client.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD})
             assert gone.status_code == 204
             registered = await client.register("mallory")

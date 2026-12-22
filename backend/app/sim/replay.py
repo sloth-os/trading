@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import Conflict, ValidationFailed
+from app.db.models.identity import User
 from app.db.models.sim import Account, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.engine import book
@@ -293,8 +294,11 @@ class ReplayService:
                 self._respawn.discard(world_id)  # requests made up to here are seen by the read below
                 async with self._deps.db.read_session() as session:
                     world = await session.get(World, world_id)
-                if world is None or world.status != "running" or world.cursor_ts is None:
-                    return
+                    if world is None or world.status != "running" or world.cursor_ts is None:
+                        return
+                    owner_status = await session.scalar(select(User.status).where(User.id == world.owner_user_id))
+                if owner_status not in (None, "active"):  # disabled: the world waits for its owner
+                    break
                 target = world.settings.get(_RUN_TO_KEY)
                 if target is not None and ensure_utc(world.cursor_ts).date() >= date.fromisoformat(target):
                     break

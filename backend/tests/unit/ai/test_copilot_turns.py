@@ -146,6 +146,8 @@ async def test_history_is_well_formed_after_cancellation(env: Env) -> None:
             break
     with pytest.raises(Conflict) as busy:
         await env.chat.begin_turn(env.h.alice, thread_id, "Second message while busy.")
+    with pytest.raises(NotFound):  # another user does not even learn that the thread exists
+        await env.chat.delete_thread(env.h.bob, thread_id)
     assert busy.value.code == "thread_busy"
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

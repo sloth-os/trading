@@ -58,10 +58,9 @@ async def upgrade_database(db: Database, revision: str = "head") -> bool:
         config.attributes["connection"] = connection
         command.upgrade(config, revision)
 
-    async with db.write_engine.connect() as connection:
-        async with _without_foreign_keys(db, connection):
-            await connection.run_sync(upgrade)
-            await connection.commit()
+    async with db.write_engine.connect() as connection, _without_foreign_keys(db, connection):
+        await connection.run_sync(upgrade)
+        await connection.commit()
     return True
 
 

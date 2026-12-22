@@ -437,6 +437,8 @@ class IdentityService:
             raise _invalid_credentials()
         async with self._db.write_session() as session:
             row = await self._require_user(session, user_id)
+            if row.password_hash != user.password_hash:  # changed meanwhile
+                raise _invalid_credentials()
             if row.role == "admin":
                 others = await session.scalar(
                     select(func.count())
