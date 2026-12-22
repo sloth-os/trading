@@ -77,7 +77,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /market/bars?symbol=&timeframe=&start=&end=&limit=&basis=` | OHLCV bars; `basis` = `split` (default) or `total` (dividend-adjusted) |
 | `POST /market/indicators` | evaluate strategy-language expressions for chart overlays |
 | `GET /market/news?symbol=` · `GET /market/fundamentals/{symbol}` | headlines; key figures |
-| `GET /market/overview` · `GET /market/clock` | indices, sectors, movers; session state and next open/close |
+| `GET /market/overview` · `GET /market/clock` | broad index funds and the symbols of the caller’s watchlists with their change; session state and next open/close |
 | `POST /market/screen` | filter and rank up to 200 symbols with expressions, with up to six extra columns |
 | `GET /watchlists` · `POST /watchlists` · `PATCH/DELETE /watchlists/{id}` · `PUT/DELETE /watchlists/{id}/items/{symbol}` | watchlists |
 

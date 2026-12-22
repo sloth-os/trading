@@ -42,8 +42,8 @@ simulated date. The [simulator guide](simulator.md) has the rules.
 
 ## 4. Backtest a strategy
 
-1. **Strategies → New strategy**: start from the template *SMA crossover*.
-2. Read the rules, save, press **Run backtest**, choose symbols and a period, and run it. For the generated market choose the
+1. **Strategies → Templates**: press **Use template** on *SMA crossover*. It is saved to your library and opens in the editor.
+2. Read the rules, press **Run backtest**, choose symbols and a period, and run it. For the generated market choose the
    synthetic data source and symbols such as `SYN-ALFA`.
 3. Look at the drawdown and the warnings before you look at the return.
 4. Try **More → Optimize parameters** on the two window lengths and compare the in-sample column with the out-of-sample one. The

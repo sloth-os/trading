@@ -19,7 +19,9 @@ A world is a market with a clock. Accounts, orders and automations live in exact
 | Good for | practising in real time, the leaderboard | testing decisions quickly, bots and agents |
 
 Preset scenarios start replay worlds at well-known moments: the dot-com bust, the 2008 financial crisis, the 2020 pandemic
-crash, the 2022 bear market and the 2017 bull run. Start dates reach back to 1990, as far as the data source covers the instrument.
+crash, the 2022 bear market and the 2017 bull run. Start dates reach back to 1990, as far as the data
+source covers the instrument: of the real sources only Nasdaq has prices before March 2007. While it does not answer, a world that starts
+earlier has nothing to trade; the synthetic market covers every date.
 
 Playing speed is 0.1 to 50 sessions per second; one step command advances at most 260 sessions. The clock never moves backwards. If you
 want another try, create another world: with the same start the same prices come back.

@@ -86,7 +86,7 @@ written and reviewed but **not yet built or started**: no Docker daemon was avai
 1. **Register**, then create a paper account under **Simulator → Accounts**.
 2. **Trade**: place a market order. If the market is closed, it waits for the open.
 3. **Replay**: under **Simulator → Worlds** create a replay world and an account in it, buy something and press *Step 1 day*.
-4. **Backtest**: create a strategy from the template *SMA crossover*, save it and press *Run backtest*.
+4. **Backtest**: under **Strategies → Templates** use the template *SMA crossover* and press *Run backtest*.
 5. **Ask the copilot** for the price of a symbol, or to buy ten shares, and approve or reject the proposal.
 
 [Getting started](docs/guide/getting-started.md) has the same tour with explanations.

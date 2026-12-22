@@ -125,7 +125,7 @@ Jobs that were running when the process stopped are marked failed (or re-queued 
 
 * Logs to stdout, optionally JSON (`SQ_LOG_JSON`), with request ids and redaction of key-like values.
 * `GET /api/v1/health` checks the database; the admin pages show market-data source health (per-source circuit
-  state, last success and last error), job queue state and model usage per user.
+  state, last success and last error), job queue state and the total model usage; a user sees their own usage under Settings → Model providers.
 * The usage ledger records every model request (tokens, duration, status) without prompt or completion text.
 
 ## 6. Capacity notes
