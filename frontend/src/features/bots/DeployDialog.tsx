@@ -65,7 +65,9 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
   const chosen = (accounts.data ?? []).find((item) => String(item.id) === account)
   const universe = Array.isArray(spec?.universe) ? spec.universe : []
   const overrides = parseSymbols(symbols)
-  const badParam = Object.values(params).some((text) => text.trim() !== '' && !tryDecimal(text))
+  // Only what the chosen version declares: values typed for a strategy picked before are not on screen.
+  const typedParams = Object.entries(params).filter(([key, text]) => text.trim() !== '' && spec?.params?.[key] !== undefined)
+  const badParam = typedParams.some(([, text]) => !tryDecimal(text))
   const errors = {
     strategy: picked.strategyId === null ? 'Choose the strategy to deploy.' : undefined,
     account: account === '' ? 'Choose the account the bot trades on.' : undefined,
@@ -77,10 +79,8 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
   const submit = () => {
     setSubmitted(true)
     if (invalid || picked.strategyId === null) return
-    const values: Record<string, number> = {}
-    for (const [key, text] of Object.entries(params)) if (text.trim() !== '') values[key] = Number(text)
     create.mutate(
-      { name: name.trim() || strategyName || 'Bot', strategy_id: picked.strategyId, version: picked.version, account_id: Number(account), symbols: overrides.length > 0 ? overrides : null, params: values, active },
+      { name: name.trim() || strategyName || 'Bot', strategy_id: picked.strategyId, version: picked.version, account_id: Number(account), symbols: overrides.length > 0 ? overrides : null, params: Object.fromEntries(typedParams.map(([key, text]) => [key, Number(text)])), active },
       { onSuccess: onDeployed },
     )
   }

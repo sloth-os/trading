@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -93,6 +93,18 @@ describe('backtest result sections', () => {
     expect(microsoft).toHaveTextContent('\u25BC')
     await user.click(within(microsoft).getByRole('button', { name: 'Show MSFT on the price chart' }))
     expect(await screen.findByRole('figure', { name: /MSFT with trades/ })).toBeInTheDocument()
+  })
+
+  it('never puts the fills of a synthetic test on real market prices', async () => {
+    const calls = mockApi((call) => (call.path === '/market/bars' ? { body: { symbol: 'AAPL', timeframe: '1d', bars: [] } } : undefined))
+    const series: Record<string, SymbolSeries> = { AAPL: { t: [T0, T0 + DAY], close: [100, 109] } }
+    const first = renderWithProviders(<TradesSection trades={[]} series={series} start="2024-01-02" end="2024-01-04" syntheticPrices />)
+    const chart = await screen.findByRole('figure', { name: /AAPL with trades/ })
+    expect(chart).toHaveTextContent('109')
+    expect(calls).toHaveLength(0)
+    first.unmount()
+    renderWithProviders(<TradesSection trades={[]} series={series} start="2024-01-02" end="2024-01-04" />)
+    await waitFor(() => expect(calls).toHaveLength(1))
   })
 
   it('explains an empty trade list', () => {

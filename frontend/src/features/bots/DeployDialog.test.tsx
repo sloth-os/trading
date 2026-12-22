@@ -1,0 +1,36 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { makeAccount, mockApi } from '@/features/trade/testing'
+import { renderRoutes } from '@/test/render'
+
+import { DeployDialog } from './DeployDialog'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('sends only the parameters of the strategy that is deployed', async () => {
+  const strategy = (id: number, name: string, param: string) => ({ id, name, description: '', archived: false, current_version: 1, tags: [], created_at: '2026-03-01T09:00:00Z', updated_at: '2026-03-01T09:00:00Z', spec: { name, universe: ['AAPL'], params: { [param]: { value: 10, type: 'int' } } } })
+  const strategies = [strategy(1, 'Trend', 'fast'), strategy(2, 'Reversion', 'lookback')]
+  const calls = mockApi((call) => {
+    if (call.path === '/accounts') return { body: [makeAccount()] }
+    if (call.path === '/worlds') return { body: [] }
+    if (call.path === '/strategies') return { body: { items: strategies, next_cursor: null } }
+    const id = Number(/^\/strategies\/(\d+)/.exec(call.path)?.[1])
+    if (id && call.path.endsWith('/versions')) return { body: { items: [], next_cursor: null } }
+    if (id) return { body: strategies[id - 1] }
+    if (call.path === '/deployments') return { status: 201, body: { id: 9 } }
+    return undefined
+  })
+  const onDeployed = vi.fn()
+  renderRoutes([{ path: '/', element: <DeployDialog open onOpenChange={() => {}} initial={{ strategyId: 1, version: null }} accountId={12} onDeployed={onDeployed} /> }])
+  const user = userEvent.setup()
+  await user.type(await screen.findByLabelText('fast'), '7')
+  await user.selectOptions(screen.getByLabelText(/^Strategy/), '2')
+  await user.type(await screen.findByLabelText('lookback'), '20')
+  expect(screen.queryByLabelText('fast')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Deploy bot' }))
+  await waitFor(() => expect(onDeployed).toHaveBeenCalled())
+  expect(calls.find((call) => call.method === 'POST' && call.path === '/deployments')?.body).toMatchObject({ strategy_id: 2, params: { lookback: 20 } })
+  expect((calls.find((call) => call.method === 'POST')?.body as { params: object }).params).toEqual({ lookback: 20 })
+})

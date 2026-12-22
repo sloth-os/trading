@@ -2,6 +2,8 @@
  * The agent form's state, defaults, validation and conversion to the API's configuration. Percentages are
  * entered as percent (10 = 10 % of equity) and sent as fractions; these are limits, not ledger amounts.
  */
+import type { ConfirmOptions } from '@/ui'
+
 import type { Agent, AgentConfig, AgentInput } from './api'
 
 export type ScheduleKind = 'after_close' | 'market_open' | 'market_close' | 'interval' | 'daily'
@@ -219,6 +221,12 @@ export function addSymbols(current: readonly string[], text: string): string[] {
     if (symbol && symbol.length <= 32 && !next.includes(symbol)) next.push(symbol)
   }
   return next
+}
+
+/** What to confirm before the agent starts; null when it only proposes and nothing trades without approval. */
+export function startConfirmation(agent: Agent): ConfirmOptions | null {
+  if (agent.config.autonomy !== 'execute') return null
+  return { title: `Start “${agent.name}” with autonomy “execute”?`, description: 'The agent will place simulated orders on its schedule without asking you, inside its risk limits.', confirmLabel: 'Start agent', tone: 'danger' }
 }
 
 /** The schedule in words, for the list and the detail page. */

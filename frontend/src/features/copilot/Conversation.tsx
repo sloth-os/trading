@@ -151,9 +151,11 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
 
   const symbol = page?.symbol ?? detail?.context.symbol ?? undefined
   const strategyId = page?.strategyId ?? detail?.context.strategy_id ?? undefined
+  // World and account come from one source: an account of the thread's earlier world is not the user's current one.
+  const place = selection.available && !selection.loading ? { world_id: selection.worldId, account_id: selection.accountId } : detail?.context
   const context: ThreadContext = {
-    world_id: selection.worldId ?? detail?.context.world_id ?? 1,
-    account_id: selection.accountId ?? detail?.context.account_id ?? null,
+    world_id: place?.world_id ?? 1,
+    account_id: place?.account_id ?? null,
     symbol: symbol && dismissed.symbol !== symbol ? symbol : null,
     strategy_id: strategyId !== undefined && dismissed.strategyId !== strategyId ? strategyId : null,
   }

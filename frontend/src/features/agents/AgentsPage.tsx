@@ -3,17 +3,18 @@ import { useMemo } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
-import { Badge, Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Time, useToast, type Column } from '@/ui'
+import { Badge, Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Time, useConfirm, useToast, type Column } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
 import { useAccounts } from '../simulator/api'
 import { useAgentMutations, useAgents, type Agent } from './api'
-import { describeSchedule } from './form'
+import { describeSchedule, startConfirmation } from './form'
 import { AgentStatusBadge, AUTONOMY } from './Status'
 
 export function AgentsPage() {
   const navigate = useNavigate()
   const toast = useToast()
+  const confirm = useConfirm()
   const agents = useAgents()
   const accounts = useAccounts(true)
   const { lifecycle, runNow } = useAgentMutations()
@@ -22,6 +23,12 @@ export function AgentsPage() {
 
   const act = (row: Agent, action: 'start' | 'pause') =>
     lifecycle.mutate({ id: row.id, action }, { onSuccess: () => toast.success(action === 'start' ? `${row.name} started` : `${row.name} paused`), onError: (error) => toast.error(`Could not ${action} the agent`, error) })
+
+  const start = async (row: Agent) => {
+    const question = startConfirmation(row)
+    if (question && !(await confirm(question))) return
+    act(row, 'start')
+  }
 
   const columns: Column<Agent>[] = [
     {
@@ -78,7 +85,7 @@ export function AgentsPage() {
           }
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/ai/agents/${row.id}`) },
-            row.status === 'active' ? { label: 'Pause', onSelect: () => act(row, 'pause') } : { label: 'Start', onSelect: () => act(row, 'start') },
+            row.status === 'active' ? { label: 'Pause', onSelect: () => act(row, 'pause') } : { label: 'Start', onSelect: () => void start(row) },
             { label: 'Run now', onSelect: () => runNow.mutate(row.id, { onSuccess: (run) => void navigate(`/ai/agents/${row.id}/runs/${run.id}`), onError: (error) => toast.error('The agent could not run', error) }) },
             { label: 'Edit', onSelect: () => void navigate(`/ai/agents/${row.id}/edit`) },
           ]}

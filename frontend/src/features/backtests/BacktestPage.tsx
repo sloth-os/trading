@@ -60,6 +60,7 @@ function Result({ backtest }: { backtest: Backtest }) {
         series={detail.data?.series as Record<string, SymbolSeries> | null | undefined}
         start={typeof config.start === 'string' ? config.start : null}
         end={typeof config.end === 'string' ? config.end : null}
+        syntheticPrices={config.data_mode === 'synthetic'}
         loading={detail.isPending}
         error={detail.error}
         onRetry={() => void detail.refetch()}

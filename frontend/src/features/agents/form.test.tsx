@@ -6,6 +6,7 @@ import { renderRoutes } from '@/test/render'
 
 import { mockApi } from '../trade/testing'
 import { AgentForm } from './AgentForm'
+import { AgentsPage } from './AgentsPage'
 import type { Agent } from './api'
 import { addSymbols, defaultAgentForm, describeSchedule, formFromAgent, fractionToPercent, toAgentConfig, toAgentInput, validateAgentForm, type AgentFormState } from './form'
 
@@ -117,5 +118,27 @@ describe('AgentForm', () => {
     await user.click(screen.getByRole('button', { name: 'Create agent' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalled())
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ name: 'Momentum', account_id: 3, config: { autonomy: 'execute', universe: { mode: 'list', symbols: ['AAPL', 'MSFT'] } } })
+  })
+})
+
+describe('AgentsPage', () => {
+  it('asks before it starts an agent that trades without approval', async () => {
+    const agent = { id: 5, account_id: 3, name: 'Momentum', instructions: '', provider_id: null, model: '', status: 'paused', error: '', consecutive_failures: 0, next_run_at: null, last_run_at: null, config: toAgentConfig({ ...valid, autonomy: 'execute' }) } as unknown as Agent
+    const calls = mockApi((call) => {
+      if (call.path === '/agents') return { body: { items: [agent], next_cursor: null } }
+      if (call.path === '/agents/5/start') return { body: { ...agent, status: 'active' } }
+      if (call.path === '/accounts') return { body: [] }
+      return undefined
+    })
+    renderRoutes([{ path: '/', element: <AgentsPage /> }])
+    const user = userEvent.setup()
+    const row = (await screen.findByRole('link', { name: 'Momentum' })).closest('tr') as HTMLElement
+    await user.click(within(row).getByRole('button', { name: /actions/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Start' }))
+    const dialog = await screen.findByRole('alertdialog').catch(() => screen.findByRole('dialog'))
+    expect(dialog).toHaveTextContent('without asking you')
+    expect(calls.some((call) => call.path === '/agents/5/start')).toBe(false)
+    await user.click(within(dialog).getByRole('button', { name: 'Start agent' }))
+    await waitFor(() => expect(calls.some((call) => call.path === '/agents/5/start')).toBe(true))
   })
 })

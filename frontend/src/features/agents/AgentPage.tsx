@@ -12,7 +12,7 @@ import { providerLabel, resolveDefaultProvider } from '../providers/ProviderPick
 import { useProviders } from '../providers/api'
 import { useAccounts } from '../simulator/api'
 import { useAgent, useAgentMemories, useAgentMutations, useAgentRuns, type Agent, type AgentMemory, type AgentRun } from './api'
-import { describeSchedule, ORDER_TYPES } from './form'
+import { describeSchedule, ORDER_TYPES, startConfirmation } from './form'
 import { AgentStatusBadge, AUTONOMY, RunStatusBadge, TRIGGERS } from './Status'
 
 const pct = (value: number | undefined) => (typeof value === 'number' ? formatPercent(value, { decimals: 1 }) : 'Default')
@@ -144,10 +144,8 @@ export function AgentPage() {
 
   const act = (action: 'start' | 'pause' | 'stop', done: string) => lifecycle.mutate({ id: data.id, action }, { onSuccess: () => toast.success(done), onError: (error) => toast.error(`Could not ${action} the agent`, error) })
   const onStart = async () => {
-    if (execute) {
-      const ok = await confirm({ title: `Start “${data.name}” with autonomy “execute”?`, description: 'The agent will place simulated orders on its schedule without asking you, inside its risk limits.', confirmLabel: 'Start agent', tone: 'danger' })
-      if (!ok) return
-    }
+    const question = startConfirmation(data)
+    if (question && !(await confirm(question))) return
     act('start', `${data.name} started`)
   }
   const onStop = async () => {

@@ -87,3 +87,31 @@ it('keeps the live answer while the stored history holds only the message of the
   expect(screen.getByTestId('live-turn')).toBeInTheDocument()
   expect(screen.getAllByText('Buy 10 AAPL', { selector: 'p' })).toHaveLength(1)
 })
+
+it("does not send the thread's earlier account along with a world in which no account is selected", async () => {
+  const bodies: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.includes('/chat/threads/9/messages')) {
+      bodies.push(input instanceof Request ? await input.text() : String(init?.body))
+      return new Response('event: message.end\ndata: {"stop_reason":"end_turn","model":"demo"}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    }
+    if (url.includes('/chat/threads/9')) return json({ ...thread, context: { ...thread.context, world_id: 1, account_id: 12 }, messages: [] })
+    if (url.includes('/llm/')) return json([])
+    return json({ items: [], next_cursor: null })
+  })
+  renderRoutes([
+    {
+      path: '/',
+      element: (
+        <StaticSelectionProvider value={{ available: true, worldId: 2, accountId: null, isReplay: true }}>
+          <Conversation threadId={9} onThreadCreated={() => undefined} />
+        </StaticSelectionProvider>
+      ),
+    },
+  ])
+  await screen.findByText('Ask about the market, your account or a strategy')
+  await userEvent.setup().type(screen.getByLabelText('Message to the copilot'), 'How is my account doing?{Enter}')
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect(JSON.parse(bodies[0] as string).context).toMatchObject({ world_id: 2, account_id: null })
+})

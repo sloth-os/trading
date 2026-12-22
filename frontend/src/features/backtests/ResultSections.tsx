@@ -223,6 +223,8 @@ export interface TradesSectionProps {
   /** First and last day of the test, for loading the candles. */
   start: string | null
   end: string | null
+  /** The test ran on generated prices while the server serves real ones: chart the prices stored with the result. */
+  syntheticPrices?: boolean
   currency?: string
   loading?: boolean
   error?: unknown
@@ -230,12 +232,12 @@ export interface TradesSectionProps {
 }
 
 /** The trade list beside the price chart of one symbol with its fills marked and the plotted indicators. */
-export function TradesSection({ trades, series, start, end, currency = 'USD', loading, error, onRetry }: TradesSectionProps) {
+export function TradesSection({ trades, series, start, end, syntheticPrices = false, currency = 'USD', loading, error, onRetry }: TradesSectionProps) {
   const symbols = useMemo(() => Object.keys(series ?? {}), [series])
   const [chosen, setChosen] = useState<string | null>(null)
   const symbol = chosen !== null && symbols.includes(chosen) ? chosen : (symbols[0] ?? null)
   const stored = symbol && series ? series[symbol] : undefined
-  const bars = useSymbolBars(symbol, start, end, !loading && symbol !== null)
+  const bars = useSymbolBars(symbol, start, end, !loading && !syntheticPrices && symbol !== null)
   const candles = useMemo<Candle[]>(() => {
     const loaded = (bars.data ?? []).map((bar) => ({ time: typeof bar.t === 'number' ? dayOf(bar.t) : String(bar.t).slice(0, 10), open: bar.o, high: bar.h, low: bar.l, close: bar.c, volume: bar.v }))
     // Without bars (the symbol is gone, the provider is down) the stored closes still draw the price.
@@ -264,7 +266,7 @@ export function TradesSection({ trades, series, start, end, currency = 'USD', lo
           ranges={[]}
           showVolume={false}
           height={340}
-          loading={loading || (bars.isPending && candles.length === 0 && symbol !== null)}
+          loading={loading || (bars.isLoading && candles.length === 0)}
         />
       ) : null}
       <Card title="Trades" description="Round trips: every entry with the exit that closed it." flush>
