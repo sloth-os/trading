@@ -65,10 +65,12 @@ usually touch:
 | `SQ_DATA_DIR` | `./data` | database file, generated secret key; a new directory and the files in it are readable by the server's user only |
 | `SQ_DATABASE_URL` | SQLite in the data directory | SQLAlchemy async URL |
 | `SQ_ENV` | `dev` | `dev`, `production`, `test`; production enables the start-up checks |
-| `SQ_SECRET_KEY` | generated on first start (required in production) | Fernet key(s) for stored LLM keys; comma-separated for rotation, first one encrypts |
+| `SQ_SECRET_KEY` | generated on first start (required in production) | Fernet key(s) for stored LLM keys; comma-separated while the key is changed (below), the first one encrypts |
 | `SQ_PUBLIC_URL` | empty | public origin of the deployment |
 | `SQ_REGISTRATION_MODE` | `open` (must be set in production) | `open`, `invite`, `closed` |
-| `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | bootstrap administrator; set both for the first production start |
+| `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | bootstrap administrator; set both for the first production start. A common password stops the start |
+| `SQ_PASSWORD_MIN_LENGTH` | `10` | 15 is recommended for a server that is open to everybody |
+| `SQ_RETENTION_AUDIT_DAYS`, `SQ_RETENTION_NOTIFICATIONS_DAYS`, `SQ_RETENTION_NEWS_DAYS` | `365`, `180`, `90` | when audit entries, read notifications and stored headlines are deleted; 0 keeps them |
 | `SQ_MARKET_DATA_MODE` | `auto` | `auto`, `live`, `hybrid`, `synthetic` |
 | `SQ_MARKET_PROVIDERS_DISABLED` | empty | for example `nasdaq,coinbase` |
 | `SQ_OUTBOUND_PROXY`, `SQ_CA_BUNDLE` | empty | egress proxy and extra trust anchors |
@@ -125,6 +127,14 @@ unknown user and writes an audit entry marked `command_line`. The server may kee
 or sessions, so the old password, the sessions and the API tokens stop working with the next request; an event stream that
 is already open ends within a minute, when the server checks its session again.
 
+### Changing the master key
+
+Put the new key in front of the old one, restart, run the script, remove the old key, restart (steps in the
+[guide](../guide/operations.md#change-the-master-key)). `backend/scripts/reencrypt_secrets.py`, also in the image and as
+`make reencrypt-secrets`, encrypts every stored secret with the first key of `SQ_SECRET_KEY`. Each is a transaction of its own, so the
+server may run and an interrupted run can be repeated. It prints counts only and exits with status 1 when a secret can be opened with
+none of the keys; that one stays as it is.
+
 ## 4. Background work
 
 | Loop | Cadence | Work |
@@ -135,7 +145,7 @@ is already open ends within a minute, when the server checks its session again.
 | Bots | after each completed session | evaluate deployed strategies |
 | Agents | per agent schedule | run model-driven agents within their budgets |
 | Market data | continuous, paced | quote polling, incremental bar refresh, corporate-action checks |
-| Housekeeping | sessions every 6 hours, proposals every 30 s | removal of expired sessions, expiry of trade proposals |
+| Housekeeping | sessions every 6 hours, proposals every 30 s, retention at the start and once a day | removal of expired sessions and of browsers unused for a year, expiry of trade proposals, deletion of old audit entries, read notifications and headlines in batches of 500 |
 | Job runner | continuous | backtests and optimizations in worker processes, analyses as async tasks |
 
 Jobs that were running when the process stopped are marked failed (or re-queued where safe) at the next start.
@@ -168,7 +178,7 @@ and agents keep their settings and go on when the user is enabled again.
 ## 7. Development
 
 `make help` lists the common tasks (`install`, `dev`, `test`, `lint`, `build`, `e2e`, `generate`,
-`audit`, `secret-key`, `backup`, `reset-password`, `docker-build`, `docker-up`, …); the underlying commands:
+`audit`, `secret-key`, `backup`, `reset-password`, `reencrypt-secrets`, `docker-build`, `docker-up`, …); the underlying commands:
 
 ```bash
 cd backend && uv sync && uv run pytest -q            # backend tests (offline)

@@ -12,7 +12,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | Time | ISO 8601 UTC with `Z`. Calendar dates as `YYYY-MM-DD`. Fields ending in `_ts` are *world* time, fields ending in `_at` are wall time. |
 | Exact numbers | Cash, quantities, order and fill prices and cost basis are **strings** containing decimals (`"1250.00"`). Market data and analytics are JSON numbers. |
 | Identifiers | Integers. Symbols are canonical upper-case strings (`AAPL`, `BRK.B`, `BTC-USD`). |
-| Authentication | Browser: session cookie `sq_session` (`HttpOnly`, `SameSite=Lax`, `Secure` when served over TLS). Scripts: `Authorization: Bearer sqt_…`. |
+| Authentication | Browser: session cookie (`HttpOnly`, `SameSite=Lax`), `__Host-sq_session` with `Secure` when served over TLS, `sq_session` otherwise. Scripts: `Authorization: Bearer sqt_…`. |
 | CSRF | Cookie-authenticated requests with an unsafe method must send `X-CSRF-Token` (value from `GET /auth/me`); the server also checks `Origin`. Bearer-authenticated requests are exempt. |
 | Authorization | Ownership is enforced by owned loaders; a resource that is not yours answers `404`. Admin routes require `role = admin`. |
 | Token scopes | `read`, `trade` (orders, accounts, worlds, competitions, watchlists), `quant` (strategies, backtests, bots), `ai` (analyses, chat, agents). Whatever makes the platform place orders needs `trade` as well (table below). Credentials, sessions, tokens, LLM keys and admin routes are **never** reachable with an API token. |
@@ -44,7 +44,7 @@ A token without `trade` must not cause orders on a detour. These operations answ
 |---|---|
 | 400 | malformed request that is not a field error |
 | 401 | not authenticated (`not_authenticated`, `invalid_credentials`, `session_expired`) |
-| 403 | authenticated but not allowed (`forbidden`, `insufficient_scope`, `token_not_allowed`, `csrf_failed`, `registration_closed`, `account_locked`, `account_disabled`, `temporary_password_expired`, `password_change_required`) |
+| 403 | authenticated or known, but not allowed (`forbidden`, `insufficient_scope`, `token_not_allowed`, `csrf_failed`, `registration_closed`, `account_locked`, `account_disabled`, `temporary_password_expired`, `password_change_required`) |
 | 404 | not found or not yours |
 | 409 | state conflict or a per-user quota (`world_running`, `automation_active`, `account_limit_reached`, `no_llm_provider`, `already_exists`) |
 | 422 | validation: field errors in `details.fields`, order rejections with the simulator’s `reject_reason` as `code` |
@@ -68,13 +68,17 @@ Paths are relative to `/api/v1`. 🔓 = no authentication. 🛡 = admin.
 
 | Method & path | Purpose |
 |---|---|
-| 🔓 `POST /auth/register` | create a user (subject to registration mode / invite code); signs in |
-| 🔓 `POST /auth/login` · `POST /auth/logout` | session start / end |
-| `GET /auth/me` · `PATCH /auth/me` · `DELETE /auth/me` | profile, preferences, CSRF token; account deletion (password required) |
-| `POST /auth/password` | change password; revokes all other sessions; ends the state after a password reset (below) |
+| 🔓 `POST /auth/register` | create a user (subject to registration mode / invite code); signs in. A common password or a variant of the names is a field error that says why |
+| 🔓 `POST /auth/login` · `POST /auth/logout` | session start / end. The answer to a sign-in has `failed_sign_ins`, the attempts since the previous one. A session that the request's cookie belonged to ends |
+| `GET /auth/me` · `PATCH /auth/me` · `DELETE /auth/me` | profile, preferences, CSRF token; a new `email` needs `current_password`; account deletion needs `password` |
+| `POST /auth/password` | change password; revokes all other sessions and, unless `revoke_tokens` is `false`, all API tokens: `{revoked_sessions, revoked_tokens}`; ends the state after a password reset (below) |
 | `GET /auth/sessions` · `DELETE /auth/sessions/{id}` | list / revoke sessions |
-| `GET /auth/tokens` · `POST /auth/tokens` · `DELETE /auth/tokens/{id}` | personal API tokens (the secret is shown once) |
+| `GET /auth/tokens` · `POST /auth/tokens` · `DELETE /auth/tokens/{id}` | personal API tokens (the secret is shown once). Creating one needs `current_password`. `expires_in_days` omitted means 90, an explicit `null` never |
 | `GET /notifications` · `POST /notifications/read` | in-app notifications |
+
+A sign-in that fails answers `401 invalid_credentials`, also for a locked account and with the right password during the lock. Only a
+browser that signed in to the account before gets `403 account_locked` with `Retry-After`, for its own failures. A wrong
+`current_password` answers `401 invalid_credentials` (the session goes on) and counts like a failed sign-in of that browser.
 
 After a password reset by an administrator `user.must_change_password` is `true` in the answers of `/auth/login` and
 `/auth/me`. Until the user has chosen a new password, the session can only use `GET /auth/me`, `POST /auth/password`,
@@ -193,14 +197,14 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | Method & path | Purpose |
 |---|---|
 | `GET /admin/stats` | users, accounts, orders, jobs, model usage |
-| `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas; disabling a user also cancels what is in progress for them (jobs, agent runs, model requests, event streams) |
-| `POST /admin/users/{id}/reset-password` | replaces a forgotten password by a temporary one: `{temporary_password, expires_at, revoked_sessions, revoked_tokens, closed_streams}`. The password is part of this answer only. The administrator's own account answers `409 cannot_modify_self` |
+| `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas; giving the role `admin` needs `current_password`, the administrator's own; disabling a user also cancels what is in progress for them (jobs, agent runs, model requests, event streams) |
+| `POST /admin/users/{id}/reset-password` | replaces a forgotten password by a temporary one (body: `current_password`, the administrator's own): `{temporary_password, expires_at, revoked_sessions, revoked_tokens, closed_streams}`. The password is part of this answer only. The administrator's own account answers `409 cannot_modify_self` |
 | `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations |
 | `GET/PATCH /admin/settings` | registration mode, defaults, limits |
 | `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` · `POST /admin/llm/providers/{id}/test` | system-wide providers |
 | `GET /admin/llm/usage?days=` | who used the system-wide providers in the last 1 to 90 days (UTC): totals, and per user requests, failed requests, input and output tokens, today's tokens and the daily allowance; paged, most tokens first. Never use of the users' own providers, never content |
 | `GET /admin/market/providers` · `POST /admin/market/providers/{name}/reset` | data-provider health, cooldown reset |
-| `GET /admin/jobs` · `GET /admin/audit` | operations |
+| `GET /admin/jobs` · `GET /admin/audit` | operations. Failed sign-ins are the actions `user.login_failed` and `user.password_refused` with `meta.attempts`; `?action=` filters |
 
 Deferred, so not part of the API: `POST /ai/explain`.
 

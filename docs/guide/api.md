@@ -27,10 +27,12 @@ code `insufficient_scope`, and `details.required` names the missing scope. Pausi
 agents works without `trade`.
 
 Whatever its scopes, a token can never change your password, list or end sessions, create other tokens, read or
-change model providers, or use an administrator route. Changing your password does not revoke tokens; revoke them in the
-settings.
+change model providers, or use an administrator route.
 
-You can also create one from a shell. This is the only place where a script needs the session cookie and the
+A token ends after 90 days unless you choose another end. In the API, leaving `expires_in_days` out means 90 days, a number means that many, and
+an explicit `null` means never. Changing your password ends all tokens unless you clear the box in the form (`"revoke_tokens": false`).
+
+You can also create one from a shell; it needs your password in `current_password`. This is the only place where a script needs the session cookie and the
 CSRF token that goes with it:
 
 ```bash
@@ -40,7 +42,7 @@ curl -sSf -c cookies.txt -H 'Content-Type: application/json' \
   -d '{"username": "ada", "password": "correct-horse-battery"}' "$BASE/auth/register" > /dev/null
 CSRF=$(curl -sSf -b cookies.txt "$BASE/auth/me" | jq -r .csrf_token)
 TOKEN=$(curl -sSf -b cookies.txt -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
-  -d '{"name": "scripts", "scopes": ["read", "trade", "quant", "ai"], "expires_in_days": 90}' \
+  -d '{"name": "scripts", "scopes": ["read", "trade", "quant", "ai"], "current_password": "correct-horse-battery"}' \
   "$BASE/auth/tokens" | jq -r .token)
 
 api() { curl -sSf -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; }

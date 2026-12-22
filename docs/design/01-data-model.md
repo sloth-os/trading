@@ -34,11 +34,12 @@ portable to PostgreSQL, but version 1 is built and tested on SQLite only.
 
 | Table | Columns (PK first) | Notes |
 |---|---|---|
-| `users` | `id`, `username` (unique, lowercase, 3–32 chars `[a-z0-9_.-]`), `email` (nullable, unique), `display_name`, `password_hash`, `role` (`admin`\|`user`), `status` (`active`\|`disabled`), `locale`, `settings` JSON, `llm_daily_token_limit` (nullable; quota on system providers), `failed_logins`, `locked_until`, `last_login_at`, `created_at`, `updated_at` | the bootstrap env user becomes `admin`; outside production the first registered user does too |
-| `auth_sessions` | `id`, `user_id`, `token_hash` (unique SHA-256 of the cookie value), `csrf_token`, `created_at`, `expires_at`, `last_seen_at`, `ip`, `user_agent`, `revoked_at` | opaque server-side sessions |
+| `users` | `id`, `username` (unique, lowercase, 3–32 chars `[a-z0-9_.-]`), `email` (nullable, unique), `display_name`, `password_hash`, `role` (`admin`\|`user`), `status` (`active`\|`disabled`), `locale`, `settings` JSON, `llm_daily_token_limit` (nullable; quota on system providers), `failed_logins`, `lock_rounds`, `locked_until`, `failed_since_login`, `last_login_at`, `created_at`, `updated_at` | the counters are those of unknown browsers; the bootstrap env user becomes `admin`; outside production the first registered user does too |
+| `auth_sessions` | `id`, `user_id`, `token_hash` (unique SHA-256 of the cookie value), `csrf_token`, `created_at`, `expires_at`, `last_seen_at`, `ip`, `user_agent`, `browser_id`, `revoked_at` | opaque server-side sessions |
+| `known_browsers` | `id`, `user_id`, `token_hash` (unique with `user_id`), `failed_logins`, `lock_rounds`, `locked_until`, `last_used_at`, `created_at` | browsers the user signed in with; each has its own lock |
 | `api_tokens` | `id`, `user_id`, `name`, `prefix`, `token_hash` (unique), `scopes` JSON, `created_at`, `last_used_at`, `expires_at`, `revoked_at` | bearer tokens for programmatic access; shown once |
 | `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `max_uses`, `uses`, `expires_at`, `revoked_at`, `created_at` | used when registration mode is `invite` |
-| `audit_log` | `id`, `ts`, `user_id` (nullable), `action`, `target_type`, `target_id`, `ip`, `meta` JSON | security-relevant events |
+| `audit_log` | `id`, `ts`, `user_id` (nullable), `action`, `target_type`, `target_id`, `ip`, `meta` JSON | security-relevant events; deleted after `SQ_RETENTION_AUDIT_DAYS` |
 | `notifications` | `id`, `user_id`, `kind`, `title`, `body`, `ref_type`, `ref_id`, `read_at`, `created_at` | in-app notifications |
 | `app_settings` | `key`, `value` JSON, `updated_at`, `updated_by` | admin-editable runtime settings (registration mode, defaults, quotas) |
 

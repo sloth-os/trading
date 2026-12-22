@@ -4,7 +4,8 @@ Date of the comparison: 2026-12-22. The code was read on that day; line numbers 
 `backend/`; paths that start with `frontend/`, `docs/`, `ci/` or a file name such as `Dockerfile` are below the repository root.
 
 Marks: **[V]** read on the linked page, **[D]** known from a secondary source only, **[I]** a conclusion of this report. The rows of
-the tables describe requirements that were read on the linked page, so they are all [V] unless a row says otherwise.
+the tables describe requirements that were read on the linked page, so they are all [V] unless a row says otherwise. Rows that were
+repaired after the comparison name the function instead of the line.
 
 ## 1. Findings
 
@@ -15,16 +16,17 @@ The strongest parts are the ones where such platforms often fail: the server dec
 model's text; requests to addresses that users type in cannot reach the internal network; stored model keys are useless when
 copied elsewhere.
 
-The weakest part is **the password**. It is the only factor, and the platform accepts very common ones. Four things belong together:
+The weakest part is **the password**: it is the only factor. The comparison found four things that belong together. They were
+repaired on the same day, after the comparison; "since the repair" in the tables below refers to this:
 
-| Weakness | What was seen | Why it matters |
+| Weakness | What was seen | What is done now |
 |---|---|---|
-| Common passwords are accepted | Registering with `1234567890` worked, and so did the platform's own name as a password | Both the OWASP standard and NIST demand a check against a list of common passwords |
-| Failed sign-ins leave no trace | After eight wrong passwords the audit log held one entry, "account locked"; the eight attempts are nowhere | An operator cannot see somebody trying one password on many accounts |
-| The lock can be turned against its owner | After eight wrong guesses the right password was refused for 15 minutes too. The counter then starts at zero, which leaves about 768 guesses per account and day [I] | Anybody who knows a user name can keep that user out, and a patient guesser is never stopped for good |
-| A stolen session can become permanent | Creating an API token and changing the e-mail address do not ask for the password; a token has no end date unless the user sets one | Somebody at an unlocked screen can create an access that outlives the session |
+| Common passwords were accepted | Registering with `1234567890` worked, and so did the platform's own name as a password | Both are refused with the reason (A2, A3) |
+| Failed sign-ins left no trace | After eight wrong passwords the audit log held one entry, "account locked"; the eight attempts were nowhere | They are counted in the audit log, and the user is told at the next sign-in (L1) |
+| The lock could be turned against its owner | After eight wrong guesses the right password was refused for 15 minutes too. The counter then started at zero, which left about 768 guesses per account and day [I] | Browsers the user has signed in with before pass a foreign lock; locks grow up to six hours, which leaves about 32 (A7, A8) |
+| A stolen session could become permanent | Creating an API token and changing the e-mail address did not ask for the password; a token had no end date unless the user set one | Both ask for it, and tokens end after 90 days unless the user chooses otherwise (S9, S10) |
 
-These are in files that this piece of work was not allowed to change. Section 11 proposes what to do, in order of value.
+What remains is the lack of a second factor and a minimum length below the one NIST asks for (section 11).
 
 ### What was repaired
 
@@ -46,20 +48,20 @@ Ten weaknesses were small enough to repair at once. Each was shown before the re
 ### How the platform scores
 
 Sections 2 to 10 compare 90 requirements with the code. "Met differently" means that another control does the same job; the row says
-which one. Two of the "not met" are deliberate (M4, M6), and one needs a larger installation to be worth it (K4).
+which one. Before the repair of the sign-in it was 55 met, 3 met differently, 20 partly and 12 not met. Two of the "not met" are deliberate (M4, M6), and one needs a larger installation to be worth it (K4).
 
 | Group | Met | Met differently | Partly | Not met |
 |---|---:|---:|---:|---:|
-| Passwords and sign-in | 5 | 0 | 3 | 5 |
-| Sessions and tokens | 4 | 0 | 4 | 2 |
+| Passwords and sign-in | 6 | 0 | 5 | 2 |
+| Sessions and tokens | 9 | 0 | 1 | 0 |
 | Browser protection | 10 | 0 | 0 | 0 |
 | Access control and input | 9 | 1 | 1 | 0 |
 | Outgoing requests | 5 | 1 | 1 | 0 |
-| Secrets and stored data | 3 | 0 | 4 | 1 |
-| Logging | 3 | 0 | 0 | 2 |
+| Secrets and stored data | 5 | 0 | 2 | 1 |
+| Logging | 5 | 0 | 0 | 0 |
 | Language models | 11 | 1 | 3 | 2 |
 | Deployment | 5 | 0 | 4 | 0 |
-| **Together (90)** | 55 | 3 | 20 | 12 |
+| **Together (90)** | 65 | 3 | 17 | 5 |
 
 ## 2. Passwords and sign-in
 
@@ -68,15 +70,15 @@ NIST SP 800-63B-4 requires 15 when the password is the only factor, as it is her
 
 | # | The guidance asks for | Source | What the code does | Verdict |
 |---|---|---|---|---|
-| A1 | At least 8 characters, better 15; at least 15 when there is no second factor | [ASVS 6.2.1][V6], [NIST 3.1.1.2][NA] | At least 10, adjustable by the operator (`app/core/config.py:64`, `app/identity/service.py:138-140`) | Partly: enough for ASVS, too short for NIST |
-| A2 | Refuse the most common passwords (at least the top 3000) | [ASVS 6.2.4][V6], [NIST 3.1.1.2][NA] | Only a password equal to the user name is refused (`app/identity/service.py:141`) | **Not met** |
-| A3 | Refuse words that belong to the service, and passwords known from breaches | [ASVS 6.2.11, 6.2.12][V6] | No such list | **Not met** |
+| A1 | At least 8 characters, better 15; at least 15 when there is no second factor | [ASVS 6.2.1][V6], [NIST 3.1.1.2][NA] | At least 10, adjustable by the operator (`password_min_length` in `app/core/config.py`). The settings and the operations guide recommend 15 for servers that are open to everybody | Partly: enough for ASVS, too short for NIST |
+| A2 | Refuse the most common passwords (at least the top 3000) | [ASVS 6.2.4][V6], [NIST 3.1.1.2][NA] | Compared in lower case with 11,611 common passwords of 8 or more characters (`app/identity/common_passwords.txt`, from zxcvbn), at registration, at every change, after a reset and for the first administrator (`weakness` in `app/identity/passwords.py`). One of them with a few digits or signs around it is refused too. Only 1,090 entries have the 10 characters the platform asks for, fewer than 3,000 | Partly since the repair: the list has too few long entries for the letter of ASVS |
+| A3 | Refuse words that belong to the service, and passwords known from breaches | [ASVS 6.2.11, 6.2.12][V6] | Refused: the name of the platform, the user name and the e-mail name with little added, one repeated character, plain runs of digits, letters or keyboard rows (same function). The list was made from published breaches, but there is no look-up in a collection of breached passwords | Partly since the repair |
 | A4 | No rules about character types, no cutting, long passwords and pasting allowed | [ASVS 6.2.5 to 6.2.9][V6] | No composition rules; up to 256 bytes, longer ones are never matched instead of being cut (`app/core/security.py:26,39`); normal password fields that password managers fill (`frontend/src/features/auth/SignInPage.tsx:93`) | Met |
 | A5 | Store passwords with a slow, memory-hungry hash; Argon2id with at least 19 MiB and 2 rounds | [Password storage][CSP], [ASVS 11.4.2][V11] | Argon2id with 64 MiB, 3 rounds, 4 lanes; hashes are renewed at sign-in when the settings change (`app/core/security.py:20-39`, `app/identity/service.py:217,230`) | Met |
 | A6 | Bring Unicode passwords into one standard form before hashing (a recommendation) | [NIST 3.1.1.2][NA] | The text is hashed as it arrives (`app/core/security.py:33-39`). An accented password typed on another system can fail [I] | Not met |
-| A7 | Limit wrong attempts; at most 100 in a row, then the password must be renewed | [NIST 3.2.2][NA], [ASVS 6.3.1][V6] | 8 failures lock the account for 15 minutes, then counting starts again (`app/identity/service.py:209-212`); 30 requests in 5 minutes per address (`app/api/state.py:40`) | Partly: slowed down, never stopped |
-| A8 | A lock must not become a way to keep others out | [Authentication][CSA] | The lock applies to everybody who uses the name, whatever address or browser they come from (`app/identity/service.py:201,240-244`) | **Not met** |
-| A9 | Do not reveal which user names exist | [ASVS 6.3.8][V6] | Unknown names cost the same time and get the same answer (`app/identity/service.py:197-199`). A locked account answers differently before the password is checked (`:201`), and registration must say that a name is taken | Partly |
+| A7 | Limit wrong attempts; at most 100 in a row, then the password must be renewed | [NIST 3.2.2][NA], [ASVS 6.3.1][V6] | 8 failures lock for 15 minutes, the next 8 for an hour, every further 8 for six hours, until a right password (`count_failure` in `app/identity/attempts.py`): about 32 guesses per account and day in the long run; 30 requests in 5 minutes per address (`app/api/state.py`). No number of failures forces a new password | Partly: slowed down, never stopped for good |
+| A8 | A lock must not become a way to keep others out | [Authentication][CSA] | A browser in which the user signed in before has a counter and a lock of its own (`KnownBrowser`, what OWASP calls device cookies) and is not affected by the lock that others caused. In a browser the user never used, the right password has to wait too | Met since the repair, with that exception |
+| A9 | Do not reveal which user names exist | [ASVS 6.3.8][V6] | Unknown names, wrong passwords and locked accounts get the same answer after the same work (`_refuse_login` in `app/identity/service.py`). The medians of 60 attempts each were 205 ms (wrong password), 203 ms (locked) and 201 ms (unknown name), half of all between 184 and 234 ms; without the hash the difference was 0.6 ms. Registration must say that a name is taken | Partly: registration only |
 | A10 | Offer a second factor | [ASVS 6.3.3][V6], [NIST 2.1][NL] | None | **Not met**, known limitation |
 | A11 | Temporary passwords are random and expire soon | [ASVS 6.4.1][V6] | 99 random bits, 72 hours, must be replaced before anything else works (`app/core/security.py:63`, `app/identity/service.py:59,247-254`, `app/api/deps.py:281-285`) | Met |
 | A12 | An administrator can start a reset but cannot choose the password | [ASVS 6.4.6][V6] | The server chooses it (`app/identity/service.py:754`). The administrator does see it once, because there is no e-mail | Met |
@@ -91,14 +93,14 @@ invitation can ask, because the invitation is checked first.
 |---|---|---|---|---|
 | S1 | Random session values of at least 128 bits, checked on the server | [ASVS 7.2][V7] | 256 random bits; the database holds only a hash (`app/core/security.py:54,68`, `app/identity/service.py:259-275`) | Met |
 | S2 | The cookie is hidden from scripts, sent over TLS only, and not sent along with foreign requests | [ASVS 3.3.2, 3.3.4][V3], [NIST 5.1.1][NS] | `HttpOnly`, `Secure` whenever the public address is https, `SameSite=Lax` (`app/api/routers/auth.py:49-58`) | Met |
-| S3 | The cookie name starts with `__Host-`, so that a neighbouring subdomain cannot plant one | [ASVS 3.3.1, 3.3.3][V3], [NIST 5.1.1][NS] | The name is `sq_session` (`app/api/deps.py:90`) | **Not met** |
+| S3 | The cookie name starts with `__Host-`, so that a neighbouring subdomain cannot plant one | [ASVS 3.3.1, 3.3.3][V3], [NIST 5.1.1][NS] | `__Host-sq_session` when it is sent over TLS, `sq_session` otherwise; the cookie of known browsers likewise. A cookie under the other name is cleared and not accepted (`app/api/cookies.py`) | Met since the repair |
 | S4 | A session ends after a fixed time, at most 30 days for a single factor | [NIST 2.1.3][NL], [ASVS 7.3][V7] | 30 days at most, 7 days without use (`app/core/config.py:61-62`, `app/identity/service.py:329-341`) | Met |
-| S5 | Signing in creates a new session and ends the one it replaces | [ASVS 7.2.4][V7] | A new one is created. The previous session of the same browser stays valid until it expires, unless the user signed out (`app/api/routers/auth.py:85-91`) | Partly |
+| S5 | Signing in creates a new session and ends the one it replaces | [ASVS 7.2.4][V7] | A new one is created, and the session whose cookie the browser presented ends with its event streams, whoever it belonged to (`_begin_session` in `app/identity/service.py`) | Met since the repair |
 | S6 | Disabling or deleting a user ends all their sessions | [ASVS 7.4.2][V7] | Every request reads the user's state (`app/identity/service.py:329-332,369-371`); an open event stream ends within a minute (`app/api/routers/stream.py:29,53`) | Met |
-| S7 | After a password change the other sessions can be ended | [ASVS 7.4.3][V7] | They are ended always (`app/identity/service.py:477`). API tokens stay valid | Partly |
+| S7 | After a password change the other sessions can be ended | [ASVS 7.4.3][V7] | They are ended always. API tokens are ended too, unless the user says otherwise (`change_password`) | Met since the repair |
 | S8 | Users see their sessions and can end them | [ASVS 7.5.2][V7] | Yes, but without asking for the password again (`app/api/routers/auth.py:143-165`) | Partly |
-| S9 | Ask for the password again before the e-mail address or another way into the account changes | [ASVS 7.5.1][V7], [Authentication][CSA] | Not for the e-mail address (`app/identity/service.py:434-441`) nor for a new API token (`app/identity/service.py:583-615`). Deleting the account does ask (`:481`) | **Not met** |
-| S10 | Long-lived access keys are limited in rights and time | [Secrets][CSS] | Tokens have scopes, are stored as a hash and never reach credentials or administration (`app/api/deps.py:268-278,306`). Without a choice by the user they never expire (`app/identity/service.py:610`) | Partly |
+| S9 | Ask for the password again before the e-mail address or another way into the account changes | [ASVS 7.5.1][V7], [Authentication][CSA] | Creating an API token, changing the e-mail address, changing the password and deleting the account ask for it, and so do resetting somebody's password and giving the administrator role. Wrong answers count like failed sign-ins of that browser (`confirm_password` in `app/identity/service.py`) | Met since the repair |
+| S10 | Long-lived access keys are limited in rights and time | [Secrets][CSS] | Tokens have scopes, are stored as a hash and never reach credentials or administration (`app/api/deps.py:268-278,306`). They end after 90 days unless the user chooses another end or none (`TokenCreate` in `app/identity/schemas.py`); the list marks those that end within a week | Met since the repair |
 
 ## 4. Browser protection
 
@@ -154,12 +156,12 @@ to reach machines that only it can see. Guidance calls this server-side request 
 |---|---|---|---|---|
 | K1 | Encrypt with a method that also detects changes | [ASVS 11.3.2, 11.3.3][V11] | Fernet from a widely used library: encryption plus a check value (`app/core/security.py:77-95`) | Met |
 | K2 | Keep the key away from the data | [Secrets][CSS] | In production the server does not start without a key from its configuration (`app/core/config.py:193-197`). In a trial it lies in a file next to the database, readable by the server only (`app/core/security.py:102-119`) | Met |
-| K3 | Secrets can be exchanged | [Secrets][CSS], [ASVS 13.3.4][V13] | Several keys can be given; the first encrypts, all decrypt. Nothing encrypts the old entries again: `SecretBox.rotate` exists but is never called (`app/core/security.py:97`) | Partly: the old key has to stay configured |
+| K3 | Secrets can be exchanged | [Secrets][CSS], [ASVS 13.3.4][V13] | Several keys can be given; the first encrypts, all decrypt. `scripts/reencrypt_secrets.py` brings every stored key under the first one, after which the old one can be removed (`app/ai/key_change.py`) | Met since the repair |
 | K4 | A vault for the secrets of the server | [ASVS 13.3.1][V13] | An environment variable from the operator | Not met; acceptable for one server, see below |
 | K5 | A stored key is never shown again and works only where it belongs | [Secrets][CSS], [ASVS 14.2.6][V14] | The interface returns "has a key" and the last characters (`app/ai/providers.py:216`). Owner, provider and host are sealed in with the key and compared when it is opened (`app/ai/providers.py:89-116`); a new host deletes the key | Met; more than the source asks |
 | K6 | No secrets in addresses | [ASVS 14.2.1][V14] | Keys and tokens travel in headers. The invitation link carries its code in the address, where a proxy may log it (`frontend/src/features/admin/InvitesPanel.tsx:19`) | Partly: the code has a limited number of uses and can be withdrawn |
 | K7 | Encrypt stored personal data | [LLM02:2026][L2] | Only model keys are encrypted. Chats, journals and e-mail addresses are plain in the database, whose file only the server's user can read since this review (`app/db/session.py:125-138`) | Partly: disk encryption is up to the operator |
-| K8 | Delete what is no longer needed, on a schedule | [ASVS 14.2.7][V14] | Ended sessions after two days (`app/identity/service.py:64,556`). The audit log, with network addresses, and notifications stay without limit | Partly |
+| K8 | Delete what is no longer needed, on a schedule | [ASVS 14.2.7][V14] | Ended sessions after two days, browsers after a year without a sign-in, audit entries after 365 days, read notifications after 180 and stored headlines after 90; the operator can change the last three (`app/jobs/retention.py`) | Met since the repair |
 
 K4: a vault protects against people who can read the configuration of the server. On a single machine they can read its
 memory as well. It becomes worthwhile when several servers or administrators share the platform [I].
@@ -168,8 +170,8 @@ memory as well. It becomes worthwhile when several servers or administrators sha
 
 | # | The guidance asks for | Source | What the code does | Verdict |
 |---|---|---|---|---|
-| L1 | Record successful and failed sign-ins | [ASVS 16.3.1][V16], [Logging][CSL] | Success and "account locked" are recorded (`app/identity/service.py:213,233`). A single failure is not, nor is an attempt with an unknown name | **Not met** |
-| L2 | Record refused access | [ASVS 16.3.2][V16] | Nowhere: a refusal is only an answer to the caller (`app/api/errors.py:60-62`) | Not met |
+| L1 | Record successful and failed sign-ins | [ASVS 16.3.1][V16], [Logging][CSL] | Both, with address and account. Failures are counted in one entry per account, address and quarter of an hour, at most 101 entries in that time. An attempt with an unknown name is recorded without the name (`record_failure` in `app/identity/attempts.py`). At sign-in users are told how many attempts failed | Met since the repair |
+| L2 | Record refused access | [ASVS 16.3.2][V16] | One log line for a refused credential, 403 and 429 with method, route template, code and user number, at most 60 a minute (`app/api/refusals.py`) | Met since the repair |
 | L3 | Record changes that matter for security | [ASVS 16.3.3][V16] | Tokens, passwords, model providers, invitations, settings and changes to users, with the acting user (`app/identity/service.py:478-822`, `app/api/routers/llm.py:135-273`, `app/api/routers/admin.py:196`) | Met |
 | L4 | Text in a log cannot forge entries | [ASVS 16.4.1][V16], [Logging][CSL] | Control characters are escaped in both log formats (`app/core/logging.py:18-58`) | Met since this review |
 | L5 | No secrets in logs | [ASVS 16.2.5][V16] | Known patterns of keys are masked (`app/core/logging.py:11-31`), and the exact key in use is removed from messages of providers (`app/llm/errors.py:140-159`) | Met |
@@ -228,24 +230,23 @@ every order would need an approval.**
 
 ## 11. Recommendations
 
-In order of value. The first five concern files that were locked for this piece of work (`app/identity/`, `app/api/deps.py`,
-`app/api/routers/auth.py`, the sign-in pages).
+In order of value. All but two are done.
 
-| Order | What to do | Where | Effort |
-|---|---|---|---|
-| 1 | Refuse common passwords. Ship a list of a few thousand passwords of at least the minimum length, plus the name of the platform; compare in lower case and say why a password was refused. The list needs a free licence | `app/identity/service.py:137` | Small |
-| 2 | Record failed sign-ins with time, address and the account if it exists. Do not store the name that was typed when it is unknown: people type passwords into that field | `app/identity/service.py:197-214` | Small |
-| 3 | Ask for the password again before a token is created or the e-mail address is changed | `app/identity/service.py:424,583`, `app/api/routers/auth.py:118,180` | Small, with a field in the settings page |
-| 4 | Make the lock smarter: lengthen it with each round (15 minutes, 1 hour, 6 hours) and keep counting until a right password; let browsers that signed in to this account before pass a foreign lock | `app/identity/service.py:201-214` | Medium |
-| 5 | Call the cookie `__Host-sq_session` when it is sent over TLS. Everybody signs in once more after that | `app/api/deps.py:90`, `app/api/routers/auth.py:49-62` | Small |
-| 6 | Give new tokens an end date by default (90 days, "never" as a choice), and offer to end them when the password changes | `app/identity/service.py:477,610` | Small |
-| 7 | A second factor. Passkeys are better than codes from an app, because they cannot be given away on a false page. First for administrators | New | Large |
-| 8 | Raise the minimum length to 15 once item 1 is done, or accept 10 and say so. Existing passwords stay valid | `app/core/config.py:64` | Decision |
-| 9 | Encrypt stored model keys again after a new key was set, so that the old one can be thrown away | `app/core/security.py:97` | Small |
-| 10 | Delete audit entries and read notifications after a fixed time, for example one year | `app/identity/service.py:556` | Small |
+| Order | What to do | State |
+|---|---|---|
+| 1 | Refuse common passwords, also variants of the name of the platform and of the user, and say why | Done (A2, A3). Open: a longer list, or a look-up in a collection of breached passwords; the latter would send a part of a hash to a foreign service |
+| 2 | Record failed sign-ins with time, address and the account if it exists, never the name that was typed when it is unknown | Done (L1) |
+| 3 | Ask for the password again before a token is created or the e-mail address is changed | Done, also for the two operations with which an administrator can open an account (S9) |
+| 4 | Lengthen the lock with each round and let browsers that signed in to this account before pass a foreign lock | Done (A7, A8) |
+| 5 | Call the cookie `__Host-sq_session` when it is sent over TLS | Done (S3) |
+| 6 | Give new tokens an end date by default and offer to end them when the password changes | Done (S7, S10) |
+| 7 | A second factor. Passkeys are better than codes from an app, because they cannot be given away on a false page. First for administrators | **Open**, large |
+| 8 | Raise the minimum length to 15, or accept 10 and say so | **Decided**: 10 stays the default. 15 is recommended for servers that are open to everybody (`SQ_PASSWORD_MIN_LENGTH=15`); existing passwords stay valid |
+| 9 | Encrypt stored model keys again after a new key was set, so that the old one can be thrown away | Done (K3) |
+| 10 | Delete audit entries and read notifications after a fixed time | Done, also stored headlines (K8) |
 
-For a private server with a few known people, `invite` or `closed` registration removes most of the risk of items 1, 2 and 4 to outsiders
-that do not know a user name. For a server open to everybody, items 1 to 5 should be done first.
+For a private server with a few known people, `invite` or `closed` registration keeps most strangers from ever learning a user name.
+On a server open to everybody, item 7 is the next thing to do.
 
 ## 12. What could not be checked
 

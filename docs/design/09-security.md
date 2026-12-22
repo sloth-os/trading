@@ -27,12 +27,16 @@ they return (untrusted), and models themselves (their output is untrusted input)
 
 | Control | Detail |
 |---|---|
-| Passwords | Argon2id (64 MiB, 3 passes, 4 lanes), transparent re-hash on parameter changes; minimum length 10, maximum 256 bytes; verification runs against a dummy hash for unknown users so timing does not reveal accounts. The only refused passwords are too short ones and the user name (see section 10) |
-| Brute force | per-account lockout after 8 failures for 15 minutes (`SQ_LOGIN_MAX_FAILURES`, `SQ_LOGIN_LOCK_MINUTES`), after which counting starts again, plus per-IP token buckets on every authentication route |
-| Sessions | opaque random tokens; only a SHA-256 hash is stored; cookie `sq_session` is `HttpOnly`, `SameSite=Lax`, `Secure` under TLS, host-only; sliding expiry (7 days) and absolute expiry (30 days); password change revokes other sessions; users can list and revoke sessions; disabling a user ends their sessions, event streams, jobs, agent runs and model requests in progress at once and suspends their bots, agents and playing replay worlds |
+| Passwords | Argon2id (64 MiB, 3 passes, 4 lanes), transparent re-hash on parameter changes; minimum length 10, maximum 256 bytes; refused with the reason at registration, at every change and for the bootstrap administrator: 11,611 common passwords (also with a few digits or signs around them), the name of the platform, of the user and of the e-mail address with little added, one repeated character, plain runs of digits, letters or keyboard rows (`app/identity/passwords.py`; compared in lower case; source of the list in `THIRD_PARTY_NOTICES.md`) |
+| Brute force | 8 failures (`SQ_LOGIN_MAX_FAILURES`) lock for 15 minutes (`SQ_LOGIN_LOCK_MINUTES`), the next round for 4 times and every further one for 24 times as long, until a right password; plus per-IP token buckets on every authentication route |
+| Known browsers | signing in leaves a random cookie `sq_browser` (hash stored, bound to the user, new value at each sign-in, at most 20 browsers per user, forgotten after a year without a sign-in and at a password reset). Such a browser has a counter and a lock of its own with the same rule, and the lock that others caused does not apply to it. The cookie alone opens nothing |
+| Same answer | an unknown name, a wrong password and a locked account answer `401 invalid_credentials` with one text that mentions the lock, after the same password check (a dummy hash for unknown names) and the same statements. Only a known browser is told `403 account_locked` and how long to wait: whoever holds its cookie has signed in to the account before |
+| Failed sign-ins | in the audit log with address and account, counted in one entry per account, address (IPv6: /64) and quarter of an hour; at most 100 entries in that time and one more for the rest. A name that no account has is never stored, because people type passwords there. The next sign-in says once how many attempts failed |
+| Password again | field `current_password` for a new API token, a new e-mail address, a password change, and for administrators resetting a password and giving the administrator role; deleting the account asks too. Wrong answers count like failed sign-ins of the browser the session was started in |
+| Sessions | opaque random tokens; only a SHA-256 hash is stored; the cookie is `HttpOnly`, `SameSite=Lax` and host-only; under TLS it is `Secure` and called `__Host-sq_session` (otherwise `sq_session`), which a neighbouring subdomain cannot plant; a cookie under the other name is cleared, not accepted. The same holds for the browser cookie. Sliding expiry (7 days) and absolute expiry (30 days); signing in ends the session whose cookie the browser presented, with its event streams, whoever it belonged to; password change revokes other sessions; users can list and revoke sessions; disabling a user ends their sessions, event streams, jobs, agent runs and model requests in progress at once and suspends their bots, agents and playing replay worlds |
 | CSRF | every cookie-authenticated unsafe request needs the per-session `X-CSRF-Token` header **and** passes an `Origin` check against the configured public origin; bearer-authenticated requests are exempt because browsers never attach them automatically |
-| API tokens | `sqt_…` secrets shown once, stored hashed, scoped (`read`, `trade`, `quant`, `ai`; whatever makes the platform place orders needs `trade`, bots and executing agents included), revocable, with an optional end date; they can never reach credential, session, token, LLM-key or admin routes |
-| Password reset | an administrator (cookie session and CSRF token, rate limited, never for their own account) or the operator's command line replaces a forgotten password by a random temporary one: 99 bits, shown once, only its hash stored, valid for 72 hours, never logged or audited. The reset clears the lock and the failure counter, ends every session and event stream of the user and revokes their API tokens; it is recorded in the audit log and leaves data, bots and agents alone. Until the user has chosen a new password, the central dependency (`current_principal` in `app/api/deps.py`) refuses every operation except reading `/auth/me`, changing the password and signing out. That the temporary password has expired is said only to a caller who presented the right one |
+| API tokens | `sqt_…` secrets shown once, stored hashed, scoped (`read`, `trade`, `quant`, `ai`; whatever makes the platform place orders needs `trade`, bots and executing agents included), revocable. They end after 90 days unless the user chooses 30 or 365 days or no end; the list marks those that end within a week. A password change ends all of them unless the user says otherwise. They can never reach credential, session, token, LLM-key or admin routes |
+| Password reset | an administrator (cookie session and CSRF token, rate limited, never for their own account) or the operator's command line replaces a forgotten password by a random temporary one: 99 bits, shown once, only its hash stored, valid for 72 hours, never logged or audited. The reset clears the lock and the failure counter, ends every session and event stream of the user, revokes their API tokens and forgets their browsers; it is recorded in the audit log and leaves data, bots and agents alone. Until the user has chosen a new password, the central dependency (`current_principal` in `app/api/deps.py`) refuses every operation except reading `/auth/me`, changing the password and signing out. That the temporary password has expired is said only to a caller who presented the right one |
 | Registration | `open`, `invite` or `closed`; invite codes are single-use and expire |
 | Administrator bootstrap | from environment variables at start-up (`SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD`); there is no default password. If the name already belongs to an ordinary user, that account is promoted only when the configured password is its own; otherwise the server refuses to start. Outside production the first registered user becomes the administrator, so that a local trial needs no configuration; in production registering never grants the role |
 
@@ -70,8 +74,8 @@ version 1.
 
 ## 5. Secrets
 
-* LLM keys are encrypted at rest with authenticated symmetric encryption (Fernet with key rotation); the
-  master key comes from `SQ_SECRET_KEY` (or a generated key file with mode 0600 in the data directory for
+* LLM keys are encrypted at rest with authenticated symmetric encryption (Fernet). `scripts/reencrypt_secrets.py` brings all of
+  them under a new master key, after which the old one can be removed; the master key comes from `SQ_SECRET_KEY` (or a generated key file with mode 0600 in the data directory for
   single-node installs) and never lives in the database.
 * A stored key is **bound** to its user, provider row and host: the binding is sealed inside the ciphertext and
   checked at decryption, so a ciphertext copied to another row or re-pointed at another host is useless.
@@ -83,6 +87,8 @@ version 1.
 * Logs pass through redaction (bearer values, key-like tokens, sensitive headers); provider error text is
   additionally scrubbed of the exact key in use, truncated and escaped before display.
   Control characters are escaped too, so that text in a message cannot forge a log line.
+* A refused request (a credential that is not valid, 403, 429) writes one line with method, route template, code and user id, and
+  nothing the caller sent; at most 60 a minute, then the number of the ones left out.
 
 ## 6. Language-model risks
 
@@ -132,26 +138,24 @@ version 1.
 * Administrators see how many requests and tokens each user spent on the shared providers, because the operator pays for
   them (`GET /admin/llm/usage`): no text, no model or feature, and nothing about users' own providers.
 * No user identifiers are sent to model providers or data sources.
+* Audit entries, which contain network addresses, are deleted after 365 days, read notifications after 180 and stored headlines
+  that no source lists any more after 90 (`SQ_RETENTION_*_DAYS`; 0 keeps them).
 * Users can delete their account; deletion cascades to all tenant data. In the final standings of competitions the result remains for
   the other members, without the name.
 
 ## 10. Known limitations
 
-* Common passwords (for example `1234567890`) are accepted: there is no list of known passwords.
-* The lock after failed sign-ins applies to everybody, so somebody who knows a user name can keep that user out. It never becomes
-  permanent: about 768 guesses per account and day remain possible.
-* A single failed sign-in and a refused request are not recorded; only the lock is in the audit log.
-* A locked account answers with its own error code at sign-in, which reveals that the name exists; a disabled account does so to a
-  caller who knows its password. Open registration says that a name is taken.
-* Creating an API token and changing the e-mail address do not ask for the password again. Tokens have no end date unless the user
-  sets one, and changing the password does not revoke them; revoke them separately.
-* The session cookie has no `__Host-` prefix, so a neighbouring subdomain under foreign control could plant one.
+* The list of common passwords has 1,090 entries of ten or more characters, fewer than the 3,000 that ASVS asks for, and no
+  collection of breached passwords is asked. The minimum length is 10; 15 is recommended for servers that are open to everybody.
+* Somebody who knows a user name can still keep that user from signing in with a **new** browser, for up to six hours after the last
+  round of guesses. The user cannot tell this from a wrong password, except by the text that mentions the lock; a password reset
+  ends it. About 32 guesses per account and day remain possible.
+* Open registration says that a name is taken. That an account is disabled or a temporary password has expired is said only to a
+  caller who knows the password.
+* Passwords are hashed as they arrive. One with accents that another system encodes differently can fail.
 * An agent with the permission `execute` reads untrusted text, sees its owner's account and acts without approval. This is accepted
   because the money is simulated, the agent has no way to send anything out, and the limits of section 6 hold in code. It would
   not be acceptable with real money.
-* Stored keys are not encrypted again when the master key changes: an old key has to stay in `SQ_SECRET_KEY`, after the new one,
-  until the users have entered their model keys again.
-* Audit entries, which contain network addresses, and notifications are kept without a time limit.
 * No second factor and no e-mail in v1: no verification of addresses and no password reset by the users themselves.
   A user who forgets the password asks an administrator, who learns the temporary password and has to pass it on
   over a channel of their own; an administrator could therefore sign in as any user, which ends that user's

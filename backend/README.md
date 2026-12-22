@@ -21,6 +21,7 @@ Run these in `backend/`; `make help` in the repository root lists shortcuts.
 | `uv run alembic check` | tells whether the models have changes without a migration (needs a migrated database: start the server once) |
 | `uv run python scripts/backup.py create <directory>` | consistent backup of a running server |
 | `uv run python scripts/reset_password.py <username>` | temporary password for a user (the server may run) |
+| `uv run python scripts/reencrypt_secrets.py` | encrypt the stored model keys with the first key of `SQ_SECRET_KEY` (the server may run) |
 
 `SQ_LIVE_TESTS=1 uv run pytest tests/live -q` also asks the public market-data sources, slowly and on purpose only.
 

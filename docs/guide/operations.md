@@ -7,12 +7,24 @@ background task, observability and capacity. This page has what an operator need
 ## Before you invite others
 
 1. Put a reverse proxy with TLS in front. The container listens on `127.0.0.1:8000`. Switch response buffering off for
-   `/api/v1/stream`, `/api/v1/chat/` and `/api/v1/ai/strategy`, and list the proxy in `SQ_TRUSTED_PROXIES`.
+   `/api/v1/stream`, `/api/v1/chat/` and `/api/v1/ai/strategy`, and list the proxy in `SQ_TRUSTED_PROXIES`; otherwise
+   the audit log and the limits per address see the proxy instead of the people behind it. See [the cookies](#cookies-behind-a-reverse-proxy).
 2. Set `SQ_ENV=production`, `SQ_SECRET_KEY` (`make secret-key` prints one), `SQ_PUBLIC_URL` and `SQ_REGISTRATION_MODE`. The server refuses to start in production without them.
 3. Set `SQ_ADMIN_USERNAME` and `SQ_ADMIN_PASSWORD` for the first start. Registering never makes an administrator in production.
 4. Read the terms of the market-data sources you use. They are public endpoints without a contract, meant for people and not for
    redistribution. `SQ_MARKET_DATA_MODE=synthetic` runs entirely without them.
-5. Run **one process**. Never use `--workers` or a second replica.
+5. If the server is open to everybody, set `SQ_PASSWORD_MIN_LENGTH=15`: the password is the only factor. Existing passwords stay valid.
+6. Run **one process**. Never use `--workers` or a second replica.
+
+### Cookies behind a reverse proxy
+
+When `SQ_PUBLIC_URL` starts with `https://`, the cookies are called `__Host-sq_session` and `__Host-sq_browser`. Browsers accept such names only
+from a TLS address, for the whole host and without a domain. So:
+
+- Give the platform a host name of its own, not a path below another site.
+- Let the proxy pass `Set-Cookie` unchanged. Rules that rewrite the path or the domain of cookies (`proxy_cookie_path`,
+  `proxy_cookie_domain` in nginx) make every sign-in fail: the server answers 200, and the next request is not signed in.
+- After an update from a version with the cookie `sq_session`, or after switching to TLS, everybody signs in once more.
 
 ## Administration pages
 
@@ -27,7 +39,7 @@ strategy builds. Their data is kept, their bots and agents rest and go on when y
 
 There is no reset by e-mail: users ask you. Make sure that the request really comes from that user, then:
 
-1. Open **Admin → Users**, the menu of the user's row, **Reset password**, and confirm.
+1. Open **Admin → Users**, the menu of the user's row, **Reset password**, and confirm with your own password.
 2. Copy the temporary password. It is shown only once and is valid for 72 hours. If it is lost or expired, reset again.
 3. Pass it on in a way nobody else can read. After signing in with it, the user can do nothing but choose a new password.
 
@@ -44,6 +56,24 @@ docker compose exec app python scripts/reset_password.py ada       # with Docker
 
 It prints the temporary password. Changing `SQ_ADMIN_PASSWORD` does not help: it only counts when the account is created.
 
+## Failed sign-ins
+
+After 8 wrong passwords an account is locked for 15 minutes, after the next 8 for an hour, then for six hours each time, until somebody
+signs in with the right one. Browsers in which the user signed in before are not affected by this lock; they have one of their own.
+A user who is locked out in a new browser can use an old one, wait, or ask you for a reset, which ends the lock.
+The answer never says that an account is locked, because that would tell strangers which names exist.
+
+**Admin → Audit log** shows the attempts: filter by `user.login_failed`. One entry counts the attempts on one account from one address in a quarter
+of an hour. Many entries with *Unknown name* or many accounts from few addresses mean that somebody is trying names and passwords; block the addresses at the
+proxy. A name that does not exist is not stored, because people sometimes type their password there. Wrong passwords of signed-in users
+are `user.password_refused`. Refused requests are also in the server's log, as lines that begin with `refused`.
+
+## How long entries are kept
+
+Once a day the server deletes audit entries older than 365 days, notifications read more than 180 days ago and headlines that no source has listed for 90 days.
+Change this with `SQ_RETENTION_AUDIT_DAYS`, `SQ_RETENTION_NOTIFICATIONS_DAYS` and `SQ_RETENTION_NEWS_DAYS`; `0` keeps them. Audit entries contain
+network addresses: keep them only as long as you need them.
+
 ## Back up
 
 The backup may run while the server does. It copies the database consistently, checks the copy and creates a directory per backup.
@@ -56,9 +86,6 @@ make backup BACKUP_DIR=/var/backups/slothquant
 It reads the same settings as the server, so run it with the same `SQ_DATA_DIR`. If you set `SQ_SECRET_KEY`, keep the key with your deployment
 configuration, **apart from the backups**. Without it the stored model keys cannot be decrypted; everything else remains usable.
 
-To change that key, put the new one in front of the old one, separated by a comma, and restart. The new key encrypts from then on.
-Keys stored earlier still need the old one, so leave it there until the users have entered their model keys again.
-
 To restore, stop the server and restore into a data directory that has no database:
 
 ```bash
@@ -67,6 +94,24 @@ SQ_DATA_DIR=/srv/slothquant/data uv run python scripts/backup.py restore /var/ba
 ```
 
 The commands for Docker are in the [operations design](../design/10-operations.md#3-data-migrations-backups).
+
+## Change the master key
+
+Do this when the key may have become known, or as often as your rules ask. Nobody has to enter a model key again.
+
+1. Put the new key (`make secret-key`) in front of the old one, separated by a comma, `SQ_SECRET_KEY=<new>,<old>`, and restart. The old key is
+   the previous value of `SQ_SECRET_KEY`, or the content of `secret.key` in the data directory if you never set one.
+2. Encrypt the stored keys again. The server may run, and an interrupted run can be repeated:
+
+   ```bash
+   make reencrypt-secrets                                          # with the same SQ_SECRET_KEY and SQ_DATA_DIR as the server
+   docker compose exec app python scripts/reencrypt_secrets.py     # with Docker
+   ```
+
+3. When it ends without an error, remove the old key, `SQ_SECRET_KEY=<new>`, delete `secret.key` if there was one, and restart.
+
+The script prints how many keys it changed. If it reports secrets that cannot be opened, a key is missing: add it at the end of the list and
+run it again. Backups made before the change still need the old key, so keep it apart as long as you keep them.
 
 ## Upgrade
 
