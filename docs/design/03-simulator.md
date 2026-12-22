@@ -21,7 +21,7 @@ Every account lives in exactly one **world**. The world owns the clock and the p
 
 | | Live world | Replay world |
 |---|---|---|
-| Count | one (id 1), shared by all users | many; each owned by a user |
+| Count | one (id 1), shared by all users | many; each owned by a user or by a competition (§8) |
 | Clock | wall clock | virtual clock = close of the last completed bar (`cursor_ts`) |
 | Prices | latest quotes from the market-data service | historical or synthetic **daily bars**, one bar per step |
 | Advances | continuously | on demand: *step*, *step N*, *play/pause* at a chosen speed, *run to date* |
@@ -356,14 +356,90 @@ At most one automation may be active on an account at a time:
 The account owner can always trade manually on the same account and can pause the automation, which cancels
 its working orders on request.
 
-## 8. Leaderboard
+## 8. Leaderboard and competitions
+
+### Leaderboard
 
 * **Global leaderboard**: live-world accounts whose owner opted in (`public = true`). Ranked by time-weighted
   return over 1 month, 3 months, year-to-date and since inception; a minimum age of 5 sessions and the
   liquidity guard apply; resets are shown. Maximum drawdown and Sharpe are displayed next to the return.
 * A reset erases the track record: the account must complete five sessions again before it is ranked, and its
   number of resets is shown. Deposits and withdrawals are neutralized by the time-weighted return.
-* **Competitions are deferred.** The tables exist; nothing creates a competition in version 1.
+
+### Competitions
+
+A competition is a game among users of one installation: everybody starts with the same simulated cash in the same market
+and is ranked by the return on it. `app.sim.competitions` is the service, `app.sim.competition_rules` the rules,
+`app.sim.competition_clock` the start and the end, `app.sim.standings` the ranking.
+
+**Markets.**
+
+| | `live` | `history` | `generated` |
+|---|---|---|---|
+| World | the live world | a replay world of real history that is created with the competition | a replay world whose prices are generated for this competition only |
+| Clock | the wall clock | the organizer's | the organizer's |
+| Window | `start_at` to `end_at`: starts at most 90 days ahead, lasts between one hour and 366 days | first to last session, at most five years | the same, from 2020-01-03 on |
+| Can a member look ahead? | no | **yes**: history is public, and a world of one's own can play the same days. The page says so | no |
+
+* The world of a replay belongs to the competition and not to the organizer. Only the organizer and administrators step, play, pause
+  and run it; nobody can rename it, extend it or delete it separately, and nobody can open another account in it.
+  Members read the market as of its clock and trade in their own account.
+* A generated market has a random seed of 128 bits, drawn when the competition is created. Its prices are computed when they are read
+  and are never stored in the shared bar tables. No route, log line, error or AI tool returns the seed, and no private world, backtest or
+  other competition can be created with it. Generated markets of all seeds agree on the price of one anchor day (2020-01-02), so these
+  competitions start after it.
+* `SYN-` instruments also exist outside such a market, with prices that follow from the server's configuration. In a `live` or `history`
+  competition they are refused unless the organizer lists them.
+
+**Window.** Orders are accepted from the start until the end, and the clock alone decides; no stored status is asked. A live
+competition compares the wall time with `start_at` (inclusive) and `end_at` (exclusive). A replay stands at the session *before* the first one
+when it is created; the first step of the organizer completes the first session and starts the competition. It has ended when its clock
+reaches the last session. Outside the window every order is refused with `competition_not_started` or `competition_ended`, whatever its
+source.
+
+**Rules.** Fixed at creation, equal for all: starting cash, account type, account settings (costs, shorting, margin, limits),
+an optional list of at most 50 symbols, whether bots may trade, whether AI agents may trade, whether one can join after the start.
+The function `competition_rules.refusal` is the only place that applies them. Submission, preview, replacement and closing a position ask it, for
+orders by hand, approved proposals of the copilot, bots, agents and API tokens. An order sent with an API token counts as a bot's order, an approved
+proposal as the user's own. A bot or agent whose kind is not allowed cannot be attached to the account either. The liquidity guard
+is always on in live competitions. Competition accounts take no deposits, withdrawals or resets, their settings are fixed,
+they are not on the global leaderboard, and they are closed by leaving or by the end, not by hand.
+
+**Joining.** Public competitions are listed for every user. A private one is invisible (404) to everybody but its members, its
+organizer and administrators, and needs a join code: 16 characters, 79 random bits, shown once to the organizer, stored as a SHA-256 hash
+only, renewable (the old one stops working at once), entered without regard to case, spaces and dashes, limited to 10 attempts and then one a minute per user.
+A wrong code always gets the same answer (`invalid_join_code`), whatever competitions exist. The code is looked up by its hash, so
+the time of the answer says nothing about how much of a guess was right. A member has one account in it. The organizer does not
+take part automatically; they join like others, without a code.
+
+**Leaving.** Before the start the membership and the account are deleted. Later the working orders are canceled, automation stops, the
+account is closed and the member is listed as withdrawn, without a rank, with the value at that moment. Such a member can still follow the
+competition, but not join it again.
+
+**Limits.** Five competitions that have not ended per organizer (`SQ_MAX_COMPETITIONS_PER_USER`) and 100 members each
+(`SQ_MAX_COMPETITION_MEMBERS`). Competition accounts and worlds do not count against the user's limits for private ones.
+
+**Standings.** Rank, display name, equity, return on the starting cash, maximum drawdown between session closes, and the number of
+orders that were executed at least in part. Equal returns share a rank. Members, the organizer and administrators see them; nobody sees the
+positions, orders or accounts of others. The five leaders' equity lines and the reader's own are part
+of the answer. Standings are computed at most once in ten seconds per competition, or when its clock has moved.
+
+**The end.** In this order, each step one transaction: the closing prices are determined and stored; every account's working orders are canceled
+(`competition_ended`), its last value is recorded and it is closed; the final standings are stored together with the status `finished`.
+They never change again. In a replay the closing prices are the closes of the last session, and orders placed after it do not exist.
+In a live competition they are the latest prices when the end is handled at once, and the close of the session of the end when the server was off or the market
+has moved on, on the split basis the positions had then. While closing prices are missing or a session of an account has not been closed yet, the settlement waits and tries again
+with every tick, for at most 30 minutes; after that it goes on with the last known prices and says so in the log.
+Nothing that happens in the market after the end touches the accounts. An interruption at any point, also a stop of
+the server, is made up at the next start: what was stored is found and not done twice. Until the final standings are stored the state is `settling`.
+
+**People.** The game does not depend on the organizer. When they delete their account, or it is disabled, the competition, its world and the
+accounts stay, and an administrator can do what the organizer could. The organizer can delete a competition before it starts, and later only
+while nobody else has taken part; an administrator can always. A member who deletes their account disappears from a running
+competition with the account; in final standings the result stays and the name is replaced by *Deleted user*.
+
+**Notices.** Members are told when the competition starts, ends (with their own place) or is deleted. A notice is sent after the
+change is stored, once and without a guarantee: when the server stops in between, it is lost, the change is not.
 
 ## 9. Concurrency and failure behaviour
 
@@ -385,5 +461,9 @@ its working orders on request.
 * Quotes from public sources can be delayed and usually lack real bid/ask sizes; the simulator assumes
   unlimited liquidity at the quoted price unless participation limits are enabled.
 * Daily-bar matching cannot know the intraday path; the conservative conventions above replace it.
+* Competitions: whoever organizes a replay competition and takes part in it decides when the clock moves, which the others cannot
+  see coming. On an installation that runs on generated data only, the live market and "real history" are generated from the server's
+  configuration: whoever knows it can compute coming prices, so only the generated market of a competition is safe there. Backtests use the
+  installation's data and never a competition's generated market.
 * Not modelled: options and futures, extended-hours trading, settlement cycles, intraday margin rules, regulatory fees on sales, hard-
   to-borrow lists, trading halts and limit-up/limit-down bands, taxes, mergers and spin-offs.

@@ -39,8 +39,8 @@ OpenAI-compatible or Claude-compatible API. A scripted demo model is built in, s
 
 ![Report of the analyst with rating, evidence and key levels](docs/images/analysis.png)
 
-**For groups.** Separate users, invitations, quotas, a shared model with a daily allowance, an opt-in leaderboard, a strategy
-gallery, an administration area, and an HTTP API with scoped tokens.
+**For groups.** Separate users, invitations, quotas, a shared model with a daily allowance, an opt-in leaderboard, competitions on
+equal terms (public or with a join code, live, on real history or on a generated market of their own), a strategy gallery, an administration area, and an HTTP API with scoped tokens.
 
 The screenshots show the generated market and the demo model.
 
@@ -188,7 +188,7 @@ make e2e      # real-browser journeys on the built client; needs Playwright, see
 **By design:** daily bars for strategies, US stocks, funds and crypto only, US dollars only, no options or futures, no extended hours, one server process. The
 simulation does not model market impact, settlement or taxes.
 
-**Not in this version:** competitions, languages other than English,
+**Not in this version:** languages other than English,
 e-mail (so a forgotten password is reset by an administrator, not by the user), a second factor, stored intraday history, and further data sources (Sina, Kraken, FRED, SEC EDGAR, Nasdaq Trader, vendors with a key). The settings for
 those vendors exist and do nothing yet. The full list is in the [design overview](docs/design/00-overview.md#7-deferred-designed-not-part-of-version-1).
 

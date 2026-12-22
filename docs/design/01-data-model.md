@@ -66,12 +66,12 @@ portable to PostgreSQL, but version 1 is built and tested on SQLite only.
 
 ## 5. Simulator
 
-The two `competition` tables and `accounts.competition_id` are reserved for a deferred feature: version 1 has no
-competition service, route or page.
+The world of a replay competition has no owner (`owner_user_id` is `NULL`): it belongs to the competition and is deleted
+with it. Its accounts carry `competition_id`. The rules are in `03-simulator.md` §8.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `worlds` | `id`, `kind` (`live`\|`replay`), `name`, `owner_user_id` (nullable), `data_mode` (`market`\|`synthetic`), `calendar`, `timeframe` (replay step, `1d`), `start_ts`, `end_ts`, `cursor_ts` (replay: key of the last completed bar; `NULL` for live), `status` (`running`\|`paused`\|`finished`), `speed` (bars per second while playing), `seed`, `settings` JSON, `last_advanced_at`, `created_at`, `updated_at` | world `1` is the live world, created by the first migration |
+| `worlds` | `id`, `kind` (`live`\|`replay`), `name`, `owner_user_id` (nullable), `data_mode` (`market`\|`synthetic`), `calendar`, `timeframe` (replay step, `1d`), `start_ts`, `end_ts`, `cursor_ts` (replay: key of the last completed bar; `NULL` for live), `status` (`running`\|`paused`\|`finished`), `speed` (bars per second while playing), `seed`, `market_seed` (secret: the generated market of a competition; never part of an answer, a log line or a representation of the row), `settings` JSON, `last_advanced_at`, `created_at`, `updated_at` | world `1` is the live world, created by the first migration |
 | `accounts` | `id`, `user_id`, `world_id`, `name`, `kind` (`cash`\|`margin`), `currency`, `starting_cash`*, `cash`*, `realized_pnl`*, `fees_paid`*, `net_deposits`*, `settings` JSON (commission, slippage, fractional, shorting, leverage, public flag), `status` (`active`\|`closed`), `margin_call_since` (nullable world time), `competition_id` (nullable), `reset_count`, `version`, `created_at`, `updated_at` | `*` = `DecimalText` |
 | `orders` | `id`, `account_id`, `user_id`, `instrument_id`, `symbol`, `side` (`buy`\|`sell`), `type` (`market`\|`limit`\|`stop`\|`stop_limit`\|`trailing_stop`), `qty`*, `notional`* (market orders only; exactly one of `qty`/`notional`), `limit_price`*, `stop_price`*, `trail_amount`*, `trail_percent`*, `trail_ref_price`*, `tif` (`day`\|`gtc`\|`ioc`\|`fok`), `status` (`held`\|`new`\|`partially_filled`\|`filled`\|`canceled`\|`expired`\|`rejected`), `filled_qty`*, `avg_fill_price`*, `triggered`, `reduce_only`, `parent_order_id`, `oco_group`, `reject_reason`, `source` (`user`\|`copilot`\|`agent`\|`bot`\|`api`\|`system`), `source_ref`, `note`, `submitted_at` (world), `expires_at` (world), `created_at`, `updated_at` (wall), `closed_at` | index (`account_id`, `status`), (`user_id`, `created_at`) |
 | `order_events` | `id`, `order_id`, `ts` (world), `kind` (`accepted`\|`triggered`\|`fill`\|`replaced`\|`canceled`\|`expired`\|`rejected`\|`activated`), `data` JSON, `created_at` | lifecycle timeline |
@@ -79,8 +79,8 @@ competition service, route or page.
 | `positions` | PK (`account_id`, `instrument_id`); `symbol`, `qty`* (signed), `cost_basis`* (≥ 0, opening notional of the open quantity), `realized_pnl`*, `opened_at`, `updated_at` | row is deleted when `qty` returns to zero |
 | `cash_transactions` | `id`, `account_id`, `ts` (world), `kind` (`deposit`\|`withdrawal`\|`trade`\|`commission`\|`fee`\|`dividend`\|`interest`\|`borrow_fee`\|`adjustment`\|`reset`), `amount`* (signed), `balance_after`*, `ref_type`, `ref_id`, `memo`, `created_at` | the cash ledger: `accounts.cash` always equals the last `balance_after` |
 | `equity_snapshots` | PK (`account_id`, `ts`); `equity`, `cash`, `long_value`, `short_value`, `kind` (`intraday`\|`eod`\|`flow`) | floats, analytics only; world time |
-| `competitions` | `id`, `name`, `description`, `world_id`, `created_by`, `starting_cash`*, `account_kind`, `rules` JSON, `start_at`, `end_at`, `visibility` (`public`\|`private`), `join_code_hash`, `status` (`scheduled`\|`running`\|`finished`), `created_at` | |
-| `competition_members` | PK (`competition_id`, `user_id`); `account_id`, `joined_at` | one account per member |
+| `competitions` | `id`, `name`, `description`, `world_id`, `created_by` (`NULL` when the organizer deleted their account), `starting_cash`*, `account_kind`, `rules` JSON (`settings`, `symbols`, `allow_bots`, `allow_agents`, `late_join`), `start_at`, `end_at` (live only), `visibility` (`public`\|`private`), `join_code_hash`, `status` (`scheduled`\|`running`\|`finished`), `closing_prices` JSON, `final_standings` JSON, `finished_at`, `created_at` | `status` records what was done, it does not decide on orders: the clock does. The two JSON columns are written once, at the end |
+| `competition_members` | PK (`competition_id`, `user_id`); `account_id`, `joined_at`, `withdrawn_at`, `withdrawn_equity`* | one account per member |
 
 ### Accounting invariants (enforced by tests)
 

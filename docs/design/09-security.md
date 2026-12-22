@@ -41,6 +41,11 @@ they return (untrusted), and models themselves (their output is untrusted input)
 * Every tenant table carries `user_id`; routers obtain rows only through owned loaders that filter by the
   acting user, and a resource that belongs to someone else answers `404`, not `403`.
 * The event stream delivers an event only to the user it is addressed to; broadcast events carry no tenant data.
+* One exception: the members of a competition read its world, which is nobody's property. `app.sim.worlds.authorize_world` is
+  the single place that decides on access to a world: owners read and control theirs; members, also withdrawn ones, read the
+  world of their competition; its organizer and administrators read and move it; for everybody else it does not exist. Accounts, orders and
+  positions stay private among members. The access tests cover every route that takes a world for an outsider, a member, a
+  withdrawn member and the organizer.
 * Public objects (gallery strategies, leaderboard entries) are explicit opt-ins and expose a
   reduced projection.
 * Background work (jobs, bots, agents) runs with the owner's identity and the same owned loaders.
@@ -114,6 +119,10 @@ version 1.
 * The leaderboard is opt-in and only covers the live world, where every participant sees the
   same market.
 
+* Competitions: the rules are applied by one function for every source of orders. The seed of a generated market is
+  random (128 bits), never leaves the server and is absent from logs and representations of its row. Join codes have 79 random bits, are stored as SHA-256 hashes,
+  looked up by hash and rate limited; a wrong code reveals nothing. Somebody with access to the database can read the seed.
+
 ## 9. Privacy
 
 * The platform stores a username, an optional e-mail address and the content users create. It sends no
@@ -121,7 +130,8 @@ version 1.
 * Prompts — which may contain portfolio data and notes — are sent to the endpoint the user configured; the
   settings page says so, and shared system providers are disclosed as operator-provided.
 * No user identifiers are sent to model providers or data sources.
-* Users can delete their account; deletion cascades to all tenant data.
+* Users can delete their account; deletion cascades to all tenant data. In the final standings of competitions the result remains for
+  the other members, without the name.
 
 ## 10. Known limitations
 

@@ -104,7 +104,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 |---|---|
 | `GET /worlds` · `POST /worlds` · `GET/PATCH/DELETE /worlds/{id}` | the live world plus the caller’s replay worlds |
 | `GET /worlds/scenarios` | preset historical windows |
-| `POST /worlds/{id}/step` · `/play` · `/pause` · `/run-to` | replay clock control (owner only) |
+| `POST /worlds/{id}/step` · `/play` · `/pause` · `/run-to` | replay clock control: the owner; in the world of a competition its organizer and administrators (`can_control`), while members only read it (403 `not_world_owner`) |
 
 ### Accounts and trading
 
@@ -120,6 +120,25 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /accounts/{id}/fills` · `/ledger` · `/trades` | executions; cash ledger; round trips |
 | `GET /accounts/{id}/equity?range=` · `GET /accounts/{id}/performance` | equity curve; metrics with benchmark |
 | `GET /leaderboard?period=` | opt-in ranking of live accounts |
+
+### Competitions
+
+Rules: `03-simulator.md` §8. Reading needs the scope `read`, everything else `trade`.
+
+| Method & path | Purpose |
+|---|---|
+| `GET /competitions?mine=` | public ones and the caller's own, newest first |
+| `POST /competitions` | create one: `market` (`live`, `history`, `generated`), window (`start_at`, `end_at` or `start`, `end`), `visibility` and the rules. The answer to a private one holds `join_code`, this once. 409 `competition_limit_reached` |
+| `GET/PATCH/DELETE /competitions/{id}` | one competition; name and description, and the window of a live one before its start (409 `window_fixed`); delete (409 `competition_has_members` once others have played) |
+| `POST /competitions/{id}/join` | join a public one, or one's own. 409 `already_member`, `competition_started`, `competition_ended`, `competition_full`, `competition_withdrawn` |
+| `POST /competitions/join` | `{code}`: join a private one. Any code that fits none: 404 `invalid_join_code`. 10 attempts, then one a minute |
+| `POST /competitions/{id}/leave` | before the start the account is deleted, later it is closed |
+| `POST /competitions/{id}/join-code` | a new code, shown once; the old one stops working |
+| `GET /competitions/{id}/standings` | ranking and equity lines for members, the organizer and administrators; at most 60 a minute per user |
+
+Orders of a competition account can additionally be refused with `competition_not_started`, `competition_ended`,
+`competition_symbol_not_allowed` and `competition_automation_not_allowed`. Changing the settings, cash or state of such an account
+answers 403 `competition_account`; renaming, extending or deleting the world of a competition 409 `competition_world`.
 
 ### Quant
 
@@ -180,7 +199,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /admin/market/providers` · `POST /admin/market/providers/{name}/reset` | data-provider health, cooldown reset |
 | `GET /admin/jobs` · `GET /admin/audit` | operations |
 
-Deferred, so not part of the API: competitions (`/competitions`) and `POST /ai/explain`.
+Deferred, so not part of the API: `POST /ai/explain`.
 
 ## 3. Event stream
 
@@ -194,7 +213,7 @@ reconnection needs no replay.
 | `order` | `{account_id, order_id, status, symbol}` | the account owner |
 | `fill` | `{account_id, order_id, fill_id, symbol, side, qty, price}` | the account owner |
 | `account` | `{account_id}` (cash, margin state or positions changed) | the account owner |
-| `world` | `{world_id, cursor_ts, status}` | users with an account in the world |
+| `world` | `{world_id, cursor_ts, status}` | the owner of the world; for a competition its members and its organizer |
 | `job` | `{job_id, kind, status, progress, ref_type, ref_id}` | the job owner |
 | `agent_run` | `{agent_id, run_id, status, step}` | the agent owner |
 | `proposal` | `{proposal_id, status}` | the proposal owner |

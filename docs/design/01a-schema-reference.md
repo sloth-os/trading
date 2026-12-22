@@ -390,8 +390,12 @@ Constraints and indexes: index (`account_id`, `id`).
 | `user_id` | BigInteger | no | primary key; → `users.id`, on delete cascade |
 | `account_id` | BigInteger | no | → `accounts.id`, on delete cascade |
 | `joined_at` | UTCDateTime | no |  |
+| `withdrawn_at` | UTCDateTime | yes |  |
+| `withdrawn_equity` | DecimalText(40) | yes |  |
 
 ### `competitions`
+
+A game on equal terms: every member trades one account with the same cash, rules and market.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
@@ -408,6 +412,9 @@ Constraints and indexes: index (`account_id`, `id`).
 | `visibility` | String(16) | no |  |
 | `join_code_hash` | String(64) | no |  |
 | `status` | String(16) | no |  |
+| `closing_prices` | JSON | yes |  |
+| `final_standings` | JSON | yes |  |
+| `finished_at` | UTCDateTime | yes |  |
 | `created_at` | UTCDateTime | no |  |
 
 ### `equity_snapshots`
@@ -536,6 +543,7 @@ A market timeline. World 1 is the live world; replay worlds have a virtual clock
 | `phase` | String(16) | no |  |
 | `speed` | Float | no |  |
 | `seed` | Integer | no |  |
+| `market_seed` | String(64) | yes |  |
 | `settings` | JSON | no |  |
 | `last_advanced_at` | UTCDateTime | yes |  |
 | `updated_at` | UTCDateTime | no |  |

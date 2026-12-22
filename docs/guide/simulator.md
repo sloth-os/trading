@@ -5,7 +5,7 @@ describes how the simulation behaves; the full specification is
 [`docs/design/03-simulator.md`](../design/03-simulator.md).
 
 - [Worlds](#worlds) · [Accounts](#accounts) · [Orders](#orders) · [How orders fill](#how-orders-fill) · [Costs](#costs)
-- [Margin and short selling](#margin-and-short-selling) · [When the server was off](#when-the-server-was-off) · [Dividends and splits](#dividends-and-splits) · [Performance](#performance) · [Leaderboard](#leaderboard) · [What is not modelled](#what-is-not-modelled)
+- [Margin and short selling](#margin-and-short-selling) · [When the server was off](#when-the-server-was-off) · [Dividends and splits](#dividends-and-splits) · [Performance](#performance) · [Leaderboard](#leaderboard) · [Competitions](#competitions) · [What is not modelled](#what-is-not-modelled)
 
 ## Worlds
 
@@ -82,6 +82,7 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 | `fractional_not_allowed` | use a whole quantity |
 | `liquidity_guard` | the price is below $1, or the order exceeds 10 % of the average daily volume of 20 days |
 | `margin_call_reduce_only` | the account is in a margin call; only orders that reduce risk are accepted |
+| `competition_not_started`, `competition_ended`, `competition_symbol_not_allowed`, `competition_automation_not_allowed` | the account belongs to a [competition](#competitions), whose rules decide |
 | `not_tradable`, `no_market_data` | the instrument is an index, or has no price in this world |
 
 A closed market is not a reason: the order waits for the open.
@@ -166,6 +167,50 @@ Opt in per account with *Show on the public leaderboard*. Only accounts of the l
 completed sessions, ranked by time-weighted return over one month, three months, the year to date or since the start. Drawdown, Sharpe
 ratio and the number of resets are shown next to the return. Resetting an account starts its record again. Other users see your
 display name, the account name and these figures, never your positions or orders.
+
+## Competitions
+
+In a competition everybody starts with the same simulated cash in the same market, and the return decides. Any user can organize one under
+*Simulator > Competitions*. Its accounts are separate from your others and are marked with a cup in the account menu.
+
+### Choose the market
+
+| | Generated market | Real history | Live |
+|---|---|---|---|
+| Prices | made up for this competition alone | what really happened from a date on | the present market |
+| Who moves time | the organizer | the organizer | nobody: it is the real clock |
+| Lasts | as long as you like: ten sessions can take ten minutes | the same | an hour to a year |
+| Fair? | nobody can look ahead, not even the organizer | **members can look up what came next**, or play the same days in a world of their own first | nobody can look ahead |
+
+### Organize one
+
+1. *New competition*: choose the market, the window, the starting cash and the rules. **The rules cannot be changed later.** You can limit the
+   instruments, and forbid bots (which includes orders sent with an API token) or AI agents.
+2. Private competitions get a **join code**. Copy it: it is shown only once. *Manage > New join code* makes another one, and the old one
+   stops working.
+3. You do not take part automatically. Press *Join* if you want to play. Bear in mind that you then also decide when the clock moves.
+4. In a generated or historic market, wait until everybody has joined, then press *Step 1 day*. That starts the competition. Tell the others
+   before you move on: orders fill on the next step, and whoever has not placed theirs by then misses the day.
+
+Name and description can be changed until the end, the window of a live competition until its start. You can delete a competition before it starts, and later only
+while nobody else has played.
+
+### Take part
+
+Join a public competition from the list, or enter a code with *Join with a code*. *Trade* selects your account and opens the trading page. Orders
+are accepted from the start to the end. The account cannot be funded, reset or changed.
+
+The standings show rank, display name, return, equity, the largest fall and the number of executed orders of every member, and the
+equity lines of the five leaders and yours. Nobody sees your positions or orders.
+
+If you leave before the start, your account is removed and you can join again. If you leave later, it is closed and you stay in the list as
+*withdrawn*, for good.
+
+### The end
+
+When the last session is over, or the end of a live competition has come, open orders are canceled, every account is valued at the
+closing prices and closed, and the standings are final. In a live competition this can take some minutes when prices are late. If the server was off,
+it is done at the next start with the prices of the session of the end. *Show closed* under *Accounts* lists your account afterwards.
 
 ## What is not modelled
 
