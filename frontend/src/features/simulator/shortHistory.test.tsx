@@ -73,7 +73,7 @@ describe('ratios of a short history', () => {
     }
     mockApi((call) => (call.path === `/accounts/${account.id}/performance` ? { body: report } : undefined))
     renderRoutes([{ path: '/simulator/performance', element: <StaticSelectionProvider value={{ accountId: account.id, account }}><PerformancePage /></StaticSelectionProvider> }], { path: '/simulator/performance' })
-    expect(await screen.findByText('Sharpe, Sortino and volatility: Given from 20 daily returns on; there are 14 so far.')).toBeInTheDocument()
+    expect(await screen.findByText('Also Sortino and volatility. Given from 20 daily returns on; there are 14 so far.')).toBeInTheDocument()
     expect(screen.getAllByTitle('Given from 20 daily returns on; there are 14 so far.')).toHaveLength(2)
   })
 })

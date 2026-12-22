@@ -94,7 +94,7 @@ export function PerformancePage() {
         />
         <StatTile label="Annualized return" loading={pending} value={metrics && metrics.cagr !== null ? <Change value={metrics.cagr} kind="percent" /> : '—'} hint="Compound annual growth rate, once the history covers a year" />
         <StatTile label="Maximum drawdown" loading={pending} value={metrics ? <Change value={metrics.max_drawdown} kind="percent" /> : '—'} hint="Largest decline from a peak" />
-        <StatTile label="Sharpe ratio" loading={pending} value={ratio(metrics?.sharpe)} hint={shortReason ? `Sharpe, Sortino and volatility: ${shortReason}` : metrics ? `Sortino ${ratio(metrics.sortino)} · volatility ${metrics.volatility === null ? '—' : formatPercent(metrics.volatility)}` : undefined} />
+        <StatTile label="Sharpe ratio" loading={pending} value={ratio(metrics?.sharpe)} hint={shortReason ? `Also Sortino and volatility. ${shortReason}` : metrics ? `Sortino ${ratio(metrics.sortino)} · volatility ${metrics.volatility === null ? '—' : formatPercent(metrics.volatility)}` : undefined} />
       </div>
 
       <TimeSeriesChart
