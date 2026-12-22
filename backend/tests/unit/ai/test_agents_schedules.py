@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import update
 
 from app.ai.agents import AgentConfig, AgentUpdate
-from app.ai.schedules import AFTER_CLOSE_GRACE, Schedule, bars_due, next_run_at
+from app.ai.schedules import AFTER_CLOSE_GRACE, AUTOMATION_KIND, Schedule, bars_due, next_run_at
 from app.core.config import Settings
 from app.db.models import User
 from app.db.session import Database
@@ -123,7 +124,9 @@ async def test_a_replay_world_settles_when_an_agent_times_out(db: Database, sett
         assert stepped.world.phase == "idle" and stepped.steps == 1
         (run,) = (await env.agents.runs(alice, agent.id))[0]
         assert run.status == "canceled" and run.finished_at is not None
-        # The interrupted run does not block the next one.
+        # The interrupted run does not block the next one, which gets the usual time instead of 0.3 s.
+        runners = env.h.sim.automation._runners
+        runners[AUTOMATION_KIND] = dataclasses.replace(runners[AUTOMATION_KIND], timeout_seconds=60.0)
         env.script(ScriptStep(tool_calls=[FINISH]))
         await env.h.sim.replay.step(alice, world.id)
         assert [item.status for item in (await env.agents.runs(alice, agent.id))[0]] == ["done", "canceled"]
