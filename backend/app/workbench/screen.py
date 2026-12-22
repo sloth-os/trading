@@ -81,12 +81,12 @@ Role = Literal["filter", "rank", "column"]
 
 #: Broad-market proxies of worlds with real instruments: ``(symbol, name)``.
 INDEX_PROXIES: Final[tuple[tuple[str, str], ...]] = (
-    ("SPY", "S&P 500"),
-    ("QQQ", "Nasdaq 100"),
-    ("DIA", "Dow Jones Industrial Average"),
-    ("IWM", "Russell 2000"),
-    ("TLT", "Long-term Treasuries"),
-    ("GLD", "Gold"),
+    ("SPY", "S&P 500 fund"),
+    ("QQQ", "Nasdaq 100 fund"),
+    ("DIA", "Dow Jones fund"),
+    ("IWM", "Russell 2000 fund"),
+    ("TLT", "Long-term Treasuries fund"),
+    ("GLD", "Gold fund"),
     ("BTC-USD", "Bitcoin"),
 )
 #: The same for replay worlds that only know generated instruments.
