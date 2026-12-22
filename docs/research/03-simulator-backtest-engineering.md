@@ -19,7 +19,7 @@ in [`03-simulator.md`](../design/03-simulator.md) and [`04-quant.md`](../design/
    cheap short positions, the borrow fee on the plain market value and the missing regulatory fees on sales. They are now stated in the
    design document or the user guide. The missing settlement delay was already documented.
 5. **The Deflated Sharpe Ratio is a strict test here, not a complete one.** It treats all parameter sets as independent, which makes it
-   harder to pass, but it only knows the tries of one optimization. The probability of backtest overfitting is not computed.
+   harder to pass. It counts the earlier tries of the same strategy, but not those of a similar idea under another name. The probability of backtest overfitting is not computed.
 
 **How to read the marks.** [V]: read on the linked page. [D]: stated by a secondary source only. [I]: our own inference. Verdicts: *same*;
 *simplified* (deliberate, with the place where it is documented); *defect* (with the fix). Line numbers are those of 22 December 2026 in
@@ -487,7 +487,7 @@ luck alone [I: same formula].
 | Probabilistic Sharpe ratio | Φ((SR − SR\*) √(T − 1) ÷ √(1 − γ₃ SR + (γ₄ − 1)/4 × SR²)), with the Sharpe ratio per observation, skewness γ₃ and kurtosis γ₄ (3 for a normal distribution) ([Bailey and López de Prado 2014](https://www.davidhbailey.com/dhbpapers/deflated-sharpe.pdf), equation 2) [V] | the same, threshold 0 for a single backtest (`metrics.py:201`) | same (O1) |
 | Expected best of N tries | √V × ((1 − γ) Φ⁻¹(1 − 1/N) + γ Φ⁻¹(1 − 1/(N e))), γ = 0.5772, V = variance of the tries' Sharpe ratios (same paper, equation 1) [V] | the same (`metrics.py:210`) | same (O1, O2) |
 | Deflated Sharpe ratio | the probabilistic ratio with that value as threshold; accept above 0.95 in the paper's example [V] | the same, warning below 0.95 (`optimize.py:512`) | same (O1) |
-| Number of tries N | *independent* tries. Using all M dependent tries "will overstate" the threshold; the appendix estimates N from their average correlation [V] | all valid parameter sets (`optimize.py:521`) | simplified, stricter than the paper; design 04 §6, guide |
+| Number of tries N | *independent* tries. Using all M dependent tries "will overstate" the threshold; the appendix estimates N from their average correlation [V] | all valid parameter sets of the search plus all earlier tries of the strategy (`tries.py`) | simplified, stricter than the paper; design 04 §6, guide |
 | Hold-out period | applying it many times makes a false success likely; it does not count the tries [V, same paper] | the last 30 % by default; the ten best sets are measured on it (`optimize.py:321`) | usual method; the guide warns that every look uses it up |
 | Probability of backtest overfitting (PBO) | split the history into S blocks, choose the best rule on every half, and count how often it falls below the median on the other half ([Bailey, Borwein, López de Prado and Zhu 2015](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf)) [V] | not computed | not offered; see 5.4 |
 | Walk-forward analysis | optimize on one window, test on the next, move on; attributed to Pardo 1992 ([overview](https://en.wikipedia.org/wiki/Walk_forward_optimization)) [D] | the same idea: rolling or anchored windows, one continuous out-of-sample account, warning when the efficiency is low (`walk_forward.py:361-368`) | same; limits in 5.3 |
@@ -508,7 +508,7 @@ Its limits:
 ### 5.4 What a user should take from this
 
 1. Look at the out-of-sample column first and at the Deflated Sharpe Ratio second. Both must hold.
-2. Count all tries, including last week's. The platform counts those of one optimization only.
+2. Count all tries, including last week's. The platform counts those of the same strategy and shows the number in every report; tries under another name are yours to remember.
 3. Prefer more history to more parameters. Two parameters with ten values each are already 100 tries.
 
 **Why there is no PBO.** It needs the daily returns of *every* try, which are not kept, and it judges the selection procedure, not the chosen rule. The Deflated Sharpe

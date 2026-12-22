@@ -155,9 +155,9 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | `POST /quant/validate` | validate a spec, returning issues with JSON paths |
 | `GET /strategies` · `POST /strategies` · `GET/PATCH/DELETE /strategies/{id}` | library; changing the spec creates a version |
 | `GET /strategies/{id}/versions` · `POST /strategies/{id}/fork` · `GET /strategies/public` | history; copy; gallery |
-| `POST /backtests` · `GET /backtests` · `GET/DELETE /backtests/{id}` · `POST /backtests/{id}/cancel` | run and manage backtests |
+| `POST /backtests` · `GET /backtests` · `GET/DELETE /backtests/{id}` · `POST /backtests/{id}/cancel` | run and manage backtests. The detail route adds `tries`: how often the strategy has been tried up to this report and the Sharpe ratio that the best of so many would reach by luck |
 | `GET /backtests/{id}/artifacts?parts=` | equity, trades, orders, series, logs |
-| `POST /optimizations` · `GET /optimizations` · `GET/DELETE /optimizations/{id}` · `POST /optimizations/{id}/cancel` | parameter search with an out-of-sample check, or a walk-forward analysis (`config.walk_forward`: `train_bars`, `test_bars`, `anchored`). The detail route adds the windows, parameter paths and joined curve as `walk_forward`; lists carry the key figures only. 422 `walk_forward_too_short`, `walk_forward_too_large` (`details`: `windows`, `runs`, `max_runs`) |
+| `POST /optimizations` · `GET /optimizations` · `GET/DELETE /optimizations/{id}` · `POST /optimizations/{id}/cancel` | parameter search with an out-of-sample check, or a walk-forward analysis (`config.walk_forward`: `train_bars`, `test_bars`, `anchored`). The detail route adds `tries` as for backtests, and the windows, parameter paths and joined curve as `walk_forward`; lists carry the key figures only. 422 `walk_forward_too_short`, `walk_forward_too_large` (`details`: `windows`, `runs`, `max_runs`) |
 | `POST /optimizations/plan` | windows and backtests of a walk-forward request, counted without starting it (scope `read`); a request that would be refused answers 200 with `problem` and `message` |
 | `POST /optimizations/{id}/apply` | save a parameter set as a new strategy version |
 | `GET /deployments` · `POST /deployments` · `GET/PATCH/DELETE /deployments/{id}` · `GET /deployments/{id}/runs` · `POST /deployments/{id}/run` | bots |
@@ -178,7 +178,8 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | Method & path | Purpose |
 |---|---|
 | `POST /ai/strategy` | natural language → strategy draft. **Streams** status and the final draft |
-| `POST /ai/analyses` · `GET /ai/analyses` · `GET/DELETE /ai/analyses/{id}` | AI analyst reports (jobs) |
+| `POST /ai/analyses` · `GET /ai/analyses` · `GET/DELETE /ai/analyses/{id}` | AI analyst reports (jobs). The detail route adds `outcomes`: what the price did after 5, 21 and 63 sessions |
+| `GET /ai/analyses/scorecard?sessions=&model=&world=&world_id=` | how the ratings of the caller's analyses turned out; `sessions` is 5, 21 or 63 (422 `invalid_sessions`), `world` is `all`, `live` or `replay` |
 | `GET /chat/threads` · `POST /chat/threads` · `GET/PATCH/DELETE /chat/threads/{id}` | copilot threads with their messages |
 | `POST /chat/threads/{id}/messages` | send a message. **Streams** the assistant turn |
 | `GET /proposals` · `POST /proposals/{id}/approve` · `POST /proposals/{id}/reject` | trade proposals awaiting the user |

@@ -146,6 +146,7 @@ none of the keys; that one stays as it is.
 | Agents | per agent schedule | run model-driven agents within their budgets |
 | Market data | continuous, paced | quote polling, incremental bar refresh, corporate-action checks |
 | Housekeeping | sessions every 6 hours, proposals every 30 s, retention at the start and once a day | removal of expired sessions and of browsers unused for a year, expiry of trade proposals, deletion of old audit entries, read notifications and headlines in batches of 500 |
+| Outcomes of analyses | at the start and every 15 minutes; a replay world after each step | record what the price did 5, 21 and 63 sessions after every analysis (`06-ai-features.md` §5) |
 | Job runner | continuous | backtests and optimizations in worker processes, analyses as async tasks |
 
 Jobs that were running when the process stopped are marked failed (or re-queued where safe) at the next start.

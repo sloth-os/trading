@@ -58,7 +58,7 @@ The share of a bar's volume can be capped, but the cap is off by default [I].
 
 - **Count the tries.** QuantConnect shows a gauge with the [number of backtests, parameters and hours](https://www.quantconnect.com/docs/v2/cloud-platform/backtesting/research-guide.md)
   spent on a project. It calls up to 30 backtests "likely not overfit" and more than 70 "probably overfitting" [V]. The numbers are rules of thumb. The idea is
-  right, and it closes a hole that the guide here admits: an optimization cannot count the tries made in earlier ones.
+  right, and it closed a hole here: an optimization did not count the tries made in earlier ones (section 7, rank 4).
 - **More tests against luck.** QuantDinger computes [the probability of backtest overfitting, a block bootstrap and cost stress tests](https://raw.githubusercontent.com/OpenByteInc/QuantDinger/main/README.md)
   beside walk-forward analysis and the Deflated Sharpe ratio [V]. The last two exist here as well.
 - **Look for look-ahead by experiment.** freqtrade has a [command](https://www.freqtrade.io/en/stable/lookahead-analysis/) that runs a strategy on cut data and compares the signals [V]. Here the
@@ -68,7 +68,7 @@ The share of a bar's volume can be capped, but the cap is off by default [I].
   confirms the decision to treat strategies as data (N3 in the [design overview](../design/00-overview.md)) [I].
 - **Audit your own claims.** QuantDinger's makers [examined 224 of its own forecasts](https://doi.org/10.5281/zenodo.25245206). The direction was right in 65 % of them, but always
   naming each market's more frequent direction would have been right in 71 %. The direction did not even come from the language model but from a
-  threshold on a technical score [V]. The analyst here keeps no record of how its ratings turned out (section 7, rank 3).
+  threshold on a technical score [V]. The analyst here now has a scorecard with the same yardstick (section 7, rank 3).
 
 ## 3. Simulators for learners and groups
 
@@ -206,7 +206,7 @@ in sections 2 to 4.
 | Same fill rules in backtest and simulator | yes | yes, one engine | ? | ? | not applicable | ? | ? |
 | Strategies | rules in a small language | Python, C# | Python | Python | none | Pine Script | written instructions |
 | Search with check on unseen data | held-out part, walk-forward, Deflated Sharpe | optimization; walk-forward recommended | parameter search | walk-forward, final holdout, more statistics | none | ? | none |
-| Counter for tries | no | yes | no | ? | none | ? | none |
+| Counter for tries | yes, beside the result expected by luck | yes | no | ? | none | ? | none |
 | Bars finer than a day for strategies | no | yes, down to ticks | yes | yes | not applicable | yes | no |
 | Options, futures, currencies | no | yes | crypto futures | depends on the broker | yes | futures, currencies | no |
 | Model as assistant | yes, own endpoint | yes, its own models | no | yes, own endpoint | ? | ? | – |
@@ -219,8 +219,7 @@ in sections 2 to 4.
 **Ahead**: the replay in which people, bots and models all trade without seeing the future; strategies that cannot harm the server; limits on models that do not
 depend on the model; everything usable offline and without a key; one process to operate.
 
-**Behind**: tools for a teacher; statistics about earlier tries; asset classes; intraday bars; any record of how good the models' statements
-were; age and number of users, which find the errors that tests do not [I].
+**Behind**: tools for a teacher; asset classes; intraday bars; more statistics against overfitting; age and number of users, which find the errors that tests do not [I].
 
 ## 7. What to build next
 
@@ -231,8 +230,8 @@ subsystem. All judgements in this table are [I]; the reasons are in the sections
 |---:|---|---|---|---|
 | 1 | **Repeat an agent and show the spread.** Run the same agent several times over the same replay, each in its own account. Show the median and the range beside the index and a simple rule-based bot | Turns a misleading single curve into evidence; none of the products read here offers it. A second model or prompt can then be compared fairly (section 4) | medium: worlds, accounts and the queue exist; costs tokens, so the number of runs needs a limit and an estimate | **built** (section 8) |
 | 2 | **Classroom rules for competitions**: largest position, lowest share price, minimum number of trades, score as return above the index | Every organizer studied uses them; without a position limit one lucky bet wins (section 3) | small: all orders pass one function (`competition_rules.py`) and accounts already have a benchmark | **built** (section 8) |
-| 3 | **A scorecard for the analyst**: what the price did after each rating, against the index and against always naming the more frequent direction | Tells users whether the ratings and the "confidence" mean anything (QuantDinger's audit, section 2) | small to medium: a daily task and one page; needs months of reports to say something | **build** |
-| 4 | **Count the tries** per strategy across backtests and optimizations, and show the number in the report | Closes a stated hole in the overfitting warnings (section 2) | small: backtests are stored with their strategy | **build** |
+| 3 | **A scorecard for the analyst**: what the price did after each rating, against the index and against always naming the more frequent direction | Tells users whether the ratings and the "confidence" mean anything (QuantDinger's audit, section 2) | small to medium: a daily task and one page; needs months of reports to say something | **built** (section 8) |
+| 4 | **Count the tries** per strategy across backtests and optimizations, and show the number in the report | Closes a stated hole in the overfitting warnings (section 2) | small: backtests are stored with their strategy | **built** (section 8) |
 | 5 | **Remarks at the right moment** in the order ticket and the report: one position too large, many trades and their cost, winners sold and losers kept | The best supported idea in this report: about twice the learning effect in a controlled experiment (section 3) | small to medium; must be quiet and possible to switch off | **built** (section 8) |
 | 6 | **Training date of a model** as a field of the provider; replays are marked "known to the model" or "after its training" | Makes the warning precise and shows which replays count (section 4) | small; the date has to be entered by hand, since the protocols do not report it | **built** (section 8) |
 | 7 | **Groups with a leader** who sees members' trades and notes, and can export them | Necessary for real use in a class; a trade note exists already | medium to large: a new role touches every access rule, and privacy needs care | **maybe later**, when a teacher asks |
@@ -253,6 +252,8 @@ One decision costs nothing and matters more than any row above: **choose a licen
 | Organizers limit positions, demand activity and compare with an index | A competition can have a largest position, a lowest share price, a minimum number of trades and a ranking by the difference to the benchmark; the standings always show the difference ([simulator](../design/03-simulator.md#competitions)) |
 | Short messages during play teach more than the game alone, badges do harm | One factual remark at a time in the order ticket, possible to switch off, and a section *Habits* on the performance page; no game elements ([simulator](../design/03-simulator.md#9-remarks-and-habits)). Whether they help the users of this platform has not been measured |
 | Telling a model to forget does not help; a period after its training does | One sentence in the same guide. A provider has a field for the month its model was trained up to, and agents, runs and trials say whether the period was known to the model; a generated market is unknown to all |
+| A forecast is worth something only if it beats always naming the more frequent direction | The platform records the return after 5, 21 and 63 sessions of every analysis. A *Scorecard* shows it per rating and per band of confidence, beside the benchmark and that simple forecast ([AI features](../design/06-ai-features.md#scorecard-how-the-ratings-turned-out)). It needs months of live analyses before it says something |
+| The number of tries belongs beside the result | Every report counts the backtests and parameter sets of its strategy, deleted reports included, and shows the Sharpe ratio that the best of so many worthless tries would reach. The Deflated Sharpe Ratio uses the same count ([quant](../design/04-quant.md#counting-the-tries)). Instead of QuantConnect's fixed limits of 30 and 70 the yardstick follows from the number of tries and days |
 
 No default of the limits for agents was changed. The present ones agree with the evidence: agents *propose* until their owner decides otherwise, borrowing and short selling are
 off for them, and daily loss, decline and number of orders are limited. The minimum interval of five minutes for a live agent is generous.

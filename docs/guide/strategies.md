@@ -319,7 +319,8 @@ The best of many tries looks good **even when no rule has any merit**. The repor
   measured on the part they have never seen. Look at that column first.
 - The **Deflated Sharpe ratio** asks how likely the winner's Sharpe ratio is to be better than the best that luck alone
   would produce in as many tries. Below 0.95 the report says so. Every combination counts as a separate try although
-  neighbours behave alike, which makes the test stricter. It cannot count the tries you made in earlier optimizations.
+  neighbours behave alike, which makes the test stricter. Earlier tries of the same strategy count too (see
+  [Skill or luck](#skill-or-luck)).
 - It warns when the out-of-sample Sharpe ratio is less than half the in-sample one, when the best value lies at the edge of its range,
   when neighbouring values do much worse (a sharp peak), when there are fewer than 30 trades, and when many parameters
   were fitted to little data.
@@ -327,6 +328,24 @@ The best of many tries looks good **even when no rule has any merit**. The repor
 Each time you look at the held-out result and change something, it becomes a little less out-of-sample. Decide what
 you test before you test it, prefer few parameters and broad plateaus, and let a bot run in a world the strategy has not
 seen. Applying a parameter set creates a new version of the strategy; nothing is changed automatically.
+
+### Skill or luck
+
+Every report of a backtest or an optimization has a card *Skill or luck?*. It says how often this strategy has been tried so far, and
+which Sharpe ratio the best of that many **worthless** strategies would show by luck over the same number of days. If yours is not
+higher, the result is no evidence of skill. If it is higher, it can still be luck, only less likely.
+
+- **Counted** are the stored backtests of all versions of the strategy and every parameter set of its optimizations, in a
+  walk-forward analysis once per window. Runs that failed or were canceled do not count.
+- **Deleting a report does not lower the number.** You have seen the result, and that is what counts.
+- **A fork begins at zero** and says from which strategy it was taken. The tries of the original are not added, so keep them in mind.
+- **Not counted**: backtests that a model runs through its tool, for example when you ask the copilot. They are not stored and cannot be
+  counted. The same holds for tries of a similar idea under another name, and for tests in other programs.
+- The yardstick assumes independent tries. Similar ones, such as neighbouring values of a parameter, count for less, so it is on the strict side.
+- It also needs to know how far worthless tries lie apart. An optimization measures that among its parameter sets. A single backtest
+  cannot; there the spread is used that chance alone gives a worthless strategy over that many days.
+
+Reports from before this count was introduced were counted afterwards, as far as they still existed.
 
 ### Walk-forward analysis
 

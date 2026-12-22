@@ -141,6 +141,31 @@ side of the entry, position size within bounds; violations are recorded in `data
 rather than “fixed”. The stored data pack is shown beside the report (“Data used”), and a link opens the
 order ticket for the symbol — an analysis never places an order by itself.
 
+### Scorecard: how the ratings turned out
+
+`app.ai.outcomes` records what the price did after every finished analysis, `app.ai.scorecard` summarizes it.
+
+* **Measured** are the returns of the symbol and of the benchmark of its world after 5, 21 and 63 sessions of the symbol's calendar, from the open of the
+  first session that begins after the analysis (the first price one could have acted on) to the close of the last one. Dividends are reinvested as in
+  the benchmark of a backtest; bars are adjusted for splits. In the live world the analysis counts from the moment it was finished, in a replay
+  from the simulated time of its data.
+* **When**: once, as soon as the clock of the world has passed the close of the last session. A periodic task looks every 15 minutes; a replay world
+  is looked at after each step, so stepping over many sessions measures all that became due. All prices are read through
+  the market of the world, which ends at its clock. Until then the page of an analysis shows the date, not a price.
+* **Missing prices**: trading halted on the last day only: the last close stands. No price 14 days after the due date although the benchmark has one: recorded
+  as `no_price`. When the benchmark is missing as well, the source is silent and the measurement waits. When the closes in the stored
+  data pack do not fit the bars, the installation has changed between real and generated prices: `other_prices`.
+  All are counted on the page.
+* **Figures**: per rating the number, the median return and the share that beat the benchmark; per band of confidence (below 0.5, 0.5–0.6, 0.6–0.7, 0.7–0.8,
+  0.8 and more) the mean stated confidence and the share that was right. A rating is right when the sign of the return is the one it names; `hold` names none
+  and is left out there.
+* **Yardstick**: the share that always naming the more frequent direction among the same analyses would have reached.
+* **Limits of the evidence**: fewer than 20 measurements show counts only. Analyses of one symbol within the same sessions overlap and are not
+  independent: the page says so and gives the number of distinct symbols. In a replay of real history the model may know the outcome.
+* The prompt (`analysis-v2`) tells the model that its confidence is a probability of being right and is compared with what happened. The prompt does
+  not contain the scorecard, and no tool reads it.
+* Deleting an analysis deletes its measurements. Deleting a replay world keeps those that were made.
+
 ## 6. Copilot (tool-using chat)
 
 * Streaming tool loop (max 8 tool rounds per user turn) over SSE: `message.start`, `text.delta`, `tool.start`,

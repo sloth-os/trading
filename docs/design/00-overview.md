@@ -146,7 +146,7 @@ and accounting code; only the market-data clock differs.
 | Worlds | live world; replay worlds over history or synthetic data with step / play / pause / speed; point-in-time data |
 | Social | global opt-in leaderboard; public strategy gallery with forking |
 | Quant | strategy editor (form + spec), templates, validation, backtests with benchmark comparison, optimization (grid/random) with out-of-sample check, walk-forward analysis and overfitting diagnostics, bots (deployments) |
-| AI | LLM provider profiles (both protocols, model discovery, connection test); strategy builder; AI analyst (structured signal + report); copilot chat with tools and trade proposals; autonomous agents with schedules, budgets, risk limits, journals and run transcripts; usage metering |
+| AI | LLM provider profiles (both protocols, model discovery, connection test); strategy builder; AI analyst (structured signal + report) with a scorecard of how its ratings turned out; copilot chat with tools and trade proposals; autonomous agents with schedules, budgets, risk limits, journals and run transcripts; usage metering |
 | Admin | users, invites, registration mode, system-wide LLM providers and quotas, data-provider health, jobs |
 
 ## 6. Document map

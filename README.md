@@ -28,12 +28,14 @@ the simulated date.
 ![Price chart of a generated instrument with moving averages, as of the simulated date](docs/images/symbol.png)
 
 **Strategies and backtests.** Rules in a small, safe expression language with 64 functions; eight templates; costs and fills from the same engine as
-paper trading; benchmark comparison; parameter search with a held-out period and overfitting warnings; bots; a screener.
+paper trading; benchmark comparison; parameter search with a held-out period and overfitting warnings; a count of all tries of a strategy beside what luck alone would show;
+bots; a screener.
 
 ![Report of a backtest with return, risk and trade statistics](docs/images/backtest.png)
 
 **AI, with your own endpoint.** A copilot that uses the platform's tools, an analyst, a strategy builder and scheduled agents, over any
-OpenAI-compatible or Claude-compatible API. An agent can be repeated over the same market, to see how much of its result was chance. A scripted demo model is built in, so everything can be tried without a key.
+OpenAI-compatible or Claude-compatible API. An agent can be repeated over the same market, to see how much of its result was chance, and a
+scorecard compares the ratings of the analyst with what prices did afterwards. A scripted demo model is built in, so everything can be tried without a key.
 
 ![The copilot proposing an order that waits for approval](docs/images/copilot.png)
 

@@ -89,7 +89,25 @@ entry, stop, target and size. The numbers it works from are calculated by the se
 away from the price or on the wrong side are removed and noted. A link opens the order ticket for the symbol; you enter the
 order yourself, and an analysis never places one.
 
-The confidence is the model's own statement and not a measured probability.
+The confidence is the model's own statement and not a measured probability. The model is told that 50 % means a coin toss.
+
+### Scorecard
+
+Do the ratings mean anything? The platform follows every finished analysis and notes what the price and the benchmark did after 5, 21 and 63
+trading sessions, from the open of the next session on and with dividends. The page of an analysis shows it under *What happened afterwards*;
+**AI → Analyst → Scorecard** has the summary, which you can narrow down by horizon, model and world. Existing analyses are followed as well, if their prices are available.
+
+- **By rating**: how many, the median return, and how many did better than the benchmark. After *sell*, a low return is the good result.
+- **Always saying the same**: most prices rise most of the time. Somebody who always says "up" is often right without reading anything. Ratings are
+  worth something only if they do better than that.
+- **Confidence**: of the cases with 70 % confidence, about 70 % should have been right. Models usually claim more than they deliver.
+
+Read it with care. Below 20 cases the page shows counts and no shares, because a share of so few is chance. Several analyses of the same symbol
+within the same weeks look at the same price movement and are not independent; the number of distinct symbols says more. In a replay of real
+history the model may know from its training what came next, so the live market is the true test. There a verdict takes months.
+
+A price that never came, for example of a company no longer traded, is listed under *Not measured*. An analysis that you delete disappears from the scorecard too.
+In a replay world the clock of that world decides: nothing is measured or shown before you have stepped past the day.
 
 ## Strategy builder
 

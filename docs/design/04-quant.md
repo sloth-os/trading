@@ -258,7 +258,7 @@ Computed from daily equity returns `r` with `A` periods per year (252 for exchan
 | trade statistics | count, win rate, average win/loss, payoff ratio, profit factor, expectancy, average bars held, best/worst trade |
 | exposure, turnover | mean gross exposure ÷ equity; traded notional (purchases plus sales) ÷ average equity per year |
 | versus benchmark | beta, annualized alpha, correlation, tracking error, information ratio, excess return |
-| statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for the number of trials). It is reported with the optimization and measures the in-sample Sharpe of the winner. Every trial counts as independent, which overstates the hurdle when neighbouring parameters behave alike |
+| statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for all tries of the strategy so far, see §6). It is reported with the optimization and measures the in-sample Sharpe of the winner. Every try counts as independent, which overstates the hurdle when neighbouring parameters behave alike |
 
 **Short histories.** Volatility, Sharpe, Sortino, Calmar, the comparison with the benchmark (beta, alpha, correlation,
 tracking error, information ratio) and the two confidence figures are given from 20 daily returns on
@@ -281,6 +281,28 @@ and AI tools state the reason; the web client shows a dash with it.
   best parameters on the edge of the search range; a sharp peak in the parameter surface (neighbours much
   worse than the optimum); Deflated Sharpe below 0.95; more than three optimized parameters on short data.
   A two-parameter heat map shows the objective surface.
+
+### Counting the tries
+
+Whoever tries often enough finds a rule that did well by chance. Every report therefore says how often the strategy
+has been tried and what the best of that many worthless tries would show.
+
+* **What is a try**: a stored backtest of any version of the strategy that ran to a result, and every parameter set of
+  its searches that could be run, in a walk-forward analysis once per window. Runs that failed or were canceled do not count.
+* **The count** is `strategies.tries`. It rises in the transaction that stores a report and never falls, so deleting a
+  report does not lower it. A report keeps the number before it (`earlier_tries`) and its own; what it says does not
+  change later. A fork begins at zero and names its origin. A report on a specification that belongs to no
+  saved strategy has no earlier tries (`null`). Backtests that a model runs through its tool are not stored and cannot be counted.
+* **The yardstick** is the Sharpe ratio expected from the best of N independent tries with a true ratio of zero:
+  `√V × ((1 − γ) Φ⁻¹(1 − 1/N) + γ Φ⁻¹(1 − 1/(N e)))` with γ = 0.5772, times `√A`. N is the count up to and including the
+  report. The formula was checked against the paper in `docs/research/03-simulator-backtest-engineering.md` §5.2.
+* **V, the variance of the Sharpe ratio across tries**, is measured among the parameter sets of a search. A single backtest,
+  a walk-forward account and a search with fewer than two usable sets have nothing to measure; there V is the sampling variance
+  of the ratio of a worthless strategy, `1 / (days − 1)`. The report names the source (`spread`: `search` or `sampling`).
+* **Assumption**: independent tries. Similar ones count for less, so the yardstick is stricter than it would have to be.
+* **Deflated Sharpe Ratio** of a search: the threshold uses the same N, earlier tries included. With a single try there is nothing
+  to correct and it is `null`. For the out-of-sample account of a walk-forward analysis only the yardstick is
+  shown. That account was not chosen among its own windows, which makes the comparison a strict one, and the page says so.
 
 ### Walk-forward analysis
 
@@ -319,7 +341,7 @@ The question it answers: would searching the parameters again and again, each ti
 * **Result**: the key figures (`summary.walk_forward`), and per window the dates, parameters, in-sample and
   out-of-sample objective and statistics; the path of each parameter; metrics and daily curve with the benchmark.
   `best_params`, `trials` and the objective surface are those of the last window. No Deflated Sharpe Ratio is given:
-  the out-of-sample account is not the best of many tries.
+  the out-of-sample account is not the best of its own tries.
 * **Limits**: windows × parameter sets may not exceed `SQ_WALK_FORWARD_MAX_RUNS` (default 5,000). The number is
   computed from the trading calendar before the job starts (`422 walk_forward_too_large`, `walk_forward_too_short`).
   Instruments listed later than the start have fewer sessions, never more. All windows share one worker pool and the
