@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { formatNumber } from '@/lib/format/number'
 import { usePreferences } from '@/lib/preferences'
 
+import { wholeTimeLabels } from './axisLabels'
 import { ChartFrame, limitRows, type LegendItem } from './ChartFrame'
 import { categoricalColor, MAX_CATEGORICAL_SERIES } from './palette'
 import { useChartTheme, type ChartTheme } from './theme'
@@ -140,8 +141,7 @@ export function TimeSeriesChart({
   const hasData = allTimes.length > 0
   const mounted = hasData && !error
 
-  // The chart is rebuilt when the set of series or the theme changes; zoom is kept across data refreshes
-  // of the same series because lightweight-charts keeps the visible logical range on setData.
+  // The chart is rebuilt when the set of series or the theme changes; new data of the same series is set in place.
   const structure = prepared.map((item) => `${item.id}:${item.style ?? 'line'}:${item.tone ?? 'series'}`).join('|')
   const seriesApis = useRef<ISeriesApi<'Line' | 'Baseline'>[]>([])
 
@@ -190,6 +190,7 @@ export function TimeSeriesChart({
         crosshairMarkerBorderWidth: 2,
       })
     })
+    seriesApis.current[0]?.attachPrimitive(wholeTimeLabels)
     if (baseline !== undefined) {
       seriesApis.current[0]?.createPriceLine({ price: baseline, color: theme.axis, lineWidth: 1, lineStyle: 0, axisLabelVisible: false, title: '' })
     }

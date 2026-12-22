@@ -390,6 +390,7 @@ export function SymbolPage() {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-4">
           <PriceChart
+            key={`${worldId} ${symbol}`}
             title={`${symbol} price`}
             description={`Daily bars${isReplay ? ' up to the simulated time' : ''}, adjusted for splits.`}
             candles={candles}

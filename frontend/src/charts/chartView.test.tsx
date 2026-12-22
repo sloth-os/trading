@@ -1,0 +1,115 @@
+import { render } from '@testing-library/react'
+import type { ISeriesPrimitive, Time } from 'lightweight-charts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { wholeLabelCentre, wholeTimeLabels } from './axisLabels'
+import { PriceChart, type Candle } from './PriceChart'
+
+/** The part of the chart library the view depends on: a window of bars that a new data set leaves at its position. */
+const library = vi.hoisted(() => {
+  const state = { bars: [] as { time: string }[], left: 0, right: 0, calls: [] as string[] }
+  const scale = {
+    getVisibleRange: () => (state.bars.length > 0 ? { from: state.bars[state.left]?.time, to: state.bars[state.right]?.time } : null),
+    setVisibleRange: ({ from, to }: { from: string; to: string }) => {
+      state.calls.push(`${from}..${to}`)
+      state.left = state.bars.findIndex((bar) => bar.time >= from)
+      state.right = state.bars.findLastIndex((bar) => bar.time <= to)
+    },
+    fitContent: () => {
+      state.calls.push('all')
+      state.left = 0
+      state.right = state.bars.length - 1
+    },
+  }
+  const series = (kind: string) => ({
+    applyOptions: () => {},
+    attachPrimitive: () => {},
+    data: () => state.bars,
+    setData: (bars: { time: string }[]) => {
+      if (kind !== 'Candlestick') return
+      const following = state.right === state.bars.length - 1
+      state.bars = bars
+      if (following) state.left += bars.length - 1 - state.right
+      if (following) state.right = bars.length - 1
+    },
+  })
+  const chart = { addSeries: series, panes: () => [], timeScale: () => scale, applyOptions: () => {}, subscribeCrosshairMove: () => {}, unsubscribeCrosshairMove: () => {}, removeSeries: () => {}, remove: () => {} }
+  return { state, scale, createChart: () => chart }
+})
+
+vi.mock('lightweight-charts', () => ({ createChart: library.createChart, CandlestickSeries: 'Candlestick', HistogramSeries: 'Histogram', LineSeries: 'Line', createSeriesMarkers: () => ({ setMarkers: () => {} }) }))
+vi.mock('./time', async (original) => ({ ...(await original<typeof import('./time')>()), canDrawCanvas: () => true }))
+
+const day = (index: number) => new Date(Date.UTC(2024, 0, 1 + index)).toISOString().slice(0, 10)
+const bars = (from: number, to: number): Candle[] => Array.from({ length: to - from + 1 }, (_, index) => ({ time: day(from + index), open: 1, high: 2, low: 1, close: 2 }))
+const chart = (candles: Candle[], range = '1M') => <PriceChart title="AAPL" candles={candles} range={range} />
+const shown = () => library.scale.getVisibleRange()
+
+describe('the visible range of a price chart', () => {
+  beforeEach(() => Object.assign(library.state, { bars: [], left: 0, right: 0, calls: [] }))
+
+  it('stays on the period the user looks at when bars arrive, also when the oldest bars drop out', () => {
+    const { rerender } = render(chart(bars(0, 99)))
+    expect(shown()).toEqual({ from: day(68), to: day(99) })
+    library.scale.setVisibleRange({ from: day(40), to: day(50) })
+    rerender(chart(bars(0, 100)))
+    expect(shown()).toEqual({ from: day(40), to: day(50) })
+    rerender(chart(bars(3, 103)))
+    expect(shown()).toEqual({ from: day(40), to: day(50) })
+  })
+
+  it('follows the newest bar at the same zoom when it was in view', () => {
+    const { rerender } = render(chart(bars(0, 99)))
+    library.scale.setVisibleRange({ from: day(90), to: day(99) })
+    rerender(chart(bars(0, 102)))
+    expect(shown()).toEqual({ from: day(93), to: day(102) })
+  })
+
+  it('keeps showing everything when everything was in view', () => {
+    const { rerender } = render(chart(bars(0, 9), 'ALL'))
+    rerender(chart(bars(0, 12), 'ALL'))
+    expect(shown()).toEqual({ from: day(0), to: day(12) })
+  })
+
+  it('completes a picked range when its history arrives, and only then', () => {
+    const { rerender } = render(chart(bars(80, 99), '1M'))
+    expect(shown()).toEqual({ from: day(80), to: day(99) })
+    rerender(chart(bars(0, 99), '1M'))
+    expect(shown()).toEqual({ from: day(68), to: day(99) })
+    library.state.calls = []
+    rerender(chart(bars(-50, 99), '1M'))
+    expect(library.state.calls.filter((call) => call !== `${day(68)}..${day(99)}`)).toEqual([])
+    rerender(chart(bars(-50, 99), '3M'))
+    expect(shown()).toEqual({ from: day(7), to: day(99) })
+  })
+})
+
+describe('the labels of the time axis', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('are moved inwards only when they would be cut off', () => {
+    expect(wholeLabelCentre(4, 20, 300)).toBe(10)
+    expect(wholeLabelCentre(150, 20, 300)).toBe(150)
+    expect(wholeLabelCentre(296, 20, 300)).toBe(290)
+  })
+
+  it('are painted whole on the canvas of the axis', () => {
+    const painted: [string, number][] = []
+    const context = {
+      canvas: { width: 600 },
+      textAlign: 'center',
+      getTransform: () => ({ a: 2 }),
+      measureText: () => ({ width: 20 }),
+      fillText: (text: string, x: number) => void painted.push([text, x]),
+    }
+    const paint = () => {
+      const view = (wholeTimeLabels as Required<ISeriesPrimitive<Time>>).timeAxisPaneViews()[0]
+      const target = { useMediaCoordinateSpace: (draw: (scope: { context: unknown }) => void) => draw({ context }) }
+      view?.renderer()?.draw(target as never)
+      context.fillText('Jul', 4)
+    }
+    paint()
+    paint()
+    expect(painted).toEqual([['Jul', 10], ['Jul', 10]])
+  })
+})

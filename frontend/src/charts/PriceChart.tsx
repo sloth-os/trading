@@ -22,10 +22,12 @@ import { formatChange, formatCompact, formatNumber, priceDecimals as decimalsFor
 import { usePreferences } from '@/lib/preferences'
 import { SegmentedControl } from '@/ui'
 
+import { wholeTimeLabels } from './axisLabels'
 import { ChartFrame, limitRows, type LegendItem } from './ChartFrame'
 import { MAX_OVERLAY_SERIES, overlayColor } from './palette'
 import { useChartTheme, type ChartTheme } from './theme'
 import { canDrawCanvas, formatChartTime, isDailySeries, sortedUnique, tickLabel, timeToSeconds, toChartTime, type ChartTime } from './time'
+import { rememberView } from './view'
 
 export interface Candle {
   time: ChartTime
@@ -168,6 +170,8 @@ export function PriceChart({
   const { timeZone } = usePreferences()
   const container = useRef<HTMLDivElement>(null)
   const handles = useRef<ChartHandles | null>(null)
+  /** The range the view was last set to; bars older than `missingBefore` would complete it. */
+  const applied = useRef<{ chart: IChartApi; range: string; missingBefore: number } | null>(null)
   const [failed, setFailed] = useState(false)
   const [hover, setHover] = useState<number | null>(null)
   const [localRange, setLocalRange] = useState(defaultRange ?? ranges[ranges.length - 1]?.key ?? 'ALL')
@@ -200,6 +204,7 @@ export function PriceChart({
     }
     setFailed(false)
     const candle = chart.addSeries(CandlestickSeries, candleOptions(theme))
+    candle.attachPrimitive(wholeTimeLabels)
     let volume: ISeriesApi<'Histogram'> | null = null
     if (hasVolume) {
       volume = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1)
@@ -233,10 +238,12 @@ export function PriceChart({
   useEffect(() => {
     const current = handles.current
     if (!current) return
+    const restore = rememberView(current.chart, current.candle)
     current.candle.setData(data.map((candle) => ({ time: toChartTime(candle.time), open: candle.open, high: candle.high, low: candle.low, close: candle.close })))
     current.volume?.setData(
       data.map((candle) => ({ time: toChartTime(candle.time), value: candle.volume ?? 0, color: `${candle.close >= candle.open ? theme.up : theme.down}80` })),
     )
+    restore()
   }, [data, theme, mounted, hasVolume, daily])
 
   // Overlays: add, update and remove line series to match the prop.
@@ -281,16 +288,21 @@ export function PriceChart({
     else if (list.length > 0) current.markers = createSeriesMarkers(current.candle, list)
   }, [markers, theme, mounted, hasVolume, daily])
 
-  // Visible range.
+  // Visible range: applied when it is picked, and once more when the history it needs has arrived. New bars and
+  // quotes leave the view to the user.
   useEffect(() => {
     const current = handles.current
     const last = data[data.length - 1]
     const first = data[0]
     if (!current || !last || !first) return
+    const firstSeconds = timeToSeconds(first.time)
+    const done = applied.current
+    if (done?.chart === current.chart && done.range === activeRange && firstSeconds >= done.missingBefore) return
     const selected = ranges.find((candidate) => candidate.key === activeRange)
-    const lastSeconds = timeToSeconds(last.time)
-    const fromSeconds = selected?.days ? lastSeconds - selected.days * 86400 : null
-    if (fromSeconds !== null && fromSeconds > timeToSeconds(first.time)) {
+    const fromSeconds = selected?.days ? timeToSeconds(last.time) - selected.days * 86400 : null
+    const covered = fromSeconds !== null && fromSeconds > firstSeconds
+    applied.current = { chart: current.chart, range: activeRange, missingBefore: covered ? -Infinity : firstSeconds }
+    if (covered) {
       const from = data.find((candle) => timeToSeconds(candle.time) >= fromSeconds) ?? first
       current.chart.timeScale().setVisibleRange({ from: toChartTime(from.time), to: toChartTime(last.time) })
     } else {
