@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -92,5 +92,17 @@ describe('session', () => {
     // The refused request was made for the previous user, so it is reported and never repeated.
     expect(onFailure).toHaveBeenCalledTimes(1)
     expect(calls.filter((call) => call.method === 'POST' && call.path === '/watchlists')).toHaveLength(1)
+  })
+  it('reads the session again when the window gets the focus, also when it was never hidden', async () => {
+    let current = alice
+    setup((call) => {
+      if (call.path === '/auth/me') return { body: current }
+      if (call.path === '/watchlists') return { body: { owner: current.user.username } }
+      return undefined
+    })
+    await screen.findByText('list of: alice')
+    current = bob
+    act(() => void window.dispatchEvent(new Event('focus')))
+    expect(await screen.findByText('list of: bob')).toBeInTheDocument()
   })
 })

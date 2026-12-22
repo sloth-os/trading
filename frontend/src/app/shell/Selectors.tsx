@@ -33,7 +33,7 @@ export function WorldAccountSelectors() {
     <div className="flex min-w-0 items-center gap-1.5">
       <DropdownMenu
         trigger={
-          <Button size="sm" leftIcon={<GlobeIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`World: ${selection.world?.name ?? 'none'}`} className="max-w-40">
+          <Button size="sm" leftIcon={<GlobeIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`World: ${selection.world?.name ?? 'none'}`} className="max-w-40 min-w-0 !shrink">
             <span className="truncate">{selection.world?.name ?? 'World'}</span>
           </Button>
         }
@@ -41,7 +41,7 @@ export function WorldAccountSelectors() {
       />
       <DropdownMenu
         trigger={
-          <Button size="sm" leftIcon={<WalletIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`Account: ${selection.account?.name ?? 'none'}`} className="max-w-44">
+          <Button size="sm" leftIcon={<WalletIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`Account: ${selection.account?.name ?? 'none'}`} className="max-w-44 min-w-0 !shrink">
             <span className="truncate">{selection.account?.name ?? 'No account'}</span>
           </Button>
         }

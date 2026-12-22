@@ -449,12 +449,19 @@ export class Actor {
     return this.harness.shot(this.page, name)
   }
 
-  /** Nothing may be cut off sideways: neither the page nor, on a desktop screen, a table inside its card. */
+  /** Nothing may be cut off sideways: neither the page nor a control of the header nor, on a desktop screen, a table inside its card. */
   async checkLayout(what) {
     const cut = await this.page.evaluate(() => {
       const wider = (element) => element.scrollWidth - element.clientWidth
       const found = []
       for (const element of [document.documentElement, ...document.querySelectorAll('main')]) if (wider(element) > 0) found.push(`the page by ${wider(element)} px`)
+      const header = [...(document.querySelector('header')?.querySelectorAll('button, input, li') ?? [])].filter((element) => element.checkVisibility())
+      const boxes = header.map((element) => ({ name: element.getAttribute('aria-label') ?? element.textContent, box: element.getBoundingClientRect() })).sort((a, b) => a.box.left - b.box.left)
+      boxes.forEach(({ name, box }, index) => {
+        const next = boxes[index + 1]
+        if (next && box.right > next.box.left + 1) found.push(`"${name}" of the header covers "${next.name}"`)
+        if (box.right > window.innerWidth) found.push(`"${name}" of the header is outside the window`)
+      })
       if (window.innerWidth < 1280) return found
       for (const table of document.querySelectorAll('table')) {
         const by = wider(table.parentElement)

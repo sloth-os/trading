@@ -46,7 +46,7 @@ export function UserMenu() {
     <DropdownMenu
       trigger={
         <Button variant="ghost" size="sm" leftIcon={<UserIcon size={16} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`Account menu for ${name}`} className="max-w-44">
-          <span className="hidden truncate sm:inline">{name}</span>
+          <span className="hidden truncate lg:inline">{name}</span>
         </Button>
       }
       header={

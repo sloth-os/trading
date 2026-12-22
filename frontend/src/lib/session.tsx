@@ -137,6 +137,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refetchMe = query.refetch
   useEffect(() => setStaleTokenHandler(() => void refetchMe()), [refetchMe])
 
+  // Two windows side by side never become hidden, so the visibility check of the query client is not enough.
+  useEffect(() => {
+    if (userId === null) return
+    const check = () => void refetchMe({ cancelRefetch: false })
+    window.addEventListener('focus', check)
+    return () => window.removeEventListener('focus', check)
+  }, [userId, refetchMe])
+
   // One event stream per tab while signed in.
   useEffect(() => {
     if (userId === null) return

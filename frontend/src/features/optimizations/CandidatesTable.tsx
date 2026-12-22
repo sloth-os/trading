@@ -69,10 +69,10 @@ export function CandidatesTable({ rows, objective, inSample, outOfSample, benchm
             </Th>
           ) : null}
           <Th colSpan={4} scope="colgroup" align="center" className="border-l border-line">
-            In sample <span className="font-normal text-subtle">{period(inSample)}</span>
+            In sample <span className="font-normal text-muted">{period(inSample)}</span>
           </Th>
           <Th colSpan={4} scope="colgroup" align="center" className="border-l border-line">
-            Out of sample <span className="font-normal text-subtle">{period(outOfSample)}</span>
+            Out of sample <span className="font-normal text-muted">{period(outOfSample)}</span>
           </Th>
           {onApply ? (
             <Th rowSpan={2} scope="col">

@@ -31,7 +31,7 @@ export function OverviewPanel() {
         />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Jobs by status" description="Backtests, optimisations, analyses and agent runs since the server was installed." actions={<Link className="text-sm text-accent underline-offset-2 hover:underline" to="/admin/jobs">All jobs</Link>}>
+        <Card title="Jobs by status" description="Backtests, optimisations, analyses and agent runs since the server was installed." actions={<Link className="text-sm text-accent-text underline-offset-2 hover:underline" to="/admin/jobs">All jobs</Link>}>
           {jobs.length === 0 ? <p className="text-sm text-muted">{loading ? 'Loading…' : 'No job has run yet.'}</p> : <KeyValueList items={jobs.map(([status, total]) => ({ label: status.charAt(0).toUpperCase() + status.slice(1), value: count(total) }))} />}
         </Card>
         <Card title="This server">

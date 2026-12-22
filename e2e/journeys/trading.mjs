@@ -553,5 +553,10 @@ export async function run(h) {
       await trader.checkLayout(`${name} on a tablet`)
       await trader.shot(`${name}-tablet-dark`)
     }
+    const name = 'Long-term savings for the time after the last working day'
+    await trader.call('PATCH', `/accounts/${account.id}`, { name })
+    await trader.goto('/trade')
+    await page.getByRole('button', { name: `Account: ${name}` }).waitFor()
+    await trader.checkLayout('a long account name on a tablet')
   })
 }

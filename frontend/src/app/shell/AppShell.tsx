@@ -26,7 +26,7 @@ function HeaderSearch({ symbolPath }: { symbolPath: (symbol: string) => string }
   const navigate = useNavigate()
   const { worldId } = useSelection()
   return (
-    <div role="search" className="hidden min-w-0 flex-1 sm:block sm:max-w-xs">
+    <div role="search" className="hidden min-w-24 flex-1 sm:block sm:max-w-xs">
       <SymbolInput
         aria-label="Search symbols"
         placeholder="Search symbols"

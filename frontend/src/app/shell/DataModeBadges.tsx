@@ -44,7 +44,7 @@ export function DataModeBadges() {
   const badges = dataBadges(meta.data, resolveDefaultProvider(providers.data ?? [])?.demo === true)
   if (badges.length === 0 && stream !== 'reconnecting') return null
   return (
-    <ul aria-label="Data sources" className="hidden items-center gap-1.5 md:flex">
+    <ul aria-label="Data sources" className="hidden shrink-0 items-center gap-1.5 md:flex">
       {badges.map((badge) => (
         <li key={badge.id}>
           <Tooltip content={badge.help} side="bottom">
