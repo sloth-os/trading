@@ -1,0 +1,90 @@
+/** Competitions: the list, one competition with its standings, and everything a member or the organizer can do. */
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+
+import { api, unwrap } from '@/lib/api/client'
+import { accountKeys, competitionKeys, keepPreviousWithin, worldKeys } from '@/lib/query'
+
+import type { Competition, CompetitionCreate, CompetitionStandings, CompetitionUpdate, Page } from '../trade/types'
+
+/** While a competition's clock plays, or its result is being made, the page asks again after this time. */
+const BUSY_INTERVAL = 3_000
+const LIVE_INTERVAL = 30_000
+
+export function useCompetitions(params: { mine: boolean; cursor: string | undefined; limit: number }) {
+  return useQuery({
+    queryKey: competitionKeys.list(params),
+    queryFn: (): Promise<Page<Competition>> => unwrap(api.GET('/api/v1/competitions', { params: { query: params } })) as Promise<Page<Competition>>,
+    placeholderData: keepPreviousWithin(competitionKeys.lists()),
+  })
+}
+
+/** `playing`: the clock of its world is running, which moves it on without a notice to this page. */
+function pollEvery(competition: Pick<Competition, 'state' | 'market'> | undefined, playing: boolean): number | false {
+  if (!competition || competition.state === 'finished') return false
+  if (competition.state === 'settling' || playing) return BUSY_INTERVAL
+  return competition.market === 'live' ? LIVE_INTERVAL : false
+}
+
+export function useCompetition(competitionId: number, playing = false) {
+  return useQuery({
+    queryKey: competitionKeys.detail(competitionId),
+    queryFn: (): Promise<Competition> => unwrap(api.GET('/api/v1/competitions/{competition_id}', { params: { path: { competition_id: competitionId } } })),
+    refetchInterval: (query) => pollEvery(query.state.data, playing),
+  })
+}
+
+/** For members, the organizer and administrators; others are refused. */
+export function useCompetitionStandings(competition: Competition | undefined, playing: boolean) {
+  const id = competition?.id ?? 0
+  return useQuery({
+    queryKey: competitionKeys.detail(id, 'standings'),
+    queryFn: (): Promise<CompetitionStandings> => unwrap(api.GET('/api/v1/competitions/{competition_id}/standings', { params: { path: { competition_id: id } } })),
+    enabled: competition !== undefined && (competition.is_member || competition.can_manage),
+    refetchInterval: pollEvery(competition, playing),
+  })
+}
+
+/** Joining and leaving open and close an account and the view of a world. */
+function membershipChanged(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: competitionKeys.all })
+  void queryClient.invalidateQueries({ queryKey: worldKeys.all })
+  void queryClient.invalidateQueries({ queryKey: accountKeys.all })
+}
+
+export function useCompetitionMutations() {
+  const queryClient = useQueryClient()
+  const onSuccess = () => membershipChanged(queryClient)
+  const path = (competitionId: number) => ({ params: { path: { competition_id: competitionId } } })
+  const create = useMutation({
+    mutationFn: (body: CompetitionCreate) => unwrap(api.POST('/api/v1/competitions', { body })),
+    onSuccess,
+    // The answer holds the join code: it is shown once and must not stay in memory.
+    gcTime: 0,
+  })
+  const update = useMutation({
+    mutationFn: ({ competitionId, body }: { competitionId: number; body: CompetitionUpdate }): Promise<Competition> => unwrap(api.PATCH('/api/v1/competitions/{competition_id}', { ...path(competitionId), body })),
+    onSuccess,
+  })
+  const join = useMutation({
+    mutationFn: (competitionId: number): Promise<Competition> => unwrap(api.POST('/api/v1/competitions/{competition_id}/join', path(competitionId))),
+    onSuccess,
+  })
+  const joinWithCode = useMutation({
+    mutationFn: (code: string): Promise<Competition> => unwrap(api.POST('/api/v1/competitions/join', { body: { code } })),
+    onSuccess,
+    gcTime: 0,
+  })
+  const leave = useMutation({
+    mutationFn: (competitionId: number) => unwrap(api.POST('/api/v1/competitions/{competition_id}/leave', path(competitionId))),
+    onSuccess,
+  })
+  const remove = useMutation({
+    mutationFn: (competitionId: number) => unwrap(api.DELETE('/api/v1/competitions/{competition_id}', path(competitionId))),
+    onSuccess,
+  })
+  const renewCode = useMutation({
+    mutationFn: (competitionId: number) => unwrap(api.POST('/api/v1/competitions/{competition_id}/join-code', path(competitionId))),
+    gcTime: 0,
+  })
+  return { create, update, join, joinWithCode, leave, remove, renewCode }
+}

@@ -4525,6 +4525,19 @@
             "title": "Financials",
             "type": "object"
           },
+          "missing": {
+            "items": {
+              "enum": [
+                "sector",
+                "description",
+                "statements",
+                "headlines"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
           "profile": {
             "additionalProperties": true,
             "title": "Profile",
@@ -4551,7 +4564,8 @@
           "world_id",
           "profile",
           "financials",
-          "withheld"
+          "withheld",
+          "missing"
         ],
         "title": "FundamentalsOut",
         "type": "object"
@@ -7804,6 +7818,10 @@
             "title": "Indices",
             "type": "array"
           },
+          "loading": {
+            "title": "Loading",
+            "type": "integer"
+          },
           "now_ts": {
             "format": "date-time",
             "title": "Now Ts",
@@ -7825,7 +7843,8 @@
           "world_id",
           "now_ts",
           "indices",
-          "watchlist"
+          "watchlist",
+          "loading"
         ],
         "title": "OverviewOut",
         "type": "object"
@@ -20486,7 +20505,7 @@
     },
     "/api/v1/market/fundamentals/{symbol}": {
       "get": {
-        "description": "Profile and key financial figures. Replay worlds withhold what is not stored point in time.",
+        "description": "Profile and key financial figures. Replay worlds withhold what is not stored point in time; `missing`\nnames what none of the sources that answer at the moment offers.",
         "operationId": "get_fundamentals",
         "parameters": [
           {
@@ -20758,7 +20777,7 @@
     },
     "/api/v1/market/overview": {
       "get": {
-        "description": "Broad-market proxies and the biggest moves on the caller's watchlists, from cached data only.",
+        "description": "The main indices, broad-market proxies and the biggest moves on the caller's watchlists, from cached\ndata only. While `loading` is not 0, asking again soon returns more.",
         "operationId": "get_market_overview",
         "parameters": [
           {

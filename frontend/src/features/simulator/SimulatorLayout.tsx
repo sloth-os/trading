@@ -9,6 +9,7 @@ import { PageHeader } from '@/ui'
 const SECTIONS = [
   { to: 'accounts', label: 'Accounts' },
   { to: 'worlds', label: 'Worlds' },
+  { to: 'competitions', label: 'Competitions' },
   { to: 'performance', label: 'Performance' },
   { to: 'leaderboard', label: 'Leaderboard' },
 ]
@@ -18,7 +19,7 @@ export function SimulatorLayout() {
   useProvidePageContext({ page: 'Simulator', accountId: accountId ?? undefined, worldId: worldId ?? undefined })
   return (
     <>
-      <PageHeader title="Simulator" description="Paper accounts, the worlds they live in, their performance and the leaderboard. All money is simulated." className="mb-3" />
+      <PageHeader title="Simulator" description="Paper accounts, the worlds they live in, competitions, performance and the leaderboard. All money is simulated." className="mb-3" />
       <SectionNav aria-label="Simulator sections" links={SECTIONS} className="mb-4" />
       <Outlet />
     </>

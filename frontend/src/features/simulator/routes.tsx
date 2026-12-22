@@ -16,6 +16,8 @@ export default defineFeature({
         { index: true, element: <Navigate to="accounts" replace /> },
         { path: 'accounts', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./AccountsPage')).AccountsPage }) },
         { path: 'worlds', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./WorldsPage')).WorldsPage }) },
+        { path: 'competitions', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./CompetitionsPage')).CompetitionsPage }) },
+        { path: 'competitions/:competitionId', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./CompetitionPage')).CompetitionPage }) },
         { path: 'performance', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./PerformancePage')).PerformancePage }) },
         { path: 'leaderboard', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./LeaderboardPage')).LeaderboardPage }) },
       ],

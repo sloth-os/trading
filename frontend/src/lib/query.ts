@@ -42,6 +42,7 @@ export const notificationKeys = createKeys('notifications')
 export const marketKeys = createKeys('market')
 export const worldKeys = createKeys('worlds')
 export const accountKeys = createKeys('accounts')
+export const competitionKeys = createKeys('competitions')
 
 /**
  * Placeholder data that keeps the previous page or range on screen while the next one loads, but only when

@@ -91,6 +91,7 @@ export const CalendarIcon = createIcon('Calendar', <><rect x="3.500" y="5" width
 export const ClockIcon = createIcon('Clock', <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.500 2" /></>)
 export const GlobeIcon = createIcon('Globe', <><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3c2.800 3 2.800 15 0 18M12 3c-2.800 3-2.800 15 0 18" /></>)
 export const WalletIcon = createIcon('Wallet', <><path d="M4 7.500A2.500 2.500 0 0 1 6.500 5H18v3" /><rect x="4" y="8" width="16.500" height="11.500" rx="2" /><path d="M16.500 13.750h.25" /></>)
+export const TrophyIcon = createIcon('Trophy', <><path d="M8 4h8v6a4 4 0 0 1-8 0V4Z" /><path d="M8 6H4.500v1A3.500 3.500 0 0 0 8 10.500M16 6h3.500v1a3.500 3.500 0 0 1-3.500 3.500M12 14v4M8.500 20h7" /></>)
 export const InboxIcon = createIcon('Inbox', <><path d="M3.500 13 6 5h12l2.500 8v5.500a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1V13Z" /><path d="M3.500 13H9a3 3 0 0 0 6 0h5.500" /></>)
 export const DownloadIcon = createIcon('Download', <><path d="M12 4v11" /><path d="m7 11 5 5 5-5" /><path d="M5 20h14" /></>)
 export const PlayIcon = createIcon('Play', <path d="M7 4.500v15l12-7.500-12-7.500Z" />)

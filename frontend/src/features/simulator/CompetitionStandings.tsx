@@ -1,0 +1,83 @@
+/** The ranking of a competition and the equity lines of its leaders and of the user. */
+import { TimeSeriesChart, type TimeSeries } from '@/charts'
+import { formatMoney } from '@/lib/format'
+import { Badge, Card, Change, DataTable, EmptyState, Time, type Column } from '@/ui'
+
+import type { Competition, CompetitionStanding, CompetitionStandings } from '../trade/types'
+import type { useCompetitionStandings } from './competitionApi'
+
+/** Lines are drawn by day; when an account has several points on one day, by time of day. */
+export function standingsSeries(standings: CompetitionStandings): TimeSeries[] {
+  const daily = standings.lines.every((line) => new Set(line.points.map((point) => point.ts.slice(0, 10))).size === line.points.length)
+  return standings.lines.flatMap((line) => {
+    const entry = standings.entries[line.entry]
+    if (!entry || line.points.length === 0) return []
+    return {
+      id: String(line.entry),
+      name: `${entry.rank === null ? '' : `${entry.rank}. `}${entry.name}${entry.is_me ? ' (you)' : ''}`,
+      data: line.points.map((point) => ({ time: daily ? point.ts.slice(0, 10) : Math.floor(Date.parse(point.ts) / 1000), value: point.equity })),
+    }
+  })
+}
+
+export function CompetitionStandingsView({ competition, query }: { competition: Competition; query: ReturnType<typeof useCompetitionStandings> }) {
+  const standings = query.data
+  const replay = competition.market !== 'live'
+  const columns: Column<CompetitionStanding>[] = [
+    { id: 'rank', header: 'Rank', align: 'right', width: '4rem', cell: (row) => row.rank ?? '—' },
+    {
+      id: 'name',
+      header: 'Member',
+      cell: (row) => (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium break-all">{row.name}</span>
+          {row.is_me ? <Badge tone="accent">You</Badge> : null}
+          {row.withdrawn ? <Badge>Withdrawn</Badge> : null}
+        </span>
+      ),
+    },
+    { id: 'return', header: 'Return', align: 'right', cell: (row) => <Change value={row.return_pct} kind="percent" /> },
+    { id: 'equity', header: 'Equity', align: 'right', cell: (row) => formatMoney(row.equity) },
+    { id: 'drawdown', header: 'Maximum drawdown', align: 'right', hideBelow: 'md', cell: (row) => <Change value={row.max_drawdown} kind="percent" /> },
+    { id: 'trades', header: 'Trades', align: 'right', hideBelow: 'md', cell: (row) => row.trades },
+  ]
+  return (
+    <>
+      <Card
+        flush
+        title={standings?.final ? 'Final standings' : 'Standings'}
+        description="Ranked by the return on the starting cash. Positions and orders of others are never shown."
+        footer={
+          standings ? (
+            <span className="text-xs text-muted">
+              {standings.final ? 'Final as of ' : 'As of '}
+              <Time value={standings.as_of_ts} world={replay} />
+              {standings.final ? '. This result does not change any more.' : null}
+            </span>
+          ) : undefined
+        }
+      >
+        <DataTable
+          caption="Standings"
+          columns={columns}
+          rows={standings?.entries}
+          rowKey={(_, index) => index}
+          loading={query.isPending}
+          error={query.error ?? undefined}
+          onRetry={() => void query.refetch()}
+          empty={<EmptyState title="Nobody takes part yet" description={competition.visibility === 'private' ? 'Give the join code to the people who shall take part.' : 'Every user of this server can join.'} />}
+        />
+      </Card>
+      {standings && standings.entries.length > 0 ? (
+        <TimeSeriesChart
+          title="Equity"
+          description="The leaders and you. All started with the same cash."
+          series={standingsSeries(standings)}
+          baseline={Number(competition.rules.starting_cash)}
+          formatValue={(value) => formatMoney(value)}
+          emptyState={<EmptyState compact title="No equity history yet" description="The lines start with the first completed session." />}
+        />
+      ) : null}
+    </>
+  )
+}

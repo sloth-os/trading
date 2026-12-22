@@ -1,0 +1,217 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { renderRoutes } from '@/test/render'
+
+import { apiError, makeCompetition, makeWorld, mockApi, type MockCall, type MockReply } from '../trade/testing'
+import type { Competition, CompetitionStandings } from '../trade/types'
+import { parseSymbols } from './CompetitionForms'
+import { CompetitionPage } from './CompetitionPage'
+import { standingsSeries } from './CompetitionStandings'
+import { CompetitionsPage } from './CompetitionsPage'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const STANDINGS: CompetitionStandings = {
+  state: 'running',
+  final: false,
+  as_of_ts: '2024-01-03T21:00:00Z',
+  entries: [
+    { rank: 1, name: 'Mia', is_me: false, withdrawn: false, equity: '101500.00', return_pct: 0.015, max_drawdown: -0.01, trades: 3 },
+    { rank: 2, name: 'Alice', is_me: true, withdrawn: false, equity: '99000.00', return_pct: -0.01, max_drawdown: -0.02, trades: 1 },
+    { rank: null, name: 'Zoe', is_me: false, withdrawn: true, equity: '100000.00', return_pct: 0, max_drawdown: 0, trades: 0 },
+  ],
+  lines: [
+    { entry: 0, points: [{ ts: '2024-01-02T21:00:00Z', equity: 100000 }, { ts: '2024-01-03T21:00:00Z', equity: 101500 }] },
+    { entry: 1, points: [{ ts: '2024-01-02T21:00:00Z', equity: 100000 }, { ts: '2024-01-03T21:00:00Z', equity: 99000 }] },
+  ],
+}
+
+const ROUTES = [
+  { path: '/simulator/competitions', element: <CompetitionsPage /> },
+  { path: '/simulator/competitions/:competitionId', element: <CompetitionPage /> },
+]
+
+function server(competition: Competition, extra?: (call: MockCall) => MockReply, world = makeWorld({ owned: false, can_control: competition.can_manage, competition_id: competition.id })) {
+  return mockApi((call) => {
+    const reply = extra?.(call)
+    if (reply) return reply
+    if (call.path === '/competitions' && call.method === 'GET') return { body: { items: [competition], next_cursor: null } }
+    if (call.path === '/competitions/5' && call.method === 'GET') return { body: competition }
+    if (call.path === '/competitions/5/standings') return { body: STANDINGS }
+    if (call.path === '/worlds/2') return { body: world }
+    return undefined
+  })
+}
+
+const openPage = (path = '/simulator/competitions/5') => renderRoutes(ROUTES, { path })
+
+describe('one competition', () => {
+  it('shows a member the standings and the clock, without the controls of the organizer', async () => {
+    server(makeCompetition())
+    openPage()
+    const table = await screen.findByRole('table', { name: 'Standings' })
+    await within(table).findByText('Mia')
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toHaveTextContent(/1\s*Mia.*\+1\.50%/)
+    expect(rows[1]).toHaveTextContent('You')
+    expect(rows[2]).toHaveTextContent('—')
+    expect(rows[2]).toHaveTextContent('Withdrawn')
+
+    const clock = await screen.findByRole('region', { name: 'Clock of Time machine' })
+    expect(clock).toHaveTextContent('The organizer of the competition moves this clock.')
+    expect(screen.queryByRole('button', { name: 'Step 1 day' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Join' })).not.toBeInTheDocument()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Manage' }))
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Leave the competition'])
+  })
+
+  it('gives the organizer the clock and a new join code, shown once', async () => {
+    const calls = server(makeCompetition({ is_organizer: true, can_manage: true, is_member: false, account_id: null, state: 'scheduled' }), (call) => (call.path === '/competitions/5/join-code' ? { body: { join_code: 'ABCD-EFGH-JKMN-PQRS' } } : undefined))
+    openPage()
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: 'Step 1 day' })).toBeEnabled()
+    expect(screen.getByText(/It starts with the first step of the clock/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Join' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Manage' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'New join code' }))
+    await user.click(await screen.findByRole('button', { name: 'Make a new code' }))
+    expect(await screen.findByTestId('join-code')).toHaveTextContent('ABCD-EFGH-JKMN-PQRS')
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByText('ABCD-EFGH-JKMN-PQRS')).not.toBeInTheDocument())
+    expect(calls.filter((call) => call.path === '/competitions/5/join-code')).toHaveLength(1)
+  })
+
+  it('asks an outsider neither for the world nor for the standings, and explains the look-ahead of real history', async () => {
+    const calls = server(makeCompetition({ visibility: 'public', market: 'history', state: 'scheduled', is_member: false, account_id: null }))
+    openPage()
+    expect(await screen.findByRole('button', { name: 'Join' })).toBeEnabled()
+    expect(screen.getByText('The standings are visible to those who take part.')).toBeInTheDocument()
+    expect(screen.getByText(/Real history is public/)).toBeInTheDocument()
+    expect(calls.map((call) => call.path)).not.toContain('/worlds/2')
+    expect(calls.map((call) => call.path)).not.toContain('/competitions/5/standings')
+  })
+
+  it('does not offer to join a running competition that takes nobody late', async () => {
+    server(makeCompetition({ visibility: 'public', is_member: false, account_id: null }))
+    openPage()
+    expect(await screen.findByText('It has started and takes no more members.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Join' })).not.toBeInTheDocument()
+  })
+
+  it('says that the result is final and offers no more trading', async () => {
+    server(makeCompetition({ state: 'finished' }), (call) => (call.path === '/competitions/5/standings' ? { body: { ...STANDINGS, state: 'finished', final: true } } : undefined))
+    openPage()
+    expect(await screen.findByText('Final standings')).toBeInTheDocument()
+    expect(screen.getByText(/This result does not change any more/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Trade' })).not.toBeInTheDocument()
+  })
+
+  it('asks again until the final standings are there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let finished = false
+      const running = makeCompetition({ state: 'settling' })
+      server(running, (call) => (finished && call.path === '/competitions/5' ? { body: { ...running, state: 'finished' } } : undefined))
+      openPage()
+      expect(await screen.findByText(/final standings are being made/)).toBeInTheDocument()
+      finished = true
+      await vi.advanceTimersByTimeAsync(3_100)
+      expect(await screen.findByText('The standings below are final.')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('the list', () => {
+  it('joins with a code, and says no more than that a wrong one is not valid', async () => {
+    const competition = makeCompetition()
+    const calls = server(competition, (call) => {
+      if (call.path !== '/competitions/join') return undefined
+      return (call.body as { code: string }).code === 'GOOD' ? { body: competition } : apiError(404, 'invalid_join_code', 'This join code is not valid.')
+    })
+    const { router } = openPage('/simulator/competitions')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Join with a code' }))
+    const field = await screen.findByLabelText(/^Join code/)
+    await user.type(field, 'WRONG')
+    await user.click(screen.getByRole('button', { name: 'Join' }))
+    expect(await screen.findByText(/This join code is not valid/)).toBeInTheDocument()
+    await user.clear(field)
+    await user.type(field, ' GOOD ')
+    await user.click(screen.getByRole('button', { name: 'Join' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/simulator/competitions/5'))
+    expect(calls.filter((call) => call.path === '/competitions/join').at(-1)?.body).toEqual({ code: 'GOOD' })
+  })
+
+  it('creates a private competition on a generated market and shows its code before it opens', async () => {
+    const competition = makeCompetition({ is_organizer: true, can_manage: true, is_member: false, account_id: null })
+    const calls = server(competition, (call) => (call.path === '/competitions' && call.method === 'POST' ? { status: 201, body: { ...competition, join_code: 'ABCD-EFGH-JKMN-PQRS' } } : undefined))
+    const { router } = openPage('/simulator/competitions')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'New competition' }))
+    await user.type(await screen.findByLabelText(/^Name/), 'Spring cup')
+    const submit = screen.getByRole('button', { name: 'Create competition' })
+    expect(submit).toBeDisabled()
+    await user.type(screen.getByLabelText(/^First day/), '2024-01-02')
+    await user.type(screen.getByLabelText(/^Last day/), '2024-03-28')
+    await user.type(screen.getByLabelText(/^Allowed symbols/), 'syn-alfa, SYN-BYTE syn-alfa')
+    await user.click(screen.getByLabelText('AI agents may trade'))
+    await user.click(submit)
+    expect(await screen.findByTestId('join-code')).toHaveTextContent('ABCD-EFGH-JKMN-PQRS')
+    expect(calls.find((call) => call.path === '/competitions' && call.method === 'POST')?.body).toMatchObject({
+      name: 'Spring cup',
+      market: 'generated',
+      visibility: 'private',
+      start: '2024-01-02',
+      end: '2024-03-28',
+      symbols: ['SYN-ALFA', 'SYN-BYTE'],
+      allow_bots: true,
+      allow_agents: false,
+    })
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/simulator/competitions/5'))
+  })
+
+  it('sends the window of a live competition as instants, read on the clocks of the user', async () => {
+    const calls = server(makeCompetition(), (call) => (call.path === '/competitions' && call.method === 'POST' ? { status: 201, body: { ...makeCompetition({ market: 'live' }), join_code: null } } : undefined))
+    renderRoutes(ROUTES, { path: '/simulator/competitions', preferences: { timeZone: 'America/New_York' } })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'New competition' }))
+    await user.type(await screen.findByLabelText(/^Name/), 'Live cup')
+    await user.click(screen.getByRole('radio', { name: 'Live' }))
+    for (const [label, value] of [[/^Start(?!ing)/, '2027-01-04T09:30'], [/^End/, '2027-07-02T16:00']] as const) {
+      const field = screen.getByLabelText(label)
+      await user.clear(field)
+      await user.type(field, value)
+    }
+    await user.click(screen.getByRole('button', { name: 'Create competition' }))
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST')).toBe(true))
+    const body = calls.find((call) => call.method === 'POST')?.body
+    expect(body).toMatchObject({ market: 'live', start_at: '2027-01-04T14:30:00.000Z', end_at: '2027-07-02T20:00:00.000Z' })
+    expect(body).not.toHaveProperty('start')
+  })
+})
+
+describe('the equity lines', () => {
+  it('are named by rank and drawn by day', () => {
+    const series = standingsSeries(STANDINGS)
+    expect(series.map((item) => item.name)).toEqual(['1. Mia', '2. Alice (you)'])
+    expect(series[0]?.data[1]).toEqual({ time: '2024-01-03', value: 101500 })
+  })
+
+  it('keep the time of day when an account has several points on one day', () => {
+    const points = [{ ts: '2026-03-02T15:00:00Z', equity: 100000 }, { ts: '2026-03-02T16:00:00Z', equity: 100100 }]
+    expect(standingsSeries({ ...STANDINGS, lines: [{ entry: 0, points }] })[0]?.data[0]?.time).toBe(Date.parse('2026-03-02T15:00:00Z') / 1000)
+  })
+})
+
+it('reads a list of symbols', () => {
+  expect(parseSymbols(' aapl, MSFT;msft\nspy ')).toEqual(['AAPL', 'MSFT', 'SPY'])
+  expect(parseSymbols('  ')).toEqual([])
+})

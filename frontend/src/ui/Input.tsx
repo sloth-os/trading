@@ -119,3 +119,8 @@ export interface DateInputProps extends Omit<InputProps, 'type' | 'value' | 'onC
 export function DateInput({ value, onValueChange, ...rest }: DateInputProps) {
   return <Input type="date" value={value} onChange={(event) => onValueChange(event.target.value)} {...rest} />
 }
+
+/** Native date and time field; `value` is `YYYY-MM-DDTHH:MM` without a zone (see `instantFromLocal`). */
+export function DateTimeInput({ value, onValueChange, ...rest }: DateInputProps) {
+  return <Input type="datetime-local" value={value} onChange={(event) => onValueChange(event.target.value)} {...rest} />
+}

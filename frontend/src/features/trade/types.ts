@@ -23,6 +23,12 @@ export type Metrics = Schemas['MetricsOut']
 export type Leaderboard = Schemas['LeaderboardOut']
 export type LeaderboardEntry = Schemas['LeaderboardEntryOut']
 
+export type Competition = Schemas['CompetitionOut']
+export type CompetitionCreate = Schemas['CompetitionCreateIn']
+export type CompetitionUpdate = Schemas['CompetitionUpdateIn']
+export type CompetitionStandings = Schemas['CompetitionStandingsOut']
+export type CompetitionStanding = Schemas['CompetitionStandingOut']
+
 export type Order = Schemas['OrderOut']
 export type OrderLeg = Schemas['OrderLegOut']
 export type OrderDetail = Schemas['OrderDetailOut']

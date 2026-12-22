@@ -68,7 +68,7 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
   const busy = clock.step.isPending || clock.play.isPending || clock.pause.isPending || clock.runTo.isPending
   const running = world.status === 'running'
   const finished = world.status === 'finished'
-  const locked = !world.owned || finished
+  const locked = !world.can_control || finished
   const stepCount = Number.parseInt(steps, 10)
   const stepsValid = Number.isInteger(stepCount) && stepCount >= 1 && stepCount <= MAX_STEPS
   const today = world.last_session ?? world.now_ts.slice(0, 10)
@@ -99,7 +99,7 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
           </div>
         </div>
 
-        {world.owned ? (
+        {world.can_control ? (
           <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
             <div className="flex items-end gap-1.5">
               <Button onClick={() => (reset(), clock.step.mutate(1))} disabled={locked || running || busy} loading={clock.step.isPending && clock.step.variables === 1}>
@@ -127,7 +127,7 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
                 />
               </Field>
               {running ? (
-                <Button variant="primary" leftIcon={<PauseIcon size={14} />} onClick={() => (reset(), clock.pause.mutate())} loading={clock.pause.isPending} disabled={!world.owned}>
+                <Button variant="primary" leftIcon={<PauseIcon size={14} />} onClick={() => (reset(), clock.pause.mutate())} loading={clock.pause.isPending} disabled={!world.can_control}>
                   Pause
                 </Button>
               ) : (
@@ -147,11 +147,15 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
             </div>
           </div>
         ) : (
-          <p className="text-xs text-muted">This world is advanced by its owner.</p>
+          <p className="text-xs text-muted">{world.competition_id === null ? 'This world is advanced by its owner.' : 'The organizer of the competition moves this clock.'}</p>
         )}
       </div>
 
-      {finished ? <p className="mt-2 text-xs text-muted">This world reached its end{world.end ? ` (${world.end})` : ''}. Create a new world to keep practising.</p> : null}
+      {finished ? (
+        <p className="mt-2 text-xs text-muted">
+          This world reached its end{world.end ? ` (${world.end})` : ''}. {world.competition_id === null ? 'Create a new world to keep practising.' : 'The competition is over.'}
+        </p>
+      ) : null}
       {lastStep && !failure && lastStep.at_present ? <p className="mt-2 text-xs text-muted">The world caught up with the present: there is no later market data yet.</p> : null}
       {failure ? (
         <Callout tone="danger" title="The clock did not move" className="mt-3">

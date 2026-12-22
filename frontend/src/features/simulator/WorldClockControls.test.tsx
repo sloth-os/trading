@@ -117,7 +117,7 @@ describe('WorldClockControls', () => {
     expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
     finished.unmount()
 
-    worldServer(makeWorld({ owned: false }))
+    worldServer(makeWorld({ owned: false, can_control: false }))
     renderWithProviders(<WorldClockControls worldId={2} />)
     expect(await screen.findByText('This world is advanced by its owner.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()

@@ -1,5 +1,5 @@
 import { cn } from '@/lib/cn'
-import { Button, ChevronDownIcon, DropdownMenu, GlobeIcon, WalletIcon, type MenuItem } from '@/ui'
+import { Button, ChevronDownIcon, DropdownMenu, GlobeIcon, TrophyIcon, WalletIcon, type MenuItem } from '@/ui'
 
 import { useSelection } from '../selection'
 
@@ -12,7 +12,7 @@ export function WorldAccountSelectors({ className }: { className?: string }) {
     { type: 'label', label: 'World' },
     ...selection.worlds.map<MenuItem>((world) => ({
       label: world.name,
-      hint: world.kind === 'live' ? 'Live' : 'Replay',
+      hint: world.kind === 'live' ? 'Live' : world.competition_id != null ? 'Competition' : 'Replay',
       checked: world.id === selection.worldId,
       onSelect: () => selection.setWorld(world.id),
     })),
@@ -23,12 +23,12 @@ export function WorldAccountSelectors({ className }: { className?: string }) {
           { type: 'label', label: 'Account' },
           ...selection.accounts.map<MenuItem>((account) => ({
             label: account.name,
-            hint: account.currency,
+            hint: account.competition_id != null ? 'Competition' : account.currency,
             checked: account.id === selection.accountId,
             onSelect: () => selection.setAccount(account.id),
           })),
         ]
-      : [{ type: 'label', label: 'This world has no account yet. Create one under Simulator.' }]
+      : [{ type: 'label', label: selection.world?.competition_id != null ? 'You have no account in this competition.' : 'This world has no account yet. Create one under Simulator.' }]
 
   return (
     <div className={cn('flex min-w-0 items-center gap-1.5', className)}>
@@ -42,7 +42,7 @@ export function WorldAccountSelectors({ className }: { className?: string }) {
       />
       <DropdownMenu
         trigger={
-          <Button size="sm" leftIcon={<WalletIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`Account: ${selection.account?.name ?? 'none'}`} className="min-w-0 !shrink max-sm:flex-1 max-sm:justify-between sm:max-w-44">
+          <Button size="sm" leftIcon={selection.account?.competition_id != null ? <TrophyIcon size={14} /> : <WalletIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`Account: ${selection.account?.name ?? 'none'}${selection.account?.competition_id != null ? ' (competition)' : ''}`} className="min-w-0 !shrink max-sm:flex-1 max-sm:justify-between sm:max-w-44">
             <span className="truncate">{selection.account?.name ?? 'No account'}</span>
           </Button>
         }

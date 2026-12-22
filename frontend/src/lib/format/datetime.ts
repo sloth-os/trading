@@ -143,6 +143,26 @@ export function toIsoDate(value: DateInput, timeZone?: string | null): string {
   return `${pick('year')}-${pick('month')}-${pick('day')}`
 }
 
+/** An instant as the text of a date and time field (`YYYY-MM-DDTHH:MM`) on the clocks of a zone. */
+export function localFromInstant(value: DateInput, timeZone?: string | null): string {
+  const date = toDate(value)
+  return date ? `${toIsoDate(date, timeZone)}T${formatTime(date, { timeZone })}` : ''
+}
+
+/**
+ * The instant at which the clocks of a zone show the text of a date and time field, as ISO 8601 UTC; `null` when
+ * the text is not a date and time. An hour that the clocks skip counts from before the change.
+ */
+export function instantFromLocal(local: string, timeZone?: string | null): string | null {
+  const wall = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local) ? Date.parse(`${local}:00Z`) : NaN
+  if (Number.isNaN(wall)) return null
+  const offsetAt = (instant: number) => Date.parse(`${localFromInstant(new Date(instant), timeZone)}:00Z`) - instant
+  // The offset a day earlier and a day later are the only two the clocks can have around this time.
+  const [before, after] = [wall - offsetAt(wall - 86_400_000), wall - offsetAt(wall + 86_400_000)]
+  const exact = [before, after].find((instant) => localFromInstant(new Date(instant), timeZone) === local)
+  return new Date(exact ?? before).toISOString()
+}
+
 /** The label for the hover title: the same instant on the exchange's clock. */
 export function formatInExchangeZone(value: DateInput, exchangeZone: string = DEFAULT_EXCHANGE_ZONE): string {
   const date = toDate(value)

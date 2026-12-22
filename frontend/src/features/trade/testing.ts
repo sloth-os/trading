@@ -1,7 +1,7 @@
 /** Test helpers of the trading slices: a mocked API and sample records. Not imported by application code. */
 import { vi } from 'vitest'
 
-import type { AccountDetail, Fill, Order, OrderDetail, OrderPreview, Position, Quote, World } from './types'
+import type { AccountDetail, Competition, Fill, Order, OrderDetail, OrderPreview, Position, Quote, World } from './types'
 
 export interface MockCall {
   method: string
@@ -117,7 +117,37 @@ export function makeQuote(overrides: Partial<Quote> = {}): Quote {
 }
 
 export function makeWorld(overrides: Partial<World> = {}): World {
-  return { id: 2, kind: 'replay', name: 'Time machine', status: 'paused', phase: 'idle', data_mode: 'synthetic', calendar: 'XNYS', now_ts: '2024-01-03T21:00:00Z', last_session: '2024-01-03', start: '2024-01-02', end: null, speed: 1, owned: true, created_at: '2026-03-01T10:00:00Z', ...overrides }
+  return { id: 2, kind: 'replay', name: 'Time machine', status: 'paused', phase: 'idle', data_mode: 'synthetic', calendar: 'XNYS', now_ts: '2024-01-03T21:00:00Z', last_session: '2024-01-03', start: '2024-01-02', end: null, speed: 1, owned: true, can_control: true, competition_id: null, created_at: '2026-03-01T10:00:00Z', ...overrides }
+}
+
+export function makeCompetition(overrides: Partial<Competition> = {}): Competition {
+  return {
+    id: 5,
+    name: 'Spring cup',
+    description: '',
+    market: 'generated',
+    visibility: 'private',
+    state: 'running',
+    rules: { account_kind: 'cash', starting_cash: '100000.00', settings: {}, symbols: null, allow_bots: true, allow_agents: true, late_join: false },
+    world_id: 2,
+    now_ts: '2024-01-03T21:00:00Z',
+    start_at: null,
+    end_at: null,
+    first_session: '2024-01-02',
+    final_session: '2024-03-28',
+    last_session: '2024-01-03',
+    members: 2,
+    max_members: 100,
+    organizer: 'Olivia',
+    is_organizer: false,
+    can_manage: false,
+    is_member: true,
+    withdrawn: false,
+    account_id: 12,
+    finished_at: null,
+    created_at: '2026-03-01T10:00:00Z',
+    ...overrides,
+  }
 }
 
 export function makeAccount(overrides: Partial<AccountDetail> = {}): AccountDetail {

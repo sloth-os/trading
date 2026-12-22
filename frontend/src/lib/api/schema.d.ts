@@ -1842,7 +1842,8 @@ export interface paths {
         };
         /**
          * Get Fundamentals
-         * @description Profile and key financial figures. Replay worlds withhold what is not stored point in time.
+         * @description Profile and key financial figures. Replay worlds withhold what is not stored point in time; `missing`
+         *     names what none of the sources that answer at the moment offers.
          */
         get: operations["get_fundamentals"];
         put?: never;
@@ -1925,7 +1926,8 @@ export interface paths {
         };
         /**
          * Get Market Overview
-         * @description Broad-market proxies and the biggest moves on the caller's watchlists, from cached data only.
+         * @description The main indices, broad-market proxies and the biggest moves on the caller's watchlists, from cached
+         *     data only. While `loading` is not 0, asking again soon returns more.
          */
         get: operations["get_market_overview"];
         put?: never;
@@ -4406,6 +4408,8 @@ export interface components {
             financials: {
                 [key: string]: unknown;
             };
+            /** Missing */
+            missing: ("sector" | "description" | "statements" | "headlines")[];
             /** Profile */
             profile: {
                 [key: string]: unknown;
@@ -5472,6 +5476,8 @@ export interface components {
         OverviewOut: {
             /** Indices */
             indices: components["schemas"]["MoverOut"][];
+            /** Loading */
+            loading: number;
             /**
              * Now Ts
              * Format: date-time

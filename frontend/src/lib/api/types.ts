@@ -79,6 +79,8 @@ export interface WorldSummary {
   cursor_ts?: string | null
   /** The world's clock as `GET /worlds` reports it. */
   now_ts?: string | null
+  /** Set when the world belongs to a competition. */
+  competition_id?: number | null
 }
 
 export interface AccountSummary {
@@ -87,4 +89,6 @@ export interface AccountSummary {
   world_id: number
   currency?: string
   equity?: string | null
+  /** Set when the account takes part in a competition. */
+  competition_id?: number | null
 }

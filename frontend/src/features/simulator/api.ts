@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
 import { api, unwrap } from '@/lib/api/client'
-import { accountKeys, createKeys, marketKeys, worldKeys } from '@/lib/query'
+import { accountKeys, competitionKeys, createKeys, marketKeys, worldKeys } from '@/lib/query'
 
 import { invalidateAccount } from '../trade/api'
 import type { Account, AccountCreate, AccountDetail, AccountUpdate, Leaderboard, LeaderboardPeriod, Page, Scenario, StepResult, World, WorldCreate } from '../trade/types'
@@ -41,6 +41,7 @@ function worldMoved(queryClient: QueryClient, world: World): void {
   void queryClient.invalidateQueries({ queryKey: worldKeys.all })
   void queryClient.invalidateQueries({ queryKey: marketKeys.scope('world', world.id) })
   void queryClient.invalidateQueries({ queryKey: accountKeys.all })
+  if (world.competition_id !== null) void queryClient.invalidateQueries({ queryKey: competitionKeys.all })
 }
 
 export function useCreateWorld() {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatDate, formatDateTime, formatDuration, formatRelative, toIsoDate } from './datetime'
+import { formatDate, formatDateTime, formatDuration, formatRelative, instantFromLocal, localFromInstant, toIsoDate } from './datetime'
 import { EMPTY, formatChange, formatCompact, formatDecimal, formatMoney, formatPercent, formatPrice, formatQty } from './number'
 
 const MINUS = '\u2212'
@@ -98,5 +98,25 @@ describe('dates and durations', () => {
     expect(formatDuration(2 * 3600_000 + 7 * 60_000)).toBe('2h 07m')
     expect(formatDuration(null)).toBe(EMPTY)
     expect(formatRelative('2026-03-09T01:00:00Z', '2026-03-09T01:05:00Z')).toBe('5 minutes ago')
+  })
+})
+
+describe('a date and time field', () => {
+  const zone = 'America/New_York'
+  it('reads and writes the clocks of a zone', () => {
+    expect(instantFromLocal('2026-01-05T09:30', zone)).toBe('2026-01-05T14:30:00.000Z')
+    expect(instantFromLocal('2026-07-06T09:30', zone)).toBe('2026-07-06T13:30:00.000Z')
+    expect(localFromInstant('2026-07-06T13:30:00Z', zone)).toBe('2026-07-06T09:30')
+    expect(instantFromLocal('2026-07-06T09:30', 'UTC')).toBe('2026-07-06T09:30:00.000Z')
+    expect(instantFromLocal('', zone)).toBeNull()
+    expect(instantFromLocal('2026-13-40T99:00', zone)).toBeNull()
+  })
+  it('survives the days on which the clocks change', () => {
+    expect(instantFromLocal('2026-03-08T01:30', zone)).toBe('2026-03-08T06:30:00.000Z')
+    expect(instantFromLocal('2026-03-08T03:30', zone)).toBe('2026-03-08T07:30:00.000Z')
+    // 02:30 does not exist that day, and 01:30 exists twice in November: the first one counts.
+    expect(instantFromLocal('2026-03-08T02:30', zone)).toBe('2026-03-08T07:30:00.000Z')
+    expect(instantFromLocal('2026-11-01T01:30', zone)).toBe('2026-11-01T05:30:00.000Z')
+    expect(instantFromLocal('2026-11-01T12:00', zone)).toBe('2026-11-01T17:00:00.000Z')
   })
 })

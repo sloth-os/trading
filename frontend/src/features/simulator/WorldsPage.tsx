@@ -4,32 +4,18 @@ import { Link } from 'react-router'
 
 import { useMeta } from '@/app/meta'
 import { useSelection } from '@/app/selection'
-import { errorMessage, isApiError } from '@/lib/api'
+import { errorMessage } from '@/lib/api'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, ConfirmDialog, DataTable, DateInput, Dialog, EmptyState, Field, Input, PlusIcon, SegmentedControl, Select, Time, useToast, type Column } from '@/ui'
 
 import type { World, WorldCreate } from '../trade/types'
 import { useAccounts, useCreateWorld, useDeleteWorld, useScenarios, useUpdateWorld, useWorlds } from './api'
+import { Failure } from './forms'
 import { useSelect } from './useSelect'
 import { SPEED_OPTIONS, WorldClockControls } from './WorldClockControls'
 
 /** From this day on every live source of US stock history has prices; before it only Nasdaq does. */
 const FULL_HISTORY_START = '2007-03-01'
-
-function Failure({ error, title }: { error: unknown; title: string }) {
-  if (!error) return null
-  const fields = isApiError(error) ? Object.values(error.fieldErrors) : []
-  return (
-    <Callout tone="danger" title={title}>
-      {fields.length > 0 ? fields.join(' ') : errorMessage(error)}
-      {isApiError(error) ? (
-        <span className="mt-1 block text-xs text-muted">
-          Code: <code>{error.code}</code>
-        </span>
-      ) : null}
-    </Callout>
-  )
-}
 
 export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (world: World) => void }) {
   const meta = useMeta()
@@ -201,6 +187,11 @@ export function WorldsPage() {
         <span className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium">{row.name}</span>
           {row.id === selection.worldId ? <Badge tone="accent">Selected</Badge> : null}
+          {row.competition_id !== null ? (
+            <Link to={`/simulator/competitions/${row.competition_id}`} className="rounded-sm text-xs font-medium text-accent-text underline">
+              Competition
+            </Link>
+          ) : null}
         </span>
       ),
     },
@@ -218,7 +209,7 @@ export function WorldsPage() {
       {selection.isReplay ? (
         <>
           <WorldClockControls worldId={selection.worldId} />
-          {selection.accounts.length === 0 && !selection.loading ? (
+          {selection.accounts.length === 0 && !selection.loading && selected?.competition_id == null ? (
             <Callout tone="info" title={`No account in ${selected?.name ?? 'this world'} yet`}>
               Create a paper account in this world to trade in it.{' '}
               <Link to="/simulator/accounts" className="font-medium text-accent-text underline">
