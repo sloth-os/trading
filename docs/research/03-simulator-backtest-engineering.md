@@ -347,8 +347,8 @@ A **cash account** pays the whole price. A **margin account** borrows part of it
 position is opened, the *initial* requirement of Regulation T applies, a rule of the Federal Reserve. Afterwards the lower *maintenance* requirement
 applies, set by FINRA. A broker may ask for more than both.
 
-**Pattern day trading, as of December 2026.** Until June 2026 a customer who made four day trades in five days was a "pattern day trader" [I: from general
-knowledge] and needed 25,000 dollars. FINRA replaced these rules "in their entirety" ([Regulatory Notice 26-10](https://www.finra.org/sites/default/files/2026-04/Regulatory-Notice-26-10.pdf), 20 April
+**Pattern day trading, as of December 2026.** Until June 2026 a customer who made a certain number of day trades was designated a "pattern day trader" and needed at
+least 25,000 dollars. FINRA replaced these rules "in their entirety" ([Regulatory Notice 26-10](https://www.finra.org/sites/default/files/2026-04/Regulatory-Notice-26-10.pdf), 20 April
 2026) [V]. The new standard has these parts [V, same notice]:
 
 - It took effect on 4 June 2026. Brokers that need more time have until 20 October 2027, so in December 2026 the practice of a given broker can still be the old one.
@@ -487,7 +487,7 @@ luck alone [I: same formula].
 | Probabilistic Sharpe ratio | Φ((SR − SR\*) √(T − 1) ÷ √(1 − γ₃ SR + (γ₄ − 1)/4 × SR²)), with the Sharpe ratio per observation, skewness γ₃ and kurtosis γ₄ (3 for a normal distribution) ([Bailey and López de Prado 2014](https://www.davidhbailey.com/dhbpapers/deflated-sharpe.pdf), equation 2) [V] | the same, threshold 0 for a single backtest (`metrics.py:201`) | same (O1) |
 | Expected best of N tries | √V × ((1 − γ) Φ⁻¹(1 − 1/N) + γ Φ⁻¹(1 − 1/(N e))), γ = 0.5772, V = variance of the tries' Sharpe ratios (same paper, equation 1) [V] | the same (`metrics.py:210`) | same (O1, O2) |
 | Deflated Sharpe ratio | the probabilistic ratio with that value as threshold; accept above 0.95 in the paper's example [V] | the same, warning below 0.95 (`optimize.py:512`) | same (O1) |
-| Number of tries N | *independent* tries. Using all M dependent tries "will overstate" the threshold; the appendix estimates N from their average correlation [V] | all valid parameter sets (`optimize.py:521`) | simplified, stricter than the paper; design 04 §5, guide |
+| Number of tries N | *independent* tries. Using all M dependent tries "will overstate" the threshold; the appendix estimates N from their average correlation [V] | all valid parameter sets (`optimize.py:521`) | simplified, stricter than the paper; design 04 §6, guide |
 | Hold-out period | applying it many times makes a false success likely; it does not count the tries [V, same paper] | the last 30 % by default; the ten best sets are measured on it (`optimize.py:316`) | usual method; the guide warns that every look uses it up |
 | Probability of backtest overfitting (PBO) | split the history into S blocks, choose the best rule on every half, and count how often it falls below the median on the other half ([Bailey, Borwein, López de Prado and Zhu 2015](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf)) [V] | not computed | not offered; see 5.4 |
 | Walk-forward analysis | optimize on one window, test on the next, move on; attributed to Pardo 1992 ([overview](https://en.wikipedia.org/wiki/Walk_forward_optimization)) [D] | being built while this report was written; design 04 §6 has its state | see 5.3 |
@@ -514,3 +514,125 @@ Its limits:
 **Why there is no PBO.** It needs the daily returns of *every* try, which are not kept, and it judges the selection procedure, not the chosen rule. The Deflated Sharpe
 Ratio needs only a few figures per try. With at most 1,000 tries the memory would be manageable [I], so PBO is a possible addition, not an omission by mistake.
 
+## 6. Test vectors
+
+Each number below was computed without the platform's code: by hand, with a separate script in exact fractions, or it is printed in the linked source.
+The same numbers are data in `backend/tests/unit/vectors/` (one file per area) and run with the backend tests. Anyone who writes another simulator can check it against them.
+
+### 6.1 Fills
+
+The rules come from design 03 §3 and are the platform's own. Three bars are used (open, high, low, close): *quiet* 100, 104, 96, 101;
+*gap down* 94, 97, 92, 96; *gap up* 106, 108, 103, 104. Slippage is in basis points (bp). File: `test_vectors_fills.py`.
+
+| No. | Order | Bar | Slippage | Fill |
+|---|---|---|---|---|
+| F1, F2 | buy at market | quiet | 0; 5 bp | 100; 100.05 |
+| F3 | sell at market | quiet | 5 bp | 99.95 |
+| F4 | buy, limit 98 | quiet | 5 bp | 98 (a limit order pays no slippage) |
+| F5 | buy, limit 98 | gap down | 5 bp | 94 (the better open) |
+| F6 | buy, limit 95 | quiet | 0 | none |
+| F7, F8 | sell, limit 103 | quiet; gap up | 0 | 103; 106 |
+| F9, F10 | sell, stop 97 | quiet; gap down | 0 | 97; 94 (the worse open) |
+| F11 | sell, stop 97 | quiet | 10 bp | 96.903 |
+| F12, F13 | buy, stop 103 | quiet; gap up | 0 | 103; 106 |
+| F14 | buy, stop 105 | quiet | 0 | none |
+| F15 | sell, stop 97, limit 96.50 | quiet | 0 | 97 |
+| F16 | sell, stop 97, limit 96.95 | quiet | 10 bp | 96.95 (slippage stops at the limit) |
+| F17, F18 | sell, stop 97, limit 96; limit 98 | gap down | 0 | 96; none (the high is 97) |
+| F19 | sell, trailing by 3 from 100 | quiet | 0 | 97 |
+| F20 | sell, trailing by 5 % from 100 | gap down | 0 | 94 |
+| F21 | buy, trailing by 3 from 100 | quiet | 0 | 103 |
+| F22 | buy, limit 96, equal to the low | quiet | 0 | 96; none with the strict limit rule |
+| F23 | buy, limit 98, immediate-or-cancel | quiet | 0 | cancelled, because the open is above 98 |
+| F24 | sell, trailing by 5 from 100; bars 100, 110, 100, 102 and 101, 103, 99, 102 | two bars | 0 | 101, the open of the second bar |
+
+On a quote with last price 100.00, bid 99.98 and ask 100.02: a market purchase fills at 100.02 and a sale at 99.98 (Q1, Q2); a purchase with limit 100.05 at 100.02, with
+limit 100.00 not at all (Q3, Q4); a sell stop at 100.00 fills at 99.98, at 99.99 not at all, because the last price triggers it (Q5, Q6). A stop and a target
+inside one bar, where the stop wins, were already covered by `backend/tests/unit/test_engine_rules.py`.
+
+### 6.2 Accounting
+
+File: `test_vectors_accounting.py`. All amounts in dollars.
+
+| No. | Situation | Expected | Origin |
+|---|---|---|---|
+| A1 | margin account with 10,000 in cash | buying power 20,000 | 50 % rule |
+| A1 | 100 shares short at 100, 15,000 in cash | buying power 0 | 150 % rule |
+| A2 | 100 shares long, 5,000 borrowed | no margin call at 66.67, call at 66.66 | 5,000 ÷ (100 × 0.75) |
+| A3 | 100 shares short, 15,000 in cash | no margin call at 115.38, call at 115.39 | 15,000 ÷ (100 × 1.30) |
+| A4 | 1,000 shares short at 2 | requirement 600; FINRA: 2,500 | documented simplification |
+| A5 | 10,000 borrowed at 8.74 % for 30 days | 72.83 | printed by [Webull](https://www.webull.com/help/faq/11019) |
+| A6 | 1,000 shares short at 13.00, 6 % for one day | 2.17; printed: 2.33 | same page; its price is rounded up to 14 |
+| A6 | 300 shares short at 184.10, 1.01 % for one day | 1.55; printed: 1.58 | [moomoo](https://www.moomoo.com/my/support/topic9_126); rounded up to 188 |
+| A7 | dividend of 0.25 on 100 shares, long; short | +25.00; −25.00 | multiplication |
+| A8 | 3-for-2 split of 101 whole shares that cost 10,100, last price 100 | 151 shares, cost 10,066.67, cash 33.33 | 0.5 × 100 ÷ 1.5 |
+| A9 | 0.005 a share, minimum 1.00, at most 1 %: 100 × 50; 1,000 × 50; 100 × 0.50 | 1.00; 5.00; 0.50 | multiplication |
+
+### 6.3 Performance measures
+
+File: `test_vectors_metrics.py`. Equity 100, 110, 99, 108.9, 130.68, so the returns are +10 %, −10 %, +10 %, +20 %. Benchmark returns +5 %, −5 %, +10 %, +10 %. 252 periods a year.
+
+| No. | Measure | Expected |
+|---|---|---|
+| M1 | total return | 30.68 % |
+| M2 | volatility; Sharpe ratio (mean 3/40, variance 19/1200) | 1.997498; 9.461835 |
+| M3 | Sortino ratio; the wrong version, divided by the one loss only | 23.811762; 11.905881 |
+| M4 | CAGR over 730.5 days; over 91 days | 14.315353 %; 192.70678 % |
+| M4 | maximum drawdown; Calmar ratio over 730.5 days | −10 %; 1.431535 |
+| M5 | beta; Jensen's alpha; correlation | 5/3; −2.1; 0.936586 |
+| M5 | tracking error; information ratio | 1.024695; 6.148170 |
+| M6 | trades +100, −50, 0, +30: win rate; profit factor; expectancy | 50 %; 2.6; 20 |
+| M6 | 10,000 bought and sold in a year on 10,000 of equity: turnover | 2.0; by the funds' definition 1.0 |
+| M7 | the deposit of section 3.1: time-weighted; money-weighted (not offered) | −1.0 %; −3.920551 % |
+
+### 6.4 Indicators
+
+File: `test_vectors_indicators.py`. Ten bars, short windows. A dash means "not defined yet".
+
+| Bar | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| high | 10 | 11 | 12 | 12 | 13 | 12 | 11 | 12 | 14 | 15 |
+| low | 8 | 9 | 10 | 10 | 11 | 10 | 9 | 9 | 11 | 13 |
+| close | 9 | 10 | 11 | 10 | 12 | 11 | 9 | 11 | 14 | 14 |
+| volume | 100 | 120 | 90 | 110 | 150 | 130 | 170 | 140 | 200 | 160 |
+| I1 `ema(close, 3)` | – | – | 10 | 10 | 11 | 11 | 10 | 10.5 | 12.25 | 13.125 |
+| I1 `rma(close, 3)` | – | – | 10 | 10 | 10.6667 | 10.7778 | 10.1852 | 10.4568 | 11.6379 | 12.4252 |
+| I2 `rsi(close, 3)` | – | – | – | 66.6667 | 83.3333 | 60.6061 | 33.3333 | 60.1990 | 79.1259 | 79.1259 |
+| I3 `atr(3)` | – | – | 2 | 2 | 2.3333 | 2.2222 | 2.1481 | 2.4321 | 2.6214 | 2.4143 |
+| I4 `plus_di(3)` | – | – | – | 33.3333 | 33.3333 | 23.3333 | 16.0920 | 23.1810 | 39.7697 | 42.5947 |
+| I4 `minus_di(3)` | – | – | – | 0 | 0 | 15 | 25.8621 | 15.2284 | 9.4192 | 6.8182 |
+| I4 `adx(3)` | – | – | – | – | – | 73.9130 | 57.0379 | 44.9269 | 50.5186 | 57.8135 |
+| I5 `macd(close, 2, 3)` | – | – | 0.5 | 0.1667 | 0.3889 | 0.1296 | −0.2901 | 0.0700 | 0.6067 | 0.4939 |
+| I5 `macd_signal(close, 2, 3, 2)` | – | – | – | 0.3333 | 0.3704 | 0.2099 | −0.1235 | 0.0055 | 0.4063 | 0.4647 |
+| I6 `stoch_k(3, 1)` | – | – | 75 | 33.3333 | 66.6667 | 33.3333 | 0 | 66.6667 | 100 | 83.3333 |
+| I6 `stoch_k(3, 3)` | – | – | – | – | 58.3333 | 44.4444 | 33.3333 | 33.3333 | 55.5556 | 83.3333 |
+| I7 `bb_upper(close, 4, 2)` | – | – | – | 11.4142 | 12.4083 | 12.4142 | 12.7361 | 12.9294 | 14.8207 | 16.2426 |
+| I7 `zscore(close, 4)` | – | – | – | 0 | 1.5076 | 0 | −1.3416 | 0.2294 | 1.5403 | 0.9428 |
+| I8 `pct_rank(close, 5)` | – | – | – | – | 100 | 62.5 | 0 | 62.5 | 100 | 87.5 |
+| I9 `obv()` | 0 | 120 | 210 | 100 | 250 | 120 | −50 | 90 | 290 | 290 |
+| I9 `supertrend_dir(3, 1)` | – | – | 1 | 1 | 1 | 1 | −1 | −1 | 1 | 1 |
+
+Printed in a source: with a range from 100 to 110, the stochastic %K is 80 at a close of 108 and 30 at a close of 103
+([StockCharts](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/stochastic-oscillator-fast-slow-and-full)) [V].
+
+### 6.5 Overfitting
+
+File: `test_vectors_overfitting.py`. O1 is the worked example of the [Deflated Sharpe Ratio paper](https://www.davidhbailey.com/dhbpapers/deflated-sharpe.pdf): annual Sharpe ratio 2.5 on 1,250 daily returns, 250 days a year,
+variance of the tries' annual ratios 0.5. O2 is from the [paper on the minimum backtest length](https://carmamaths.org/jon/backtest.pdf).
+
+| No. | Case | Printed in the source | Platform |
+|---|---|---|---|
+| O1 | 100 tries: threshold per day | 0.1132 | 0.11317 |
+| O1 | 100 tries, skewness −3, kurtosis 10 | 0.9004 | 0.90040 |
+| O1 | 46 tries, skewness −3, kurtosis 10 | 0.9505 | 0.95050 |
+| O1 | 88 tries, normal returns | 0.9505 | 0.95049 |
+| O2 | expected best annual ratio, 45 tries, 5 years | 1 | 0.9998 |
+| O2 | expected best annual ratio, 7 tries, 2 years | 1 | 0.9806 |
+
+## 7. Limits of this check
+
+- The turnover definition of the SEC's Form N-1A could not be opened; a fund company's glossary was used instead.
+- Calmar ratio, information ratio, drawdown and the history of walk-forward analysis rest on encyclopedia articles, and Jensen's alpha on textbook knowledge.
+- Broker practice was read at two brokers. Others may charge differently, and may still apply the old day-trading rule until October 2027.
+- Only the indicators of section 4.2 were compared with sources. The other functions of the language have unit tests, but no outside reference here.
+- The comparison covers rules and formulas. Whether fills are realistic can only be shown by comparing them with real executions.

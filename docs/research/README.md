@@ -8,7 +8,7 @@ a report and a design document differ, the design document is right.
 |---|---|---|
 | [01 Market data sources](01-market-data.md) | complete | Public price, quote, news and calendar sources, probed from the development machine on 2026-12-10: endpoints, formats, limits, terms, adjustment rules, a design for the synthetic market. Recorded responses are in [`samples/`](samples/) |
 | 02 Prior art | not written | Comparison with existing platforms |
-| [03 Simulator and quant engine](03-simulator-backtest-engineering.md) | partial | Only section 1, order lifecycle, order types and fill models. Accounting, margin, metrics, strategy language and overfitting were planned and not written. A table of test vectors was announced and is missing |
+| [03 Simulator and quant engine](03-simulator-backtest-engineering.md) | complete | Order types and fill models (a proposal from before the build). Accounting, margin, performance measures, indicators and overfitting: the rules and formulas of the platform compared with regulators, papers and documentation on 2026-12-22, with two defects found and fixed, and test vectors that run with the backend tests |
 | [04 LLM API compatibility](04-llm-api-compatibility.md) | complete | Both protocols, checked against the installed SDKs; vendor differences from documentation. No request was sent to a vendor's model API |
 | 05 Security | not written | Threat model and hardening |
 | [06 Technology stack](06-web-stack-architecture.md) | partial | Version matrices, and the backend part with a validation log. The frontend, deployment, reference architecture and source list are placeholders |
@@ -18,8 +18,9 @@ a report and a design document differ, the design document is right.
 - **Prior art**: report 03 §1.1 surveys how other simulators fill orders. Nothing else was reviewed; further statements about other
   products in the design are general knowledge, not findings.
 - **Simulator and quant engine**: the rules in [`03-simulator.md`](../design/03-simulator.md) and [`04-quant.md`](../design/04-quant.md)
-  are design decisions based on common brokerage and charting conventions and on published formulas. They are backed by tests:
-  independent reference implementations of the indicators, invariant and golden tests of the backtester and tests of the accounting, and a check that the past
+  were decided first and checked against sources afterwards. Report 03 lists for each rule what the source says, what the code does and
+  whether a difference is deliberate; its section 7 names what could not be checked. Tests add independent reference implementations
+  of the indicators, invariant and golden tests of the backtester, tests of the accounting, and a check that the past
   does not change when future bars do.
 - **Security**: [`09-security.md`](../design/09-security.md) is a threat model written from general practice. Sections 9 and 10 of report
   04 cover the model endpoints and prompt injection.
