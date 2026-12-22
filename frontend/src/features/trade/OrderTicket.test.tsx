@@ -4,8 +4,9 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { settingKey, writeSetting } from '@/lib/hooks/useLocalSetting'
-import { renderWithProviders } from '@/test/render'
+import { createTestQueryClient, renderWithProviders } from '@/test/render'
 
+import { tradeKeys } from './api'
 import { OrderTicket } from './OrderTicket'
 import { remarkText } from './remarks'
 import { apiError, makeCompetition, makePreview, makeQuote, mockApi, type MockCall, type MockReply } from './testing'
@@ -293,6 +294,55 @@ describe('OrderTicket', () => {
     await user.click(screen.getByRole('button', { name: 'Other account' }))
     expect(within(ticket).queryByText(/Order rejected/)).not.toBeInTheDocument()
     expect(within(ticket).getByLabelText(/^Quantity/)).toHaveValue('10')
+  })
+
+  /** Submit an order of account 12, switch to account 13 before the answer, and type another order there. */
+  async function switchWhileSubmitting() {
+    let answer: (reply: MockReply) => void = () => {}
+    mockApi((call) => {
+      if (call.path === '/market/quotes') return { body: { world_id: 1, quotes: [makeQuote()], missing: [] } }
+      if (call.path.endsWith('/orders/preview')) return { body: makePreview() }
+      if (call.path === '/accounts/12/orders') return new Promise<MockReply>((resolve) => { answer = resolve })
+      return { body: [] }
+    })
+    function Page() {
+      const [accountId, setAccountId] = useState(12)
+      return (
+        <>
+          <button onClick={() => setAccountId(13)}>Other account</button>
+          <OrderTicket accountId={accountId} worldId={1} symbol="AAPL" />
+        </>
+      )
+    }
+    const queryClient = createTestQueryClient()
+    const invalidated = vi.spyOn(queryClient, 'invalidateQueries')
+    renderWithProviders(<Page />, { queryClient })
+    const user = userEvent.setup()
+    const quantity = screen.getByLabelText(/^Quantity/)
+    await user.type(quantity, '10')
+    const submit = screen.getByRole('button', { name: 'Buy AAPL' })
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+    await user.click(submit)
+    await user.click(screen.getByRole('button', { name: 'Other account' }))
+    await user.clear(quantity)
+    await user.type(quantity, '25')
+    return { answer: (reply: MockReply) => answer(reply), quantity, invalidated }
+  }
+
+  it('announces the refusal of an order of the account that was left meanwhile', async () => {
+    const { answer, quantity } = await switchWhileSubmitting()
+    answer(apiError(422, 'market_closed', 'The market is closed.'))
+    expect(await screen.findByText('Order rejected')).toBeInTheDocument()
+    expect(screen.getByText(/The market is closed\./)).toBeInTheDocument()
+    expect(quantity).toHaveValue('25')
+  })
+
+  it('keeps what was typed for another account when the order goes through, and refreshes the account of the order', async () => {
+    const { answer, quantity, invalidated } = await switchWhileSubmitting()
+    answer({ status: 201, body: { id: 345, symbol: 'AAPL', side: 'buy', type: 'market' } })
+    expect(await screen.findByText('Order submitted')).toBeInTheDocument()
+    expect(quantity).toHaveValue('25')
+    expect(invalidated.mock.calls.map(([filters]) => filters?.queryKey)).toContainEqual(tradeKeys.account(12))
   })
 })
 

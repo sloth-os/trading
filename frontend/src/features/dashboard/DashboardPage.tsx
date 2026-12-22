@@ -105,7 +105,7 @@ export function DashboardPage() {
               />
               <RefreshFailed queries={[curve]} />
               <Card flush title="Positions" actions={<Link to="/trade" className="text-xs font-medium text-accent-text hover:underline">Open trade</Link>}>
-                <PositionsTable accountId={accountId} currency={currency} compact />
+                <PositionsTable key={accountId} accountId={accountId} currency={currency} compact />
               </Card>
               <Card flush title="Open orders" actions={<Link to="/trade?tab=orders" className="text-xs font-medium text-accent-text hover:underline">All orders</Link>}>
                 <OrdersTable key={accountId} accountId={accountId} currency={currency} worldTime={isReplay} compact />

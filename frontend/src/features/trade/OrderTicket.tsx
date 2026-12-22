@@ -4,7 +4,7 @@
  * shows the simulator's reason from the error envelope.
  */
 import { useQuery } from '@tanstack/react-query'
-import { useId, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { isApiError, type ApiError } from '@/lib/api'
 import { dec, formatMoney, formatPrice, formatQty, tryDecimal } from '@/lib/format'
@@ -147,7 +147,12 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
   const formId = useId()
   const toast = useToast()
   const whenGone = useWhenGone()
-  const submit = useSubmitOrder(accountId)
+  const submit = useSubmitOrder()
+  // The ticket stays while the account changes: the answer to an order may arrive when it shows another account.
+  const shownAccount = useRef(accountId)
+  useEffect(() => {
+    shownAccount.current = accountId
+  }, [accountId])
 
   // Follow the page's symbol (a click on a position, the address bar).
   const [followed, setFollowed] = useState(symbol ?? '')
@@ -192,23 +197,25 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
     setShowAll(true)
-    if (!canSubmit || !request) return
+    if (!canSubmit || !request || accountId === null) return
     setRefused(null)
+    const left = () => shownAccount.current !== accountId
     const clear = () => {
       setState((current) => ({ ...current, qty: '', notional: '', note: '' }))
       setTouched({})
       setShowAll(false)
       remark.nextOrder()
     }
-    announce(submit.mutateAsync(request, { onSuccess: clear, onError: (error) => isApiError(error) && setRefused({ accountId, error }) }), {
+    announce(submit.mutateAsync({ accountId, request }, { onSuccess: () => left() || clear(), onError: (error) => isApiError(error) && !left() && setRefused({ accountId, error }) }), {
       onSuccess: ({ order, repeated }) => {
         const what = `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.symbol}, ${ORDER_TYPE_LABELS[order.type].toLowerCase()} order #${order.id}.`
         if (repeated) toast.toast({ title: 'This order had already been placed', description: `${what} The earlier submission had arrived; nothing was placed twice.`, tone: 'info' })
         else toast.success('Order submitted', what)
       },
       onError: (error) => {
-        if (!isApiError(error)) toast.error('Could not submit the order', error)
-        else whenGone(() => toast.error(isUnanswered(error) ? 'No answer from the simulator: the order may have been placed' : 'Order rejected', error))(error)
+        const notice = () => toast.error(!isApiError(error) ? 'Could not submit the order' : isUnanswered(error) ? 'No answer from the simulator: the order may have been placed' : 'Order rejected', error)
+        if (!isApiError(error) || left()) notice()
+        else whenGone(notice)(error)
       },
     })
   }

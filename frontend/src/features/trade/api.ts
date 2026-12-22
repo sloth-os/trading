@@ -150,11 +150,10 @@ export interface Submission {
 }
 
 /** Submit a ticket. While its outcome is unknown, submitting the same ticket again cannot place it twice (see `unanswered.ts`). */
-export function useSubmitOrder(accountId: number | null) {
+export function useSubmitOrder() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async (request: OrderRequest): Promise<Submission> => {
-      const account = accountId as number
+    mutationFn: async ({ accountId: account, request }: { accountId: number; request: OrderRequest }): Promise<Submission> => {
       const body = { ...request, client_order_id: rememberOrder(account, request) }
       try {
         const answer = await api.POST('/api/v1/accounts/{account_id}/orders', { params: { path: path(account) }, body })
@@ -167,9 +166,8 @@ export function useSubmitOrder(accountId: number | null) {
       }
     },
     // A rejected order is stored too, so the lists are refreshed on failure as well.
-    onSettled: () => {
-      if (accountId !== null) invalidateAccount(queryClient, accountId)
-    },
+    // The account of the order, which need not be the one on screen by now.
+    onSettled: (_answer, _error, { accountId }) => invalidateAccount(queryClient, accountId),
   })
 }
 
