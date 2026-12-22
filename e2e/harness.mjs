@@ -185,11 +185,27 @@ export class Server {
   }
 }
 
+/** The browser's own log line for a response with an error status. */
+function loadFailure(text) {
+  const match = /Failed to load resource: the server responded with a status of (\d{3})/.exec(text)
+  return match ? Number(match[1]) : null
+}
+
+/**
+ * The one standing exception: the client asks "am I signed in?" on every page load and the answer for a
+ * visitor is 401, which the browser logs.
+ */
+const SESSION_PROBE = {
+  seen: 0,
+  matches: (kind, text, url) => kind === 'console' && loadFailure(text) === 401 && URL.parse(url)?.pathname === `${API}/auth/me`,
+}
+
 /** What the browser reported as broken, attributed to the step that was running. */
 class Problems {
   constructor() {
     this.items = []
-    this.allowances = []
+    // The first match counts: announced responses come before the standing exception.
+    this.allowances = [SESSION_PROBE]
   }
 
   record(kind, text, url = '') {
@@ -207,12 +223,6 @@ class Problems {
     this.items = []
     return items
   }
-}
-
-/** The browser's own log line for a response with an error status. */
-function loadFailure(text) {
-  const match = /Failed to load resource: the server responded with a status of (\d{3})/.exec(text)
-  return match ? Number(match[1]) : null
 }
 
 /**
@@ -254,7 +264,8 @@ export class Actor {
       if (cookie) headers.cookie = cookie
       if (unsafe) {
         headers.origin = this.baseUrl
-        if (cookie) headers['x-csrf-token'] = await this.csrfToken()
+        const csrf = cookie ? await this.csrfToken() : null
+        if (csrf) headers['x-csrf-token'] = csrf
       }
     }
     if (body !== undefined) headers['content-type'] = 'application/json'
@@ -271,11 +282,11 @@ export class Actor {
     return { status: response.status, body: parsed, headers: response.headers }
   }
 
+  /** The CSRF token of the actor's session; null without a valid session (the server then refuses by itself). */
   async csrfToken() {
     if (!this.csrf) {
       const me = await this.api('GET', '/auth/me')
-      check(me.status === 200, `${this.name} is not signed in (GET /auth/me answered ${me.status})`)
-      this.csrf = me.body.csrf_token
+      this.csrf = me.status === 200 ? me.body.csrf_token : null
     }
     return this.csrf
   }
@@ -422,8 +433,9 @@ export class Actor {
 
 /** Everything one journey works with. Created by `openHarness()`, closed by `close()`. */
 export class Harness {
-  constructor({ journey, server, browser, shotsDir, workDir }) {
+  constructor({ journey, server, browser, shotsDir, workDir, log }) {
     this.journey = journey
+    this.log = log
     this.server = server
     this.browser = browser
     this.shotsDir = shotsDir
@@ -432,7 +444,6 @@ export class Harness {
     this.steps = []
     this.contexts = []
     this.shotCount = 0
-    this.currentPages = () => this.contexts.flatMap((context) => context.pages())
   }
 
   get baseUrl() {
@@ -453,12 +464,8 @@ export class Harness {
     const problems = this.problems
     page.on('console', (message) => {
       if (message.type() !== 'error') return
-      const text = message.text()
       const url = message.location().url ?? ''
-      // The one standing exception: the client asks "am I signed in?" on every page load and the answer
-      // for a visitor is 401, which the browser logs.
-      if (loadFailure(text) === 401 && new URL(url, this.baseUrl).pathname === `${API}/auth/me`) return
-      problems.record('console', `[${name}] ${text}`, url)
+      problems.record('console', `[${name}] ${message.text()}${url ? ` (${url})` : ''}`, url)
     })
     page.on('pageerror', (error) => problems.record('pageerror', `[${name}] ${error.message}`, page.url()))
     page.on('requestfailed', (request) => {
@@ -478,7 +485,7 @@ export class Harness {
       seen: 0,
       matches: (kind, text, url) => kind === 'console' && loadFailure(text) === status && url.includes(urlPart),
     }
-    this.problems.allowances.push(allowance)
+    this.problems.allowances.unshift(allowance)
     try {
       const result = await action()
       await until(() => allowance.seen > 0, `the expected ${status} from ${urlPart}`, { timeoutMs: 5_000, intervalMs: 50 })
@@ -505,9 +512,9 @@ export class Harness {
     const problems = this.problems.take()
     const result = { name, ok: !error && problems.length === 0, ms: Date.now() - started, error: error ? firstLine(error) : null, problems }
     this.steps.push(result)
-    console.log(`${result.ok ? 'ok  ' : 'FAIL'} ${this.journey} › ${name} (${result.ms} ms)`)
-    if (error) console.log(`       ${error instanceof AssertionError ? error.message : (error.stack ?? error.message)}`)
-    for (const problem of problems) console.log(`       ${problem.kind}: ${problem.text}`)
+    this.log(`${result.ok ? 'ok  ' : 'FAIL'} ${this.journey} › ${name} (${result.ms} ms)`)
+    if (error) this.log(`       ${error instanceof AssertionError ? error.message : (error.stack ?? error.message)}`)
+    for (const problem of problems) this.log(`       ${problem.kind}: ${problem.text}`)
     if (error) {
       await this.failureShots(name)
       throw new StepFailed(name, error)
@@ -516,7 +523,7 @@ export class Harness {
 
   async failureShots(stepName) {
     let index = 0
-    for (const page of this.currentPages()) {
+    for (const page of this.contexts.flatMap((context) => context.pages())) {
       index += 1
       try {
         await page.screenshot({ path: join(this.shotsDir, `FAIL-${slug(stepName)}-${index}.png`), fullPage: true })
@@ -579,9 +586,9 @@ export function shotsRoot() {
 
 /**
  * Start a server and a browser for the journey `journey`.
- * `env`: extra environment variables for the server (settings are `SQ_*`).
+ * `env`: extra environment variables for the server (settings are `SQ_*`); `log`: receives the output lines.
  */
-export async function openHarness(journey, { env = {} } = {}) {
+export async function openHarness(journey, { env = {}, log = console.log } = {}) {
   const client = staticDir()
   if (!existsSync(join(client, 'index.html'))) {
     throw new Error(`no built web client in ${client}: run "pnpm build" in frontend/ or point E2E_STATIC_DIR at a build`)
@@ -599,5 +606,5 @@ export async function openHarness(journey, { env = {} } = {}) {
     await server.stop()
     throw error
   }
-  return new Harness({ journey, server, browser, shotsDir, workDir })
+  return new Harness({ journey, server, browser, shotsDir, workDir, log })
 }

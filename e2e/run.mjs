@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 // Runs end-to-end journeys, each against its own freshly started server.
-//   node e2e/run.mjs                 every journey
-//   node e2e/run.mjs auth trading    the named journeys
+//   node e2e/run.mjs                      every journey, two at a time
+//   node e2e/run.mjs auth trading         the named journeys
+//   node e2e/run.mjs --jobs 1 trading     one at a time, output as it happens
 
 import { readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
 
 import { openHarness, shotsRoot, StepFailed } from './harness.mjs'
 
 const JOURNEY_DIR = join(dirname(fileURLToPath(import.meta.url)), 'journeys')
+const DEFAULT_JOBS = 2
+const USAGE = 'usage: node e2e/run.mjs [--jobs N] [journey ...]'
 
 function availableJourneys() {
   return readdirSync(JOURNEY_DIR)
@@ -19,13 +23,13 @@ function availableJourneys() {
 }
 
 /** Run one journey module (`export const env?`, `export async function run(harness)`) on a fresh server. */
-async function runJourney(name) {
+async function runJourney(name, log) {
   const started = Date.now()
   const outcome = { name, steps: 0, failed: 0, problems: 0, seconds: 0, ok: false, note: '' }
   let harness = null
   try {
     const journey = await import(pathToFileURL(join(JOURNEY_DIR, `${name}.mjs`)).href)
-    harness = await openHarness(name, { env: journey.env ?? {} })
+    harness = await openHarness(name, { env: journey.env ?? {}, log })
     try {
       await journey.run(harness)
     } catch (error) {
@@ -34,7 +38,7 @@ async function runJourney(name) {
     }
   } catch (error) {
     outcome.note = `harness error: ${String(error?.message ?? error).split('\n')[0]}`
-    console.log(`FAIL ${name} › ${error?.stack ?? error}`)
+    log(`FAIL ${name} › ${error?.stack ?? error}`)
   }
   if (harness) {
     outcome.steps = harness.steps.length
@@ -50,14 +54,34 @@ async function runJourney(name) {
   return outcome
 }
 
+/**
+ * Run the journeys with at most `jobs` at a time; outcomes come back in the order of `names`. With several
+ * jobs a journey's lines are printed together when it ends, so that two journeys never mix.
+ */
+async function runAll(names, jobs) {
+  const outcomes = new Array(names.length)
+  let next = 0
+  const worker = async () => {
+    while (next < names.length) {
+      const index = next
+      next += 1
+      const lines = []
+      const log = jobs === 1 ? console.log : (line) => lines.push(line)
+      outcomes[index] = await runJourney(names[index], log)
+      if (lines.length > 0) console.log(`${lines.join('\n')}\n`)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(jobs, names.length) }, worker))
+  return outcomes
+}
+
 function printTable(outcomes) {
   const rows = [
     ['journey', 'steps', 'failed', 'problems', 'seconds', 'result'],
     ...outcomes.map((outcome) => [outcome.name, String(outcome.steps), String(outcome.failed), String(outcome.problems), outcome.seconds.toFixed(1), outcome.ok ? 'pass' : 'FAIL']),
   ]
   const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)))
-  const line = (row) => row.map((cell, column) => (column === 0 || column === 5 ? cell.padEnd(widths[column]) : cell.padStart(widths[column]))).join('  ')
-  console.log('')
+  const line = (row) => row.map((cell, column) => (column === 0 || column === 5 ? cell.padEnd(widths[column]) : cell.padStart(widths[column]))).join('  ').trimEnd()
   console.log(line(rows[0]))
   console.log(widths.map((width) => '-'.repeat(width)).join('  '))
   for (const row of rows.slice(1)) console.log(line(row))
@@ -65,15 +89,26 @@ function printTable(outcomes) {
 }
 
 async function main() {
-  const available = availableJourneys()
-  const requested = process.argv.slice(2)
-  const unknown = requested.filter((name) => !available.includes(name))
-  if (unknown.length > 0) {
-    console.error(`unknown journey: ${unknown.join(', ')} (available: ${available.join(', ')})`)
+  let options
+  try {
+    options = parseArgs({ allowPositionals: true, options: { jobs: { type: 'string', default: String(DEFAULT_JOBS) } } })
+  } catch (error) {
+    console.error(`${error.message}\n${USAGE}`)
     return 2
   }
-  const outcomes = []
-  for (const name of requested.length > 0 ? requested : available) outcomes.push(await runJourney(name))
+  const jobs = Number(options.values.jobs)
+  if (!Number.isInteger(jobs) || jobs < 1) {
+    console.error(`--jobs needs a positive whole number\n${USAGE}`)
+    return 2
+  }
+  const available = availableJourneys()
+  const requested = [...new Set(options.positionals)]
+  const unknown = requested.filter((name) => !available.includes(name))
+  if (unknown.length > 0) {
+    console.error(`unknown journey: ${unknown.join(', ')} (available: ${available.join(', ')})\n${USAGE}`)
+    return 2
+  }
+  const outcomes = await runAll(requested.length > 0 ? requested : available, jobs)
   printTable(outcomes)
   console.log(`screenshots: ${shotsRoot()}`)
   return outcomes.every((outcome) => outcome.ok) ? 0 : 1
