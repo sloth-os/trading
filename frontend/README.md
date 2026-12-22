@@ -47,8 +47,8 @@ export default defineFeature({
 - The selected world and account come from `useSelection()` (`@/app/selection`). Only ids are stored, per
   user, and they are validated against the server. The selectors stay hidden until a feature sets
   `usesSelection`, and hide again if `/worlds` or `/accounts` are not available.
-- Docked side panel: one feature may set `sidePanel: { id, title, icon, component }`. The shell renders a
-  header button and docks the component beside every page; pages describe themselves to it with
+- Docked side panel: one feature may set `sidePanel: { id, title, icon, component, page? }`. The shell renders a
+  header button and docks the component beside every page except `page`, its own full page; pages describe themselves to it with
   `useProvidePageContext()` and the panel reads that with `usePageContext()` (`@/app/pageContext`).
 - Server events: `useEventStream(kind, handler)` subscribes to the single `/api/v1/stream` connection;
   `eventStream.invalidateOn(kind, rule)` (`@/lib/stream/eventStream`) maps an event to the query keys to invalidate.
@@ -58,5 +58,5 @@ export default defineFeature({
 
 - Money and quantities are decimal strings: format with `@/lib/format`, never `Number()` arithmetic on ledger values.
 - Gains and losses use `<Change>` or `formatChange` (sign and arrow, never colour alone).
-- Model output and news are untrusted: render with `<Markdown>`; never `dangerouslySetInnerHTML`.
+- Model output and news are untrusted: render with `<Markdown>` from `@/ui/Markdown` (kept out of `@/ui` because its parser is large); never `dangerouslySetInnerHTML`.
 - Time series use `PriceChart` / `TimeSeriesChart` (one value axis, table view included).

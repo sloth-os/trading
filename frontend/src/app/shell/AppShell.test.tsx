@@ -1,0 +1,39 @@
+import { act, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { mockApi } from '@/features/trade/testing'
+import { makeUser, renderRoutes } from '@/test/render'
+import { SparklesIcon } from '@/ui'
+
+import { buildRegistry, defineFeature } from '../feature'
+import { AppShell } from './AppShell'
+
+const registry = buildRegistry([
+  defineFeature({ id: 'copilot', sidePanel: { id: 'copilot', title: 'Copilot', icon: SparklesIcon, component: () => <p>Docked conversation</p>, page: '/ai/copilot' } }),
+])
+
+function renderShell(path: string) {
+  return renderRoutes([{ path: '/', element: <AppShell registry={registry} />, children: [{ path: '*', element: <p>A page</p> }] }], { path, session: { status: 'authenticated', user: makeUser() } })
+}
+
+describe('the docked panel', () => {
+  beforeEach(() => {
+    window.localStorage.setItem('sq:u7:sidePanel.open', 'true')
+    mockApi(() => undefined)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is not docked on its own full page, and is back on the next page', async () => {
+    const { router } = renderShell('/ai/copilot/12')
+    expect(await screen.findByText('A page')).toBeInTheDocument()
+    expect(screen.queryByText('Docked conversation')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Copilot/ })).not.toBeInTheDocument()
+
+    await act(() => router.navigate('/ai/analyst'))
+    expect(await screen.findByText('Docked conversation')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Close Copilot' })).toHaveLength(2)
+
+    await act(() => router.navigate('/ai/copilot'))
+    expect(screen.queryByText('Docked conversation')).not.toBeInTheDocument()
+  })
+})

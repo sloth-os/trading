@@ -40,6 +40,12 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
     target: 'es2023',
+    rolldownOptions: {
+      output: {
+        // The framework changes only with a dependency update: in a file of its own it stays cached across releases.
+        codeSplitting: { groups: [{ name: 'framework', test: /node_modules[\\/](?:react|react-dom|scheduler|react-router|@tanstack[\\/][^\\/]+)[\\/]/ }] },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

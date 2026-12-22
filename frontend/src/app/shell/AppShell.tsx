@@ -2,14 +2,14 @@
  * The signed-in frame: header (brand, symbol search, data labels, world and account, notifications, user),
  * sidebar navigation, the page, an optional docked side panel and the footer disclaimer.
  */
-import { useEffect, useRef, useState } from 'react'
-import { Link, Outlet, useLocation, useNavigate } from 'react-router'
+import { Suspense, useEffect, useRef, useState } from 'react'
+import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { NotificationBell } from '@/features/notifications'
 import { cn } from '@/lib/cn'
 import { useLocalSetting } from '@/lib/hooks/useLocalSetting'
 import { useSession } from '@/lib/session'
-import { CloseIcon, Drawer, IconButton, LogoMark, MenuIcon, SymbolInput } from '@/ui'
+import { CloseIcon, Drawer, IconButton, LogoMark, MenuIcon, SkeletonText, SymbolInput } from '@/ui'
 
 import { ErrorBoundary } from '../ErrorBoundary'
 import type { Registry } from '../feature'
@@ -46,7 +46,9 @@ export function AppShell({ registry }: { registry: Registry }) {
   const [navOpen, setNavOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useLocalSetting<boolean>('sidePanel.open', false, { userId: user?.id })
   const main = useRef<HTMLElement>(null)
-  const panel = registry.sidePanel
+  // The panel would only repeat its own full page (and cover it on a small screen).
+  const panelPage = registry.sidePanel?.page
+  const panel = panelPage && matchPath(`${panelPage}/*`, location.pathname) ? null : registry.sidePanel
   const Panel = panel?.component
   const PanelIcon = panel?.icon
 
@@ -105,7 +107,15 @@ export function AppShell({ registry }: { registry: Registry }) {
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto">
                   <ErrorBoundary>
-                    <Panel onClose={() => setPanelOpen(false)} />
+                    <Suspense
+                      fallback={
+                        <div role="status" aria-label={`Loading ${panel.title}`} className="p-3">
+                          <SkeletonText lines={4} />
+                        </div>
+                      }
+                    >
+                      <Panel onClose={() => setPanelOpen(false)} />
+                    </Suspense>
                   </ErrorBoundary>
                 </div>
               </aside>

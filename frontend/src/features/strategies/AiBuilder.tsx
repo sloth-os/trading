@@ -8,7 +8,8 @@ import { useEffect, useRef, useState } from 'react'
 
 import { http } from '@/lib/api/client'
 import { postStream } from '@/lib/stream/postStream'
-import { Badge, Button, Callout, Card, Checkbox, CodeBlock, ErrorState, Field, Markdown, SparklesIcon, Spinner, Textarea } from '@/ui'
+import { Badge, Button, Callout, Card, Checkbox, CodeBlock, ErrorState, Field, SparklesIcon, Spinner, Textarea } from '@/ui'
+import { Markdown } from '@/ui/Markdown'
 
 import { quantKeys } from './api'
 import { specToText } from './spec'

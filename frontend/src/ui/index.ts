@@ -1,4 +1,9 @@
-/** The component kit. Import from '@/ui'. */
+/**
+ * The component kit. Import from '@/ui'.
+ *
+ * `Markdown` is the exception: import it from '@/ui/Markdown'. Its parser is large, and everything exported here
+ * is part of the first download.
+ */
 export * from './icons'
 export { Spinner } from './Spinner'
 export type { SpinnerProps } from './Spinner'
@@ -20,8 +25,6 @@ export { ToastProvider, useToast } from './Toast'
 export type { ToastApi, ToastOptions, ToastTone } from './Toast'
 export { CodeBlock, CopyButton, InlineCode } from './Code'
 export type { CodeBlockProps, CopyButtonProps } from './Code'
-export { Markdown } from './Markdown'
-export type { MarkdownProps } from './Markdown'
 export { DataTable, Pagination, Table, TBody, Td, Th, THead, Tr, useCursorPagination } from './Table'
 export type { Align, Column, CursorPager, DataTableProps, PaginationProps, RowAction, SortDirection, SortState } from './Table'
 export { SymbolInput } from './SymbolInput'

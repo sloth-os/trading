@@ -1,5 +1,6 @@
 /** One assistant turn: Markdown text, tool calls with their arguments and results, and trade proposals. */
-import { Badge, Callout, Markdown, Spinner } from '@/ui'
+import { Badge, Callout, Spinner } from '@/ui'
+import { Markdown } from '@/ui/Markdown'
 
 import type { Proposal } from './api'
 import { ProposalCard } from './ProposalCard'

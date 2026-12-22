@@ -56,8 +56,10 @@ export interface SidePanelDefinition {
   /** Button label and panel heading, for example "Copilot". */
   title: string
   icon: IconComponent
-  /** Rendered in the docked column; read the page's context with `usePageContext()`. */
+  /** Rendered in the docked column; read the page's context with `usePageContext()`. May be `lazy()`. */
   component: ComponentType<SidePanelProps>
+  /** The panel's full page: the panel is not docked on this path and below it. */
+  page?: string
 }
 
 export interface FeatureModule {

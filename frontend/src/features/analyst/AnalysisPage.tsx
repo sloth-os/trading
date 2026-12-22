@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
-import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, Markdown, PageHeader, SkeletonText, Spinner, Time, useConfirm, useToast } from '@/ui'
+import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, SkeletonText, Spinner, Time, useConfirm, useToast } from '@/ui'
+import { Markdown } from '@/ui/Markdown'
 
 import { AiPage } from '../copilot/AiNav'
 import { horizonLabel, isRunning, useAnalysis, useAnalysisJob, useAnalysisMutations } from './api'

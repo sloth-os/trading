@@ -1,8 +1,8 @@
 import { defineFeature } from '@/app/feature'
 
-import { NotificationsPage } from './NotificationsPage'
+import { PageLoading } from '../trade/PageLoading'
 
 export default defineFeature({
   id: 'notifications',
-  routes: [{ path: 'notifications', element: <NotificationsPage /> }],
+  routes: [{ path: 'notifications', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./NotificationsPage')).NotificationsPage }) }],
 })
