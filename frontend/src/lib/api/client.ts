@@ -1,7 +1,7 @@
 /**
  * The API client. One fetch core (`apiFetch`) carries the rules of the HTTP API for every request:
  * cookies are sent, unsafe methods carry `X-CSRF-Token`, failures become `ApiError`, and a `401` that means
- * "your session is gone" signs the user out. The typed `api` client (openapi-fetch) and the untyped `http`
+ * "your session is gone" makes the session provider ask whether it is. The typed `api` client (openapi-fetch) and the untyped `http`
  * helpers both go through it.
  */
 import createClient from 'openapi-fetch'

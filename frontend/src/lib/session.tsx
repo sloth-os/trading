@@ -103,8 +103,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const dropPrivateData = useCallback(() => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'meta' && q.queryKey !== ME_KEY }), [queryClient])
   /** Reads the session again. The cookie is shared by all tabs, so the answer can be another user's session. */
   const loadMe = useCallback(async ({ signal }: { signal: AbortSignal }): Promise<Me | null> => {
-    const next = await fetchMe(signal)
     const previous = queryClient.getQueryData<Me | null>(ME_KEY)
+    // Signing in again replaces the cookie: "nobody" can be the answer to the old one, so it is asked for twice.
+    const next = (await fetchMe(signal)) ?? (previous ? await fetchMe(signal) : null)
     if (previous && previous.user.id !== next?.user.id) dropPrivateData()
     return next
   }, [queryClient, dropPrivateData])
@@ -148,28 +149,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [putMe],
   )
 
-  const forget = useCallback(() => {
+  const leave = useCallback(() => {
+    setSignedOut(queryClient.getQueryData<Me | null>(ME_KEY)?.user.id ?? null)
     // Drop everything that belonged to the previous user, then record "signed out". The event stream ends with
     // the user id (below): ending it here would render views that then read their dropped data again.
     dropPrivateData()
     putMe(null)
-  }, [putMe, dropPrivateData])
+  }, [queryClient, putMe, dropPrivateData])
 
-  const leave = useCallback(() => {
-    setSignedOut(queryClient.getQueryData<Me | null>(ME_KEY)?.user.id ?? null)
-    forget()
-  }, [queryClient, forget])
-
-  // A 401 on any request means the session ended elsewhere (expired, revoked): sign out locally.
+  const refetchMe = query.refetch
+  // A 401 on any request: the session ended elsewhere (expired, revoked), or the request was still under way with
+  // the cookie of a session that signing in again has replaced. The server is asked which, and its answer decides.
   useEffect(
     () =>
       setUnauthorizedHandler(() => {
-        if (queryClient.getQueryData(ME_KEY)) forget()
+        if (queryClient.getQueryData(ME_KEY)) void refetchMe({ cancelRefetch: false })
       }),
-    [queryClient, forget],
+    [queryClient, refetchMe],
   )
 
-  const refetchMe = query.refetch
   useEffect(() => setStaleTokenHandler(() => void refetchMe()), [refetchMe])
 
   // Two windows side by side never become hidden, so the visibility check of the query client is not enough.

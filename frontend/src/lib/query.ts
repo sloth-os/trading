@@ -56,7 +56,10 @@ export function keepPreviousWithin(scope: QueryKey) {
 
 function shouldRetry(failureCount: number, error: unknown): boolean {
   if (error instanceof ApiError) {
-    // Client errors will not change on retry; network and upstream failures may.
+    // The request may have carried the cookie of a session that signing in again has replaced. If the session is
+    // over, the provider drops the query before it is repeated.
+    if (error.isUnauthenticated) return failureCount < 1
+    // Other client errors will not change on retry; network and upstream failures may.
     if (error.status >= 400 && error.status < 500) return false
     return failureCount < 2
   }

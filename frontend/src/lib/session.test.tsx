@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiError, mockApi, type MockCall, type MockReply } from '@/features/trade/testing'
 import { makeUser } from '@/test/render'
 
+import { createQueryClient } from './query'
 import { api, getCsrfToken, unwrap } from './api/client'
 import { useEventStreamStatus } from './hooks/useEventStream'
 import { SessionProvider, useSession } from './session'
@@ -171,6 +172,44 @@ describe('session', () => {
     temporary = true
     await user.click(screen.getByRole('button', { name: 'Create' }))
     expect(await screen.findByText('password: temporary')).toBeInTheDocument()
+  })
+
+  it.each(['a list', 'the session itself'])('stays signed in when a request of the session before is refused after signing in again: %s', async (late) => {
+    // The browser signed in again while the request was under way: its cookie was replaced, the new one is valid.
+    let refuse = false
+    const old = (part: string) => {
+      const refused = refuse && part === late
+      if (refused) refuse = false
+      return refused
+    }
+    const calls = mockApi((call) => {
+      if (call.path === '/auth/me') return old('the session itself') ? apiError(401, 'not_authenticated', 'Sign in to continue.') : { body: alice }
+      if (call.path === '/watchlists') return old('a list') ? apiError(401, 'not_authenticated', 'Sign in to continue.') : { body: { owner: 'alice' } }
+      return undefined
+    })
+    const client = createQueryClient()
+    const seen: string[] = []
+    render(
+      <QueryClientProvider client={client}>
+        <SessionProvider>
+          <Probe onFailure={vi.fn()} />
+        </SessionProvider>
+      </QueryClientProvider>,
+    )
+    await screen.findByText('list of: alice')
+    const before = calls.filter((call) => call.path === '/auth/me').length
+    const watching = new MutationObserver(() => seen.push(document.body.textContent ?? ''))
+    watching.observe(document.body, { childList: true, characterData: true, subtree: true })
+    refuse = true
+    if (late === 'a list') await act(() => client.invalidateQueries({ queryKey: ['watchlists'] }))
+    else act(() => void window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(calls.filter((call) => call.path === '/auth/me').length).toBeGreaterThan(before))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)))
+    watching.disconnect()
+    expect(refuse).toBe(false)
+    expect(seen.filter((text) => text.includes('anonymous'))).toEqual([])
+    expect(screen.getByText('user: alice')).toBeInTheDocument()
+    expect(screen.getByText('list of: alice')).toBeInTheDocument()
   })
 
   it('signs out an idle tab whose session was revoked: the server ends its event stream', async () => {
