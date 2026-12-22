@@ -377,7 +377,7 @@ period and the proceeds stay in the account until then ([12 CFR 220.8(c)](https:
 | Intraday margin | see 2.1 | margin is tested at the evaluation points, not per trade (`book.py:1128`) | simplified; design 03 §5.1, guide |
 | Forced sale | the rules set deadlines for deposits; the broker decides what it sells [I] | next bar, or 60 minutes / next open; proportional, up to 110 % of the requirement (`book.py:1161-1182`) | platform rule; design 03 §5.2 |
 | Settlement | T+1, 90-day freeze after free-riding (2.1) | proceeds can be used at once (`book.py:131`) | simplified; user interface, design 03 §5.1, guide |
-| Margin interest | average daily debit × rate ÷ 360 × days ([a broker's help page](https://www.webull.com/help/faq/11019)) [V] | negative cash × rate × calendar days ÷ 360, posted at each close (`book.py:1095`) | same (A5). Posting it daily adds interest on interest: 0.33 percentage points a year at 8 % [I] |
+| Margin interest | average daily debit × rate ÷ 360 × days ([a broker's help page](https://www.webull.com/help/faq/11019)) [V] | negative cash × rate × calendar days ÷ 360, posted at each close (`book.py:1095`) | same (A5). Posting it daily adds interest on interest: 0.34 percentage points a year at 8 % [I] |
 | What the interest is charged on | proceeds of short sales are normally held as collateral and do not reduce the loan [I] | the net cash balance, proceeds included (`book.py:1094`) | simplified; design 03 §5.3, guide |
 | Borrow fee | 102 % of the price rounded up to a whole dollar × shares × rate ÷ 360, on calendar days, from settlement to settlement ([first broker](https://www.webull.com/help/faq/11019), [second broker](https://www.moomoo.com/my/support/topic9_126)) [V] | market value × rate × calendar days ÷ 360, from the trade date (`book.py:1099-1105`) | simplified; design 03 §5.3. 2.17 instead of 2.33, and 1.55 instead of 1.58 in the two printed examples (A6) |
 | Entitlement to a dividend | the ex-date is the record date, for dividends under 25 % of the price ([FINRA Notice 24-04](https://www.finra.org/rules-guidance/notices/24-04)) [V] | the position before the open of the ex-date | same |
@@ -386,6 +386,52 @@ period and the proceeds stay in the account until then ([12 CFR 220.8(c)](https:
 | Split, cash in lieu | a whole-share account gets cash for the fraction; its cost is part of the old shares' cost [I] | fraction × previous close ÷ ratio, cost removed in proportion (`book.py:1037-1047`) | same (A8) |
 
 **Reading the table.** For a long-only stock account the simulation is close to a real margin account. The differences that flatter results
-concern short sellers of cheap shares: a real broker would ask for up to four times the margin at 2 dollars a share, and would probably
+concern short sellers of cheap shares: a real broker would ask for about four times the margin at 2 dollars a share, and would probably
 charge a much higher borrow rate than the default of 1 %. Anyone who tests such strategies should raise both settings.
+
+## 3. Performance measures
+
+### 3.1 Two kinds of return
+
+The **time-weighted** return links the returns between cash movements, so it measures the decisions and not the size of deposits. The **money-weighted** return is the
+single rate at which all deposits would have grown to the final value, so it measures the investor's experience. Example: 1,000 dollars gain
+10 %, then 1,100 are deposited, then 2,200 lose 10 %. Time-weighted: 1.10 × 0.90 − 1 = −1.0 %. Money-weighted: −3.9 % per period, because more money
+was present in the bad period (vector M7). The platform shows the time-weighted return only, which is right for comparing strategies and
+for the leaderboard.
+
+### 3.2 Defect: the benchmark had no dividends (fixed)
+
+The performance report of an account compared its return, which contains dividends, with the *price* return of the benchmark. An account that only held the index fund
+"beat" it by the dividends. The backtester never had this error; it reinvests the benchmark's dividends. Reproduced by
+`backend/tests/integration/sim/test_benchmark_dividends.py`: price 100 falls to 98 on the ex-date of a dividend of 2, the account ends unchanged, and the report showed a
+benchmark of −2 % and an advantage of 2 percentage points. Both now use one function (`marketdata/returns.py:12`).
+
+### 3.3 Defect: short histories were annualized (fixed)
+
+The Global Investment Performance Standards say: "Returns for periods of less than one year must not be annualized." ([GIPS 2020](https://www.gipsstandards.org/wp-content/uploads/2021/03/2020_gips_standards_firms.pdf),
+provision 2.A.12) [V]. The account report annualized from 30 days on. It now waits for a full year (`snapshots.py:62`). A backtest still computes
+CAGR for a shorter period, because an optimization may rank by it, and carries a warning that it is a projection.
+
+### 3.4 Comparison
+
+| Measure | What the source says | What the code does | Verdict |
+|---|---|---|---|
+| Time-weighted return | value the portfolio at every large cash flow and link the sub-periods geometrically (GIPS 2.A.23 and 2.A.24) [V] | a snapshot at every deposit and withdrawal, products of the sub-periods (`snapshots.py:225`) | same (M7) |
+| Money-weighted return | annualized since inception, from daily cash flows (GIPS 2.A.29) [V] | not offered | stated in the guide |
+| Sharpe ratio | average excess return ÷ its standard deviation, computed as a sample, T − 1 ([Sharpe 1994](https://web.stanford.edu/~wfsharpe/art/sr/sr.htm)) [V] | the same with a constant risk-free rate (`metrics.py:92`) | same (M2) |
+| Annualization | multiply by √periods; exact only without serial correlation. Lo found a hedge fund's ratio overstated "by as much as 65 percent" ([Lo 2002](https://traders.studentorg.berkeley.edu/papers/The-Statistics-of-Sharpe-Ratios.pdf)) [V] | × √252, or √365 for round-the-clock instruments (`metrics.py:100`) | usual convention; its limit is now in the guide |
+| Standard deviation | GIPS prefers n and allows n − 1 ([GIPS handbook](https://www.gipsstandards.org/wp-content/uploads/2021/04/gips-standards-handbook-firms.pdf)) [V] | n − 1 (`metrics.py:89`) | same as Sharpe |
+| Sortino ratio | (mean − target) ÷ downside deviation; dividing by the losing periods only instead of by all is called a common mistake ([Kidd, CFA Institute 2012](https://rpc.cfainstitute.org/-/media/documents/code/gips/the-sortino-ratio.pdf)) [V] | divided by all periods, target = risk-free rate (`metrics.py:109`) | same (M3). The article also objects to annualizing it by √time; the platform does so like most software |
+| CAGR | see 3.3 | calendar days ÷ 365.25 (`metrics.py:70`) | same after the fix (M4) |
+| Maximum drawdown | worst loss from a peak to a later low; duration is the time between two highs ([overview](https://en.wikipedia.org/wiki/Drawdown_(economics))) [D] | on daily closes (`metrics.py:125`) | same; "daily closes" is now stated. Lows inside a day are not seen |
+| Calmar ratio | annual return ÷ maximum drawdown over the last 36 months; the same over the whole life is called MAR ([overview](https://en.wikipedia.org/wiki/Calmar_ratio)) [D] | over the whole run (`metrics.py:148`) | simplified; design 04 §5, guide |
+| Beta and alpha | regression of excess returns; Jensen's alpha [I: textbook definition, no page opened] | covariance ÷ variance; mean difference × 252 (`metrics.py:282`) | same (M5) |
+| Information ratio | mean active return ÷ its standard deviation, the tracking error ([overview](https://en.wikipedia.org/wiki/Information_ratio)) [D]; Sharpe treats it as the general form of his ratio [V] | arithmetic daily differences × √252 (`metrics.py:307`) | same (M5) |
+| Win rate, profit factor | profitable trades ÷ all trades; gross profit ÷ gross loss ([MetaTrader 5 manual](https://www.metatrader5.com/en/terminal/help/algotrading/testing_report)) [V] | closed trades after costs; a trade that ends at exactly zero counts, but not as a win (`metrics.py:244`) | same (M6) |
+| Turnover | the *smaller* of purchases and sales ÷ average net assets ([AllianceBernstein glossary](https://www.alliancebernstein.com/us/en-us/investments/glossary/turnover-rate.html)) [V] | purchases plus sales ÷ average equity ÷ years (`metrics.py:430`) | different convention, about twice as high; now stated in the metric's help text, design 04 §5 and the guide |
+| Exposure | no standard found | mean of gross position value ÷ equity (`metrics.py:470`) | platform definition; guide |
+
+**Conventions that change the number.** A Sharpe ratio is comparable only when both sides use the same return interval, risk-free rate and
+denominator. Daily returns and a risk-free rate of 0, the default of a backtest, give higher figures than monthly returns over a bill rate.
+The account report uses the current bill rate, so the same strategy can show a lower ratio there.
 
