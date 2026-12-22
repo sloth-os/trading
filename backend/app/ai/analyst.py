@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from typing import Any, Final, Literal
 
@@ -23,13 +23,14 @@ from app.ai.datapack import price_summary, recent_rows, relative_strength, round
 from app.ai.errors import llm_app_error
 from app.ai.prompts import analysis_system_prompt
 from app.ai.service import LLMService
+from app.ai.settling import uninterrupted
 from app.ai.tools.base import UNTRUSTED_NOTICE, untrusted
 from app.ai.tools.market import scalar_figures
 from app.core.clock import utcnow
 from app.core.errors import AppError, NotFound, ValidationFailed
-from app.db.models import Analysis
+from app.db.models import Analysis, Job
 from app.db.session import Database
-from app.jobs.runner import JobCanceled, JobContext, JobRunner
+from app.jobs.runner import FINAL_STATUSES, JobCanceled, JobContext, JobRunner
 from app.llm.structured import Refused
 from app.llm.types import LLMError, LLMRequest, Message
 from app.sim.market_view import WorldMarket
@@ -316,7 +317,31 @@ class AnalystService:
             row = await session.scalar(select(Analysis).where(Analysis.id == analysis_id, Analysis.user_id == user_id))
         if row is None:
             raise NotFound("This analysis does not exist.", code="analysis_not_found")
+        await self._follow_jobs([row])
         return row
+
+    async def _follow_jobs(self, rows: Sequence[Analysis]) -> None:
+        """Close analyses whose job ended without them: cancelled while it was still queued, stopped at its
+        time limit, or given up after repeated restarts."""
+        waiting = {row.job_id: row for row in rows if row.status in _ACTIVE and row.job_id is not None}
+        if not waiting:
+            return
+        async with self._db.read_session() as session:
+            ended = list(await session.scalars(select(Job).where(Job.id.in_(waiting), Job.status.in_(FINAL_STATUSES))))
+        if not ended:
+            return
+        async with self._db.write_session() as session:
+            for job in ended:
+                row = waiting[job.id]
+                stored = await session.get(Analysis, row.id)
+                if stored is None:
+                    continue
+                if stored.status in _ACTIVE:
+                    stored.status = "failed"
+                    stored.error = "The analysis was cancelled." if job.status == "canceled" else job.error[:1000]
+                    stored.finished_at = job.finished_at or self._clock()
+                for name in ("status", "error", "finished_at", "signal", "report_md", "data_pack", "usage", "model"):
+                    setattr(row, name, getattr(stored, name))
 
     async def list_analyses(
         self, user_id: int, *, symbol: str | None = None, limit: int = 50, before_id: int | None = None
@@ -329,6 +354,7 @@ class AnalystService:
             query = query.where(Analysis.id < before_id)
         async with self._db.read_session() as session:
             rows = list((await session.scalars(query.order_by(Analysis.id.desc()).limit(limit + 1))).all())
+        await self._follow_jobs(rows)
         if len(rows) > limit:
             return rows[:limit], rows[limit - 1].id
         return rows, None
@@ -418,9 +444,12 @@ class AnalystService:
             await self._finish(analysis_id, "failed", error="The analysis was cancelled.", data_pack=pack)
             raise
         except asyncio.CancelledError:
-            await asyncio.shield(
-                self._finish(analysis_id, "failed", error="The analysis was interrupted.", data_pack=pack)
-            )
+            # Otherwise the row stays at work: after a shutdown the job starts again, and at the time limit
+            # the job's own end closes it (see _follow_jobs).
+            if job.cancel_requested:
+                await uninterrupted(
+                    self._finish(analysis_id, "failed", error="The analysis was cancelled.", data_pack=pack)
+                )
             raise
         except LLMError as error:
             await self._finish(
