@@ -19,7 +19,8 @@ export function luckSentence(tries: number, luck: Luck | null): string {
   if (tries === 1) return 'This was the first try, so nothing was picked out of many yet. Every further backtest and every parameter set of a search is another chance to be lucky, and is counted here.'
   if (!luck) return `Whoever tries often enough finds a rule that did well by chance. This result has no Sharpe ratio to compare with that.`
   const period = luck.days === null ? 'the same period' : `the same ${count(luck.days)} days`
-  const setting = `If ${count(tries)} strategies without any merit were tried over ${period}, the best of them would show a Sharpe ratio of about ${ratio(luck.lucky_sharpe)} by luck alone.`
+  const alike = luck.spread === 'search' ? ', as far apart as the parameter sets of this search,' : ''
+  const setting = `If ${count(tries)} strategies without any merit${alike} were tried over ${period}, the best of them would show a Sharpe ratio of about ${ratio(luck.lucky_sharpe)} by luck alone.`
   return luck.sharpe > luck.lucky_sharpe ? `${setting} This result, ${ratio(luck.sharpe)}, is better than that. It can still be luck: the yardstick is what to expect, not the most that can happen.` : `${setting} This result, ${ratio(luck.sharpe)}, is no better, so it is no evidence of skill.`
 }
 
@@ -32,7 +33,7 @@ function Assumptions({ tries, kind }: { tries: Tries; kind: ReportKind }) {
         <li>Counted are the stored backtests of all versions of the strategy and every parameter set of its searches, in a walk-forward analysis once per window. Deleting a report does not lower the number. Backtests that a model runs in a conversation are not stored and cannot be counted.</li>
         {luck ? <li>The yardstick assumes independent tries. Similar ones, such as neighbouring values of a parameter, count for less: the best of them would reach less by luck.</li> : null}
         {luck?.spread === 'search' ? <li>How far worthless tries lie apart is measured among the parameter sets of this search.</li> : null}
-        {luck?.spread === 'sampling' ? <li>{kind === 'search' ? 'This search has too few results' : 'One result cannot show'} how far tries lie apart. Used instead is the spread that chance alone gives the Sharpe ratio of a worthless strategy over that many days.</li> : null}
+        {luck?.spread === 'sampling' ? <li>{kind === 'search' ? 'The results of this search are too few or all the same, which does not show' : 'One result cannot show'} how far tries lie apart. Used instead is the spread that chance alone gives the Sharpe ratio of a worthless strategy over that many days.</li> : null}
         {luck && kind === 'walk_forward' ? <li>The unseen test parts were not used to choose anything within this analysis. Counting its own parameter sets against them makes the yardstick a strict one.</li> : null}
       </ul>
     </details>

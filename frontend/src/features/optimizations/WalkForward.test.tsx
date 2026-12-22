@@ -91,6 +91,12 @@ describe('the walk-forward report', () => {
     expect(onApplyBest).toHaveBeenCalledOnce()
   })
 
+  it('gives the reason instead of a yearly return and an efficiency from a handful of sessions', () => {
+    renderWithProviders(<WalkForwardResult summary={{ objective: 'sharpe', best_params: null, warnings: [], walk_forward: { ...figures, efficiency: null, out_of_sample_annual_return: null } }} report={report} benchmark="SPY" onApplyBest={vi.fn()} />)
+    expect(screen.getByText('Too few unseen sessions for a verdict')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Key figures' })).getAllByText(/Too few unseen sessions to project a yearly return/)).toHaveLength(2)
+  })
+
   it('draws a parameter as steps over the test parts and leaves out the time in cash', () => {
     const sessions = ['2024-01-31', '2024-02-10', '2024-03-01', '2024-03-28', '2024-04-01', '2024-05-01', '2024-05-28'].map((day) => Date.parse(day) / 1000)
     expect(parameterSteps(sessions, windows, 'fast')).toEqual([
@@ -111,6 +117,7 @@ describe('the walk-forward report', () => {
     expect(verdictOf({ ...figures, efficiency: -0.2, out_of_sample_annual_return: -0.04 }).title).toBe('Nothing carried over to unseen data')
     expect(verdictOf({ ...figures, efficiency: null, in_sample_annual_return: -0.1 }).title).toBe('The strategy did not work even in training')
     expect(verdictOf({ ...figures, efficiency: null, in_sample_annual_return: null }).title).toBe('No parameter set could be chosen')
+    expect(verdictOf({ ...figures, efficiency: null, out_of_sample_annual_return: null }).title).toBe('Too few unseen sessions for a verdict')
   })
 })
 

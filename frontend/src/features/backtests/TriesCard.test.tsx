@@ -23,6 +23,12 @@ describe('the tries of a strategy', () => {
     expect(text).toContain('is better than that. It can still be luck')
   })
 
+  it('says where the distance between the tries of a search comes from', () => {
+    expect(luckSentence(81, { days: 400, sharpe: 3, lucky_sharpe: 2.1, spread: 'search' })).toContain('as far apart as the parameter sets of this search')
+    renderWithProviders(<TriesCard tries={tries()} kind="search" />)
+    expect(screen.getByText(/The results of this search are too few or all the same, which does not show how far tries lie apart/)).toBeInTheDocument()
+  })
+
   it('has nothing to correct at the first try, whatever the ratio', () => {
     renderWithProviders(<TriesCard tries={tries({ earlier: 0, total: 1, luck: { days: 251, sharpe: 1.2, lucky_sharpe: 0, spread: 'sampling' } })} kind="backtest" />)
     expect(screen.getByText('This strategy has been tried once up to this report.')).toBeInTheDocument()

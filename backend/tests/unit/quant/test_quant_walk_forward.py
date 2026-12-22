@@ -463,3 +463,17 @@ def test_the_request_window_and_account_apply():
     result = run_walk_forward(spec(), None, options().model_copy(update={"backtest": account}), data)
     assert len(result.windows) == 2 and result.windows[-1].test[1] == account.end
     assert result.curve.equity[0] == 50_000
+
+
+@pytest.mark.parametrize(("unseen", "given"), [(10, False), (19, False), (20, True)])
+def test_a_handful_of_unseen_sessions_gives_no_yearly_return_and_no_efficiency(unseen: int, given: bool):
+    """Ten days projected onto a year, divided by another projection, are a large number without meaning."""
+    result = analyse(options(60, 20), bars(START + 60 + unseen, drift=0.004))
+    assert result.in_sample_annual is not None and result.in_sample_annual > 0
+    assert [window.test_bars for window in result.windows] == [unseen]
+    figures = result.to_dict()["walk_forward"]
+    assert (figures["efficiency"] is not None) is given
+    assert (figures["out_of_sample_annual_return"] is not None) is given
+    assert figures["total_return"] is not None
+    assert any(f"Only {unseen} unseen sessions" in text for text in result.warnings) is not given
+    assert given or not any("Walk-forward efficiency" in text for text in result.warnings)

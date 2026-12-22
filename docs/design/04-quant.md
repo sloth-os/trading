@@ -300,8 +300,10 @@ has been tried and what the best of that many worthless tries would show.
   `√V × ((1 − γ) Φ⁻¹(1 − 1/N) + γ Φ⁻¹(1 − 1/(N e)))` with γ = 0.5772, times `√A`. N is the count up to and including the
   report. The formula was checked against the paper in `docs/research/03-simulator-backtest-engineering.md` §5.2.
 * **V, the variance of the Sharpe ratio across tries**, is measured among the parameter sets of a search. A single backtest,
-  a walk-forward account and a search with fewer than two usable sets have nothing to measure; there V is the sampling variance
-  of the ratio of a worthless strategy, `1 / (days − 1)`. The report names the source (`spread`: `search` or `sampling`).
+  a walk-forward account, a search with fewer than two usable sets and one whose sets all have the same ratio have nothing to
+  measure; there V is the sampling variance of the ratio of a worthless strategy, `1 / (days − 1)`. The report names the
+  source (`spread`: `search` or `sampling`). Sets that are nearly alike keep their small V, as in the published formula, so
+  the yardstick of such a search is a lenient one, also for the tries before it; the page says how far apart they are assumed.
 * **Assumption**: independent tries. Similar ones count for less, so the yardstick is stricter than it would have to be.
 * **Deflated Sharpe Ratio** of a search: the threshold uses the same N, earlier tries included. With a single try there is nothing
   to correct and it is `null`. For the out-of-sample account of a walk-forward analysis only the yardstick is
@@ -334,7 +336,8 @@ The question it answers: would searching the parameters again and again, each ti
   parameters of the window before; until a first choice exists the account stays in cash.
 * **Walk-forward efficiency** = CAGR of the out-of-sample account ÷ yearly growth in training. The latter chains the
   training returns of the winners: `(∏(1 + r_k))^(1 / Σ years_k) − 1`. It is undefined when the winners did not
-  gain in training.
+  gain in training. It and the yearly return of the out-of-sample account are given from 20 unseen sessions on
+  (`MIN_RATIO_RETURNS`); below that a warning states the reason.
 * **Stability** of a parameter = 1 − mean distance between consecutive choices, in steps of its range ÷ the
   number of steps of the range: 1 means the same value every time, 0 a jump across the whole range every time. The
   figure of the analysis is the mean over its parameters.

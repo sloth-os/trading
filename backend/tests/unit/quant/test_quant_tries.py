@@ -84,3 +84,16 @@ def test_the_achieved_ratio_is_the_one_of_the_report() -> None:
     luck = luck_of_run(metrics, 10)
     assert luck is not None and luck.days == 300
     assert luck.sharpe == pytest.approx(sharpe_ratio(returns, 252), abs=1e-5)
+
+
+def test_equal_results_do_not_say_that_luck_achieves_nothing() -> None:
+    """Three parameter sets that trade alike have no spread; the 500 tries before them still count."""
+    moments = SharpeMoments(sharpe=0.0867, count=369, skew=0.2, kurtosis=4.5)
+    evidence = SearchEvidence.of(3, moments, 365, [0.0867] * 3)
+    for earlier in (0, 500):
+        luck = evidence.luck(earlier)
+        hurdle = expected_max_sharpe(3 + earlier, 1 / 368)
+        assert luck is not None and luck.spread == "sampling"
+        assert luck.lucky_sharpe == pytest.approx(hurdle * math.sqrt(365))
+        assert evidence.deflated_sharpe(earlier) == psr_from_moments(moments, hurdle)
+    assert luck_among([1.2, 1.2, 1.2], 1.2, 500) is None  # an older report does not tell the number of days

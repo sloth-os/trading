@@ -17,13 +17,16 @@ const ratio = (value: number | null) => (value === null ? '—' : formatNumber(v
 const share = (value: number | null) => (value === null ? '—' : formatPercent(value, { decimals: 0 }))
 
 function Tiles({ figures }: { figures: WalkForwardFigures }) {
+  const { efficiency, in_sample_annual_return: trained, out_of_sample_annual_return: tested } = figures
+  const noYear = 'Too few unseen sessions to project a yearly return'
+  const noEfficiency = trained === null ? 'No parameter set could be chosen' : trained <= 0 ? 'There was no gain in training to compare with' : noYear
   return (
     <section aria-label="Key figures" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      <StatTile label="Walk-forward efficiency" value={share(figures.efficiency)} hint="Yearly return on unseen data divided by the yearly return in training. Above 50 % is a good sign." />
+      <StatTile label="Walk-forward efficiency" value={efficiency === null ? <NotGiven reason={noEfficiency} /> : share(efficiency)} hint="Yearly return on unseen data divided by the yearly return in training. Above 50 % is a good sign." />
       <StatTile
         label="Return a year, unseen data"
-        value={<Change value={figures.out_of_sample_annual_return} kind="percent" />}
-        delta={<Change value={figures.in_sample_annual_return} kind="percent" noArrow />}
+        value={tested === null ? <NotGiven reason={noYear} /> : <Change value={tested} kind="percent" />}
+        delta={<Change value={trained} kind="percent" noArrow />}
         deltaLabel="in training"
       />
       <StatTile label="Total return, unseen data" value={<Change value={figures.total_return} kind="percent" />} delta={figures.benchmark_return === null ? undefined : <Change value={figures.benchmark_return} kind="percent" noArrow />} deltaLabel={figures.benchmark_return === null ? undefined : 'benchmark'} />
@@ -77,7 +80,7 @@ function WindowParameters({ window }: { window: WalkForwardWindow }) {
 }
 
 /** Objectives that need a minimum number of daily returns. */
-const RETURN_RATIOS = new Set(['sharpe', 'sortino', 'calmar'])
+const RETURN_RATIOS = new Set(['sharpe', 'sortino', 'calmar', 'cagr'])
 
 export function WindowsTable({ windows, objective }: { windows: readonly WalkForwardWindow[]; objective: string | undefined }) {
   const percent = isPercentObjective(objective)

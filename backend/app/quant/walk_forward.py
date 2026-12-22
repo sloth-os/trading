@@ -32,7 +32,7 @@ from app.engine.types import InstrumentInfo
 from app.marketdata.types import ActionData, BarData, epoch_to_date
 from app.quant.backtest import ParameterChange, run_backtest
 from app.quant.compiler import require_spec
-from app.quant.metrics import DAYS_PER_YEAR, Metrics, compute_metrics
+from app.quant.metrics import DAYS_PER_YEAR, MIN_RATIO_RETURNS, Metrics, compute_metrics
 from app.quant.optimize import (
     OptimizationError,
     SegmentStats,
@@ -48,6 +48,7 @@ from app.quant.optimize import (
     run_trial_batch,
     search_notes,
     session_window,
+    trades_needed,
 )
 from app.quant.results import BacktestResult, EquityCurve, FloatArray
 from app.quant.runner import StrategyRunner
@@ -131,7 +132,8 @@ class WalkForwardWindow:
     benchmark_return: float | None
 
     def to_dict(self, objective: str) -> dict[str, Any]:
-        measured = getattr(self.out_of_sample, objective)
+        too_short = objective == "cagr" and self.test_bars < MIN_RATIO_RETURNS
+        measured = None if too_short else getattr(self.out_of_sample, objective)
         return {
             "train_start": self.train[0].isoformat(),
             "train_end": self.train[1].isoformat(),
@@ -200,7 +202,9 @@ class WalkForwardResult:
     benchmark_return: float | None
     #: Yearly growth over all training parts, each with its own winner, chained.
     in_sample_annual: float | None
-    #: ``metrics.cagr / in_sample_annual``; ``None`` when the winners did not even gain in training.
+    #: Yearly growth of the out-of-sample account; ``None`` for fewer than :data:`MIN_RATIO_RETURNS` sessions.
+    out_of_sample_annual: float | None
+    #: ``out_of_sample_annual / in_sample_annual``; ``None`` when the winners did not even gain in training.
     efficiency: float | None
     parameters: tuple[ParameterPath, ...]
     #: Mean of the parameters' stability.
@@ -248,7 +252,7 @@ class WalkForwardResult:
                 "efficiency": _rounded(self.efficiency),
                 "stability": _rounded(self.stability),
                 "in_sample_annual_return": _rounded(self.in_sample_annual),
-                "out_of_sample_annual_return": _rounded(self.metrics.cagr),
+                "out_of_sample_annual_return": _rounded(self.out_of_sample_annual),
                 "total_return": _rounded(self.metrics.total_return),
                 "benchmark_return": _rounded(self.benchmark_return),
                 "sharpe": _rounded(self.metrics.sharpe),
@@ -368,7 +372,8 @@ def run_walk_forward(
 
     windows = _windows(plan, days, rankings, winners, stitched, base.risk_free_rate, opt.walk_forward.test_bars)
     in_sample_annual = _chained_annual_return(windows)
-    out_annual = stitched.metrics.cagr
+    unseen = len(stitched.equity.ts) - 1
+    out_annual = stitched.metrics.cagr if unseen >= MIN_RATIO_RETURNS else None
     efficiency = (
         out_annual / in_sample_annual
         if out_annual is not None and in_sample_annual is not None and in_sample_annual > 0
@@ -396,6 +401,7 @@ def run_walk_forward(
         metrics=stitched.metrics,
         benchmark_return=stitched.metrics.benchmark_return,
         in_sample_annual=in_sample_annual,
+        out_of_sample_annual=out_annual,
         efficiency=efficiency,
         parameters=paths,
         stability=sum(known) / len(known) if known else None,
@@ -563,11 +569,17 @@ def _diagnostics(
             f"Only {count} window(s): the result rests on very few choices of parameters. Use a longer period or "
             f"shorter parts to get at least {FEW_WINDOWS}."
         )
+    unseen = sum(window.test_bars for window in windows)
+    if unseen < MIN_RATIO_RETURNS:
+        out.append(
+            f"Only {unseen} unseen sessions: their yearly return and the walk-forward efficiency are given from "
+            f"{MIN_RATIO_RETURNS} on, because over fewer days they are chance."
+        )
     empty = sum(window.best is None for window in windows)
     if empty:
         out.append(
             f"In {empty} of {count} window(s) no parameter set had a defined {opt.objective} with at least "
-            f"{opt.min_trades} trades in training: the parameters of the window before stayed in force, and until the "
+            f"{trades_needed(opt)} trades in training: the parameters of the window before stayed in force, and until the "
             "first choice the account stayed in cash. Lower min_trades or lengthen the training part."
         )
     if in_sample_annual is not None and in_sample_annual <= 0:

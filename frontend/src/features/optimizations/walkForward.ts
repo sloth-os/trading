@@ -39,11 +39,14 @@ const perYear = (value: number) => `${formatPercent(value, { decimals: 1, sign: 
 /** What the analysis says, for someone who meets the term for the first time. */
 export function verdictOf(figures: WalkForwardFigures): Verdict {
   const { efficiency, in_sample_annual_return: trained, out_of_sample_annual_return: tested } = figures
-  if (tested === null || trained === null) {
+  if (trained === null) {
     return { tone: 'warning', title: 'No parameter set could be chosen', text: 'No training part produced enough trades to rank a parameter set, so the account never traded.' }
   }
-  if (efficiency === null) {
+  if (trained <= 0) {
     return { tone: 'warning', title: 'The strategy did not work even in training', text: `The best parameters returned ${perYear(trained)} on the data they were chosen on. There is no gain that could carry over.` }
+  }
+  if (tested === null || efficiency === null) {
+    return { tone: 'warning', title: 'Too few unseen sessions for a verdict', text: `On the data they were chosen on, the best parameters returned ${perYear(trained)}. The sessions that followed are too few to project a yearly return from them. Use a longer period.` }
   }
   const compared = `On the data they were chosen on, the best parameters returned ${perYear(trained)}. On the sessions that followed, which the search had not seen, the account returned ${perYear(tested)}.`
   if (tested <= 0) return { tone: 'warning', title: 'Nothing carried over to unseen data', text: `${compared} The search found patterns of the past that did not continue.` }

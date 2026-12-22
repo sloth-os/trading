@@ -344,7 +344,7 @@ higher, the result is no evidence of skill. If it is higher, it can still be luc
   counted. The same holds for tries of a similar idea under another name, and for tests in other programs.
 - The yardstick assumes independent tries. Similar ones, such as neighbouring values of a parameter, count for less, so it is on the strict side.
 - It also needs to know how far worthless tries lie apart. An optimization measures that among its parameter sets. A single backtest
-  cannot; there the spread is used that chance alone gives a worthless strategy over that many days.
+  cannot, nor can an optimization whose combinations all give the same result; there the spread is used that chance alone gives a worthless strategy over that many days.
 
 Reports from before this count was introduced were counted afterwards, as far as they still existed.
 
@@ -372,6 +372,7 @@ Read the report in this order:
 2. **Walk-forward efficiency**: the yearly return on unseen data divided by the yearly return in training. Some loss is
    normal, because the training figures belong to the best of many tries. Above 50 % much of it carried over; below, the
    search was probably fitting noise. A negative value means the account lost money on unseen data.
+   Neither figure is given for fewer than 20 unseen sessions.
 3. **Windows**: whether the return comes from many windows or from a single lucky one. *Kept* marks a window in which
    no combination made enough trades, so the parameters before it stayed; *In cash* means that none had been found yet.
 4. **Path of each parameter**: a steady line suggests that the best value belongs to the strategy, a line that jumps
