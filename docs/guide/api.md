@@ -25,6 +25,8 @@ Whatever makes the platform place orders needs `trade` in addition: creating, ac
 creating, starting, running or changing an agent whose autonomy is `execute`. Without it the answer is `403` with the
 code `insufficient_scope`, and `details.required` names the missing scope. Pausing, stopping and deleting bots and
 agents works without `trade`.
+The other way round, a token with `trade` alone can move the clock of a replay world. Agents and bots that you have started
+there then do their work as usual, and the agents use tokens of their model.
 
 Whatever its scopes, a token can never change your password, list or end sessions, create other tokens, read or
 change model providers, or use an administrator route.
