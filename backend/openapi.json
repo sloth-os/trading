@@ -2824,6 +2824,144 @@
         "title": "BacktestConfig",
         "type": "object"
       },
+      "BacktestDetailOut": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "description": "Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns and the comparison with the benchmark are null below 20 daily returns.",
+            "title": "Metrics",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "number"
+          },
+          "spec": {
+            "additionalProperties": true,
+            "title": "Spec",
+            "type": "object"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "canceled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "strategy_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Version"
+          },
+          "tries": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TriesOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "strategy_id",
+          "strategy_version",
+          "spec",
+          "config",
+          "status",
+          "progress",
+          "metrics",
+          "error",
+          "job_id",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "tries"
+        ],
+        "title": "BacktestDetailOut",
+        "type": "object"
+      },
       "BacktestIn": {
         "additionalProperties": false,
         "description": "Run a version of a stored strategy (``strategy_id``) or an unsaved ``spec``.",
@@ -6537,6 +6675,46 @@
         "title": "LosingPositionRemarkOut",
         "type": "object"
       },
+      "LuckOut": {
+        "description": "An achieved annual Sharpe ratio beside the one expected from the best of all tries if none had any merit.",
+        "properties": {
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "lucky_sharpe": {
+            "title": "Lucky Sharpe",
+            "type": "number"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "spread": {
+            "enum": [
+              "search",
+              "sampling"
+            ],
+            "title": "Spread",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "sharpe",
+          "lucky_sharpe",
+          "spread"
+        ],
+        "title": "LuckOut",
+        "type": "object"
+      },
       "ManyRoundTripsRemarkOut": {
         "description": "The account has completed many round trips lately, whatever the symbol of this order.",
         "properties": {
@@ -7307,6 +7485,16 @@
             "title": "Trials",
             "type": "array"
           },
+          "tries": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TriesOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "walk_forward": {
             "anyOf": [
               {
@@ -7332,7 +7520,8 @@
           "created_at",
           "started_at",
           "finished_at",
-          "trials"
+          "trials",
+          "tries"
         ],
         "title": "OptimizationDetailOut",
         "type": "object"
@@ -12744,6 +12933,10 @@
             "title": "Tags",
             "type": "array"
           },
+          "tries": {
+            "title": "Tries",
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -12772,6 +12965,7 @@
           "forked_from_id",
           "tags",
           "archived",
+          "tries",
           "created_at",
           "updated_at"
         ],
@@ -12922,6 +13116,10 @@
             "title": "Tags",
             "type": "array"
           },
+          "tries": {
+            "title": "Tries",
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -12950,6 +13148,7 @@
           "forked_from_id",
           "tags",
           "archived",
+          "tries",
           "created_at",
           "updated_at"
         ],
@@ -14717,6 +14916,53 @@
           "estimated"
         ],
         "title": "TrialUsageOut",
+        "type": "object"
+      },
+      "TriesOut": {
+        "description": "How often the strategy had been tried up to this report. Tries do not disappear with their reports.",
+        "properties": {
+          "earlier": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earlier"
+          },
+          "luck": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LuckOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "own": {
+            "title": "Own",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "own",
+          "earlier",
+          "total",
+          "luck",
+          "origin"
+        ],
+        "title": "TriesOut",
         "type": "object"
       },
       "Universe": {
@@ -20925,6 +21171,7 @@
         ]
       },
       "get": {
+        "description": "One backtest. `tries` says how often the strategy had been tried up to this report, and which Sharpe ratio the\nbest of that many worthless strategies would show by luck.",
         "operationId": "get_backtest",
         "parameters": [
           {
@@ -20942,7 +21189,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BacktestOut"
+                  "$ref": "#/components/schemas/BacktestDetailOut"
                 }
               }
             },
@@ -24609,7 +24856,7 @@
         ]
       },
       "get": {
-        "description": "The summary (best parameters, in-sample / out-of-sample table, warnings), every trial and, for a\nwalk-forward analysis, its windows, parameter paths and joined out-of-sample curve.",
+        "description": "The summary (best parameters, in-sample / out-of-sample table, warnings), every trial and, for a\nwalk-forward analysis, its windows, parameter paths and joined out-of-sample curve. `tries` says how often the\nstrategy had been tried up to this report.",
         "operationId": "get_optimization",
         "parameters": [
           {

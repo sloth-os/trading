@@ -149,8 +149,10 @@ class SearchControl:
 
 def run_search(
     spec: dict[str, Any], config: dict[str, Any], data: RunData, workers: int, control: SearchControl
-) -> dict[str, Any]:
+) -> tuple[OptimizationResult | WalkForwardResult, dict[str, Any]]:
     """Run an optimization or a walk-forward analysis, fanning the trials out to ``workers`` processes. Blocking: call in a thread.
+
+    Returns the result and its JSON-ready form.
 
     Raises :class:`~app.quant.BacktestCancelled` when ``control`` asks to stop (cancel or time budget);
     the worker processes are stopped with it.
@@ -180,4 +182,4 @@ def run_search(
         else:
             executor.terminate()
     document: dict[str, Any] = json_safe(result.to_dict())
-    return document
+    return result, document

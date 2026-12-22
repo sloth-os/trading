@@ -45,6 +45,7 @@ from app.quant.runner import (
 )
 from app.quant.spec import BacktestConfig, OptimizationConfig, StrategySpec
 from app.quant.templates import TEMPLATES, Template, get_template, template_catalog
+from app.quant.tries import Luck, luck_among, luck_of_run
 from app.quant.validate import has_errors, validate_spec
 from app.quant.walk_forward import (
     StitchTask,
@@ -66,6 +67,7 @@ __all__ = [
     "EquityCurve",
     "FillRecord",
     "Issue",
+    "Luck",
     "Marker",
     "Metrics",
     "OptimizationConfig",
@@ -96,6 +98,8 @@ __all__ = [
     "expected_proceeds",
     "get_template",
     "has_errors",
+    "luck_among",
+    "luck_of_run",
     "parameter_grid",
     "plan_windows",
     "portfolio_view",

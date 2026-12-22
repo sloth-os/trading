@@ -31,14 +31,13 @@ from app.quant.metrics import (
     MIN_RATIO_RETURNS,
     Metrics,
     SharpeMoments,
-    expected_max_sharpe,
-    psr_from_moments,
     sharpe_moments,
     simple_returns,
 )
 from app.quant.results import BacktestResult, FloatArray, IntArray
 from app.quant.runner import StrategyRunner
 from app.quant.spec import BacktestConfig, OptimizationConfig, ParamRange, StrategySpec
+from app.quant.tries import SearchEvidence
 
 #: Candidates that are also run out of sample and reported side by side.
 TOP_CANDIDATES = 10
@@ -48,6 +47,8 @@ TRIAL_BATCH = 8
 CANCEL_POLL_SECONDS = 0.5
 MAX_VALUES_PER_PARAM = 2000
 FEW_TRADES = 30
+#: Below this Deflated Sharpe Ratio a result is not clearly better than luck.
+CONVINCING = 0.95
 SHORT_SAMPLE_BARS = 5 * 252
 MIN_IN_SAMPLE_BARS = 20
 MIN_OUT_OF_SAMPLE_BARS = 10
@@ -71,6 +72,7 @@ class SegmentStats:
     max_drawdown: float = 0.0
     trades: int = 0
     win_rate: float | None = None
+    periods_per_year: int = 252
     #: Moments of the per-bar returns in excess of the risk-free rate, kept for the Deflated Sharpe Ratio.
     moments: SharpeMoments | None = None
 
@@ -93,6 +95,7 @@ class SegmentStats:
             max_drawdown=m.max_drawdown,
             trades=m.trades,
             win_rate=m.win_rate,
+            periods_per_year=m.periods_per_year,
             moments=sharpe_moments(simple_returns(equity) - risk_free / m.periods_per_year),
         )
 
@@ -157,11 +160,45 @@ class OptimizationResult:
     out_of_sample: tuple[date, date] | None
     #: Benchmark buy-and-hold return per segment, when a benchmark was given.
     benchmark_returns: dict[str, float | None]
-    #: Deflated Sharpe Ratio of the winner: its in-sample Sharpe corrected for the number of trials.
-    deflated_sharpe: float | None
+    #: What the trials say about the winner's in-sample Sharpe ratio.
+    evidence: SearchEvidence
     #: Objective surface when exactly two parameters were searched: ``{x, y, xs, ys, z}``.
     surface: dict[str, Any] | None
-    warnings: tuple[str, ...]
+    #: Remarks on the search and its winner; :attr:`warnings` adds the one on luck.
+    notes: tuple[str, ...]
+
+    @property
+    def tries(self) -> int:
+        return self.evidence.tries
+
+    @property
+    def deflated_sharpe(self) -> float | None:
+        """Deflated Sharpe Ratio of the winner: its in-sample Sharpe corrected for the number of trials."""
+        return self.evidence.deflated_sharpe()
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        return self._warnings(0)
+
+    def _warnings(self, earlier: int) -> tuple[str, ...]:
+        deflated = self.evidence.deflated_sharpe(earlier)
+        if deflated is None or deflated >= CONVINCING:
+            return self.notes
+        before = f", {earlier} of them before this search" if earlier else ""
+        return (
+            *self.notes,
+            f"Deflated Sharpe Ratio {deflated:.2f} (below {CONVINCING:g}): after correcting for "
+            f"{self.evidence.tries + earlier} tries{before}, the best result is not clearly better than luck.",
+        )
+
+    def counted(self, earlier: int) -> dict[str, Any]:
+        """The parts of :meth:`to_dict` that depend on how often the strategy was tried before this search."""
+        deflated, luck = self.evidence.deflated_sharpe(earlier), self.evidence.luck(earlier)
+        return {
+            "deflated_sharpe": _rounded(deflated),
+            "luck": None if luck is None else luck.to_dict(),
+            "warnings": list(self._warnings(earlier)),
+        }
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -177,9 +214,8 @@ class OptimizationResult:
             "benchmark_returns": {
                 name: None if value is None else round(value, 6) for name, value in self.benchmark_returns.items()
             },
-            "deflated_sharpe": None if self.deflated_sharpe is None else round(self.deflated_sharpe, 6),
             "surface": self.surface,
-            "warnings": list(self.warnings),
+            **self.counted(0),
         }
 
 
@@ -371,8 +407,7 @@ def run_optimization(
         progress(1.0)
 
     best = top[0] if top else None
-    deflated = _deflated_sharpe(best, trials)
-    warnings = _diagnostics(best, ranked, grid, method, opt, grid_size, in_bars, deflated)
+    notes = _diagnostics(best, ranked, grid, method, opt, grid_size, in_bars)
     in_window = (in_config.start, in_config.end or in_config.start)
     out_window = None if out_config is None else (out_config.start, out_config.end or out_config.start)
     return OptimizationResult(
@@ -386,9 +421,9 @@ def run_optimization(
         in_sample=in_window,
         out_of_sample=out_window,
         benchmark_returns=_benchmark_returns(benchmark, action_list, in_window, out_window),
-        deflated_sharpe=deflated,
+        evidence=_evidence(best, trials),
         surface=objective_surface(grid, ranked),
-        warnings=tuple(warnings),
+        notes=tuple(notes),
     )
 
 
@@ -510,17 +545,19 @@ def run_tasks[T, R](
 # --------------------------------------------------------------------------------------------------
 
 
-def _deflated_sharpe(best: Trial | None, trials: Sequence[Trial]) -> float | None:
-    """PSR of the winner against the Sharpe ratio expected from the best of that many lucky tries."""
-    if best is None or best.in_sample is None or best.in_sample.moments is None:
-        return None
+def ran(trials: Iterable[Trial]) -> int:
+    """How many of ``trials`` were backtested; an invalid parameter set never ran."""
+    return sum(1 for trial in trials if not trial.error)
+
+
+def _evidence(best: Trial | None, trials: Sequence[Trial]) -> SearchEvidence:
+    winner = None if best is None else best.in_sample
     sharpes = [
         t.in_sample.moments.sharpe for t in trials if t.in_sample is not None and t.in_sample.moments is not None
     ]
-    if len(sharpes) < 2:
-        return None
-    hurdle = expected_max_sharpe(len(sharpes), float(np.var(sharpes, ddof=1)))
-    return psr_from_moments(best.in_sample.moments, hurdle)
+    if winner is None:
+        return SearchEvidence.of(ran(trials), None, 252, sharpes)
+    return SearchEvidence.of(ran(trials), winner.moments, winner.periods_per_year, sharpes)
 
 
 def search_notes(
@@ -559,7 +596,6 @@ def _diagnostics(
     opt: OptimizationConfig,
     grid_size: int,
     in_sample_bars: int,
-    deflated: float | None,
 ) -> list[str]:
     out = search_notes(ranked, grid, method, opt, grid_size, in_sample_bars)
     if best is None or best.in_sample is None:
@@ -605,11 +641,6 @@ def _diagnostics(
                 f"The optimum is a sharp peak: neighbouring parameter sets average {nearby:.2f} against "
                 f"{best.objective:.2f}. Robust strategies do not depend on exact values."
             )
-    if deflated is not None and deflated < 0.95:
-        out.append(
-            f"Deflated Sharpe Ratio {deflated:.2f} (below 0.95): after correcting for {len(ranked)} trials the "
-            "best result is not clearly better than luck."
-        )
     return out
 
 

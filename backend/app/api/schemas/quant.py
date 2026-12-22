@@ -12,10 +12,11 @@ from typing import Any, Literal
 from pydantic import Field, field_validator, model_validator
 
 from app.api.schemas.common import ApiModel, DailyRatio, RequestModel, UtcDateTime
-from app.db.models.quant import Optimization
+from app.db.models.quant import Backtest, Optimization
 from app.quant.metrics import MIN_RATIO_RETURNS
 from app.quant.spec import BacktestConfig, OptimizationConfig
 from app.workbench.optimizations import WALK_FORWARD_REPORT
+from app.workbench.tries import Tries
 
 __all__ = [
     "ArtifactsOut",
@@ -138,6 +139,8 @@ class StrategyOut(ApiModel):
     forked_from_id: int | None
     tags: list[str]
     archived: bool
+    #: Backtests of all versions that ran to a result, those of parameter searches included. Never falls.
+    tries: int
     created_at: UtcDateTime
     updated_at: UtcDateTime
 
@@ -165,6 +168,36 @@ class GalleryStrategyOut(ApiModel):
     version: int
     spec: Spec
     updated_at: UtcDateTime
+
+
+# --- tries ---------------------------------------------------------------------------------------------
+
+
+class LuckOut(ApiModel):
+    """An achieved annual Sharpe ratio beside the one expected from the best of all tries if none had any merit."""
+
+    #: Daily returns behind the ratio; null in the report of a search from before tries were counted, whose
+    #: Deflated Sharpe Ratio corrects for its own parameter sets only.
+    days: int | None
+    sharpe: float
+    lucky_sharpe: float
+    #: Variance across tries: measured among the parameter sets of the ``search``, or the ``sampling`` error of a
+    #: worthless strategy's Sharpe ratio over ``days``.
+    spread: Literal["search", "sampling"]
+
+
+class TriesOut(ApiModel):
+    """How often the strategy had been tried up to this report. Tries do not disappear with their reports."""
+
+    #: Backtests of this report: one, or the parameter sets of a search (times its walk-forward windows).
+    own: int
+    #: Tries before it; null when the report ran on a strategy that was not saved.
+    earlier: int | None
+    total: int
+    #: Null when the report has no Sharpe ratio.
+    luck: LuckOut | None
+    #: Where a forked strategy was taken from (its count began at zero); otherwise empty.
+    origin: str
 
 
 # --- backtests --------------------------------------------------------------------------------------
@@ -206,6 +239,16 @@ class BacktestOut(ApiModel):
     created_at: UtcDateTime
     started_at: UtcDateTime | None
     finished_at: UtcDateTime | None
+
+
+class BacktestDetailOut(BacktestOut):
+    #: Null until the backtest is done.
+    tries: TriesOut | None
+
+    @classmethod
+    def of(cls, row: Backtest, tries: Tries | None) -> BacktestDetailOut:
+        listed = BacktestOut.model_validate(row).model_dump()
+        return cls(**listed, tries=None if tries is None else TriesOut.model_validate(tries))
 
 
 class ArtifactsOut(ApiModel):
@@ -336,11 +379,18 @@ class OptimizationDetailOut(OptimizationOut):
     trials: list[dict[str, Any]]
     #: Windows, parameter paths and the joined out-of-sample curve of a finished walk-forward analysis.
     walk_forward: WalkForwardReportOut | None = None
+    #: Null until the search is done.
+    tries: TriesOut | None
 
     @classmethod
-    def of(cls, row: Optimization) -> OptimizationDetailOut:
+    def of(cls, row: Optimization, tries: Tries | None) -> OptimizationDetailOut:
         listed = OptimizationOut.model_validate(row).model_dump()
-        return cls(**listed, trials=row.trials, walk_forward=row.summary.get(WALK_FORWARD_REPORT))
+        return cls(
+            **listed,
+            trials=row.trials,
+            walk_forward=row.summary.get(WALK_FORWARD_REPORT),
+            tries=None if tries is None else TriesOut.model_validate(tries),
+        )
 
 
 class OptimizationPlanOut(ApiModel):

@@ -254,6 +254,7 @@ class StrategyService:
         source: str,
         note: str,
         forked_from_id: int | None = None,
+        tries: int = 0,
     ) -> Strategy:
         limit = self._settings().max_strategies_per_user
         async with self._db.write_session() as session:
@@ -273,6 +274,7 @@ class StrategyService:
                 visibility=visibility,
                 forked_from_id=forked_from_id,
                 tags=tags,
+                tries=tries,
             )
             session.add(row)
             await session.flush()
@@ -295,8 +297,11 @@ class StrategyService:
         visibility: Visibility = "private",
         source: VersionSource = "user",
         note: str = "",
+        tries: int = 0,
     ) -> SavedStrategy:
-        """Store a new strategy (version 1). Validation errors block; warnings are returned."""
+        """Store a new strategy (version 1). Validation errors block; warnings are returned.
+
+        ``tries`` is how often its rules were tried before, when that is known (see :mod:`app.workbench.tries`)."""
         clean, warnings = await self._checked(spec)
         row = await self._insert(
             user_id,
@@ -307,6 +312,7 @@ class StrategyService:
             visibility=visibility,
             source=source,
             note=note,
+            tries=tries,
         )
         return SavedStrategy(row, warnings)
 
@@ -377,7 +383,9 @@ class StrategyService:
             await session.delete(await self._owned(session, user_id, strategy_id))
 
     async def fork(self, user_id: int, strategy_id: int, *, name: str | None = None) -> SavedStrategy:
-        """Copy an own strategy, or one from the public gallery, into the user's library."""
+        """Copy an own strategy, or one from the public gallery, into the user's library.
+
+        The count of tries of the copy begins at zero; the note of its first version names the original."""
         async with self._db.read_session() as session:
             source = await session.get(Strategy, strategy_id)
             if source is None or (source.user_id != user_id and (source.visibility != "public" or source.archived)):
@@ -390,7 +398,7 @@ class StrategyService:
             tags=list(source.tags),
             visibility="private",
             source="fork",
-            note=f"Forked from strategy {source.id} at version {source.version}.",
+            note=f"Forked from “{source.name}” (strategy {source.id}, version {source.version}).",
             forked_from_id=source.id,
         )
         return SavedStrategy(row)

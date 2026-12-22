@@ -81,8 +81,10 @@ async def get_optimization(
     optimization_id: int, user: Annotated[User, require_scope("read")], optimizations: Optimizations
 ) -> OptimizationDetailOut:
     """The summary (best parameters, in-sample / out-of-sample table, warnings), every trial and, for a
-    walk-forward analysis, its windows, parameter paths and joined out-of-sample curve."""
-    return OptimizationDetailOut.of(await optimizations.get(user.id, optimization_id))
+    walk-forward analysis, its windows, parameter paths and joined out-of-sample curve. `tries` says how often the
+    strategy had been tried up to this report."""
+    row = await optimizations.get(user.id, optimization_id)
+    return OptimizationDetailOut.of(row, await optimizations.tries(row))
 
 
 @router.delete(

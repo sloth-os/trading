@@ -20,12 +20,13 @@ from app.db.session import Database
 from app.jobs.procpool import ProcessCanceled, ProcessCrashed, ProcessRunner, ProcessTimeout, RemoteError
 from app.jobs.runner import JobCanceled, JobContext, JobRunner
 from app.marketdata.api import MarketData
-from app.quant import BacktestConfig, SpecError, StrategyRunner
+from app.quant import BacktestConfig, SpecError, StrategyRunner, luck_of_run
 from app.quant.compiler import require_spec
 from app.sim.accounts import validate_settings
 from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec_in_thread, reconcile_with_job, spec_error
 from app.workbench.data import check_window, load_run_data
 from app.workbench.strategies import StrategyService
+from app.workbench.tries import Tries, count_tries, fork_note
 from app.workbench.workers import backtest_worker
 
 __all__ = [
@@ -221,6 +222,15 @@ class BacktestService:
             row = await self._reconciled(user_id, backtest_id)
         return row
 
+    async def tries(self, row: Backtest) -> Tries | None:
+        """How often the strategy had been tried when this backtest was done (``None`` before)."""
+        if row.status != "done":
+            return None
+        own, earlier = 1, row.earlier_tries
+        async with self._db.read_session() as session:
+            origin = await fork_note(session, row.strategy_id)
+        return Tries(own, earlier, luck_of_run(row.metrics, own + (earlier or 0)), origin)
+
     async def _reconciled(self, user_id: int, backtest_id: int) -> Backtest:
         async with self._db.write_session() as session:
             row = await self._owned(session, user_id, backtest_id)
@@ -397,4 +407,5 @@ class BacktestService:
                 )
             )
             row.metrics = result.get("metrics", {})
+            row.earlier_tries = await count_tries(session, row.strategy_id, 1)
             row.status, row.progress, row.finished_at = "done", 1.0, utcnow()

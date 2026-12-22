@@ -27,8 +27,10 @@ from app.quant import (
     BacktestError,
     OptimizationConfig,
     OptimizationError,
+    OptimizationResult,
     SpecError,
     StrategyRunner,
+    WalkForwardResult,
     WalkForwardTooShort,
     parameter_grid,
     plan_windows,
@@ -40,6 +42,7 @@ from app.workbench.backtests import DATA_SHARE, ProgressWriter, RunFailed, resol
 from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec_in_thread, reconcile_with_job, spec_error
 from app.workbench.data import check_window, load_run_data
 from app.workbench.strategies import SavedStrategy, StrategyService
+from app.workbench.tries import Tries, count_tries, fork_note, luck_of_search
 from app.workbench.workers import SearchControl, run_search
 
 __all__ = ["JOB_KIND", "MAX_POOL_WORKERS", "WALK_FORWARD_REPORT", "OptimizationService", "WalkForwardPlan"]
@@ -213,6 +216,15 @@ class OptimizationService:
             row = await self._reconciled(user_id, optimization_id)
         return row
 
+    async def tries(self, row: Optimization) -> Tries | None:
+        """How often the strategy had been tried when this search was done (``None`` before)."""
+        if row.status != "done":
+            return None
+        async with self._db.read_session() as session:
+            origin = await fork_note(session, row.strategy_id)
+        luck = luck_of_search(row.summary, row.trials, row.own_tries + (row.earlier_tries or 0))
+        return Tries(row.own_tries, row.earlier_tries, luck, origin)
+
     async def _reconciled(self, user_id: int, optimization_id: int) -> Optimization:
         async with self._db.write_session() as session:
             row = await self._owned(session, user_id, optimization_id)
@@ -281,7 +293,7 @@ class OptimizationService:
         ``rank`` picks a trial (0 = best); ``params`` gives explicit values; with neither, the best
         parameters are used. The version is built from the spec the optimization ran on. When the
         optimization is not bound to a strategy of the user (inline spec, strategy deleted), a new
-        strategy is created instead.
+        strategy is created instead, which takes over the tries of the search.
         """
         row = await self.get(user_id, optimization_id)
         if row.status != "done":
@@ -306,7 +318,8 @@ class OptimizationService:
         if row.strategy_id is not None:
             with contextlib.suppress(NotFound):
                 return await self._strategies.add_version(user_id, row.strategy_id, spec, source="optimizer", note=note)
-        return await self._strategies.create(user_id, spec, source="optimizer", note=note)
+        tried = row.own_tries + (row.earlier_tries or 0)
+        return await self._strategies.create(user_id, spec, source="optimizer", note=note, tries=tried)
 
     # ------------------------------------------------------------------ the job
 
@@ -334,7 +347,7 @@ class OptimizationService:
                 await report(DATA_SHARE, "Market data loaded.")
                 control = SearchControl(max(1.0, deadline - loop.time()))
                 workers = min(MAX_POOL_WORKERS, settings.resolved_worker_processes)
-                result = await self._search(job, report, control, spec, config, data, workers)
+                outcome, document = await self._search(job, report, control, spec, config, data, workers)
             except SpecError as exc:
                 raise RunFailed(spec_error(exc).message) from None
             except (OptimizationError, BacktestError) as exc:
@@ -354,12 +367,15 @@ class OptimizationService:
         except Exception:
             await self._close(optimization_id, "failed", "The optimization failed because of an internal error.")
             raise
-        trials = result.pop("trials", [])
-        result["warnings"] = [*result.get("warnings", []), *data.notes]
+        trials = document.pop("trials", [])
         async with self._db.write_session() as session:
             row = await session.get(Optimization, optimization_id)
             if row is not None and row.status == "running":
-                row.summary, row.trials = result, trials
+                row.own_tries = outcome.tries
+                row.earlier_tries = await count_tries(session, row.strategy_id, outcome.tries)
+                counted = outcome.counted(row.earlier_tries or 0)
+                counted["warnings"] = [*counted["warnings"], *data.notes]
+                row.summary, row.trials = {**document, **counted}, trials
                 row.status, row.progress, row.finished_at = "done", 1.0, utcnow()
         return {"optimization_id": optimization_id, "trials": len(trials)}
 
@@ -372,7 +388,7 @@ class OptimizationService:
         config: OptimizationConfig,
         data: Any,
         workers: int,
-    ) -> dict[str, Any]:
+    ) -> tuple[OptimizationResult | WalkForwardResult, dict[str, Any]]:
         """Run the search in a thread and relay its progress and the job's cancel request."""
         search = asyncio.ensure_future(
             asyncio.to_thread(run_search, spec, config.model_dump(mode="json"), data, workers, control)

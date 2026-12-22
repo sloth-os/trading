@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from app.api.deps import Pagination, id_page, rate_limit_user, require_scope
 from app.api.routers.quant import Backtests
 from app.api.schemas.common import Page
-from app.api.schemas.quant import ArtifactsOut, BacktestIn, BacktestOut, RunStatus
+from app.api.schemas.quant import ArtifactsOut, BacktestDetailOut, BacktestIn, BacktestOut, RunStatus
 from app.db.models import User
 from app.workbench.backtests import ARTIFACT_PARTS
 
@@ -51,11 +51,14 @@ async def list_backtests(
     return id_page([BacktestOut.model_validate(row) for row in rows], next_id)
 
 
-@router.get("/{backtest_id}", response_model=BacktestOut)
+@router.get("/{backtest_id}", response_model=BacktestDetailOut)
 async def get_backtest(
     backtest_id: int, user: Annotated[User, require_scope("read")], backtests: Backtests
-) -> BacktestOut:
-    return BacktestOut.model_validate(await backtests.get(user.id, backtest_id))
+) -> BacktestDetailOut:
+    """One backtest. `tries` says how often the strategy had been tried up to this report, and which Sharpe ratio the
+    best of that many worthless strategies would show by luck."""
+    row = await backtests.get(user.id, backtest_id)
+    return BacktestDetailOut.of(row, await backtests.tries(row))
 
 
 @router.delete(

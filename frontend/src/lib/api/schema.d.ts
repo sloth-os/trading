@@ -1313,7 +1313,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Backtest */
+        /**
+         * Get Backtest
+         * @description One backtest. `tries` says how often the strategy had been tried up to this report, and which Sharpe ratio the
+         *     best of that many worthless strategies would show by luck.
+         */
         get: operations["get_backtest"];
         put?: never;
         post?: never;
@@ -2342,7 +2346,8 @@ export interface paths {
         /**
          * Get Optimization
          * @description The summary (best parameters, in-sample / out-of-sample table, warnings), every trial and, for a
-         *     walk-forward analysis, its windows, parameter paths and joined out-of-sample curve.
+         *     walk-forward analysis, its windows, parameter paths and joined out-of-sample curve. `tries` says how often the
+         *     strategy had been tried up to this report.
          */
         get: operations["get_optimization"];
         put?: never;
@@ -3984,6 +3989,53 @@ export interface components {
             /** Symbols */
             symbols?: string[] | null;
         };
+        /** BacktestDetailOut */
+        BacktestDetailOut: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: number;
+            /** Job Id */
+            job_id: number | null;
+            /**
+             * Metrics
+             * @description Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns and the comparison with the benchmark are null below 20 daily returns.
+             */
+            metrics: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+            /** Progress */
+            progress: number;
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "failed" | "canceled";
+            /** Strategy Id */
+            strategy_id: number | null;
+            /** Strategy Version */
+            strategy_version: number | null;
+            tries: components["schemas"]["TriesOut"] | null;
+        };
         /**
          * BacktestIn
          * @description Run a version of a stored strategy (``strategy_id``) or an unsaved ``spec``.
@@ -5349,6 +5401,23 @@ export interface components {
             symbol: string;
         };
         /**
+         * LuckOut
+         * @description An achieved annual Sharpe ratio beside the one expected from the best of all tries if none had any merit.
+         */
+        LuckOut: {
+            /** Days */
+            days: number | null;
+            /** Lucky Sharpe */
+            lucky_sharpe: number;
+            /** Sharpe */
+            sharpe: number;
+            /**
+             * Spread
+             * @enum {string}
+             */
+            spread: "search" | "sampling";
+        };
+        /**
          * ManyRoundTripsRemarkOut
          * @description The account has completed many round trips lately, whatever the symbol of this order.
          */
@@ -5657,6 +5726,7 @@ export interface components {
             trials: {
                 [key: string]: unknown;
             }[];
+            tries: components["schemas"]["TriesOut"] | null;
             walk_forward?: components["schemas"]["WalkForwardReportOut"] | null;
         };
         /** OptimizationIn */
@@ -7419,6 +7489,8 @@ export interface components {
             };
             /** Tags */
             tags: string[];
+            /** Tries */
+            tries: number;
             /**
              * Updated At
              * Format: date-time
@@ -7479,6 +7551,8 @@ export interface components {
             };
             /** Tags */
             tags: string[];
+            /** Tries */
+            tries: number;
             /**
              * Updated At
              * Format: date-time
@@ -8111,6 +8185,21 @@ export interface components {
             runs: number;
             /** Total Tokens */
             total_tokens: number;
+        };
+        /**
+         * TriesOut
+         * @description How often the strategy had been tried up to this report. Tries do not disappear with their reports.
+         */
+        TriesOut: {
+            /** Earlier */
+            earlier: number | null;
+            luck: components["schemas"]["LuckOut"] | null;
+            /** Origin */
+            origin: string;
+            /** Own */
+            own: number;
+            /** Total */
+            total: number;
         };
         /**
          * Universe
@@ -11916,7 +12005,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BacktestOut"];
+                    "application/json": components["schemas"]["BacktestDetailOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

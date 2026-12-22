@@ -42,6 +42,7 @@ from app.quant.optimize import (
     objective_surface,
     parameter_grid,
     parameter_sets,
+    ran,
     rank_trials,
     run_tasks,
     run_trial_batch,
@@ -51,6 +52,7 @@ from app.quant.optimize import (
 from app.quant.results import BacktestResult, EquityCurve, FloatArray
 from app.quant.runner import StrategyRunner
 from app.quant.spec import BacktestConfig, OptimizationConfig, StrategySpec, WalkForward
+from app.quant.tries import luck_of_run
 
 #: Fewer windows than this say little about how the search does in different markets.
 FEW_WINDOWS = 5
@@ -188,6 +190,8 @@ class WalkForwardResult:
     ranges: dict[str, list[float]]
     options: WalkForward
     trials_per_window: int
+    #: Backtests of parameter sets in all windows (invalid sets never ran).
+    tries: int
     windows: tuple[WalkForwardWindow, ...]
     unused_bars: int
     #: The out-of-sample account, from the close before the first test session to the last test session.
@@ -211,6 +215,11 @@ class WalkForwardResult:
         best = self.windows[-1].best
         return None if best is None else dict(best.params)
 
+    def counted(self, earlier: int) -> dict[str, Any]:
+        """The parts of :meth:`to_dict` that depend on how often the strategy was tried before this analysis."""
+        luck = luck_of_run(self.metrics.to_dict(), self.tries + earlier)
+        return {"luck": None if luck is None else luck.to_dict(), "warnings": list(self.warnings)}
+
     def to_dict(self) -> dict[str, Any]:
         """The layout of an optimization result, with ``walk_forward`` (the key figures) and
         ``walk_forward_report`` (windows, parameter paths, metrics and curve) in addition."""
@@ -228,7 +237,7 @@ class WalkForwardResult:
             "benchmark_returns": {"out_of_sample": _rounded(self.benchmark_return)},
             "deflated_sharpe": None,
             "surface": objective_surface(self.ranges, self.last_search),
-            "warnings": list(self.warnings),
+            **self.counted(0),
             "walk_forward": {
                 "windows": len(self.windows),
                 "trials_per_window": self.trials_per_window,
@@ -380,6 +389,7 @@ def run_walk_forward(
         ranges=grid,
         options=opt.walk_forward,
         trials_per_window=len(param_sets),
+        tries=sum(ran(trials) for trials in searches),
         windows=tuple(windows),
         unused_bars=plan.unused_bars,
         curve=stitched.equity,
