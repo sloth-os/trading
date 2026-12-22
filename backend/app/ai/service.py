@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -124,6 +125,13 @@ class _Ledger:
     failure: tuple[UsageStatus, str] | None = None
     #: The failure is a verdict on results already collected, not a request of its own.
     failure_is_verdict: bool = False
+    #: Set on a shared provider: told about the tokens of every answer.
+    on_tokens: Callable[[int], None] | None = None
+
+    def add(self, result: LLMResult) -> None:
+        self.results.append(result)
+        if self.on_tokens is not None:
+            self.on_tokens(result.usage.total)
 
 
 class LLMService:
@@ -248,6 +256,8 @@ class LLMService:
     async def _session(self, call: ModelCall) -> AsyncIterator[tuple[LLMClient, _Ledger, QuotaStatus | None]]:
         """Account and quota check, slot, client; usage rows and learned flags are written when the block ends."""
         ledger = _Ledger()
+        if call.provider.metered:
+            ledger.on_tokens = functools.partial(self.meter.note_received, call.user_id)
         async with self._admitted(call):
             # After the wait: calls that held the slots meanwhile have used up some of the allowance.
             quota = await self.meter.check_quota(call.user_id) if call.provider.metered else None
@@ -277,7 +287,11 @@ class LLMService:
                 await asyncio.shield(self._settle(call, client, ledger))
 
     async def _settle(self, call: ModelCall, client: LLMClient, ledger: _Ledger) -> None:
-        await self.meter.record(self._rows(call, ledger, client.unfinished_usage()))
+        try:
+            await self.meter.record(self._rows(call, ledger, client.unfinished_usage()))
+        finally:
+            if call.provider.metered:
+                self.meter.note_recorded(call.user_id, sum(result.usage.total for result in ledger.results))
         await self.providers.record_learned(call.provider.provider_id, client.learned_capabilities())
 
     # ------------------------------------------------------------------ flows
@@ -287,7 +301,7 @@ class LLMService:
         the 429 errors of the meter."""
         async with self._session(call) as (client, ledger, _quota):
             result = await client.complete(request, on_event=on_event)
-            ledger.results.append(result)
+            ledger.add(result)
             return result
 
     async def structured[M: BaseModel](
@@ -310,7 +324,7 @@ class LLMService:
                 max_repairs=max_repairs,
                 on_event=on_event,
                 check=check,
-                on_result=ledger.results.append,
+                on_result=ledger.add,
             )
 
     async def tool_loop(
@@ -335,28 +349,25 @@ class LLMService:
         """One tool-using turn (:class:`app.llm.toolloop.ToolLoop`); with ``suspension`` a suspended turn
         is continued. Provider failures do not raise: they end the turn with ``LoopStop.ERROR``.
 
-        On a shared system provider the turn's token budget is capped by what is left of today's
-        allowance. When the calling task is cancelled, ``on_snapshot`` receives the well-formed partial
+        On a shared system provider the turn also ends when today's allowance is used up, by this turn or
+        by others of the same user that run beside it. When the calling task is cancelled, ``on_snapshot`` receives the well-formed partial
         turn before the cancellation propagates.
         """
         async with self._session(call) as (client, ledger, quota):
-            effective = limits or LoopLimits()
-            if quota is not None and quota.remaining is not None:
-                budget = quota.remaining
-                if effective.max_total_tokens is not None:
-                    budget = min(budget, effective.max_total_tokens)
-                effective = dataclasses.replace(effective, max_total_tokens=budget)
+            remaining = None if quota is None else quota.remaining
+            end = None if remaining is None else self.meter.received(call.user_id) + remaining
             loop = ToolLoop(
                 client,
                 system=system,
                 messages=messages,
                 tools=tools,
                 execute=execute,
-                limits=effective,
+                limits=limits or LoopLimits(),
+                exhausted=lambda: end is not None and self.meter.received(call.user_id) >= end,
                 on_event=on_event,
                 should_cancel=should_cancel,
                 on_tool=on_tool,
-                on_result=ledger.results.append,
+                on_result=ledger.add,
                 max_output_tokens=max_output_tokens,
                 effort=effort,
                 temperature=temperature,

@@ -190,6 +190,9 @@ class UsageMeter:
         self._settings = settings_provider
         self._clock = clock
         self._active: dict[int, int] = {}
+        #: Tokens of answers from shared providers since the start, by user, and those of them that have ledger rows.
+        self._received: dict[int, int] = {}
+        self._recorded: dict[int, int] = {}
         self._changed = asyncio.Condition()
 
     # ------------------------------------------------------------------ concurrency
@@ -245,8 +248,21 @@ class UsageMeter:
             if await session.scalar(select(User.status).where(User.id == user_id)) != "active":
                 raise AccountDisabled()
 
+    def received(self, user_id: int) -> int:
+        """Tokens of the answers the user got from shared providers since the start of the process."""
+        return self._received.get(user_id, 0)
+
+    def note_received(self, user_id: int, tokens: int) -> None:
+        """Count the tokens of an answer at once: its ledger row follows when the whole call has ended."""
+        self._received[user_id] = self._received.get(user_id, 0) + tokens
+
+    def note_recorded(self, user_id: int, tokens: int) -> None:
+        """Tokens given to :meth:`note_received` are in the ledger now."""
+        self._recorded[user_id] = self._recorded.get(user_id, 0) + tokens
+
     async def quota(self, user_id: int) -> QuotaStatus:
-        """Tokens used today (UTC) on shared system providers against the user's allowance."""
+        """Tokens used today (UTC) on shared system providers against the user's allowance, with those of calls
+        that are still running."""
         now = self._clock()
         start = _day_start(now)
         async with self._db.read_session() as session:
@@ -257,7 +273,8 @@ class UsageMeter:
                 )
             )
         limit = _allowance(personal, self._settings().llm_default_daily_token_limit)
-        return QuotaStatus(limit=limit, used=int(used or 0), resets_at=start + timedelta(days=1))
+        running = self.received(user_id) - self._recorded.get(user_id, 0)
+        return QuotaStatus(limit=limit, used=int(used or 0) + running, resets_at=start + timedelta(days=1))
 
     async def check_quota(self, user_id: int) -> QuotaStatus:
         """Raise 429 ``llm_quota_exceeded`` when today's allowance on shared providers is used up."""

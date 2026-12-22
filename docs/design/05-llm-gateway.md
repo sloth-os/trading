@@ -30,7 +30,8 @@ that operator-side settings can never leak into requests to user-chosen hosts).
 1. the provider named by the feature call (thread, agent or request), if the user may use it;
 2. the user's default provider;
 3. a **shared system provider** configured by an administrator (usable, never readable, by every user and
-   metered against a daily token allowance);
+   metered against a daily token allowance: every answer counts at once, and turns of one user that run at the same time
+   draw on the same rest, so that at most the requests under way go beyond it);
 4. the demo provider, when enabled (`SQ_DEMO_LLM_ENABLED`);
 5. otherwise `409 no_llm_provider`.
 

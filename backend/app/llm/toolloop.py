@@ -316,6 +316,7 @@ class ToolLoop:
         tools: Sequence[ToolSpec],
         execute: ToolExecutor,
         limits: LoopLimits = LoopLimits(),
+        exhausted: Callable[[], bool] | None = None,
         on_event: EventSink | None = None,
         should_cancel: Callable[[], bool] | None = None,
         on_tool: Callable[[ToolCallRecord], None] | None = None,
@@ -326,6 +327,7 @@ class ToolLoop:
         suspension: LoopSuspension | None = None,
         resolved: Mapping[str, ToolOutcome] | None = None,
     ) -> None:
+        """``exhausted``: whether a budget shared with other turns is used up; asked before every request."""
         names = [tool.name for tool in tools]
         if len(set(names)) != len(names):
             raise ValueError("tool names must be unique")
@@ -341,6 +343,7 @@ class ToolLoop:
         self._specs = {tool.name: tool for tool in tools}
         self._execute = execute
         self._limits = limits
+        self._exhausted = exhausted
         self._on_event = on_event
         self._should_cancel = should_cancel
         self._on_tool = on_tool
@@ -470,6 +473,8 @@ class ToolLoop:
             return LoopStop.STEP_LIMIT
         budget = self._limits.max_total_tokens
         if budget is not None and self._usage.total >= budget:
+            return LoopStop.BUDGET
+        if self._exhausted is not None and self._exhausted():
             return LoopStop.BUDGET
         return None
 

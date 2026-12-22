@@ -231,3 +231,47 @@ async def test_tool_loop_is_metered_per_request_and_bounded_by_the_allowance(sta
     assert executed == ["ping"]
     rows = await stack.usage_rows()
     assert len(rows) == len(result.model_results) and all(row.shared and row.feature == "chat" for row in rows)
+
+
+@pytest.mark.settings(llm_max_concurrency_per_user=2, llm_default_daily_token_limit=3000)
+async def test_parallel_tool_loops_share_what_is_left_of_the_allowance(stack: AIStack, alice: int) -> None:
+    """Two runs at the same time must not each spend all that was left when they began."""
+    await stack.add_provider(None, name="Shared", shared=True)
+    tool = ToolSpec(
+        name="ping",
+        description="ping",
+        input_schema={"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+    )
+    step = ScriptStep(tool_calls=[("ping", {})], usage=Usage(input_tokens=300), delay_s=0.02)
+
+    async def execute(_call: ToolCallPart) -> ToolOutcome:
+        return ToolOutcome.of({})
+
+    async def turn() -> LoopStop:
+        call = await stack.llm.begin(alice, "agent")
+        result = await stack.llm.tool_loop(
+            call,
+            system="[feature: chat]",
+            messages=[Message.user("go")],
+            tools=[tool],
+            execute=execute,
+            limits=LoopLimits(max_steps=20, summarize_on_limit=False),
+        )
+        return result.stop_reason
+
+    stack.factory.script(*[step] * 20)
+    first = asyncio.create_task(turn())
+    for _ in range(5000):
+        if stack.factory.clients:
+            break
+        await asyncio.sleep(0.001)
+    stack.factory.script(*[step] * 20)
+    for _ in range(5000):
+        if len(stack.factory.clients[0].requests) >= 4:
+            break
+        await asyncio.sleep(0.001)
+    assert (await stack.meter.quota(alice)).used >= 900, "tokens count from the answer on, not from the end of the turn"
+    stops = await asyncio.gather(first, turn())
+    assert stops == [LoopStop.BUDGET, LoopStop.BUDGET]
+    # Each of the two may have had one request under way when the allowance was used up.
+    assert 3000 <= (await stack.meter.quota(alice)).used <= 3000 + 300
