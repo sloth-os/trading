@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import ensure_utc
@@ -102,13 +102,23 @@ async def already_applied(session: AsyncSession, account_id: int, ref_type: str,
     )
 
 
-async def split_marks(session: AsyncSession, account_id: int) -> list[SplitMark]:
-    """The splits applied to the account, oldest first."""
-    rows = await session.execute(
-        select(CashTransaction.ref_id, CashTransaction.ts, CashTransaction.memo)
-        .where(CashTransaction.account_id == account_id, CashTransaction.ref_type == SPLIT_REF_TYPE)
-        .order_by(CashTransaction.ts, CashTransaction.id)
+async def split_marks(session: AsyncSession, account_id: int, *, newest: int | None = None) -> list[SplitMark]:
+    """The splits applied to the account, oldest first; with ``newest`` only those among that many rows at the end of
+    the ledger."""
+    query = select(CashTransaction.ref_id, CashTransaction.ts, CashTransaction.memo).where(
+        CashTransaction.account_id == account_id, CashTransaction.ref_type == SPLIT_REF_TYPE
     )
+    if newest is not None:
+        oldest = (
+            select(CashTransaction.id)
+            .where(CashTransaction.account_id == account_id)
+            .order_by(CashTransaction.id.desc())
+            .offset(newest - 1)
+            .limit(1)
+            .scalar_subquery()
+        )
+        query = query.where(CashTransaction.id >= func.coalesce(oldest, 0))
+    rows = await session.execute(query.order_by(CashTransaction.ts, CashTransaction.id))
     marks = []
     for ref_id, ts, memo in rows:
         figures = _SPLIT_FIGURES.search(memo)

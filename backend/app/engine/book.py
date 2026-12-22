@@ -193,7 +193,7 @@ def _children(state: AccountState, parent: Order) -> list[Order]:
     return [o for o in state.orders.values() if o.parent_order_id == parent.id]
 
 
-def _working_qty(
+def working_qty(
     state: AccountState, symbol: str, side: Side, price: Decimal, *, with_reduce_only: bool = False
 ) -> Decimal:
     """Quantity still to trade by the working orders on one side of a symbol. Amount orders count at ``price``.
@@ -371,13 +371,13 @@ def submit_order(
     else:
         if state.margin_call_since_ts is not None:
             reducible = max(ZERO, -held) if buy else max(ZERO, held)
-            working = _working_qty(state, order.symbol, order.side, ref_price, with_reduce_only=True)
+            working = working_qty(state, order.symbol, order.side, ref_price, with_reduce_only=True)
             if est_qty > reducible - working:
                 return reject(RejectReason.MARGIN_CALL)
             # The position may have shrunk (a forced liquidation), or an amount may buy more, when it fills.
             order.reduce_only = True
         if not buy:
-            available = max(ZERO, held) - _working_qty(state, order.symbol, Side.SELL, ref_price)
+            available = max(ZERO, held) - working_qty(state, order.symbol, Side.SELL, ref_price)
             if est_qty > available:
                 short_error = can_short(state, instrument)
                 if short_error is not None:

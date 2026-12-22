@@ -91,8 +91,8 @@ async def test_a_private_competition_from_the_code_to_the_final_standings(
     late = await carol.post(f"{API}/competitions/join", json={"code": code})
     assert (late.status_code, late.json()["error"]["code"]) == (409, "competition_started")
 
-    await submit(user_client, mine["account_id"], qty="100")
-    await submit(other_client, theirs["account_id"], qty="300")
+    await submit(user_client, mine["account_id"], qty="10")
+    await submit(other_client, theirs["account_id"], qty="30")
     resting = await submit(other_client, theirs["account_id"], type="limit", limit_price="1.00", tif="gtc")
     await step(user_client, world_id, 4)
     standings = await _standings(other_client, created["id"])
@@ -137,7 +137,7 @@ async def test_the_result_of_a_deleted_member_stays_without_the_name(
     await join(user_client, created["id"])
     joined = await join(other_client, created["id"])
     await step(user_client, created["world_id"])
-    await submit(other_client, joined["account_id"], qty="300")
+    await submit(other_client, joined["account_id"], qty="30")
     await step(user_client, created["world_id"], 50)
 
     async def stored() -> dict[bool, dict[str, Any]]:

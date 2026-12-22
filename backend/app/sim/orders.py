@@ -45,6 +45,7 @@ from app.sim.access import AccountContext, account_row, announce, mutation, open
 from app.sim.competition_rules import CompetitionRules, OrderLimit, order_limit, refusal
 from app.sim.deps import SimDeps
 from app.sim.mapping import LoadedAccount, load_state, persist
+from app.sim.remarks import Remark, recent_trading, remarks_for
 from app.sim.snapshots import RoundTrip, round_trips
 
 __all__ = [
@@ -190,6 +191,8 @@ class OrderPreview:
     warnings: list[str] = field(default_factory=list)
     #: ``None`` where no such rule applies to the order.
     position_limit: PositionLimit | None = None
+    #: Factual remarks on the order, the most relevant first (only when asked for).
+    remarks: list[Remark] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -348,8 +351,11 @@ class OrderService:
 
     # ------------------------------------------------------------------ preview and submit
 
-    async def preview(self, user_id: int, account_id: int, request: OrderRequest) -> OrderPreview:
-        """Validate the order and estimate its cost, fee and buying-power effect without writing."""
+    async def preview(
+        self, user_id: int, account_id: int, request: OrderRequest, *, with_remarks: bool = False
+    ) -> OrderPreview:
+        """Validate the order and estimate its cost, fee and buying-power effect without writing.
+        ``with_remarks`` adds what :mod:`app.sim.remarks` has to say about an acceptable order."""
         context = await open_account(self._deps, user_id, account_id)
         prepared = await self._prepare(context, request)
         async with self._deps.db.read_session() as session:
@@ -394,6 +400,11 @@ class OrderService:
             executes = "next_bar"
         if state.margin_call_since_ts is not None:
             warnings.append("The account is in a margin call.")
+        remarks: list[Remark] = []
+        if with_remarks and accepted and prepared.ref_price is not None:
+            async with self._deps.db.read_session() as session:
+                recent = await recent_trading(session, account_id, state, context.market.calendar, view.now)
+            remarks = remarks_for(state, req, prepared.instrument, prepared.ref_price, context.marks, view.now, recent)
         return OrderPreview(
             accepted=accepted,
             reject_reason="" if accepted else order.reject_reason,
@@ -410,6 +421,7 @@ class OrderService:
             executes=executes,
             warnings=warnings,
             position_limit=self._position_limit(context, limit),
+            remarks=remarks,
         )
 
     @staticmethod

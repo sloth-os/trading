@@ -6,6 +6,8 @@ import re
 from decimal import Decimal
 from typing import Any
 
+import pytest
+
 from tests.conftest import API, ApiClient
 from tests.integration.api_sim.support import SYMBOL, create_account, create_world, replay_account, step, submit
 
@@ -268,3 +270,27 @@ async def test_world_controls(user_client: ApiClient) -> None:
     assert invalid.status_code == 422 and invalid.json()["error"]["code"] == "invalid_start"
     deleted = await user_client.delete(base)
     assert deleted.status_code == 200 and (await user_client.get(base)).status_code == 404
+
+
+async def test_remarks_in_the_preview_until_the_user_switches_them_off(user_client: ApiClient) -> None:
+    _, account = await replay_account(user_client)
+    path = f"{API}/accounts/{account['id']}"
+    body = {"symbol": SYMBOL, "side": "buy", "notional": "50000"}
+
+    async def remarks() -> list[dict[str, Any]]:
+        response = await user_client.post(f"{path}/orders/preview", json=body)
+        assert response.status_code == 200 and response.json()["position_limit"] is None, response.text
+        found: list[dict[str, Any]] = response.json()["remarks"]
+        return found
+
+    [remark] = await remarks()
+    assert (remark["kind"], remark["symbol"], remark["threshold"]) == ("concentration", SYMBOL, 0.2)
+    assert remark["share"] == pytest.approx(0.5, abs=1e-6)
+    for value, expected in ((False, 0), (None, 1)):
+        stored = await user_client.patch(f"{API}/auth/me", json={"settings": {"order_remarks": value}})
+        assert stored.status_code == 200
+        assert len(await remarks()) == expected
+
+    habits = (await user_client.get(f"{path}/habits")).json()
+    assert (habits["minimum"], habits["closed"], habits["largest"], habits["turnover"]) == (20, 0, None, None)
+    assert habits["complete"] and habits["since_ts"] is None and habits["traded_value"] == "0"

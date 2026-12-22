@@ -29,6 +29,7 @@ __all__ = [
     "EquityCurveOut",
     "EquityPointOut",
     "FillOut",
+    "HabitsOut",
     "LeaderboardEntryOut",
     "LeaderboardOut",
     "LedgerEntryOut",
@@ -39,6 +40,7 @@ __all__ = [
     "OrderLegOut",
     "OrderOut",
     "OrderPreviewOut",
+    "OrderRemarkOut",
     "OrderReplaceIn",
     "PerformanceOut",
     "PlayIn",
@@ -398,6 +400,59 @@ class PositionLimitOut(ApiModel):
     max_qty: DecimalStr
 
 
+class ConcentrationRemarkOut(ApiModel):
+    """With this order and the working ones the position is a large part of the account."""
+
+    kind: Literal["concentration"]
+    symbol: str
+    #: Fractions of the equity: the position, and the share from which on it is remarked for this instrument.
+    share: float
+    threshold: float
+
+
+class LosingPositionRemarkOut(ApiModel):
+    """The order enlarges a position that stands at a loss."""
+
+    kind: Literal["losing_position"]
+    symbol: str
+    #: Loss relative to the average cost, a positive fraction.
+    loss: float
+    avg_cost: DecimalStr
+    price: DecimalStr
+
+
+class WinnerSoldRemarkOut(ApiModel):
+    """The order reduces a winner while a loser has been held much longer."""
+
+    kind: Literal["winner_sold"]
+    symbol: str
+    gain: float
+    held_days: int
+    loser_symbol: str
+    loser_loss: float
+    loser_held_days: int
+
+
+class ManyRoundTripsRemarkOut(ApiModel):
+    """The account has completed many round trips lately, whatever the symbol of this order."""
+
+    kind: Literal["many_round_trips"]
+    symbol: None
+    sessions: int
+    round_trips: int
+    #: There were more executions than are looked at: the figures are lower bounds.
+    at_least: bool
+    #: Commissions and slippage, and their share of the present equity.
+    costs: DecimalStr
+    costs_pct: float
+
+
+OrderRemarkOut = Annotated[
+    ConcentrationRemarkOut | LosingPositionRemarkOut | WinnerSoldRemarkOut | ManyRoundTripsRemarkOut,
+    Field(discriminator="kind"),
+]
+
+
 class OrderPreviewOut(ApiModel):
     #: False when the simulator would reject the order; see ``reject_reason``.
     accepted: bool
@@ -417,6 +472,9 @@ class OrderPreviewOut(ApiModel):
     warnings: list[str]
     #: ``null`` where no such rule applies to the order.
     position_limit: PositionLimitOut | None
+    #: Facts about the account that bear on this order, the most relevant first; none while the user has switched
+    #: them off (preference ``order_remarks``).
+    remarks: list[OrderRemarkOut]
 
 
 class CanceledOut(ApiModel):
@@ -520,6 +578,45 @@ class PerformanceOut(ApiModel):
     timestamps: list[UtcDateTime]
     #: Time-weighted growth of one unit at each timestamp.
     curve: list[float]
+
+
+class LargestPositionOut(ApiModel):
+    symbol: str
+    #: Absolute market value, and its share of the equity (``null`` without equity).
+    value: DecimalStr
+    share: float | None
+
+
+class HabitsOut(ApiModel):
+    """How an account trades. Counts and sums are always given; the other figures are ``null`` until enough round trips
+    (``minimum``) are closed, the two shares also while they rest on fewer winners or losers than that."""
+
+    account_id: int
+    minimum: int
+    #: The first execution considered, and whether it is the first one of the account.
+    since_ts: UtcDateTime | None
+    complete: bool
+    executions: int
+    #: Closed round trips, and those that ended with a gain or a loss after commissions.
+    closed: int
+    winners: int
+    losers: int
+    #: Open positions that stand at a gain or a loss.
+    open_winners: int
+    open_losers: int
+    largest: LargestPositionOut | None
+    #: Value of all purchases and sales; commissions and slippage.
+    traded_value: DecimalStr
+    costs: DecimalStr
+    #: Both relative to the average equity of the period.
+    turnover: float | None
+    costs_pct: float | None
+    #: Median holding time.
+    winners_held_days: float | None
+    losers_held_days: float | None
+    #: Closed winners out of all winners, closed and open; the same for losers.
+    gains_realized: float | None
+    losses_realized: float | None
 
 
 # --- leaderboard ------------------------------------------------------------------------------------

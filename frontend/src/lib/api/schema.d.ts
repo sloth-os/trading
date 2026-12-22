@@ -116,6 +116,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/accounts/{account_id}/habits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Habits
+         * @description How the account trades: largest position, turnover and costs, holding times of winners and losers, and the share
+         *     of each that was realized. From the newest 5,000 executions; for the owner only.
+         */
+        get: operations["get_habits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/accounts/{account_id}/ledger": {
         parameters: {
             query?: never;
@@ -181,7 +202,9 @@ export interface paths {
          * Preview Order
          * @description Validate an order and estimate its price, fee and effect on cash and buying power. Nothing is stored.
          *
-         *     A would-be rejection answers 200 with `accepted: false` and the simulator's `reject_reason`.
+         *     A would-be rejection answers 200 with `accepted: false` and the simulator's `reject_reason`. On accounts of a
+         *     competition with a largest position, `position_limit` says what it leaves. `remarks` are facts about the account
+         *     that bear on an acceptable order; the preference `order_remarks: false` switches them off.
          */
         post: operations["preview_order"];
         delete?: never;
@@ -1434,8 +1457,10 @@ export interface paths {
         };
         /**
          * Get Competition Standings
-         * @description The ranking by return on the starting cash, for members, the organizer and administrators.
+         * @description The ranking for members, the organizer and administrators: by return on the starting cash, or by the difference
+         *     between that return and the benchmark's since the member's own start (`rules.rank_by`).
          *
+         *     Members with fewer executed orders than `rules.min_trades` follow the others without a rank, then those who left.
          *     Positions and orders of others are never part of it.
          */
         get: operations["get_competition_standings"];
@@ -1556,7 +1581,7 @@ export interface paths {
         };
         /**
          * Get Health
-         * @description Liveness plus a database round trip.
+         * @description Liveness plus a database round trip. The data sources are named, but do not decide.
          */
         get: operations["get_health"];
         put?: never;
@@ -3912,8 +3937,23 @@ export interface components {
              * @enum {string}
              */
             market: "live" | "history" | "generated";
+            /** Max Position Pct */
+            max_position_pct?: string | null;
+            /** Min Price */
+            min_price?: string | null;
+            /**
+             * Min Trades
+             * @default 0
+             */
+            min_trades: number;
             /** Name */
             name: string;
+            /**
+             * Rank By
+             * @default return
+             * @enum {string}
+             */
+            rank_by: "return" | "excess_return";
             /** Settings */
             settings?: {
                 [key: string]: unknown;
@@ -4100,6 +4140,17 @@ export interface components {
             allow_bots: boolean;
             /** Late Join */
             late_join: boolean;
+            /** Max Position Pct */
+            max_position_pct: number | null;
+            /** Min Price */
+            min_price: string | null;
+            /** Min Trades */
+            min_trades: number;
+            /**
+             * Rank By
+             * @enum {string}
+             */
+            rank_by: "return" | "excess_return";
             /** Settings */
             settings: {
                 [key: string]: unknown;
@@ -4119,6 +4170,8 @@ export interface components {
              * @example 1250.00
              */
             equity: string;
+            /** Excess Return */
+            excess_return: number | null;
             /** Is Me */
             is_me: boolean;
             /** Max Drawdown */
@@ -4131,6 +4184,10 @@ export interface components {
             return_pct: number;
             /** Trades */
             trades: number;
+            /** Trades Missing */
+            trades_missing: number;
+            /** Unranked */
+            unranked: ("withdrawn" | "too_few_trades") | null;
             /** Withdrawn */
             withdrawn: boolean;
         };
@@ -4141,12 +4198,19 @@ export interface components {
              * Format: date-time
              */
             as_of_ts: string;
+            /** Benchmark */
+            benchmark: string;
             /** Entries */
             entries: components["schemas"]["CompetitionStandingOut"][];
             /** Final */
             final: boolean;
             /** Lines */
             lines: components["schemas"]["CompetitionLineOut"][];
+            /**
+             * Ranked By
+             * @enum {string}
+             */
+            ranked_by: "return" | "excess_return";
             /**
              * State
              * @enum {string}
@@ -4166,6 +4230,23 @@ export interface components {
             name?: string | null;
             /** Start At */
             start_at?: string | null;
+        };
+        /**
+         * ConcentrationRemarkOut
+         * @description With this order and the working ones the position is a large part of the account.
+         */
+        ConcentrationRemarkOut: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "concentration";
+            /** Share */
+            share: number;
+            /** Symbol */
+            symbol: string;
+            /** Threshold */
+            threshold: number;
         };
         /** ConnectionOut */
         ConnectionOut: {
@@ -4483,6 +4564,56 @@ export interface components {
             /** Version */
             version: number;
         };
+        /**
+         * HabitsOut
+         * @description How an account trades. Counts and sums are always given; the other figures are ``null`` until enough round trips
+         *     (``minimum``) are closed, the two shares also while they rest on fewer winners or losers than that.
+         */
+        HabitsOut: {
+            /** Account Id */
+            account_id: number;
+            /** Closed */
+            closed: number;
+            /** Complete */
+            complete: boolean;
+            /**
+             * Costs
+             * @example 1250.00
+             */
+            costs: string;
+            /** Costs Pct */
+            costs_pct: number | null;
+            /** Executions */
+            executions: number;
+            /** Gains Realized */
+            gains_realized: number | null;
+            largest: components["schemas"]["LargestPositionOut"] | null;
+            /** Losers */
+            losers: number;
+            /** Losers Held Days */
+            losers_held_days: number | null;
+            /** Losses Realized */
+            losses_realized: number | null;
+            /** Minimum */
+            minimum: number;
+            /** Open Losers */
+            open_losers: number;
+            /** Open Winners */
+            open_winners: number;
+            /** Since Ts */
+            since_ts: string | null;
+            /**
+             * Traded Value
+             * @example 1250.00
+             */
+            traded_value: string;
+            /** Turnover */
+            turnover: number | null;
+            /** Winners */
+            winners: number;
+            /** Winners Held Days */
+            winners_held_days: number | null;
+        };
         /** HealthOut */
         HealthOut: {
             /**
@@ -4490,6 +4621,11 @@ export interface components {
              * @constant
              */
             database: "ok";
+            /**
+             * Market Data
+             * @description The data mode, as in `GET /meta`. `connecting` is healthy.
+             */
+            market_data: string;
             /**
              * Status
              * @constant
@@ -4712,6 +4848,18 @@ export interface components {
             /** Join Code */
             join_code: string;
         };
+        /** LargestPositionOut */
+        LargestPositionOut: {
+            /** Share */
+            share: number | null;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Value
+             * @example 1250.00
+             */
+            value: string;
+        };
         /** LeaderboardEntryOut */
         LeaderboardEntryOut: {
             /** Account Id */
@@ -4802,6 +4950,57 @@ export interface components {
             username: string;
         };
         /**
+         * LosingPositionRemarkOut
+         * @description The order enlarges a position that stands at a loss.
+         */
+        LosingPositionRemarkOut: {
+            /**
+             * Avg Cost
+             * @example 1250.00
+             */
+            avg_cost: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "losing_position";
+            /** Loss */
+            loss: number;
+            /**
+             * Price
+             * @example 1250.00
+             */
+            price: string;
+            /** Symbol */
+            symbol: string;
+        };
+        /**
+         * ManyRoundTripsRemarkOut
+         * @description The account has completed many round trips lately, whatever the symbol of this order.
+         */
+        ManyRoundTripsRemarkOut: {
+            /** At Least */
+            at_least: boolean;
+            /**
+             * Costs
+             * @example 1250.00
+             */
+            costs: string;
+            /** Costs Pct */
+            costs_pct: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "many_round_trips";
+            /** Round Trips */
+            round_trips: number;
+            /** Sessions */
+            sessions: number;
+            /** Symbol */
+            symbol: null;
+        };
+        /**
          * MarketSourceOut
          * @description Health of one market data source, for administrators.
          */
@@ -4842,7 +5041,10 @@ export interface components {
         };
         /** MetaOut */
         MetaOut: {
-            /** Data Mode */
+            /**
+             * Data Mode
+             * @description `live`, `hybrid` or `synthetic`; `connecting` while the server still waits for its data sources.
+             */
             data_mode: string;
             /** Disclaimers */
             disclaimers: string[];
@@ -5496,6 +5698,7 @@ export interface components {
              * @enum {string}
              */
             executes: "next_quote" | "next_session_open" | "next_bar";
+            position_limit: components["schemas"]["PositionLimitOut"] | null;
             /** Ref Price */
             ref_price: string | null;
             /** Reject Details */
@@ -5504,6 +5707,8 @@ export interface components {
             };
             /** Reject Reason */
             reject_reason: string;
+            /** Remarks */
+            remarks: (components["schemas"]["ConcentrationRemarkOut"] | components["schemas"]["LosingPositionRemarkOut"] | components["schemas"]["WinnerSoldRemarkOut"] | components["schemas"]["ManyRoundTripsRemarkOut"])[];
             /** Symbol */
             symbol: string;
             /** Warnings */
@@ -5788,6 +5993,24 @@ export interface components {
         PlayIn: {
             /** Speed */
             speed?: number | null;
+        };
+        /**
+         * PositionLimitOut
+         * @description What the largest position allowed in a competition leaves for an order like the one previewed.
+         */
+        PositionLimitOut: {
+            /** Max Position Pct */
+            max_position_pct: number;
+            /**
+             * Max Qty
+             * @example 1250.00
+             */
+            max_qty: string;
+            /**
+             * Max Value
+             * @example 1250.00
+             */
+            max_value: string;
         };
         /** PositionOut */
         PositionOut: {
@@ -7421,6 +7644,29 @@ export interface components {
             /** Symbols */
             symbols?: string[] | null;
         };
+        /**
+         * WinnerSoldRemarkOut
+         * @description The order reduces a winner while a loser has been held much longer.
+         */
+        WinnerSoldRemarkOut: {
+            /** Gain */
+            gain: number;
+            /** Held Days */
+            held_days: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "winner_sold";
+            /** Loser Held Days */
+            loser_held_days: number;
+            /** Loser Loss */
+            loser_loss: number;
+            /** Loser Symbol */
+            loser_symbol: string;
+            /** Symbol */
+            symbol: string;
+        };
         /** WorldCreateIn */
         WorldCreateIn: {
             /**
@@ -7835,6 +8081,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_FillOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_habits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HabitsOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

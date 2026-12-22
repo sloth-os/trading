@@ -24,6 +24,7 @@ from app.sim import corporate, snapshots
 from app.sim.access import AccountContext, account_row, announce, mutation, open_account, world_view
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
+from app.sim.habits import Habits, habits, load_executions
 from app.sim.mapping import (
     AUTOMATION_KEY,
     AutomationClaim,
@@ -55,6 +56,7 @@ _NAME_MAX = 100
 _MEMO_MAX = 200
 _MAX_REPORT_SNAPSHOTS = 6000
 _MAX_REPORT_FILLS = 50_000
+_MAX_HABIT_FILLS = 5_000
 _MAX_CURVE_POINTS = 6000
 
 #: Ranges accepted by :meth:`AccountService.equity`, with the look-back in days (``None`` = computed).
@@ -376,6 +378,30 @@ class AccountService:
             benchmark_bars=benchmark_bars,
             risk_free_rate=await market.risk_free_rate(),
             periods_per_year=365 if context.world.calendar == CALENDAR_24X7 else 252,
+        )
+
+    async def habits(self, user_id: int, account_id: int) -> Habits:
+        """How the account trades, from its newest executions and its open positions at present prices."""
+        context = await open_account(self._deps, user_id, account_id)
+        async with self._deps.db.read_session() as session:
+            detail = await self._detail(session, context)
+            executions = await load_executions(session, account_id, _MAX_HABIT_FILLS)
+            average = None
+            if executions.fills:
+                average = await session.scalar(
+                    select(func.avg(EquitySnapshot.equity)).where(
+                        EquitySnapshot.account_id == account_id,
+                        EquitySnapshot.kind == KIND_EOD,
+                        EquitySnapshot.ts >= executions.fills[0].ts,
+                    )
+                )
+        equity = detail.valuation.equity
+        return habits(
+            executions,
+            detail.positions,
+            detail.settings,
+            equity=equity,
+            average_equity=float(equity) if average is None else average,
         )
 
     # ------------------------------------------------------------------ creating and changing

@@ -42,6 +42,7 @@ async def test_read_tokens_cannot_mutate_and_trade_tokens_can(
         f"/accounts/{account['id']}/positions",
         f"/accounts/{account['id']}/orders",
         f"/accounts/{account['id']}/performance",
+        f"/accounts/{account['id']}/habits",
         "/watchlists",
         "/leaderboard",
         f"/market/clock?world_id={world['id']}",
@@ -270,6 +271,7 @@ async def test_the_openapi_document_builds_with_unique_operation_ids(client: Api
         ("POST", "/accounts/{account_id}/orders/preview"),
         ("POST", "/accounts/{account_id}/positions/{symbol}/close"),
         ("GET", "/accounts/{account_id}/performance"),
+        ("GET", "/accounts/{account_id}/habits"),
         ("GET", "/leaderboard"),
     } <= simulator
     order = document["components"]["schemas"]["OrderOut"]["properties"]

@@ -20,6 +20,8 @@ from app.api.schemas.sim import (
     CashIn,
     EquityCurveOut,
     EquityPointOut,
+    HabitsOut,
+    LargestPositionOut,
     MetricsOut,
     PerformanceOut,
     PositionOut,
@@ -28,6 +30,7 @@ from app.api.schemas.sim import (
 )
 from app.db.models import User
 from app.sim.accounts import AccountCreate, AccountDetail, AccountUpdate
+from app.sim.habits import MIN_OBSERVATIONS
 
 __all__ = ["account_detail_out", "account_out", "router"]
 
@@ -198,6 +201,24 @@ async def get_equity_curve(
     rows = await sim.accounts.equity(user.id, account_id, range_=range_)
     return EquityCurveOut(
         account_id=account_id, range=range_, points=[EquityPointOut.model_validate(row) for row in rows]
+    )
+
+
+@router.get("/{account_id}/habits", response_model=HabitsOut, dependencies=[Depends(rate_limit_user("expensive"))])
+async def get_habits(account_id: int, user: Annotated[User, require_scope("read")], sim: Sim) -> HabitsOut:
+    """How the account trades: largest position, turnover and costs, holding times of winners and losers, and the share
+    of each that was realized. From the newest 5,000 executions; for the owner only."""
+    found = await sim.accounts.habits(user.id, account_id)
+    return HabitsOut(
+        account_id=account_id,
+        minimum=MIN_OBSERVATIONS,
+        since_ts=found.since,
+        largest=None if found.largest is None else LargestPositionOut.model_validate(found.largest),
+        **{
+            name: getattr(found, name)
+            for name in HabitsOut.model_fields
+            if name not in {"account_id", "minimum", "since_ts", "largest"}
+        },
     )
 
 

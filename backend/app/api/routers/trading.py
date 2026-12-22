@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
@@ -38,6 +38,8 @@ LedgerKind = Literal[
     "deposit", "withdrawal", "trade", "commission", "dividend", "interest", "borrow_fee", "adjustment", "reset"
 ]
 Symbol = Annotated[str, Query(min_length=1, max_length=32)]
+#: The user's preference (``PATCH /auth/me``) for the remarks in the preview of an order; on unless it is false.
+REMARKS_PREFERENCE: Final = "order_remarks"
 
 
 def order_request(body: OrderIn, *, source: str) -> OrderRequest:
@@ -104,9 +106,13 @@ async def preview_order(
 ) -> OrderPreviewOut:
     """Validate an order and estimate its price, fee and effect on cash and buying power. Nothing is stored.
 
-    A would-be rejection answers 200 with `accepted: false` and the simulator's `reject_reason`.
+    A would-be rejection answers 200 with `accepted: false` and the simulator's `reject_reason`. On accounts of a
+    competition with a largest position, `position_limit` says what it leaves. `remarks` are facts about the account
+    that bear on an acceptable order; the preference `order_remarks: false` switches them off.
     """
-    preview = await sim.orders.preview(user.id, account_id, order_request(body, source="user"))
+    with_remarks = user.settings.get(REMARKS_PREFERENCE) is not False
+    request = order_request(body, source="user")
+    preview = await sim.orders.preview(user.id, account_id, request, with_remarks=with_remarks)
     return OrderPreviewOut.model_validate(preview)
 
 

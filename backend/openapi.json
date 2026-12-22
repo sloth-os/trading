@@ -2975,10 +2975,56 @@
             "title": "Market",
             "type": "string"
           },
+          "max_position_pct": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Position Pct"
+          },
+          "min_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Price"
+          },
+          "min_trades": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Min Trades",
+            "type": "integer"
+          },
           "name": {
             "maxLength": 100,
             "minLength": 1,
             "title": "Name",
+            "type": "string"
+          },
+          "rank_by": {
+            "default": "return",
+            "enum": [
+              "return",
+              "excess_return"
+            ],
+            "title": "Rank By",
             "type": "string"
           },
           "settings": {
@@ -3569,6 +3615,44 @@
             "title": "Late Join",
             "type": "boolean"
           },
+          "max_position_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Position Pct"
+          },
+          "min_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Price"
+          },
+          "min_trades": {
+            "title": "Min Trades",
+            "type": "integer"
+          },
+          "rank_by": {
+            "enum": [
+              "return",
+              "excess_return"
+            ],
+            "title": "Rank By",
+            "type": "string"
+          },
           "settings": {
             "additionalProperties": true,
             "title": "Settings",
@@ -3604,7 +3688,11 @@
           "symbols",
           "allow_bots",
           "allow_agents",
-          "late_join"
+          "late_join",
+          "max_position_pct",
+          "min_price",
+          "min_trades",
+          "rank_by"
         ],
         "title": "CompetitionRulesOut",
         "type": "object"
@@ -3618,6 +3706,17 @@
             "pattern": "^-?\\d+(\\.\\d+)?$",
             "title": "Equity",
             "type": "string"
+          },
+          "excess_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Return"
           },
           "is_me": {
             "title": "Is Me",
@@ -3650,6 +3749,25 @@
             "title": "Trades",
             "type": "integer"
           },
+          "trades_missing": {
+            "title": "Trades Missing",
+            "type": "integer"
+          },
+          "unranked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "withdrawn",
+                  "too_few_trades"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unranked"
+          },
           "withdrawn": {
             "title": "Withdrawn",
             "type": "boolean"
@@ -3657,11 +3775,14 @@
         },
         "required": [
           "rank",
+          "unranked",
+          "trades_missing",
           "name",
           "is_me",
           "withdrawn",
           "equity",
           "return_pct",
+          "excess_return",
           "max_drawdown",
           "trades"
         ],
@@ -3673,6 +3794,10 @@
           "as_of_ts": {
             "format": "date-time",
             "title": "As Of Ts",
+            "type": "string"
+          },
+          "benchmark": {
+            "title": "Benchmark",
             "type": "string"
           },
           "entries": {
@@ -3693,6 +3818,14 @@
             "title": "Lines",
             "type": "array"
           },
+          "ranked_by": {
+            "enum": [
+              "return",
+              "excess_return"
+            ],
+            "title": "Ranked By",
+            "type": "string"
+          },
           "state": {
             "enum": [
               "scheduled",
@@ -3709,6 +3842,8 @@
           "final",
           "as_of_ts",
           "entries",
+          "ranked_by",
+          "benchmark",
           "lines"
         ],
         "title": "CompetitionStandingsOut",
@@ -3769,6 +3904,36 @@
           }
         },
         "title": "CompetitionUpdateIn",
+        "type": "object"
+      },
+      "ConcentrationRemarkOut": {
+        "description": "With this order and the working ones the position is a large part of the account.",
+        "properties": {
+          "kind": {
+            "const": "concentration",
+            "title": "Kind",
+            "type": "string"
+          },
+          "share": {
+            "title": "Share",
+            "type": "number"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "symbol",
+          "share",
+          "threshold"
+        ],
+        "title": "ConcentrationRemarkOut",
         "type": "object"
       },
       "ConnectionOut": {
@@ -4626,11 +4791,184 @@
         "title": "GalleryStrategyOut",
         "type": "object"
       },
+      "HabitsOut": {
+        "description": "How an account trades. Counts and sums are always given; the other figures are ``null`` until enough round trips\n(``minimum``) are closed, the two shares also while they rest on fewer winners or losers than that.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "integer"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "costs": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Costs",
+            "type": "string"
+          },
+          "costs_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costs Pct"
+          },
+          "executions": {
+            "title": "Executions",
+            "type": "integer"
+          },
+          "gains_realized": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gains Realized"
+          },
+          "largest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LargestPositionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "losers": {
+            "title": "Losers",
+            "type": "integer"
+          },
+          "losers_held_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Losers Held Days"
+          },
+          "losses_realized": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Losses Realized"
+          },
+          "minimum": {
+            "title": "Minimum",
+            "type": "integer"
+          },
+          "open_losers": {
+            "title": "Open Losers",
+            "type": "integer"
+          },
+          "open_winners": {
+            "title": "Open Winners",
+            "type": "integer"
+          },
+          "since_ts": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since Ts"
+          },
+          "traded_value": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Traded Value",
+            "type": "string"
+          },
+          "turnover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover"
+          },
+          "winners": {
+            "title": "Winners",
+            "type": "integer"
+          },
+          "winners_held_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Winners Held Days"
+          }
+        },
+        "required": [
+          "account_id",
+          "minimum",
+          "since_ts",
+          "complete",
+          "executions",
+          "closed",
+          "winners",
+          "losers",
+          "open_winners",
+          "open_losers",
+          "largest",
+          "traded_value",
+          "costs",
+          "turnover",
+          "costs_pct",
+          "winners_held_days",
+          "losers_held_days",
+          "gains_realized",
+          "losses_realized"
+        ],
+        "title": "HabitsOut",
+        "type": "object"
+      },
       "HealthOut": {
         "properties": {
           "database": {
             "const": "ok",
             "title": "Database",
+            "type": "string"
+          },
+          "market_data": {
+            "description": "The data mode, as in `GET /meta`. `connecting` is healthy.",
+            "title": "Market Data",
             "type": "string"
           },
           "status": {
@@ -4647,6 +4985,7 @@
         "required": [
           "status",
           "database",
+          "market_data",
           "time"
         ],
         "title": "HealthOut",
@@ -5259,6 +5598,40 @@
         "title": "JoinCodeOut",
         "type": "object"
       },
+      "LargestPositionOut": {
+        "properties": {
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "value": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "value",
+          "share"
+        ],
+        "title": "LargestPositionOut",
+        "type": "object"
+      },
       "LeaderboardEntryOut": {
         "properties": {
           "account_id": {
@@ -5466,6 +5839,98 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "LosingPositionRemarkOut": {
+        "description": "The order enlarges a position that stands at a loss.",
+        "properties": {
+          "avg_cost": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Avg Cost",
+            "type": "string"
+          },
+          "kind": {
+            "const": "losing_position",
+            "title": "Kind",
+            "type": "string"
+          },
+          "loss": {
+            "title": "Loss",
+            "type": "number"
+          },
+          "price": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Price",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "symbol",
+          "loss",
+          "avg_cost",
+          "price"
+        ],
+        "title": "LosingPositionRemarkOut",
+        "type": "object"
+      },
+      "ManyRoundTripsRemarkOut": {
+        "description": "The account has completed many round trips lately, whatever the symbol of this order.",
+        "properties": {
+          "at_least": {
+            "title": "At Least",
+            "type": "boolean"
+          },
+          "costs": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Costs",
+            "type": "string"
+          },
+          "costs_pct": {
+            "title": "Costs Pct",
+            "type": "number"
+          },
+          "kind": {
+            "const": "many_round_trips",
+            "title": "Kind",
+            "type": "string"
+          },
+          "round_trips": {
+            "title": "Round Trips",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "null"
+          }
+        },
+        "required": [
+          "kind",
+          "symbol",
+          "sessions",
+          "round_trips",
+          "at_least",
+          "costs",
+          "costs_pct"
+        ],
+        "title": "ManyRoundTripsRemarkOut",
+        "type": "object"
+      },
       "MarketSourceOut": {
         "description": "Health of one market data source, for administrators.",
         "properties": {
@@ -5572,6 +6037,7 @@
       "MetaOut": {
         "properties": {
           "data_mode": {
+            "description": "`live`, `hybrid` or `synthetic`; `connecting` while the server still waits for its data sources.",
             "title": "Data Mode",
             "type": "string"
           },
@@ -7679,6 +8145,16 @@
             "title": "Executes",
             "type": "string"
           },
+          "position_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionLimitOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ref_price": {
             "anyOf": [
               {
@@ -7702,6 +8178,35 @@
           "reject_reason": {
             "title": "Reject Reason",
             "type": "string"
+          },
+          "remarks": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "concentration": "#/components/schemas/ConcentrationRemarkOut",
+                  "losing_position": "#/components/schemas/LosingPositionRemarkOut",
+                  "many_round_trips": "#/components/schemas/ManyRoundTripsRemarkOut",
+                  "winner_sold": "#/components/schemas/WinnerSoldRemarkOut"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ConcentrationRemarkOut"
+                },
+                {
+                  "$ref": "#/components/schemas/LosingPositionRemarkOut"
+                },
+                {
+                  "$ref": "#/components/schemas/WinnerSoldRemarkOut"
+                },
+                {
+                  "$ref": "#/components/schemas/ManyRoundTripsRemarkOut"
+                }
+              ]
+            },
+            "title": "Remarks",
+            "type": "array"
           },
           "symbol": {
             "title": "Symbol",
@@ -7729,7 +8234,9 @@
           "buying_power_before",
           "buying_power_after",
           "executes",
-          "warnings"
+          "warnings",
+          "position_limit",
+          "remarks"
         ],
         "title": "OrderPreviewOut",
         "type": "object"
@@ -8787,6 +9294,38 @@
           }
         },
         "title": "PlayIn",
+        "type": "object"
+      },
+      "PositionLimitOut": {
+        "description": "What the largest position allowed in a competition leaves for an order like the one previewed.",
+        "properties": {
+          "max_position_pct": {
+            "title": "Max Position Pct",
+            "type": "number"
+          },
+          "max_qty": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Max Qty",
+            "type": "string"
+          },
+          "max_value": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Max Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_position_pct",
+          "max_value",
+          "max_qty"
+        ],
+        "title": "PositionLimitOut",
         "type": "object"
       },
       "PositionOut": {
@@ -13251,6 +13790,51 @@
         "title": "WatchlistUpdateIn",
         "type": "object"
       },
+      "WinnerSoldRemarkOut": {
+        "description": "The order reduces a winner while a loser has been held much longer.",
+        "properties": {
+          "gain": {
+            "title": "Gain",
+            "type": "number"
+          },
+          "held_days": {
+            "title": "Held Days",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "winner_sold",
+            "title": "Kind",
+            "type": "string"
+          },
+          "loser_held_days": {
+            "title": "Loser Held Days",
+            "type": "integer"
+          },
+          "loser_loss": {
+            "title": "Loser Loss",
+            "type": "number"
+          },
+          "loser_symbol": {
+            "title": "Loser Symbol",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "symbol",
+          "gain",
+          "held_days",
+          "loser_symbol",
+          "loser_loss",
+          "loser_held_days"
+        ],
+        "title": "WinnerSoldRemarkOut",
+        "type": "object"
+      },
       "WorldCreateIn": {
         "additionalProperties": false,
         "properties": {
@@ -14045,6 +14629,59 @@
         ]
       }
     },
+    "/api/v1/accounts/{account_id}/habits": {
+      "get": {
+        "description": "How the account trades: largest position, turnover and costs, holding times of winners and losers, and the share\nof each that was realized. From the newest 5,000 executions; for the owner only.",
+        "operationId": "get_habits",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HabitsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Get Habits",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
     "/api/v1/accounts/{account_id}/ledger": {
       "get": {
         "description": "The cash ledger, newest first. `balance_after` of the newest entry is the account's cash.",
@@ -14419,7 +15056,7 @@
     },
     "/api/v1/accounts/{account_id}/orders/preview": {
       "post": {
-        "description": "Validate an order and estimate its price, fee and effect on cash and buying power. Nothing is stored.\n\nA would-be rejection answers 200 with `accepted: false` and the simulator's `reject_reason`.",
+        "description": "Validate an order and estimate its price, fee and effect on cash and buying power. Nothing is stored.\n\nA would-be rejection answers 200 with `accepted: false` and the simulator's `reject_reason`. On accounts of a\ncompetition with a largest position, `position_limit` says what it leaves. `remarks` are facts about the account\nthat bear on an acceptable order; the preference `order_remarks: false` switches them off.",
         "operationId": "preview_order",
         "parameters": [
           {
@@ -19158,7 +19795,7 @@
     },
     "/api/v1/competitions/{competition_id}/standings": {
       "get": {
-        "description": "The ranking by return on the starting cash, for members, the organizer and administrators.\n\nPositions and orders of others are never part of it.",
+        "description": "The ranking for members, the organizer and administrators: by return on the starting cash, or by the difference\nbetween that return and the benchmark's since the member's own start (`rules.rank_by`).\n\nMembers with fewer executed orders than `rules.min_trades` follow the others without a rank, then those who left.\nPositions and orders of others are never part of it.",
         "operationId": "get_competition_standings",
         "parameters": [
           {
@@ -19705,7 +20342,7 @@
     },
     "/api/v1/health": {
       "get": {
-        "description": "Liveness plus a database round trip.",
+        "description": "Liveness plus a database round trip. The data sources are named, but do not decide.",
         "operationId": "get_health",
         "responses": {
           "200": {
