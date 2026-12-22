@@ -500,7 +500,8 @@ They never change again. In a replay the closing prices are the closes of the la
 In a live competition they are the latest prices when the end is handled at once, and the close of the session of the end when the server was off or the market
 has moved on, on the split basis the positions had then. While closing prices are missing or a session of an account has not been closed yet, the settlement waits and tries again
 with every tick, for at most 30 minutes; after that it goes on with the last known prices and says so in the log.
-Nothing that happens in the market after the end touches the accounts. An interruption at any point, also a stop of
+Nothing that happens in the market after the end touches the accounts. In particular a dividend counts only if its ex-date is a session that began
+before the end: the closing prices before it still contain the dividend. An interruption at any point, also a stop of
 the server, is made up at the next start: what was stored is found and not done twice. Until the final standings are stored the state is `settling`.
 
 **People.** The game does not depend on the organizer. When they delete their account, or it is disabled, the competition, its world and the

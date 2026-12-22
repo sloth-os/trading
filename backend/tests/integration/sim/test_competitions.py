@@ -180,6 +180,33 @@ async def test_a_competition_that_ends_at_a_close_includes_that_session(h: Harne
     assert snapshot is not None and (snapshot.kind, snapshot.equity) == ("eod", 10_100.0)
 
 
+@pytest.mark.parametrize("after_the_close", [timedelta(0), timedelta(minutes=30), timedelta(hours=10)])
+async def test_a_dividend_counts_only_when_its_ex_date_is_part_of_the_competition(
+    h: Harness, after_the_close: timedelta
+) -> None:
+    """The closing price is still the one with the dividend: paid in addition, it would count twice."""
+    close = datetime(2024, 12, 2, 21, 0, tzinfo=UTC)
+    h.market.add_action("AAA", date(2024, 12, 3), "dividend", 5.0)
+    competition = await compete(h, end_at=close + after_the_close)
+    account = await enter(h, competition, h.bob)
+    late = await compete(h, end_at=datetime(2024, 12, 3, 16, 0, tzinfo=UTC))
+    longer = await enter(h, late, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    for account_id in (account, longer):
+        await h.sim.orders.submit(h.bob, account_id, buy(10))
+    h.clock.advance(20)
+    await live_tick(h)
+    for moment in (close, close + after_the_close):
+        h.clock.set(moment + timedelta(seconds=5))
+        await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10000.00"))}
+    h.clock.set(datetime(2024, 12, 3, 16, 0, 5, tzinfo=UTC))
+    h.market.set_quote("AAA", 95.0, open=95.0)
+    await live_tick(h)
+    assert await results(h, late) == {h.bob: (1, D("10000.00"))}
+
+
 async def test_the_window_of_a_live_competition_moves_until_it_starts(h: Harness) -> None:
     competition = await compete(h)
     later = START + timedelta(hours=1)

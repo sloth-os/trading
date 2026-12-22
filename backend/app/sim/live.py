@@ -32,7 +32,7 @@ from app.core.clock import day_start, ensure_utc
 from app.core.errors import AppError
 from app.core.events import Event
 from app.db.models.market import Instrument
-from app.db.models.sim import LIVE_WORLD_ID, Account, Fill, Position, World
+from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, Fill, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.engine import book
 from app.engine.costs import to_price
@@ -43,7 +43,7 @@ from app.marketdata.types import CALENDAR_24X7, ActionData, BarData, QuoteData
 from app.sim import corporate, snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
-from app.sim.closes import CLOSE_HISTORY, SessionClose, quote_is_of_session, stored_close, traded_until
+from app.sim.closes import CLOSE_HISTORY, SessionClose, quote_is_of_session, session_of, stored_close, traded_until
 from app.sim.competition_rules import ended_live_accounts
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
@@ -739,8 +739,9 @@ class LiveCycle:
         ``closes`` are the prices of that session. ``marks``, given for the last completed session only, are the
         present prices: a margin call is about the present, not about a price the account has left behind.
         A close that is made up after the market has traded again is booked as of its own time, and what the owner
-        has paid in or out since then is not part of it. No snapshot is written without ``certain`` prices, or
-        when the account has traded since: its positions of that time are gone.
+        has paid in or out since then is not part of it. Dividends and financing are booked up to the next session,
+        but not beyond the end of the competition the account takes part in. No snapshot is written without
+        ``certain`` prices, or when the account has traded since: its positions of that time are gone.
         """
         key = day_start(day)
         loaded = await load_state(session, account_id)
@@ -749,7 +750,12 @@ class LiveCycle:
             return None
         if loaded.symbols() & self._unsplit(account_id):
             raise RuntimeError("a due split is missing on the books")
-        next_day = calendar.next_session(day)
+        upto = calendar.next_session(day)
+        if account.competition_id is not None:
+            competition = await session.get(Competition, account.competition_id)
+            if competition is not None and competition.end_at is not None:
+                # The closing prices of the last session still contain what the shares pay on the next one.
+                upto = min(upto, session_of(calendar, competition.end_at))
         info = calendar.session(day)
         close_ts = now if info is None else info.close
         made_up = not quote_is_of_session(calendar, day, now)
@@ -764,8 +770,8 @@ class LiveCycle:
         state = loaded.state
         effects = Effects()
         book.expire_orders(state, ts, effects)
-        await corporate.pay_dividends(session, loaded, actions, ex_from=ex_from, upto=next_day, ts=ts, effects=effects)
-        book.accrue_financing(state, closes, (next_day - settled).days, ts, effects, later_flows=later or Decimal(0))
+        await corporate.pay_dividends(session, loaded, actions, ex_from=ex_from, upto=upto, ts=ts, effects=effects)
+        book.accrue_financing(state, closes, (upto - settled).days, ts, effects, later_flows=later or Decimal(0))
         booked = sum((entry.amount for entry in effects.cash), Decimal(0))
         valuation = book.valuation(state, closes)
         if marks is not None:

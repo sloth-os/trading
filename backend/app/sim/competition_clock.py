@@ -19,7 +19,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
@@ -31,12 +31,11 @@ from app.core.errors import AppError
 from app.db.models.sim import Account, Competition, CompetitionMember, Position, World
 from app.engine import book
 from app.engine.types import Effects
-from app.marketdata.api import TradingCalendar
 from app.sim import snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
 from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
-from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, stored_close, traded_until
+from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, session_of, stored_close, traded_until
 from app.sim.competition_rules import CompetitionRules, has_ended, has_started
 from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
@@ -325,7 +324,7 @@ class CompetitionClock:
         async def price_of(symbol: str) -> tuple[Decimal | None, bool]:
             try:
                 calendar = deps.market_data.calendar_for(await market.resolve(symbol))
-                day = _session_of(calendar, ends_at)
+                day = session_of(calendar, ends_at)
                 if quote_is_of_session(calendar, day, view.now):
                     price = (await market.marks([symbol])).get(symbol)
                     return price, deps.market_data.answering(symbol)
@@ -353,14 +352,3 @@ class CompetitionClock:
         if uncertain:
             log.warning("competition %s ends without certain prices of %s", competition_id, uncertain)
         return {symbol: price for symbol, (price, _) in zip(symbols, found, strict=True) if price is not None}
-
-
-def _session_of(calendar: TradingCalendar, at: datetime) -> date:
-    """The session in progress at ``at``, else the last one before it."""
-    current = calendar.session_at(at)
-    if current is not None:
-        return current.day
-    last = calendar.last_completed_session(at)
-    if last is None:
-        raise RuntimeError(f"calendar {calendar.name} has no session before {at}")
-    return last
