@@ -1,10 +1,9 @@
-/** Market-data source status: the data mode of the server and, where the server reports it, each source's health. */
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-
+/** The data mode of the server and the health of each market data source. */
 import { useMeta } from '@/app/meta'
-import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, RefreshIcon, SkeletonText, Time, useToast } from '@/ui'
+import { formatNumber } from '@/lib/format'
+import { Badge, Button, Card, EmptyState, ErrorState, KeyValueList, RefreshIcon, SkeletonText, Time, useToast, type KeyValueItem, type Tone } from '@/ui'
 
-import { adminKeys, resetMarketSource, useMarketSources, type MarketSource } from './api'
+import { useMarketSources, useResetMarketSource, type MarketSource } from './api'
 
 const MODE_TEXT: Record<string, { label: string; description: string }> = {
   synthetic: { label: 'Synthetic', description: 'Prices, bars and news are generated on this server. Nothing is fetched from outside; the numbers are not real market data.' },
@@ -12,72 +11,89 @@ const MODE_TEXT: Record<string, { label: string; description: string }> = {
   hybrid: { label: 'Live with synthetic fallback', description: 'Public sources are tried first; generated data fills in when none answers.' },
 }
 
-const HIDDEN = new Set(['name', 'state', 'status', 'healthy', 'ok'])
+const CAPABILITY_LABEL: Record<string, string> = {
+  quotes: 'Quotes',
+  daily_bars: 'Daily bars',
+  intraday_bars: 'Intraday bars',
+  lookup: 'Symbol lookup',
+  search: 'Search',
+  universe: 'Listings',
+  profile: 'Profiles',
+  financials: 'Financials',
+  dividends: 'Dividends',
+  splits: 'Splits',
+  news: 'News',
+  rates: 'Interest rates',
+}
 
 function label(key: string): string {
   const text = key.replace(/_/g, ' ')
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-function display(key: string, value: unknown) {
-  if (value === null || value === undefined || value === '') return <span className="text-muted">None</span>
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
-  if (typeof value === 'string' && /(_at|_until|_ts)$/.test(key) && !Number.isNaN(Date.parse(value))) return <Time value={value} format="relative" />
-  if (typeof value === 'object') return <span className="font-mono text-xs break-all">{JSON.stringify(value)}</span>
-  return String(value)
+/** One word for the health of a source. */
+export function sourceHealth(source: MarketSource, now: number = Date.now()): { tone: Tone; text: string } {
+  if (!source.enabled) return { tone: 'neutral', text: 'Disabled' }
+  if (source.cooldown_until && Date.parse(source.cooldown_until) > now) return { tone: 'danger', text: 'Paused' }
+  const ok = source.last_ok_at ? Date.parse(source.last_ok_at) : null
+  const failed = source.last_error_at ? Date.parse(source.last_error_at) : null
+  if (failed !== null && (ok === null || failed > ok)) return { tone: 'warning', text: 'Last request failed' }
+  return ok === null ? { tone: 'neutral', text: 'Not used yet' } : { tone: 'success', text: 'Healthy' }
 }
 
-/** One word for the health of a source, from whichever field the server reports. */
-export function sourceHealth(fields: Record<string, unknown>): { tone: 'success' | 'warning' | 'danger' | 'neutral'; text: string } {
-  const state = typeof fields.state === 'string' ? fields.state : typeof fields.status === 'string' ? fields.status : null
-  if (state) {
-    const lower = state.toLowerCase()
-    if (['ok', 'healthy', 'closed', 'up'].includes(lower)) return { tone: 'success', text: 'Healthy' }
-    if (['open', 'down', 'failed', 'error'].includes(lower)) return { tone: 'danger', text: lower === 'open' ? 'Paused after failures' : 'Failing' }
-    if (['half_open', 'half-open', 'degraded', 'cooldown'].includes(lower)) return { tone: 'warning', text: 'Recovering' }
-    if (lower === 'disabled') return { tone: 'neutral', text: 'Disabled' }
-    return { tone: 'neutral', text: label(state) }
-  }
-  const flag = typeof fields.healthy === 'boolean' ? fields.healthy : typeof fields.ok === 'boolean' ? fields.ok : null
-  if (flag === null) return { tone: 'neutral', text: 'Unknown' }
-  return flag ? { tone: 'success', text: 'Healthy' } : { tone: 'danger', text: 'Failing' }
+function when(value: string | null) {
+  return value ? <Time value={value} format="relative" /> : <span className="text-muted">Never</span>
+}
+
+function sourceDetails(source: MarketSource): KeyValueItem[] {
+  if (!source.enabled) return [{ label: 'Reason', value: source.note || 'Not available' }]
+  return [
+    ...(source.cooldown_until ? [{ label: 'Paused until', value: <Time value={source.cooldown_until} /> }] : []),
+    { label: 'Provides', value: source.capabilities.map((name) => CAPABILITY_LABEL[name] ?? label(name)).join(', ') },
+    { label: 'Successful requests', value: formatNumber(source.ok_count, { decimals: 0 }) },
+    { label: 'Failed requests', value: formatNumber(source.error_count, { decimals: 0 }) },
+    { label: 'Last success', value: when(source.last_ok_at) },
+    { label: 'Last failure', value: when(source.last_error_at) },
+    ...(source.last_error ? [{ label: 'Last error', value: <span className="break-words">{source.last_error}</span> }] : []),
+    ...(source.requires_key ? [{ label: 'Access', value: 'Needs an API key' }] : []),
+    ...(source.note ? [{ label: 'Notes', value: label(source.note) }] : []),
+  ]
 }
 
 function SourceCard({ source }: { source: MarketSource }) {
   const toast = useToast()
-  const queryClient = useQueryClient()
-  const reset = useMutation({
-    mutationFn: () => resetMarketSource(source.name),
-    onSuccess: () => {
-      toast.success(`${source.name} will be tried again`)
-      void queryClient.invalidateQueries({ queryKey: adminKeys.scope('market-sources') })
-    },
-    onError: (error) => toast.error(`Could not reset ${source.name}`, error),
-  })
-  const health = sourceHealth(source.fields)
-  const items = Object.entries(source.fields)
-    .filter(([key]) => !HIDDEN.has(key))
-    .map(([key, value]) => ({ label: label(key), value: display(key, value) }))
+  const reset = useResetMarketSource()
+  const health = sourceHealth(source)
+  const titleId = `market-source-${source.name}`
   return (
-    <Card
-      title={
-        <span className="flex flex-wrap items-center gap-2">
-          {source.name}
-          <Badge tone={health.tone} icon={health.tone !== 'neutral'}>
-            {health.text}
-          </Badge>
-        </span>
-      }
-      actions={
-        health.tone === 'danger' || health.tone === 'warning' ? (
-          <Button size="sm" leftIcon={<RefreshIcon size={14} />} loading={reset.isPending} onClick={() => reset.mutate()}>
-            Try again now
-          </Button>
-        ) : undefined
-      }
-    >
-      {items.length > 0 ? <KeyValueList items={items} /> : <p className="text-sm text-muted">The server reports no further detail for this source.</p>}
-    </Card>
+    <section aria-labelledby={titleId}>
+      <Card
+        className="h-full"
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            <span id={titleId}>{source.name}</span>
+            <Badge tone={health.tone} icon={health.tone !== 'neutral'}>
+              {health.text}
+            </Badge>
+          </span>
+        }
+        actions={
+          source.enabled ? (
+            <Button
+              size="sm"
+              aria-label={`Reset ${source.name}`}
+              leftIcon={<RefreshIcon size={14} />}
+              loading={reset.isPending}
+              onClick={() => reset.mutate(source.name, { onSuccess: () => toast.success(`${source.name} is asked again at once`), onError: (error) => toast.error(`Could not reset ${source.name}`, error) })}
+            >
+              Reset
+            </Button>
+          ) : undefined
+        }
+      >
+        <KeyValueList items={sourceDetails(source)} />
+      </Card>
+    </section>
   )
 }
 
@@ -108,20 +124,19 @@ export function MarketDataPanel() {
         </Card>
       ) : sources.error ? (
         <ErrorState error={sources.error} title="Could not load the source status" onRetry={() => void sources.refetch()} />
-      ) : sources.data === null ? (
-        <Callout tone="info" title="Per-source health is not reported by this server">
-          This version of the server does not expose the status of the individual sources. Failures of a source appear in the server log; the pages fall back to the next source on their own.
-        </Callout>
       ) : sources.data.length === 0 ? (
         <Card title="Sources">
-          <EmptyState compact title="No external source is configured" description={mode === 'synthetic' ? 'Synthetic mode does not use any.' : undefined} />
+          <EmptyState compact title="No source is configured" description="Check SQ_MARKET_PROVIDERS_DISABLED in the server configuration." />
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {sources.data.map((source) => (
-            <SourceCard key={source.name} source={source} />
-          ))}
-        </div>
+        <>
+          <p className="text-sm text-muted">Sources are asked in this order. After repeated failures, a rate limit or a block a source is paused for a while; resetting it ends the pause.</p>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {sources.data.map((source) => (
+              <SourceCard key={source.name} source={source} />
+            ))}
+          </div>
+        </>
       )}
     </div>
   )

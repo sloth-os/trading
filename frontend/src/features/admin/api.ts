@@ -14,6 +14,7 @@ export type RuntimeSettingsChanges = Schemas['RuntimeSettingsUpdate']
 export type AdminJob = Schemas['AdminJobOut']
 export type AuditEntry = Schemas['AuditEntryOut']
 export type Stats = Schemas['StatsOut']
+export type MarketSource = Schemas['MarketSourceOut']
 export type RegistrationMode = RuntimeSettings['registration_mode']
 export type JobStatus = AdminJob['status']
 
@@ -117,36 +118,20 @@ export function useAudit(params: { action?: string; cursor?: string; limit?: num
   })
 }
 
-export interface MarketSource {
-  name: string
-  fields: Record<string, unknown>
-}
-
-/**
- * Health of the market-data sources (`GET /admin/market/providers` of the API design). Servers that do not
- * expose the route answer 404: the result is then `null` and the page shows the data mode only.
- */
+/** Health of the market data sources, in the order they are asked. */
 export function useMarketSources() {
   return useQuery({
     queryKey: adminKeys.scope('market-sources'),
-    queryFn: async (): Promise<MarketSource[] | null> => {
-      try {
-        const body = await http.get<unknown>('/admin/market/providers')
-        const rows = Array.isArray(body) ? body : Array.isArray((body as { items?: unknown }).items) ? (body as { items: unknown[] }).items : []
-        return rows.map((row, index) => {
-          const fields = (typeof row === 'object' && row !== null ? row : {}) as Record<string, unknown>
-          return { name: typeof fields.name === 'string' ? fields.name : `Source ${index + 1}`, fields }
-        })
-      } catch (error) {
-        if (error instanceof Error && 'status' in error && (error as { status: number }).status === 404) return null
-        throw error
-      }
-    },
-    retry: false,
+    queryFn: (): Promise<MarketSource[]> => unwrap(api.GET('/api/v1/admin/market/providers')),
     refetchInterval: 60_000,
   })
 }
 
-export function resetMarketSource(name: string): Promise<unknown> {
-  return http.post(`/admin/market/providers/${encodeURIComponent(name)}/reset`)
+/** Ends a source's cool-down: it is asked again at once. */
+export function useResetMarketSource() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string): Promise<MarketSource> => unwrap(api.POST('/api/v1/admin/market/providers/{name}/reset', { params: { path: { name } } })),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: adminKeys.scope('market-sources') }),
+  })
 }
