@@ -71,11 +71,11 @@ every problem met are recorded in section 6.
 |---|---|---|---|
 | UI runtime | `react`, `react-dom` | 19.3.1 | `@types/react 19.3.3`, `@types/react-dom 19.3.0` |
 | Language | `typescript` | 7.0.2 (2026-07-08) | what `create-vite` scaffolds today |
-| Bundler / dev server | `vite` + `@vitejs/plugin-react` | 8.4.2 + 6.3.1 | engines `^20.19.0 || >=22.12.0` |
+| Bundler / dev server | `vite` + `@vitejs/plugin-react` | 8.4.2 + 6.3.1 | engines `^20.19.0 \|\| >=22.12.0` |
 | Routing | `react-router` | 8.5.4 | engines `node >=22.22.0`; peer `react >=19.2.7` |
 | Server state | `@tanstack/react-query` | 5.108.7 | |
 | Client state | `zustand` | 5.1.0 | |
-| Forms | `react-hook-form` + `zod` + `@hookform/resolvers` | 7.93.0 + 4.6.7 + 7.0.13 | resolvers peer `zod ^3.25.0 || ^4.0.0` |
+| Forms | `react-hook-form` + `zod` + `@hookform/resolvers` | 7.93.0 + 4.6.7 + 7.0.13 | resolvers peer `zod ^3.25.0 \|\| ^4.0.0` |
 | Styling | `tailwindcss` + `@tailwindcss/vite` | 4.3.5 | |
 | Components | shadcn/ui (CLI `shadcn 4.24.1`) on `radix-ui 1.8.4` | — | copy-in components, `class-variance-authority 0.7.1`, `clsx 2.1.1`, `tailwind-merge 3.7.3`, `lucide-react 1.89.0` |
 | Tables | `@tanstack/react-table` + `@tanstack/react-virtual` | 9.3.1 + 3.14.34 | |

@@ -103,7 +103,7 @@ what a beginner should learn [I].
 
 ### Does a simulator teach anything?
 
-A [randomized experiment with 704 students](https://download.uni-mainz.de/RePEc/pdf/Discussion_Paper_2603.pdf) (working paper, May 2026, not peer-reviewed) says yes [V]. A game of 20 rounds with short lessons raised
+A [randomized experiment with 704 students](https://download.uni-mainz.de/RePEc/pdf/Discussion_Paper_2603.pdf), of whom 488 finished (working paper, May 2026, not peer-reviewed), says yes [V]. A game of 20 rounds with short lessons raised
 financial knowledge two weeks later by 0.25 to 0.30 standard deviations. The same game with short messages during play, about diversification,
 overtrading, holding on to losers and following the crowd, raised it by about 0.5. The authors also cite work in which badges and other game elements led to
 more, and more random, trading [D]. So the cheap, effective step is a remark at the right moment, not a badge.
