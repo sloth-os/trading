@@ -44,6 +44,16 @@ function Period({ start, end }: { start: string; end: string }) {
   )
 }
 
+/** A column title on two lines: the table has ten columns. */
+function Heading({ name, part }: { name: string; part: 'training' | 'test' }) {
+  return (
+    <>
+      {name},<br />
+      {part}
+    </>
+  )
+}
+
 function WindowParameters({ window }: { window: WalkForwardWindow }) {
   if (window.params === null) return <Badge title="No parameter set had been found yet: the account stayed in cash.">In cash</Badge>
   return (
@@ -96,12 +106,12 @@ export function WindowsTable({ windows, objective }: { windows: readonly WalkFor
       ),
     },
     { id: 'params', header: 'Parameters', cell: (window) => <WindowParameters window={window} /> },
-    { id: 'in-objective', header: `${name}, training`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.in_sample_objective) },
-    { id: 'out-objective', header: `${name}, test`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.out_of_sample_objective) },
-    { id: 'in-return', header: 'Return, training', align: 'right', hideBelow: 'md', cell: (window) => <Change value={window.in_sample?.total_return} kind="percent" /> },
-    { id: 'out-return', header: 'Return, test', align: 'right', cell: (window) => <Change value={window.out_of_sample.total_return} kind="percent" /> },
-    { id: 'benchmark', header: 'Benchmark, test', align: 'right', hideBelow: 'xl', cell: (window) => <Change value={window.benchmark_return} kind="percent" /> },
-    { id: 'trades', header: 'Trades, test', align: 'right', hideBelow: 'md', cell: (window) => count(window.out_of_sample.trades) },
+    { id: 'in-objective', header: <Heading name={name} part="training" />, headerLabel: `${name}, training`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.in_sample_objective) },
+    { id: 'out-objective', header: <Heading name={name} part="test" />, headerLabel: `${name}, test`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.out_of_sample_objective) },
+    { id: 'in-return', header: <Heading name="Return" part="training" />, headerLabel: 'Return, training', align: 'right', hideBelow: 'md', cell: (window) => <Change value={window.in_sample?.total_return} kind="percent" /> },
+    { id: 'out-return', header: <Heading name="Return" part="test" />, headerLabel: 'Return, test', align: 'right', cell: (window) => <Change value={window.out_of_sample.total_return} kind="percent" /> },
+    { id: 'benchmark', header: <Heading name="Benchmark" part="test" />, headerLabel: 'Benchmark, test', align: 'right', hideBelow: 'xl', cell: (window) => <Change value={window.benchmark_return} kind="percent" /> },
+    { id: 'trades', header: <Heading name="Trades" part="test" />, headerLabel: 'Trades, test', align: 'right', hideBelow: 'md', cell: (window) => count(window.out_of_sample.trades) },
   ]
   return <DataTable caption="Windows of the walk-forward analysis" columns={columns} rows={windows} rowKey={(window) => window.test_start} dense />
 }
