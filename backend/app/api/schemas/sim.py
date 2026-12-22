@@ -42,6 +42,7 @@ __all__ = [
     "OrderReplaceIn",
     "PerformanceOut",
     "PlayIn",
+    "PositionLimitOut",
     "PositionOut",
     "ResetIn",
     "RunToIn",
@@ -387,6 +388,16 @@ class OrderDetailOut(OrderOut):
     fills: list[FillOut]
 
 
+class PositionLimitOut(ApiModel):
+    """What the largest position allowed in a competition leaves for an order like the one previewed."""
+
+    max_position_pct: float
+    #: That share of the present equity.
+    max_value: DecimalStr
+    #: Largest quantity the rule accepts now, working orders counted as filled. Buying power may allow less.
+    max_qty: DecimalStr
+
+
 class OrderPreviewOut(ApiModel):
     #: False when the simulator would reject the order; see ``reject_reason``.
     accepted: bool
@@ -404,6 +415,8 @@ class OrderPreviewOut(ApiModel):
     buying_power_after: DecimalStr
     executes: Literal["next_quote", "next_session_open", "next_bar"]
     warnings: list[str]
+    #: ``null`` where no such rule applies to the order.
+    position_limit: PositionLimitOut | None
 
 
 class CanceledOut(ApiModel):

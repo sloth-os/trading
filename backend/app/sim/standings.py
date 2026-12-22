@@ -1,4 +1,5 @@
-"""The standings of a competition: every member's return on the same starting cash.
+"""The standings of a competition: every member's return on the same starting cash, beside it the difference to the
+benchmark since the member's own start.
 
 Members see each other's display name, result, drawdown and number of trades, never a position or an order. The
 equity of a member is the equity of the account, valued like everywhere else. The final standings are computed the
@@ -8,10 +9,10 @@ same way from the closing prices of the competition and then stored.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,10 +23,11 @@ from app.db.models.sim import Account, Competition, CompetitionMember, EquitySna
 from app.engine import book
 from app.engine.types import AccountState
 from app.engine.types import Position as EnginePosition
+from app.sim.competition_rules import CompetitionRules, RankBy
 from app.sim.mapping import account_settings
 from app.sim.snapshots import KIND_EOD, KIND_INTRADAY
 
-__all__ = ["MemberBooks", "Standing", "equity_line", "member_books", "rank"]
+__all__ = ["MemberBooks", "Standing", "equity_line", "member_books", "rank", "ranked_by"]
 
 #: Points of one equity line.
 _LINE_POINTS: Final = 250
@@ -37,7 +39,7 @@ class Standing:
     account_id: int
     #: The display name (in final standings: at the end of the competition).
     name: str
-    #: Equal returns share a rank; a member who withdrew has none.
+    #: Equal results share a rank; ``None`` for a member who withdrew or has executed too few orders.
     rank: int | None
     equity: Decimal
     return_pct: float
@@ -46,6 +48,20 @@ class Standing:
     #: Orders that were executed at least in part.
     trades: int
     withdrawn: bool
+    #: Return of the benchmark since the member's own start; ``None`` when unknown, and after a withdrawal.
+    benchmark_return: float | None = None
+    #: Executed orders that are missing for a rank.
+    trades_missing: int = 0
+
+    @property
+    def excess_return(self) -> float | None:
+        return None if self.benchmark_return is None else self.return_pct - self.benchmark_return
+
+    @property
+    def unranked(self) -> Literal["withdrawn", "too_few_trades"] | None:
+        if self.withdrawn:
+            return "withdrawn"
+        return "too_few_trades" if self.trades_missing else None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,6 +74,8 @@ class Standing:
             "max_drawdown": self.max_drawdown,
             "trades": self.trades,
             "withdrawn": self.withdrawn,
+            "benchmark_return": self.benchmark_return,
+            "trades_missing": self.trades_missing,
         }
 
     @staticmethod
@@ -76,6 +94,8 @@ class MemberBooks:
     #: The deepest fall from a peak and the highest value among the end-of-day snapshots.
     low: float = 0.0
     peak: float = 0.0
+    #: World time at which the account was opened.
+    opened_ts: datetime | None = None
 
 
 async def member_books(session: AsyncSession, competition_id: int) -> list[MemberBooks]:
@@ -110,6 +130,7 @@ async def member_books(session: AsyncSession, competition_id: int) -> list[Membe
     running = (
         select(
             EquitySnapshot.account_id,
+            EquitySnapshot.ts,
             EquitySnapshot.equity,
             func.max(EquitySnapshot.equity)
             .over(partition_by=EquitySnapshot.account_id, order_by=EquitySnapshot.ts)
@@ -119,41 +140,73 @@ async def member_books(session: AsyncSession, competition_id: int) -> list[Membe
         .subquery()
     )
     falls = await session.execute(
-        select(running.c.account_id, func.min(running.c.equity / running.c.peak), func.max(running.c.peak)).group_by(
-            running.c.account_id
-        )
+        select(
+            running.c.account_id,
+            func.min(running.c.equity / running.c.peak),
+            func.max(running.c.peak),
+            func.min(running.c.ts),
+        ).group_by(running.c.account_id)
     )
-    for account_id, lowest, peak in falls:
+    for account_id, lowest, peak, opened_ts in falls:
         books[account_id].low, books[account_id].peak = float(lowest) - 1.0, float(peak)
+        books[account_id].opened_ts = opened_ts
     return list(books.values())
 
 
-def rank(competition: Competition, books: Sequence[MemberBooks], marks: Mapping[str, Decimal]) -> list[Standing]:
-    """The standings at ``marks``, best return first, then the members who withdrew."""
+def ranked_by(rules: CompetitionRules, standings: Sequence[Standing]) -> RankBy:
+    """What the standings are ordered by. The difference to the benchmark needs the figure of every member who is
+    still in; as long as one is missing, the return decides."""
+    known = all(item.withdrawn or item.benchmark_return is not None for item in standings)
+    return "excess_return" if rules.rank_by == "excess_return" and known else "return"
+
+
+def rank(
+    competition: Competition,
+    books: Sequence[MemberBooks],
+    marks: Mapping[str, Decimal],
+    benchmark: Mapping[int, float],
+) -> list[Standing]:
+    """The standings at ``marks``: the best first, then the members with too few executed orders, then those who
+    withdrew. ``benchmark`` is the return of the benchmark since the own start by account."""
+    rules = CompetitionRules.of(competition)
     starting_cash = float(competition.starting_cash)
-    rows: list[tuple[MemberBooks, Decimal]] = []
+    rows: list[Standing] = []
     for item in books:
         left_with = item.member.withdrawn_equity
-        rows.append((item, book.valuation(item.state, marks).equity if left_with is None else left_with))
-    rows.sort(key=lambda row: (row[0].member.withdrawn_at is not None, -row[1], row[0].name, row[0].member.account_id))
-    standings: list[Standing] = []
-    previous: Standing | None = None
-    for index, (item, equity) in enumerate(rows, start=1):
-        withdrawn = item.member.withdrawn_at is not None
-        place = previous.rank if previous is not None and previous.equity == equity else index
-        value = float(equity)
-        previous = Standing(
-            user_id=item.member.user_id,
-            account_id=item.member.account_id,
-            name=item.name,
-            rank=None if withdrawn else place,
-            equity=equity,
-            return_pct=value / starting_cash - 1.0,
-            max_drawdown=min(item.low, value / max(item.peak, value, starting_cash) - 1.0),
-            trades=item.trades,
-            withdrawn=withdrawn,
+        equity = book.valuation(item.state, marks).equity if left_with is None else left_with
+        value, withdrawn = float(equity), item.member.withdrawn_at is not None
+        rows.append(
+            Standing(
+                user_id=item.member.user_id,
+                account_id=item.member.account_id,
+                name=item.name,
+                rank=None,
+                equity=equity,
+                return_pct=value / starting_cash - 1.0,
+                max_drawdown=min(item.low, value / max(item.peak, value, starting_cash) - 1.0),
+                trades=item.trades,
+                withdrawn=withdrawn,
+                benchmark_return=None if withdrawn else benchmark.get(item.member.account_id),
+                trades_missing=0 if withdrawn else max(0, rules.min_trades - item.trades),
+            )
         )
-        standings.append(previous)
+    by_difference = ranked_by(rules, rows) == "excess_return"
+
+    def score(row: Standing) -> Decimal:
+        if by_difference and row.excess_return is not None:
+            return Decimal(repr(round(row.excess_return, 10)))
+        return row.equity
+
+    order = {None: 0, "too_few_trades": 1, "withdrawn": 2}
+    rows.sort(key=lambda row: (order[row.unranked], -score(row), row.name, row.account_id))
+    standings: list[Standing] = []
+    place = 0
+    for index, row in enumerate(rows, start=1):
+        if row.unranked is None:
+            if not standings or score(standings[-1]) != score(row):
+                place = index
+            row = replace(row, rank=place)
+        standings.append(row)
     return standings
 
 

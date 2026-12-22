@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from app.core.money import ZERO
 from app.core.security import constant_time_equals, hash_join_code, new_join_code
 from app.db.models.identity import User
 from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, CompetitionMember, World
@@ -36,18 +37,20 @@ from app.marketdata.symbols import is_synthetic_symbol
 from app.sim.access import announce, market_for, mutation
 from app.sim.accounts import checked_cash, open_books, validate_settings
 from app.sim.automation import AutomationService
+from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
 from app.sim.competition_clock import CompetitionClock
-from app.sim.competition_rules import CompetitionRules, has_ended, has_started
+from app.sim.competition_rules import CompetitionRules, RankBy, has_ended, has_started
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.mapping import load_state, persist
 from app.sim.replay import ReplayService
-from app.sim.standings import Standing, equity_line, member_books, rank
+from app.sim.standings import Standing, equity_line, member_books, rank, ranked_by
 from app.sim.worlds import CALENDARS, EARLIEST_START, WorldView, build_view
 
 __all__ = [
     "MARKETS",
     "MAX_LIVE_DAYS",
+    "MAX_MIN_TRADES",
     "MAX_REPLAY_DAYS",
     "MAX_SYMBOLS",
     "CompetitionCreate",
@@ -63,6 +66,10 @@ MARKETS: Final = ("live", "history", "generated")
 MAX_LIVE_DAYS: Final = 366
 MAX_REPLAY_DAYS: Final = 5 * 366
 MAX_SYMBOLS: Final = 50
+MAX_MIN_TRADES: Final = 100
+#: Bounds of the largest position: smaller ones leave no room to trade, 100 % rules out borrowing for one symbol.
+_POSITION_SHARE: Final = (Decimal("0.05"), Decimal("1"))
+_MAX_MIN_PRICE: Final = Decimal("10000")
 _MIN_LIVE: Final = timedelta(hours=1)
 _MAX_LEAD: Final = timedelta(days=90)
 _MAX_NAME: Final = 100
@@ -97,6 +104,11 @@ class CompetitionCreate:
     allow_bots: bool = True
     allow_agents: bool = True
     late_join: bool = False
+    #: See :class:`app.sim.competition_rules.CompetitionRules`.
+    max_position_pct: Decimal | None = None
+    min_price: Decimal | None = None
+    min_trades: int = 0
+    rank_by: RankBy = "return"
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +163,9 @@ class Standings:
     #: The moment the figures are of, by the clock of the competition's world.
     as_of: datetime
     entries: list[Standing]
+    #: What the ranks go by, and the benchmark of the comparison.
+    ranked_by: RankBy
+    benchmark: str
     #: The equity of the leaders and of the reader.
     lines: list[EquityLine]
 
@@ -299,6 +314,7 @@ class CompetitionService:
             allow_bots=data.allow_bots,
             allow_agents=data.allow_agents,
             late_join=data.late_join,
+            **self._checked_limits(data),
         )
         world: World | None = None
         if is_live:
@@ -337,6 +353,32 @@ class CompetitionService:
             session.add(competition)
             await session.flush()
         return await self.get(user_id, competition.id), code
+
+    @staticmethod
+    def _checked_limits(data: CompetitionCreate) -> dict[str, Any]:
+        """The rules about positions, prices, activity and the score."""
+        share, price = data.max_position_pct, data.min_price
+        low, high = _POSITION_SHARE
+        if share is not None and not (share.is_finite() and low <= share <= high):
+            message = f"The largest position must be between {low:.0%} and {high:.0%} of the account."
+            raise _invalid("max_position_pct", message, "invalid_max_position")
+        if price is not None and not (price.is_finite() and ZERO < price <= _MAX_MIN_PRICE):
+            message = f"The lowest price must be above 0 and at most {_MAX_MIN_PRICE}."
+            raise _invalid("min_price", message, "invalid_min_price")
+        if not 0 <= data.min_trades <= MAX_MIN_TRADES:
+            message = f"The minimum number of trades must be between 0 and {MAX_MIN_TRADES}."
+            raise _invalid("min_trades", message, "invalid_min_trades")
+        if data.rank_by not in ("return", "excess_return"):
+            raise _invalid("rank_by", "The ranking is by 'return' or 'excess_return'.", "invalid_rank_by")
+        if data.rank_by == "excess_return" and not data.late_join:
+            message = "Ranking by the difference to the benchmark needs members who can join after the start."
+            raise _invalid("rank_by", message, "invalid_rank_by")
+        return {
+            "max_position_pct": share,
+            "min_price": price,
+            "min_trades": data.min_trades,
+            "rank_by": data.rank_by,
+        }
 
     def _check_live_window(self, start_at: datetime | None, end_at: datetime | None) -> None:
         now = self._deps.clock()
@@ -543,6 +585,7 @@ class CompetitionService:
     async def _join(self, user_id: int, competition_id: int, code_hash: str | None) -> CompetitionView:
         deps = self._deps
         limit = deps.settings().max_competition_members
+        mark = await self._joining_mark(competition_id)
         async with contextlib.AsyncExitStack() as stack:
             await stack.enter_async_context(self.clock.locks.hold(competition_id))
             async with deps.db.read_session() as session:
@@ -584,9 +627,24 @@ class CompetitionService:
                     competition_id=competition_id, user_id=user_id, account_id=account.id, joined_at=deps.clock()
                 )
             )
+            if mark is not None and view.state == "running":
+                competition.rules = with_note(competition.rules, mark, "joined", account.id)
         self.clock.changed(competition_id)
         deps.bus.publish(account_event(user_id, account.id))
         return await self.get(user_id, competition_id)
+
+    async def _joining_mark(self, competition_id: int) -> BenchmarkMark | None:
+        """Where the benchmark stands while somebody joins a live competition that may be running. Read before any
+        lock is taken; the snapshots of a replay account tell the same."""
+        async with self._deps.db.read_session() as session:
+            competition = await session.get(Competition, competition_id)
+            if competition is None or competition.start_at is None or not CompetitionRules.of(competition).late_join:
+                return None
+            world = await session.get(World, competition.world_id)
+        if world is None:
+            return None
+        view = build_view(world, self._deps.market_data, self._deps.clock())
+        return await mark_at(market_for(self._deps, view), view.now)
 
     async def leave(self, user_id: int, competition_id: int) -> None:
         """Before the start: remove the member and the account. Later: withdraw for good. The account is closed,
@@ -690,6 +748,7 @@ class CompetitionService:
                 if competition is None:
                     raise _not_found()
                 view = await self._view(session, 0, competition, is_admin=False)
+                market = market_for(deps, view.world)
                 books = [] if competition.final_standings is not None else await member_books(session, competition_id)
             if competition.final_standings is not None:
                 entries = [Standing.from_dict(raw) for raw in competition.final_standings]
@@ -701,13 +760,16 @@ class CompetitionService:
                     held = {
                         symbol for item in books if item.member.withdrawn_at is None for symbol in item.state.positions
                     }
-                    marks = await market_for(deps, view.world).marks(held)
-                entries = rank(competition, books, marks)
+                    marks = await market.marks(held)
+                end = noted(competition, "end") or await mark_at(market, self._as_of(view), otherwise="after")
+                entries = rank(competition, books, marks, await benchmark_returns(market, competition, books, end))
             result = Standings(
                 competition_id=competition_id,
                 state=view.state,
                 as_of=self._as_of(view),
                 entries=entries,
+                ranked_by=ranked_by(view.rules, entries),
+                benchmark=market.benchmark_symbol,
                 lines=[],
             )
             async with deps.db.read_session() as session:

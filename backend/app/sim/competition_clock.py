@@ -32,8 +32,9 @@ from app.marketdata.api import TradingCalendar
 from app.sim import snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
+from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
 from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, stored_close
-from app.sim.competition_rules import has_ended, has_started
+from app.sim.competition_rules import CompetitionRules, has_ended, has_started
 from app.sim.corporate import new_basis_from
 from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
@@ -106,7 +107,7 @@ class CompetitionClock:
                 return
             competition, view = found
             if competition.status == "scheduled" and has_started(competition, view):
-                await self._start(competition_id)
+                await self._start(competition_id, view)
             if has_ended(competition, view):
                 await self._settle(competition, view)
 
@@ -138,12 +139,19 @@ class CompetitionClock:
         )
         return users if competition.created_by is None else users | {competition.created_by}
 
-    async def _start(self, competition_id: int) -> None:
+    async def _start(self, competition_id: int, view: WorldView) -> None:
+        async with self._deps.db.read_session() as session:
+            row = await session.get(Competition, competition_id)
+            start_at = None if row is None else row.start_at
+        # In a replay the first snapshot of an account tells where its member started.
+        mark = None if start_at is None else await mark_at(market_for(self._deps, view), ensure_utc(start_at))
         async with self._deps.db.write_session() as session:
             competition = await session.get(Competition, competition_id)
             if competition is None or competition.status != "scheduled":
                 return
             competition.status = "running"
+            if mark is not None:
+                competition.rules = with_note(competition.rules, mark, "start")
             users = await self._audience(session, competition)
         await self.tell(
             competition, users, "competition_started", f"Competition started: {competition.name}", "Orders are open."
@@ -174,12 +182,18 @@ class CompetitionClock:
             await self._automation.stop_on(account_id)
             await self._freeze(account_id, view, closing, ends_at)
 
+        async with deps.db.read_session() as session:
+            row = await session.get(Competition, competition.id)
+            if row is None:
+                return
+            books = await member_books(session, row.id)
+        benchmark = await benchmark_returns(market_for(deps, view), row, books, noted(row, "end"))
         async with deps.db.write_session() as session:
             row = await session.get(Competition, competition.id)
             world = await session.get(World, competition.world_id)
             if row is None or world is None:
                 return
-            standings = rank(row, await member_books(session, row.id), closing)
+            standings = rank(row, books, closing, benchmark)
             row.final_standings = [item.to_dict() for item in standings]
             row.status = "finished"
             row.finished_at = deps.clock()
@@ -189,9 +203,14 @@ class CompetitionClock:
         if view.is_replay:
             publish_world(deps.bus, world, users)
         results = {item.user_id: item for item in standings if item.rank is not None}
+        too_few = {item.user_id: item for item in standings if item.unranked == "too_few_trades"}
         for user_id in sorted(users):
             own = results.get(user_id)
             body = "The final standings are in."
+            if own is None and user_id in too_few:
+                missing = too_few[user_id].trades_missing
+                body += f" You have no rank: {missing} more executed {'order was' if missing == 1 else 'orders were'} "
+                body += "needed."
             if own is not None:
                 body = f"You finished in place {own.rank} of {len(results)} with a return of {own.return_pct:+.2%}."
             await self.tell(row, [user_id], "competition_finished", f"Competition ended: {row.name}", body)
@@ -246,13 +265,26 @@ class CompetitionClock:
                 prices = await self._live_prices(competition.id, view, symbols, ends_at)
             else:
                 prices = await market_for(deps, view).marks(symbols)
+            end = await self._benchmark_end(competition, view, ends_at)
             async with deps.db.write_session() as session:
                 row = await session.get(Competition, competition.id)
                 if row is None:
                     raise _NotReady("it was deleted")
+                if end is not None:
+                    row.rules = with_note(row.rules, end, "end")
                 row.closing_prices = {symbol: str(price) for symbol, price in prices.items()}
             return prices
         return {symbol: Decimal(price) for symbol, price in competition.closing_prices.items()}
+
+    async def _benchmark_end(
+        self, competition: Competition, view: WorldView, ends_at: datetime
+    ) -> BenchmarkMark | None:
+        """Where the benchmark stood at the end. It is waited for when the ranking depends on it."""
+        mark = await mark_at(market_for(self._deps, view), ends_at, otherwise="after")
+        uncertain = mark is None or not mark.certain
+        if uncertain and CompetitionRules.of(competition).rank_by == "excess_return" and self._patient(competition.id):
+            raise _NotReady("the closing price of the benchmark is missing")
+        return mark
 
     def _patient(self, competition_id: int) -> bool:
         now = self._deps.clock()

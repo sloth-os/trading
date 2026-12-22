@@ -6,6 +6,7 @@ Fields ending in ``_at`` are wall time; ``now_ts`` and the points of the equity 
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, model_validator
@@ -28,6 +29,8 @@ __all__ = [
 
 Market = Literal["live", "history", "generated"]
 State = Literal["scheduled", "running", "settling", "finished"]
+#: ``return``: the return on the starting cash; ``excess_return``: that return less the one of the benchmark.
+RankBy = Literal["return", "excess_return"]
 Name = Annotated[str, Field(min_length=1, max_length=100)]
 Description = Annotated[str, Field(max_length=2000)]
 Symbol = Annotated[str, Field(min_length=1, max_length=32)]
@@ -45,6 +48,13 @@ class CompetitionRulesOut(ApiModel):
     allow_agents: bool
     #: Whether one can join after the start.
     late_join: bool
+    #: Largest position in one symbol as a fraction of the equity when an order is placed; ``null`` = no limit.
+    max_position_pct: float | None
+    #: Shares and funds with a lower price cannot be bought or sold short; ``null`` = no such rule.
+    min_price: DecimalStr | None
+    #: Members with fewer executed orders are listed without a rank.
+    min_trades: int
+    rank_by: RankBy
 
 
 class CompetitionOut(ApiModel):
@@ -109,6 +119,12 @@ class CompetitionCreateIn(RequestModel):
     allow_bots: bool = True
     allow_agents: bool = True
     late_join: bool = False
+    #: Largest position in one symbol as a fraction of the equity; working orders count as filled.
+    max_position_pct: Annotated[DecimalStr, Field(ge=Decimal("0.05"), le=1)] | None = None
+    min_price: Annotated[DecimalStr, Field(gt=0, le=10_000)] | None = None
+    min_trades: Annotated[int, Field(ge=0, le=100)] = 0
+    #: ``excess_return`` needs ``late_join``: with one start for all, both orders are the same.
+    rank_by: RankBy = "return"
 
     @model_validator(mode="after")
     def _one_window(self) -> Self:
@@ -116,6 +132,8 @@ class CompetitionCreateIn(RequestModel):
             raise ValueError("a live competition takes start_at and end_at, not start and end")
         if self.market != "live" and (self.start_at is not None or self.end_at is not None):
             raise ValueError("a replay takes start and end, not start_at and end_at")
+        if self.rank_by == "excess_return" and not self.late_join:
+            raise ValueError("rank_by excess_return needs late_join")
         return self
 
 
@@ -139,8 +157,11 @@ class JoinCodeOut(ApiModel):
 
 
 class CompetitionStandingOut(ApiModel):
-    #: Equal results share a rank; ``null`` for members who have withdrawn.
+    #: Equal results share a rank; ``null`` for the reason in ``unranked``.
     rank: int | None
+    unranked: Literal["withdrawn", "too_few_trades"] | None
+    #: Executed orders that are missing for a rank.
+    trades_missing: int
     #: The member's display name (their user name when none is set).
     name: str
     is_me: bool
@@ -148,6 +169,9 @@ class CompetitionStandingOut(ApiModel):
     equity: DecimalStr
     #: Return on the starting cash (a fraction).
     return_pct: float
+    #: ``return_pct`` less the return of the benchmark, dividends reinvested, since the member's own start.
+    #: ``null`` while the benchmark has no price, and after a withdrawal.
+    excess_return: float | None
     #: Largest fall from a peak between session closes, a non-positive fraction.
     max_drawdown: float
     #: Orders executed at least in part.
@@ -171,5 +195,9 @@ class CompetitionStandingsOut(ApiModel):
     final: bool
     as_of_ts: UtcDateTime
     entries: list[CompetitionStandingOut]
+    #: What the ranks go by now: ``return`` while the difference is unknown for one of the members.
+    ranked_by: RankBy
+    #: Symbol of the benchmark.
+    benchmark: str
     #: Equity over time of the leaders and of the caller.
     lines: list[CompetitionLineOut]

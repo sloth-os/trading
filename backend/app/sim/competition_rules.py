@@ -1,9 +1,10 @@
 """What a competition allows on its accounts, and when.
 
-:func:`refusal` is the one place that decides whether an order may be placed on a competition account. Every
-order passes through :class:`app.sim.orders.OrderService`, whoever submits it (the member, a bot, an agent, an
-approved proposal, an API token), and that service asks here. Orders are accepted from the start of the
-competition until its end by the clock of its world, whatever the background tasks have got to.
+This module is the one place that decides whether an order may be placed on a competition account:
+:func:`refusal` by the clock, the source and the symbol, :func:`order_limit` by the price and the size of the
+position. Every order passes through :class:`app.sim.orders.OrderService`, whoever submits it (the member, a bot,
+an agent, an approved proposal, an API token), and that service asks here. Orders are accepted from the start of
+the competition until its end by the clock of its world, whatever the background tasks have got to.
 """
 
 from __future__ import annotations
@@ -11,29 +12,39 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Final
+from decimal import Decimal
+from typing import Any, Final, Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import ensure_utc
+from app.core.money import ZERO, D, floor_to
 from app.db.models.sim import LIVE_WORLD_ID, Account, Competition
-from app.engine.types import RejectReason
+from app.engine import book
+from app.engine.types import AccountState, InstrumentInfo, Order, OrderRequest, OrderType, RejectReason, Side
 from app.marketdata.symbols import is_synthetic_symbol
 from app.sim.worlds import WorldView
 
 __all__ = [
     "CompetitionRules",
+    "OrderLimit",
+    "RankBy",
     "automation_allowed",
     "ended_live_accounts",
     "has_ended",
     "has_started",
+    "order_limit",
     "refusal",
 ]
 
 #: Sources of orders that count as bots: strategy bots and scripts that trade through an API token.
 _BOT_SOURCES: Final = frozenset({"bot", "api"})
 _AGENT_SOURCE: Final = "agent"
+
+#: ``return``: the return on the starting cash; ``excess_return``: that return less the one of the benchmark since
+#: the member's own start.
+RankBy = Literal["return", "excess_return"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +61,13 @@ class CompetitionRules:
     allow_agents: bool = True
     #: Whether one can join after the start.
     late_join: bool = False
+    #: Largest position in one symbol as a fraction of the account's equity (``None``: no limit).
+    max_position_pct: Decimal | None = None
+    #: Shares and funds below this price cannot be bought or sold short.
+    min_price: Decimal | None = None
+    #: Members with fewer executed orders get no rank.
+    min_trades: int = 0
+    rank_by: RankBy = "return"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,18 +76,28 @@ class CompetitionRules:
             "allow_bots": self.allow_bots,
             "allow_agents": self.allow_agents,
             "late_join": self.late_join,
+            "max_position_pct": None if self.max_position_pct is None else str(self.max_position_pct),
+            "min_price": None if self.min_price is None else str(self.min_price),
+            "min_trades": self.min_trades,
+            "rank_by": self.rank_by,
         }
 
     @classmethod
     def of(cls, competition: Competition) -> CompetitionRules:
         rules = competition.rules
         symbols: Sequence[str] | None = rules["symbols"]
+        # The entries below came later: a competition without them has no such rule.
+        share, price = rules.get("max_position_pct"), rules.get("min_price")
         return cls(
             settings=rules["settings"],
             symbols=None if symbols is None else tuple(symbols),
             allow_bots=rules["allow_bots"],
             allow_agents=rules["allow_agents"],
             late_join=rules["late_join"],
+            max_position_pct=None if share is None else D(share),
+            min_price=None if price is None else D(price),
+            min_trades=rules.get("min_trades", 0),
+            rank_by=rules.get("rank_by", "return"),
         )
 
 
@@ -112,6 +140,138 @@ def refusal(competition: Competition, view: WorldView, *, symbol: str, source: s
     else:
         listed = symbol in symbols
     return None if listed else RejectReason.COMPETITION_SYMBOL
+
+
+@dataclass(frozen=True, slots=True)
+class OrderLimit:
+    """What the rules leave of one symbol for one order, given the position and the working orders."""
+
+    #: Why the order is refused, with the figures that explain it; ``None``: it is within the rules.
+    refusal: RejectReason | None
+    details: dict[str, str]
+    #: Largest quantity an order like this may have now.
+    max_qty: Decimal
+    #: Largest absolute value of a position in the symbol now.
+    max_value: Decimal
+    #: The order only reduces the position, but could open a larger one than allowed if a protective order took
+    #: the position away first. It is accepted as a reduce-only order.
+    reduce_only: bool = False
+
+
+@dataclass(slots=True)
+class _Working:
+    """The unfilled part of the working orders on one side of a symbol."""
+
+    #: Orders that can open or enlarge a position.
+    qty: Decimal = ZERO
+    value: Decimal = ZERO
+    highest_price: Decimal = ZERO
+    #: Quantity that reduce-only orders can take off the position.
+    protective: Decimal = ZERO
+
+
+def _fill_price(order: Order | OrderRequest, market: Decimal) -> Decimal:
+    """The highest price at which a fill has to be expected while the market stands at ``market``. Only the limit
+    of a purchase caps it: a sale limited below the market, or a stop that is passed already, trades at the market."""
+    if order.side is Side.BUY and order.type in (OrderType.LIMIT, OrderType.STOP_LIMIT):
+        return order.limit_price if order.limit_price is not None and order.limit_price > ZERO else market
+    if order.type is OrderType.TRAILING_STOP and order.side is Side.BUY:
+        reference = getattr(order, "trail_ref_price", None) or market
+        trail = reference * order.trail_percent if order.trail_percent is not None else order.trail_amount or ZERO
+        return max(market, reference + trail)
+    return max(market, order.limit_price or ZERO, order.stop_price or ZERO)
+
+
+def _working(state: AccountState, symbol: str, side: Side, market: Decimal) -> _Working:
+    total = _Working()
+    groups: dict[str, Decimal] = {}
+    for order in state.orders.values():
+        if not order.is_working or order.symbol != symbol or order.side is not side:
+            continue
+        price = _fill_price(order, market)
+        remaining = order.remaining_qty
+        value = (order.notional or ZERO) - order.filled_notional if remaining is None else remaining * price
+        qty = value / price if remaining is None else remaining
+        if order.reduce_only:
+            # Of orders that cancel each other only one trades.
+            group = order.oco_group or str(order.id)
+            groups[group] = max(groups.get(group, ZERO), qty)
+        elif qty > ZERO:
+            total.qty += qty
+            total.value += value
+            total.highest_price = max(total.highest_price, price)
+    total.protective = sum(groups.values(), ZERO)
+    return total
+
+
+def order_limit(
+    rules: CompetitionRules,
+    state: AccountState,
+    request: OrderRequest,
+    instrument: InstrumentInfo,
+    ref_price: Decimal | None,
+    marks: Mapping[str, Decimal],
+) -> OrderLimit | None:
+    """Judge ``request`` by the largest position and the lowest price; ``None`` when neither rule binds it.
+
+    ``state`` is the account as it is when the order is booked (read under its guard, so that two orders sent at
+    the same moment see each other). All working orders on the same side count as filled. An order that only
+    reduces the position is always within the rules; one that goes through zero is judged by the position it opens
+    on the other side. Below the lowest price nothing may be opened. The unit price of a crypto pair says nothing
+    about its quality, so that rule leaves crypto out.
+    """
+    if ref_price is None or ref_price <= ZERO or (request.qty is None and request.notional is None):
+        return None  # the engine rejects it
+    cheap = rules.min_price is not None and not instrument.is_crypto and ref_price < rules.min_price
+    if rules.max_position_pct is None and not cheap:
+        return None
+    buy = request.side is Side.BUY
+    if not buy and book.can_short(state, instrument) is not None:
+        return None  # such a sale can only reduce
+    symbol = instrument.symbol
+    equity = max(ZERO, book.valuation(state, {**marks, symbol: ref_price}).equity)
+    most = ZERO if cheap else equity * (rules.max_position_pct or ZERO)
+    position = state.positions.get(symbol)
+    held = ZERO if position is None else position.qty if buy else -position.qty
+    working = _working(state, symbol, request.side, ref_price)
+    price = _fill_price(request, ref_price)
+    quantum = instrument.qty_quantum(state.settings)
+    qty = request.qty if request.qty is not None else (request.notional or ZERO) / price
+    value = qty * price if request.notional is None else request.notional
+
+    reduce_only = False
+    if held >= ZERO:
+        there = held * ref_price + working.value
+        max_qty = floor_to(max(ZERO, most - there) / price, quantum)
+        resulting = there + value
+        # With nothing to reduce the engine rejects a reduce-only order for its own reason.
+        allowed = request.reduce_only or resulting <= most
+    else:
+        opposite = -held
+        price = max(price, working.highest_price)
+        free = max(ZERO, opposite - working.qty)
+        protective = working.protective + (qty if request.reduce_only else ZERO)
+        through = working.qty + (ZERO if request.reduce_only else qty) + min(opposite, protective) - opposite
+        resulting = max(ZERO, through) * price
+        crossing = opposite - min(opposite, working.protective) - working.qty + most / price
+        max_qty = max(free, floor_to(max(ZERO, crossing), quantum))
+        reduces = working.qty <= opposite if request.reduce_only else qty <= free
+        allowed = reduces or resulting <= most
+        reduce_only = reduces and (working.qty + qty) * price > most
+    max_qty = max_qty.normalize()
+    details: dict[str, str] = {}
+    if not allowed:
+        details = {"max_qty": format(max_qty, "f"), "ref_price": format(ref_price, "f")}
+        if cheap:
+            details["min_price"] = str(rules.min_price)
+        else:
+            details |= {
+                "max_position_pct": str(rules.max_position_pct),
+                "max_value": f"{most:.2f}",
+                "position_value": f"{resulting:.2f}",
+            }
+    reason = RejectReason.COMPETITION_PRICE if cheap else RejectReason.COMPETITION_POSITION
+    return OrderLimit(None if allowed else reason, details, max_qty, most, reduce_only)
 
 
 async def ended_live_accounts(session: AsyncSession, now: datetime) -> dict[int, datetime]:

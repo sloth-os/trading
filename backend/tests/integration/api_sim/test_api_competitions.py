@@ -106,7 +106,8 @@ async def test_a_private_competition_from_the_code_to_the_final_standings(
     assert not standings["final"] and len(standings["lines"]) == 2
     # Nothing in the document identifies accounts or users beyond the display name.
     assert {key for row in standings["entries"] for key in row} == {
-        "rank", "name", "is_me", "withdrawn", "equity", "return_pct", "max_drawdown", "trades",
+        "rank", "unranked", "trades_missing", "name", "is_me", "withdrawn", "equity", "return_pct", "excess_return",
+        "max_drawdown", "trades",
     }  # fmt: skip
 
     last = await step(user_client, world_id, 50)

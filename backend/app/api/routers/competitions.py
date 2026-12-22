@@ -47,6 +47,10 @@ def _fields(view: CompetitionView) -> dict[str, Any]:
             allow_bots=rules.allow_bots,
             allow_agents=rules.allow_agents,
             late_join=rules.late_join,
+            max_position_pct=None if rules.max_position_pct is None else float(rules.max_position_pct),
+            min_price=rules.min_price,
+            min_trades=rules.min_trades,
+            rank_by=rules.rank_by,
         ),
         "world_id": world.id,
         "now_ts": world.now,
@@ -80,16 +84,21 @@ def _standings_out(standings: Standings, user_id: int) -> CompetitionStandingsOu
         entries=[
             CompetitionStandingOut(
                 rank=item.rank,
+                unranked=item.unranked,
+                trades_missing=item.trades_missing,
                 name=item.name,
                 is_me=item.user_id == user_id,
                 withdrawn=item.withdrawn,
                 equity=item.equity,
                 return_pct=item.return_pct,
+                excess_return=item.excess_return,
                 max_drawdown=item.max_drawdown,
                 trades=item.trades,
             )
             for item in standings.entries
         ],
+        ranked_by=standings.ranked_by,
+        benchmark=standings.benchmark,
         lines=[
             CompetitionLineOut(
                 entry=line.entry, points=[CompetitionPointOut(ts=ts, equity=equity) for ts, equity in line.points]
@@ -144,6 +153,10 @@ async def create_competition(
             allow_bots=body.allow_bots,
             allow_agents=body.allow_agents,
             late_join=body.late_join,
+            max_position_pct=body.max_position_pct,
+            min_price=body.min_price,
+            min_trades=body.min_trades,
+            rank_by=body.rank_by,
         ),
     )
     return CompetitionCreatedOut(**_fields(view), join_code=code)
@@ -231,8 +244,10 @@ async def renew_competition_join_code(
 async def get_competition_standings(
     competition_id: int, user: Annotated[User, require_scope("read")], sim: Sim
 ) -> CompetitionStandingsOut:
-    """The ranking by return on the starting cash, for members, the organizer and administrators.
+    """The ranking for members, the organizer and administrators: by return on the starting cash, or by the difference
+    between that return and the benchmark's since the member's own start (`rules.rank_by`).
 
+    Members with fewer executed orders than `rules.min_trades` follow the others without a rank, then those who left.
     Positions and orders of others are never part of it.
     """
     return _standings_out(await sim.competitions.standings(user.id, competition_id), user.id)

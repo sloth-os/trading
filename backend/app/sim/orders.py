@@ -42,7 +42,7 @@ from app.engine.types import Order as EngineOrder
 from app.marketdata.types import InstrumentRef
 from app.sim import corporate
 from app.sim.access import AccountContext, account_row, announce, mutation, open_account
-from app.sim.competition_rules import refusal
+from app.sim.competition_rules import CompetitionRules, OrderLimit, order_limit, refusal
 from app.sim.deps import SimDeps
 from app.sim.mapping import LoadedAccount, load_state, persist
 from app.sim.snapshots import RoundTrip, round_trips
@@ -56,6 +56,7 @@ __all__ = [
     "OrderReplace",
     "OrderResult",
     "OrderService",
+    "PositionLimit",
 ]
 
 #: A good-till-cancelled order expires after this many calendar days.
@@ -97,6 +98,14 @@ _REJECT_MESSAGES: Final[dict[str, str]] = {
     RejectReason.COMPETITION_ENDED: "The competition has ended; no further orders are accepted.",
     RejectReason.COMPETITION_SYMBOL: "This instrument is not on the list of the competition.",
     RejectReason.COMPETITION_AUTOMATION: "The rules of the competition do not allow bots or AI agents to trade.",
+    RejectReason.COMPETITION_POSITION: (
+        "The position would be larger than the rules of the competition allow. Orders that are still working count "
+        "as filled."
+    ),
+    RejectReason.COMPETITION_PRICE: (
+        "The price is below the lowest one that the rules of the competition allow. Only orders that reduce a "
+        "position are accepted."
+    ),
 }
 
 
@@ -147,6 +156,17 @@ class OrderReplace:
 
 
 @dataclass(frozen=True, slots=True)
+class PositionLimit:
+    """What the largest position allowed in a competition leaves for an order like the one previewed."""
+
+    max_position_pct: Decimal
+    #: That share of the present equity.
+    max_value: Decimal
+    #: Largest quantity the rule accepts now, working orders counted as filled. Buying power may allow less.
+    max_qty: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class OrderPreview:
     """What submitting the order now would do. Nothing is written."""
 
@@ -168,6 +188,8 @@ class OrderPreview:
     #: When the order can first execute.
     executes: str
     warnings: list[str] = field(default_factory=list)
+    #: ``None`` where no such rule applies to the order.
+    position_limit: PositionLimit | None = None
 
 
 @dataclass(slots=True)
@@ -267,6 +289,15 @@ class OrderService:
         return RejectReason.WORLD_FINISHED if context.world.finished else None
 
     @staticmethod
+    def _limit(loaded: LoadedAccount, prepared: _Prepared, context: AccountContext) -> OrderLimit | None:
+        """What the rules of the account's competition leave for the order on the loaded books."""
+        if context.competition is None:
+            return None
+        info = loaded.add_instrument(prepared.instrument, prepared.avg_daily_volume)
+        rules = CompetitionRules.of(context.competition)
+        return order_limit(rules, loaded.state, prepared.request, info, prepared.ref_price, context.marks)
+
+    @staticmethod
     def _engine_submit(
         loaded: LoadedAccount,
         prepared: _Prepared,
@@ -278,6 +309,10 @@ class OrderService:
         a competition whose rules or window do not allow the order, each with its own reason."""
         view = context.world
         barred = OrderService._barred(context, prepared.request.symbol, prepared.request.source)
+        limit = OrderService._limit(loaded, prepared, context) if barred is None else None
+        explanation: dict[str, str] = {}
+        if limit is not None and limit.refusal is not None:
+            barred, explanation = limit.refusal, limit.details
         info = loaded.add_instrument(prepared.instrument, prepared.avg_daily_volume)
         order = book.submit_order(
             loaded.state,
@@ -295,11 +330,13 @@ class OrderService:
         if order.status is OrderStatus.REJECTED and barred is not None and explains:
             order.reject_reason = barred.value
             effects.events[:] = [
-                OrderEvent(event.order_id, event.ts, event.kind, {"reason": order.reject_reason})
+                OrderEvent(event.order_id, event.ts, event.kind, {"reason": order.reject_reason, **explanation})
                 if event.order_id == order.id and event.kind == "rejected"
                 else event
                 for event in effects.events
             ]
+        if order.status is not OrderStatus.REJECTED and limit is not None and limit.reduce_only:
+            order.reduce_only = True
         return order
 
     @staticmethod
@@ -320,6 +357,7 @@ class OrderService:
         state = loaded.state
         before = book.valuation(state, context.marks)
         effects = Effects()
+        limit = self._limit(loaded, prepared, context)
         order = self._engine_submit(loaded, prepared, context, effects)
         accepted = order.status is not OrderStatus.REJECTED
         after = book.valuation(state, context.marks)
@@ -371,7 +409,15 @@ class OrderService:
             buying_power_after=after.buying_power if accepted else before.buying_power,
             executes=executes,
             warnings=warnings,
+            position_limit=self._position_limit(context, limit),
         )
+
+    @staticmethod
+    def _position_limit(context: AccountContext, limit: OrderLimit | None) -> PositionLimit | None:
+        if context.competition is None or limit is None:
+            return None
+        share = CompetitionRules.of(context.competition).max_position_pct
+        return None if share is None else PositionLimit(share, money(limit.max_value), limit.max_qty)
 
     @staticmethod
     async def _by_client_id(session: AsyncSession, account_id: int, client_order_id: str) -> OrderResult | None:
@@ -573,6 +619,18 @@ class OrderService:
         trial = copy.deepcopy(loaded.state)
         effects = Effects()
         book.cancel_order(trial, order.id, view.now, effects, reason="replaced")
+        limit = None
+        if context.competition is not None:
+            limit = order_limit(
+                CompetitionRules.of(context.competition),
+                trial,
+                request,
+                loaded.instruments[order.symbol],
+                context.marks.get(order.symbol) or order.ref_price,
+                context.marks,
+            )
+            if limit is not None and limit.refusal is not None:
+                raise OrderRejected(limit.refusal.value, order_id=order.id, data=dict(limit.details))
         attempt = book.submit_order(
             trial,
             request,
@@ -585,6 +643,8 @@ class OrderService:
         )
         if attempt.status is OrderStatus.REJECTED:
             raise OrderRejected(attempt.reject_reason, order_id=order.id, data=self._reject_data(effects, attempt))
+        if limit is not None and limit.reduce_only:
+            order.reduce_only = True
 
     async def cancel(self, user_id: int, account_id: int, order_id: int) -> OrderRow:
         """Cancel an open order (and its held bracket legs)."""

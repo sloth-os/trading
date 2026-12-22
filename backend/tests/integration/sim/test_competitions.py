@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
@@ -11,7 +12,7 @@ from typing import Any, Literal
 import pytest
 
 from app.core.errors import AppError, Conflict, Forbidden
-from app.db.models.sim import EquitySnapshot
+from app.db.models.sim import Competition, EquitySnapshot
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.sim import competition_clock
 from app.sim.automation import AutomationContext
@@ -368,3 +369,249 @@ async def test_equal_results_share_a_rank(h: Harness) -> None:
     h.clock.set(END)
     await live_tick(h)
     assert await results(h, competition) == {h.bob: (1, D("10000.00")), h.alice: (1, D("10000.00"))}
+
+
+# --- the largest position, the lowest price, the number of trades ---------------------------------------
+
+
+async def limited(h: Harness, **fields: Any) -> tuple[int, int]:
+    """A running live competition with a largest position of a quarter, and bob's account in it."""
+    competition = await compete(h, **{"max_position_pct": D("0.25"), **fields})
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    return competition, account
+
+
+@pytest.mark.parametrize("source", ORDER_SOURCES)
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"type": OrderType.LIMIT, "limit_price": D(100)},
+        {"type": OrderType.STOP, "stop_price": D(100)},
+        {"type": OrderType.STOP_LIMIT, "stop_price": D(100), "limit_price": D(100)},
+        {"type": OrderType.TRAILING_STOP, "trail_amount": D("0.01")},
+    ],
+)
+async def test_the_largest_position_holds_for_every_source_and_order_type(
+    h: Harness, source: str, fields: dict[str, Any]
+) -> None:
+    _, account = await limited(h)
+    order = dataclasses.replace(buy(26, **fields), source=source)
+    with pytest.raises(OrderRejected) as failure:
+        await h.sim.orders.submit(h.bob, account, order)
+    assert failure.value.code == "competition_position_too_large"
+    assert D(failure.value.details["max_qty"]) <= 25 and failure.value.details["max_position_pct"] == "0.25"
+    preview = await h.sim.orders.preview(h.bob, account, order)
+    assert (preview.accepted, preview.reject_reason) == (False, "competition_position_too_large")
+    assert preview.reject_details["max_value"] == "2500.00"
+    assert preview.position_limit is not None and preview.position_limit.max_value == D("2500.00")
+    accepted = await h.sim.orders.submit(h.bob, account, dataclasses.replace(order, qty=D(24)))
+    changed = h.sim.orders.replace(h.bob, account, accepted.order.id, OrderReplace(qty=D(26)))
+    assert await refused(changed) == "competition_position_too_large"
+    assert (await h.sim.orders.replace(h.bob, account, accepted.order.id, OrderReplace(qty=D(20)))).qty == D(20)
+
+
+async def test_two_orders_at_the_same_moment_do_not_pass_together(h: Harness) -> None:
+    _, account = await limited(h)
+    answers = await asyncio.gather(
+        *(h.sim.orders.submit(h.bob, account, buy(15)) for _ in range(6)), return_exceptions=True
+    )
+    codes = [getattr(item, "code", "accepted") for item in answers]
+    assert sorted(codes) == ["accepted"] + ["competition_position_too_large"] * 5
+
+
+async def test_a_position_that_outgrows_the_limit_stays_and_can_be_sold(h: Harness) -> None:
+    _, account = await limited(h, min_price=D(50))
+    await h.sim.orders.submit(h.bob, account, buy(25))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 300.0, open=100.0)
+    h.clock.advance(20)
+    await live_tick(h)
+    [position] = (await h.sim.accounts.detail(h.bob, account)).positions
+    assert position.qty == D(25)
+    preview = await h.sim.orders.preview(h.bob, account, buy(1))
+    assert preview.position_limit is not None and preview.position_limit.max_qty == 0
+    # Below the lowest price only the way out is open.
+    h.market.set_quote("AAA", 49.0, open=100.0)
+    h.clock.advance(20)
+    await live_tick(h)
+    assert await refused(h.sim.orders.submit(h.bob, account, buy(1))) == "competition_price_too_low"
+    await h.sim.orders.close_position(h.bob, account, "AAA", qty=D(5))
+    await h.sim.orders.submit(h.bob, account, OrderRequest("AAA", Side.SELL, qty=D(20)))
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"),
+    [
+        ({"max_position_pct": D("0.04")}, "invalid_max_position"),
+        ({"max_position_pct": D("1.01")}, "invalid_max_position"),
+        ({"min_price": D(0)}, "invalid_min_price"),
+        ({"min_trades": 101}, "invalid_min_trades"),
+        ({"rank_by": "excess_return"}, "invalid_rank_by"),
+    ],
+)
+async def test_rules_that_make_no_sense_are_refused(h: Harness, fields: dict[str, Any], code: str) -> None:
+    with pytest.raises(AppError) as failure:
+        await compete(h, **fields)
+    assert failure.value.code == code
+
+
+async def test_members_with_too_few_trades_follow_the_others_without_a_rank(h: Harness) -> None:
+    """Alice trades once at a loss and is ranked; bob, who did nothing and has more, is not."""
+    competition = await compete(h, min_trades=1)
+    alice, _ = await enter(h, competition, h.alice), await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    before = (await h.sim.competitions.standings(h.alice, competition)).entries
+    assert [(row.rank, row.unranked, row.trades_missing) for row in before] == [(None, "too_few_trades", 1)] * 2
+    await h.sim.orders.submit(h.alice, alice, buy(10))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 90.0, open=100.0)
+    told: list[tuple[int, str]] = []
+
+    async def notify(user_id: int, kind: str, title: str, body: str, competition_id: int) -> None:
+        told.append((user_id, body))
+
+    h.sim.competitions.clock.notify = notify
+    h.clock.set(END)
+    await live_tick(h)
+    final = await h.sim.competitions.standings(h.alice, competition)
+    assert [(row.user_id, row.rank, row.trades_missing) for row in final.entries] == [(h.alice, 1, 0), (h.bob, None, 1)]
+    assert dict(told) == {
+        h.alice: "You finished in place 1 of 1 with a return of -1.00%.",
+        h.bob: "The final standings are in. You have no rank: 1 more executed order was needed.",
+    }
+
+
+async def test_a_competition_from_before_these_rules_goes_on(h: Harness) -> None:
+    """Its stored rules and final standings lack the newer entries."""
+    competition, account = await limited(h, max_position_pct=None)
+
+    async def strip(table: str) -> None:
+        async with h.db.write_session() as session:
+            row = await session.get(Competition, competition)
+            assert row is not None
+            if table == "rules":
+                newer = {"max_position_pct", "min_price", "min_trades", "rank_by", "benchmark"}
+                row.rules = {key: value for key, value in row.rules.items() if key not in newer}
+            else:
+                assert row.final_standings is not None
+                newer = {"benchmark_return", "trades_missing"}
+                row.final_standings = [
+                    {key: value for key, value in item.items() if key not in newer} for item in row.final_standings
+                ]
+
+    await strip("rules")
+    await h.sim.orders.submit(h.bob, account, buy(90))
+    h.clock.set(END)
+    await live_tick(h)
+    await strip("standings")
+    h.sim.competitions._cache.clear()
+    standings = await h.sim.competitions.standings(h.alice, competition)
+    assert [(row.rank, row.excess_return) for row in standings.entries] == [(1, None)]
+    assert standings.ranked_by == "return"
+
+
+# --- the difference to the benchmark ----------------------------------------------------------------
+
+
+async def differences(h: Harness, competition_id: int) -> dict[int, tuple[int | None, float | None]]:
+    h.sim.competitions._cache.clear()
+    standings = await h.sim.competitions.standings(h.alice, competition_id)
+    assert standings.benchmark == "SPY"
+    return {
+        row.user_id: (row.rank, None if row.excess_return is None else round(row.excess_return, 6))
+        for row in standings.entries
+    }
+
+
+async def test_the_difference_counts_from_the_own_start_and_can_decide_the_ranking(h: Harness) -> None:
+    """The index stands at 400 at the start, 380 when bob joins and 418 at the end: alice faces +4.5 %, bob +10 %.
+    Alice loses 1 %, bob gains 3 %: he has the better return, she the better difference."""
+    await listed(h, "SPY", 390.0)
+    h.market.set_quote("SPY", 400.0, open=395.0)
+    competition = await compete(h, late_join=True, rank_by="excess_return")
+    alice = await enter(h, competition, h.alice)
+    h.clock.set(START)
+    await live_tick(h)
+    assert await differences(h, competition) == {h.alice: (1, 0.0)}
+    await h.sim.orders.submit(h.alice, alice, buy(10))
+    h.clock.advance(600)
+    h.market.set_quote("SPY", 380.0, open=395.0)
+    await live_tick(h)
+    assert await differences(h, competition) == {h.alice: (1, 0.05)}
+    bob = await enter(h, competition, h.bob)
+    assert await differences(h, competition) == {h.alice: (1, 0.05), h.bob: (2, 0.0)}
+    h.market.set_quote("AAA", 90.0, open=100.0)
+    h.clock.advance(20)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, bob, buy(30))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    h.market.set_quote("SPY", 418.0, open=395.0)
+    await h.sim.orders.submit(h.alice, alice, buy(1, type=OrderType.LIMIT, limit_price=D(1)))
+    h.clock.set(END)
+    await live_tick(h)
+    # Alice bought at 100 and is back at 0 %, bob gained 30 * 10 = 3 %.
+    final = {h.alice: (1, -0.045), h.bob: (2, -0.07)}
+    assert await differences(h, competition) == final
+    h.market.set_quote("SPY", 800.0, open=395.0)
+    h.clock.set(datetime(2024, 12, 3, 16, 0, tzinfo=UTC))
+    await live_tick(h)
+    assert await differences(h, competition) == final
+
+
+async def test_the_difference_in_a_replay_includes_dividends_and_starts_at_the_session_of_joining(h: Harness) -> None:
+    """Closes of the index from the day before the first session on: 100, 100, 110, 99 with 1.10 paid, 110."""
+    h.market.set_bars("AAA", date(2024, 5, 31), [100] * 6)
+    await h.market.add_instrument("SPY")
+    days = h.market.set_bars("SPY", date(2024, 5, 31), [100, 100, 110, 99, 110, 121])
+    h.market.add_action("SPY", days[3], "dividend", 1.1)
+    competition = await compete(h, **REPLAY, late_join=True)
+    await enter(h, competition, h.alice)
+    world_id = (await seen(h, competition)).world.id
+    await h.sim.replay.step(h.alice, world_id, 2)
+    assert await differences(h, competition) == {h.alice: (1, -0.1)}
+    await enter(h, competition, h.bob)
+    await h.sim.replay.step(h.alice, world_id, 2)
+    # (99 + 1.10) / 110 = 0.91 and 110 / 99 = 1.111111 since bob joined at 110.
+    assert await differences(h, competition) == {
+        h.alice: (1, round(1 - 1.1 * 0.91 * 110 / 99, 6)),
+        h.bob: (1, round(1 - 0.91 * 110 / 99, 6)),
+    }
+    await h.sim.replay.step(h.alice, world_id, 5)
+    assert await differences(h, competition) == {
+        h.alice: (1, round(1 - 1.1 * 0.91 * 121 / 99, 6)),
+        h.bob: (1, round(1 - 0.91 * 121 / 99, 6)),
+    }
+
+
+async def test_without_a_price_of_the_benchmark_the_return_decides(h: Harness) -> None:
+    competition = await compete(h, late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.alice)
+    h.clock.set(START)
+    await live_tick(h)
+    assert (await differences(h, competition)) == {h.alice: (1, None)}
+    assert (await h.sim.competitions.standings(h.alice, competition)).ranked_by == "return"
+
+
+async def test_a_server_that_was_off_measures_the_benchmark_by_closing_prices(h: Harness) -> None:
+    """Off from the start until Friday: Friday's close of the week before (400) to Monday's close (420)."""
+    await listed(h, "SPY", 400.0)
+    competition = await compete(h, late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.alice)
+    h.market.set_quote("SPY", 500.0, open=495.0)
+    await restart(h, FRIDAY_SESSION)
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "settling", "waits for Monday's close of the benchmark"
+    for day, price in ((MONDAY, 420.0), (date(2024, 12, 3), 430.0), (WEDNESDAY, 440.0), (THURSDAY, 450.0)):
+        h.market.set_bar("SPY", day, price)
+    h.clock.advance(60)
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "finished"
+    assert await differences(h, competition) == {h.alice: (1, -0.05)}
