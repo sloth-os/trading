@@ -30,7 +30,7 @@ dev-frontend:
 test: test-backend test-frontend ## run the backend and web client tests (offline)
 
 test-backend:
-	cd $(BACKEND) && uv run pytest -q
+	cd $(BACKEND) && uv run pytest -q -n auto --dist worksteal
 
 test-frontend:
 	cd $(FRONTEND) && pnpm test
