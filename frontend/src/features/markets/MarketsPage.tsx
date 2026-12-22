@@ -41,8 +41,11 @@ export function MarketsPage() {
         title="Markets"
         description={isReplay && world ? `Prices as of the simulated time of ${world.name}. Nothing after that moment is shown.` : 'Search instruments, follow watchlists and open a symbol to chart it.'}
         actions={
-          <Button asChild leftIcon={<SearchIcon size={14} />}>
-            <Link to="/markets/screener">Screener</Link>
+          <Button asChild>
+            <Link to="/markets/screener">
+              <SearchIcon size={14} />
+              Screener
+            </Link>
           </Button>
         }
       />
