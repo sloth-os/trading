@@ -276,7 +276,8 @@ class IdentityService:
         """
         async with self._db.read_session() as session:
             user = await session.scalar(select(User).where(User.username == normalize_username(username)))
-            browser = None if user is None else await attempts.find_browser(session, user.id, browser_token)
+            # For nobody, too: a lookup less would tell that the name is unknown.
+            browser = await attempts.find_browser(session, _NOBODY if user is None else user.id, browser_token)
         checked = user is not None and not attempts.locked_seconds(browser or user)
         matches, needs_rehash = await self._verify(
             user.password_hash if user is not None and checked else DUMMY_PASSWORD_HASH, password

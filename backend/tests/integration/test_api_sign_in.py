@@ -9,11 +9,12 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 
 from app.api.refusals import LINES_PER_MINUTE
 from app.api.state import AppContext
 from app.core.clock import utcnow
+from app.core.errors import NotAuthenticated
 from app.db.models import ApiToken, AuditLog, AuthSession, KnownBrowser, User
 from app.identity import attempts
 from app.identity.attempts import MAX_BROWSERS_PER_USER
@@ -170,6 +171,28 @@ async def test_no_answer_and_no_work_tells_whether_a_name_exists(
     ignored = {"x-request-id"}
     headers = [{name: value for name, value in answer.headers.items() if name not in ignored} for answer in answers]
     assert headers == [headers[0]] * len(answers)
+
+
+async def test_a_browser_is_looked_up_for_unknown_names_as_well(context: AppContext, user_client: ApiClient) -> None:
+    """Otherwise anyone who sends an invented cookie learns from the time of the answer whether a name exists."""
+    identity, reads = context.identity, []
+
+    def note(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        reads.append(statement)
+
+    engine = context.db.read_engine.sync_engine
+    event.listen(engine, "before_cursor_execute", note)
+    try:
+        seen = []
+        for username in (USER_NAME, "nobody-here"):
+            reads.clear()
+            with pytest.raises(NotAuthenticated):
+                await identity.login(username, WRONG, browser_token="invented")
+            seen.append([statement for statement in reads if statement.startswith("SELECT")])
+    finally:
+        event.remove(engine, "before_cursor_execute", note)
+    assert seen[0] == seen[1]
+    assert any("known_browsers" in statement for statement in seen[0])
 
 
 # --- failed sign-ins in the audit log ---------------------------------------------------------------
