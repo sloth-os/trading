@@ -174,6 +174,8 @@ An order accepted at the close of session *d* is first matched against bar *d+1*
 
 Further bar rules:
 
+* **Trailing stops** move at the end of the bar. When a bar runs up and closes below the moved stop, a real order would have
+  been filled inside the bar; here it fills at the next open. The next open can be better or worse than the stop.
 * **Strict-limit option.** With `limit_fill = "through"` a limit order needs the bar to trade *through* the
   limit (`L < limit` for buys), which is the conservative setting for backtests; the default is `touch`.
 * **Volume participation (optional).** With `max_participation = p`, an order fills at most `p × V` per bar;
@@ -358,5 +360,5 @@ its working orders on request.
 * Quotes from public sources can be delayed and usually lack real bid/ask sizes; the simulator assumes
   unlimited liquidity at the quoted price unless participation limits are enabled.
 * Daily-bar matching cannot know the intraday path; the conservative conventions above replace it.
-* Not modelled: options and futures, extended-hours trading, settlement cycles, intraday margin rules, hard-
+* Not modelled: options and futures, extended-hours trading, settlement cycles, intraday margin rules, regulatory fees on sales, hard-
   to-borrow lists, trading halts and limit-up/limit-down bands, taxes, mergers and spin-offs.

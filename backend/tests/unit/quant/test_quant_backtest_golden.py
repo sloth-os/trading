@@ -438,3 +438,9 @@ def test_a_halted_holding_and_its_successor_do_not_add_up_to_more_than_the_targe
     result = run_backtest(spec, config(account_kind="margin", end=day(7)), bars)
     assert [(o.symbol, o.side) for o in result.orders] == [("BBB", "buy")]
     assert max(result.equity.exposure) <= 1.0 and min(result.equity.cash) >= 0
+
+
+@pytest.mark.parametrize(("bars", "projected"), [(365, True), (366, False)])
+def test_a_test_of_less_than_a_year_says_that_its_cagr_is_a_projection(bars, projected):
+    result = run_backtest(signal_spec(), config(), {"AAA": flat("AAA", [100] * bars)})
+    assert any("less than a year" in warning for warning in result.warnings) is projected

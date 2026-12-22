@@ -451,7 +451,7 @@ def _functions() -> tuple[FunctionDef, ...]:
             "Trend",
             (_n("ATR length."), _k(_ATR_K)),
             series,
-            "Supertrend direction: 1 in an uptrend, -1 in a downtrend (bands at hl2 +/- k * atr(n)).",
+            "Supertrend direction: 1 in an uptrend, -1 in a downtrend (bands at hl2 +/- k * atr(n)); starts at 1.",
             "n - 1",
             fields=_HLC,
             settling="24 * n + 250",

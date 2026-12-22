@@ -105,7 +105,7 @@ A daily bar does not tell what happened first, so the doubtful cases are decided
 - if a stop and a target are both inside a bar, the stop is hit;
 - on the bar of the entry a stop can trigger, but a target counts only if the entry filled at the open;
 - a stop-limit order that triggers inside the bar and cannot fill at the stop waits for the next bar;
-- a trailing stop is tested before it is moved.
+- a trailing stop is tested before it is moved, so after a bar that rises and falls back it can fill one day late, at the next open.
 
 Funds are checked again when a buy fills. If the price jumped and the money is not enough, the affordable part fills and the rest
 is cancelled.
@@ -141,7 +141,8 @@ new data keeps its last price.
 
 ## Performance
 
-Returns are time-weighted, so a deposit is not a gain and a withdrawal is not a loss. The report shows return, volatility,
+Returns are time-weighted, so a deposit is not a gain and a withdrawal is not a loss. They judge the decisions, not the timing of your
+deposits; a money-weighted return is not shown. The report shows return, volatility,
 Sharpe, Sortino, drawdown, trade statistics and a comparison with the benchmark (`SPY`, or its stand-in in a generated market), whose
 dividends count as reinvested. The annualized return appears once the history covers a year. Formulas are in the
 [strategy guide](strategies.md#metrics).
@@ -155,7 +156,7 @@ display name, the account name and these figures, never your positions or orders
 
 ## What is not modelled
 
-Options, futures, extended-hours trading, settlement delay, intraday margin rules, the minimum equity of a margin account (2,000
+Options, futures, extended-hours trading, settlement delay, intraday margin rules, regulatory fees on sales, the minimum equity of a margin account (2,000
 dollars in the United States), trading halts, hard-to-borrow lists, market impact and taxes. Without a settlement delay, money from a sale can be used at once; in
 a real cash account, selling shares before they were paid for leads to a freeze of 90 days. Public quotes can be delayed. Results in a simulator are usually better than in a market, because real orders move
 prices and real money moves people.

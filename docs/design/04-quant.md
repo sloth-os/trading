@@ -154,7 +154,11 @@ A small, side-effect-free language with Python’s expression syntax.
 | Calendar | `day_of_week()` (0 = Monday), `day_of_month()`, `month()` |
 
 Conventions follow common charting practice: `ema` and `rma` are seeded with the simple average of the first
-`n` values; `rsi`, `atr` and `adx` use Wilder smoothing. Each function has a reference implementation written
+`n` values; `rsi`, `atr` and `adx` use Wilder smoothing. Where published implementations differ: `stdev`, the Bollinger bands
+and `zscore` use the population deviation, `volatility` the sample deviation; the true range of the first bar is
+`high − low`; `obv` starts at 0; `rsi` is undefined while the price has never moved; `pct_rank` compares with the
+earlier values of the window only; `supertrend_dir` starts in an uptrend and is positive in one. Sources and test vectors:
+[`docs/research/03`](../research/03-simulator-backtest-engineering.md) sections 4 and 6. Each function has a reference implementation written
 as a plain loop in the tests. The catalogue (name, signature, description, warm-up) is a data structure:
 the validator, the documentation page, the editor’s autocomplete and the LLM prompt are generated from it.
 
@@ -244,16 +248,16 @@ Computed from daily equity returns `r` with `A` periods per year (252 for exchan
 
 | Metric | Definition |
 |---|---|
-| total return, CAGR | `E_T / E_0 − 1`; `(E_T / E_0)^(365.25 / days) − 1` |
+| total return, CAGR | `E_T / E_0 − 1`; `(E_T / E_0)^(365.25 / days) − 1`; a run of less than a year carries a warning that this is a projection |
 | volatility | `std(r) × √A` |
 | Sharpe | `(mean(r) − rf/A) / std(r) × √A` |
 | Sortino | excess mean over downside deviation `√mean(min(r − rf/A, 0)²)`, annualized |
-| max drawdown, duration | deepest peak-to-trough decline of equity; longest time under water |
-| Calmar | CAGR ÷ \|max drawdown\| |
+| max drawdown, duration | on daily closes: deepest peak-to-trough decline of equity; longest time under water |
+| Calmar | CAGR ÷ \|max drawdown\|, over the whole run and not the last 36 months |
 | trade statistics | count, win rate, average win/loss, payoff ratio, profit factor, expectancy, average bars held, best/worst trade |
-| exposure, turnover | mean gross exposure ÷ equity; traded notional ÷ average equity per year |
+| exposure, turnover | mean gross exposure ÷ equity; traded notional (purchases plus sales) ÷ average equity per year |
 | versus benchmark | beta, annualized alpha, correlation, tracking error, information ratio, excess return |
-| statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for the number of trials). It is reported with the optimization and measures the in-sample Sharpe of the winner |
+| statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for the number of trials). It is reported with the optimization and measures the in-sample Sharpe of the winner. Every trial counts as independent, which overstates the hurdle when neighbouring parameters behave alike |
 
 ## 6. Optimization and robustness
 

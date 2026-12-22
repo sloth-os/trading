@@ -191,7 +191,11 @@ your version, and the editor completes the names.
 | `plus_di(n)` | number series | `n` bars | Positive directional indicator +DI (0 to 100, Wilder). |
 | `minus_di(n)` | number series | `n` bars | Negative directional indicator -DI (0 to 100, Wilder). |
 | `linreg_slope(x, n)` | number series | `n - 1` bars | Slope per bar of the least-squares line through the last n values. |
-| `supertrend_dir(n, k)` | number series | `n - 1` bars | Supertrend direction: 1 in an uptrend, -1 in a downtrend (bands at hl2 +/- k * atr(n)). |
+| `supertrend_dir(n, k)` | number series | `n - 1` bars | Supertrend direction: 1 in an uptrend, -1 in a downtrend (bands at hl2 +/- k * atr(n)); starts at 1. |
+
+The averages start like those of StockCharts and TA-Lib, so the values agree with charts once enough history is loaded. Known
+differences: TradingView writes the Supertrend direction with the opposite sign, and other programs start it in a downtrend; the first bars can
+therefore differ. TA-Lib gives an RSI of 50 where this one is undefined because the price has never moved.
 
 **Volume**
 
@@ -275,22 +279,25 @@ that is undefined, such as a Sharpe ratio without any variation, is shown as mis
 | Metric | Formula |
 |---|---|
 | Total return | `E_last / E_first − 1` |
-| CAGR | `(E_last / E_first)^(365.25 / calendar days) − 1` |
+| CAGR | `(E_last / E_first)^(365.25 / calendar days) − 1`; for less than a year a projection, and the report warns |
 | Volatility | `std(r) · √A` |
 | Sharpe ratio | `(mean(r) − rf/A) / std(r) · √A` |
 | Sortino ratio | `(mean(r) − rf/A) / √mean(min(r − rf/A, 0)²) · √A` |
-| Maximum drawdown | lowest value of `E / running maximum of E − 1`; its duration is the longest time between two equity highs, in calendar days |
-| Calmar ratio | `CAGR / abs(maximum drawdown)` |
+| Maximum drawdown | on daily closes: lowest value of `E / running maximum of E − 1`; its duration is the longest time between two equity highs, in calendar days |
+| Calmar ratio | `CAGR / abs(maximum drawdown)`, both over the whole test (published ratios use the last 36 months) |
 | Win rate | closed trades with a profit ÷ closed trades |
 | Payoff ratio | average win ÷ absolute average loss |
 | Profit factor | sum of profits ÷ absolute sum of losses |
 | Expectancy | average profit or loss per closed trade, after costs |
 | Exposure | average of gross position value ÷ equity |
-| Turnover | traded notional ÷ average equity ÷ years |
+| Turnover | traded notional ÷ average equity ÷ years. Purchases and sales both count; funds publish the smaller of the two, about half of it |
 | Beta | `cov(r, b) / var(b)` with the benchmark return `b` |
 | Alpha | `(mean(r) − rf/A − beta · (mean(b) − rf/A)) · A` |
 | Tracking error, information ratio | `std(r − b) · √A`; `mean(r − b) / std(r − b) · √A` |
 | Probabilistic Sharpe ratio | probability that the true Sharpe ratio is above zero: `Φ(SR · √(n−1) / √(1 − g3·SR + (g4−1)/4 · SR²))`, with the per-bar Sharpe ratio `SR`, `n` returns, skewness `g3` and kurtosis `g4` |
+
+The annual figures multiply daily figures by `A` or `√A`. That is the usual convention and exact only when the returns of different days
+are independent; smooth or trending returns make the Sharpe ratio look better than it is.
 
 ## Optimization and overfitting
 
@@ -304,7 +311,8 @@ The best of many tries looks good **even when no rule has any merit**. The repor
 - The last 30 % of the period is **held out**. Parameters are chosen on the first part only, and the ten best are then
   measured on the part they have never seen. Look at that column first.
 - The **Deflated Sharpe ratio** asks how likely the winner's Sharpe ratio is to be better than the best that luck alone
-  would produce in as many tries. Below 0.95 the report says so.
+  would produce in as many tries. Below 0.95 the report says so. Every combination counts as a separate try although
+  neighbours behave alike, which makes the test stricter. It cannot count the tries you made in earlier optimizations.
 - It warns when the out-of-sample Sharpe ratio is less than half the in-sample one, when the best value lies at the edge of its range,
   when neighbouring values do much worse (a sharp peak), when there are fewer than 30 trades, and when many parameters
   were fitted to little data.
