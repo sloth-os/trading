@@ -2524,7 +2524,8 @@ export interface paths {
          *     simulator's rules and the risk limits) and submitted in the proposal's world with source `copilot`
          *     or `agent`. The answer is the proposal in status `executed` (at least one order went through) or
          *     `failed`, with the outcome of every entry in `result.entries`. 409 `proposal_expired` /
-         *     `proposal_not_pending` when it can no longer be decided.
+         *     `proposal_not_pending` when it can no longer be decided; 403 `competition_automation_not_allowed` for an API
+         *     token in a competition without bots.
          */
         post: operations["approve_proposal"];
         delete?: never;
