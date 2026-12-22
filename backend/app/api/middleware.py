@@ -68,16 +68,29 @@ _DOCS_CONTENT_SECURITY_POLICY: Final = "; ".join(
 )
 
 
+def cookie_names(headers: Headers) -> set[str]:
+    return {pair.partition("=")[0].strip() for line in headers.getlist("cookie") for pair in line.split(";")}
+
+
 class RequestContextMiddleware:
     """Outermost middleware.
 
     * assigns a request id (a well-formed inbound ``X-Request-ID`` is kept) and returns it as a header;
     * adds the security headers and ``Cache-Control: no-store`` on API responses;
+    * clears cookies under names that are not used any more;
     * turns an unexpected exception into the 500 envelope, logging it with the request id.
     """
 
-    def __init__(self, app: ASGIApp, *, docs_paths: tuple[str, ...] = (), hsts: bool = False) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        docs_paths: tuple[str, ...] = (),
+        hsts: bool = False,
+        outdated_cookies: tuple[str, ...] = (),
+    ) -> None:
         self.app = app
+        self._outdated_cookies = outdated_cookies
         self._docs_paths = docs_paths
         self._hsts = hsts
 
@@ -85,13 +98,15 @@ class RequestContextMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        inbound = Headers(scope=scope).get("x-request-id", "")
+        request_headers = Headers(scope=scope)
+        inbound = request_headers.get("x-request-id", "")
         request_id = inbound if _SAFE_REQUEST_ID.fullmatch(inbound) else secrets.token_hex(8)
         scope.setdefault("state", {})["request_id"] = request_id
         token = request_id_var.set(request_id)
         path: str = scope.get("path", "")
         is_api = path.startswith(API_PREFIX)
         csp = _DOCS_CONTENT_SECURITY_POLICY if path in self._docs_paths else CONTENT_SECURITY_POLICY
+        outdated = [name for name in self._outdated_cookies if name in cookie_names(request_headers)]
         started = False
 
         async def send_with_headers(message: Message) -> None:
@@ -111,6 +126,8 @@ class RequestContextMiddleware:
                     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
                 if is_api:
                     headers["Cache-Control"] = "no-store"
+                    for name in outdated:
+                        headers.append("Set-Cookie", f"{name}=; Path=/; Max-Age=0; HttpOnly; SameSite=lax; Secure")
             await send(message)
 
         try:

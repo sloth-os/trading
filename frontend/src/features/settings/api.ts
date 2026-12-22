@@ -29,6 +29,7 @@ export function useCreateToken() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: CreateTokenRequest) => unwrap(api.POST('/api/v1/auth/tokens', { body })),
+    gcTime: 0, // the request holds the password, the answer the token
     onSettled: () => queryClient.invalidateQueries({ queryKey: tokensKey }),
   })
 }

@@ -59,10 +59,13 @@ class ApiClient(httpx2.AsyncClient):
     """
 
     user: dict[str, Any]
+    #: The password it signed in with, for the operations that ask for it again.
+    password: str = ""
     csrf_token: str | None = None
 
-    def _signed_in(self, response: httpx2.Response) -> httpx2.Response:
+    def _signed_in(self, response: httpx2.Response, password: str) -> httpx2.Response:
         if response.is_success:
+            self.password = password
             body = response.json()
             self.user = body["user"]
             self.csrf_token = body["csrf_token"]
@@ -71,10 +74,11 @@ class ApiClient(httpx2.AsyncClient):
 
     async def register(self, username: str, password: str = PASSWORD, **fields: Any) -> httpx2.Response:
         payload = {"username": username, "password": password, **fields}
-        return self._signed_in(await self.post(f"{API}/auth/register", json=payload))
+        return self._signed_in(await self.post(f"{API}/auth/register", json=payload), password)
 
     async def login(self, username: str, password: str = PASSWORD) -> httpx2.Response:
-        return self._signed_in(await self.post(f"{API}/auth/login", json={"username": username, "password": password}))
+        payload = {"username": username, "password": password}
+        return self._signed_in(await self.post(f"{API}/auth/login", json=payload), password)
 
 
 @pytest.fixture(autouse=True)

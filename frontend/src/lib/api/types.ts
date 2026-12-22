@@ -18,6 +18,8 @@ export type AuthState = Schemas['AuthState']
 export type RegisterRequest = Schemas['RegisterRequest']
 export type LoginRequest = Schemas['LoginRequest']
 export type ProfileUpdate = Schemas['ProfileUpdate']
+/** What a password change ended. */
+export type PasswordChangeResult = Schemas['PasswordChangedOut']
 export type AuthSession = Schemas['SessionOut']
 export type ApiToken = Schemas['TokenOut']
 export type CreateTokenRequest = Schemas['TokenCreate']

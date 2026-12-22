@@ -57,8 +57,37 @@ describe('admin user table', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Make administrator' }))
     expect(calls.some((call) => call.method === 'PATCH')).toBe(false)
     const dialog = await screen.findByRole('alertdialog')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Make administrator' }))
-    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ role: 'admin' }))
+    const confirmButton = within(dialog).getByRole('button', { name: 'Make administrator' })
+    expect(confirmButton).toBeDisabled()
+    await userEvent.type(within(dialog).getByLabelText(/Your password/), 'my-own-password')
+    await userEvent.click(confirmButton)
+    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ role: 'admin', current_password: 'my-own-password' }))
+    expect(await screen.findByText('bob is now an administrator')).toBeInTheDocument()
+  })
+
+  it('takes administrator rights away without asking for the password', async () => {
+    const calls = renderPanel((call) => {
+      if (call.method === 'GET' && call.path === '/admin/users') return { body: { items: [ME, makeAdminUser({ role: 'admin' })], next_cursor: null } }
+      return call.method === 'PATCH' ? { body: makeAdminUser() } : undefined
+    })
+    await userEvent.click(within(await rowOf('bob')).getByRole('button'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove administrator rights' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove rights' }))
+    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ role: 'user' }))
+  })
+
+  it('keeps the question open when the password is wrong', async () => {
+    renderPanel((call) => {
+      if (call.method === 'GET') return { body: { items: [ME, makeAdminUser()], next_cursor: null } }
+      return apiError(401, 'invalid_credentials', 'The user name or password is not correct.')
+    })
+    await userEvent.click(within(await rowOf('bob')).getByRole('button'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Reset password' }))
+    const question = await screen.findByRole('alertdialog')
+    await userEvent.type(within(question).getByLabelText(/Your password/), 'not-my-password')
+    await userEvent.click(within(question).getByRole('button', { name: 'Reset password' }))
+    expect(await within(question).findByText('That is not your password.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: /Temporary password/ })).not.toBeInTheDocument()
   })
 
   it('resets a password after a confirmation and shows the temporary one exactly once', async () => {
@@ -79,6 +108,7 @@ describe('admin user table', () => {
     const question = await screen.findByRole('alertdialog', { name: 'Reset the password of bob?' })
     expect(question).toHaveTextContent('all API tokens are revoked')
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
+    await userEvent.type(within(question).getByLabelText(/Your password/), 'my-own-password')
     await userEvent.click(within(question).getByRole('button', { name: 'Reset password' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'Temporary password of bob' })
@@ -91,7 +121,7 @@ describe('admin user table', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(document.body.innerHTML).not.toContain('abcde-fghjk')
     expect(await screen.findByText(/Temporary password until/)).toBeInTheDocument()
-    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+    expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([{ current_password: 'my-own-password' }])
   })
 
   it('clears a user allowance with null and rejects a negative one', async () => {

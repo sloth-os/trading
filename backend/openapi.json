@@ -975,6 +975,19 @@
       "AdminUserUpdate": {
         "additionalProperties": false,
         "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The administrator's own; needed to give somebody the administrator role.",
+            "title": "Current Password"
+          },
           "llm_daily_token_limit": {
             "anyOf": [
               {
@@ -9136,6 +9149,12 @@
             "minLength": 1,
             "title": "New Password",
             "type": "string"
+          },
+          "revoke_tokens": {
+            "default": true,
+            "description": "End all API tokens of the user as well.",
+            "title": "Revoke Tokens",
+            "type": "boolean"
           }
         },
         "required": [
@@ -9143,6 +9162,40 @@
           "new_password"
         ],
         "title": "PasswordChange",
+        "type": "object"
+      },
+      "PasswordChangedOut": {
+        "properties": {
+          "revoked_sessions": {
+            "title": "Revoked Sessions",
+            "type": "integer"
+          },
+          "revoked_tokens": {
+            "title": "Revoked Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revoked_sessions",
+          "revoked_tokens"
+        ],
+        "title": "PasswordChangedOut",
+        "type": "object"
+      },
+      "PasswordConfirmation": {
+        "additionalProperties": false,
+        "description": "The password of the acting user again, before something that outlasts their session.",
+        "properties": {
+          "current_password": {
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password"
+        ],
+        "title": "PasswordConfirmation",
         "type": "object"
       },
       "PasswordResetOut": {
@@ -9551,6 +9604,19 @@
       "ProfileUpdate": {
         "additionalProperties": false,
         "properties": {
+          "current_password": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Needed when `email` changes; ignored otherwise.",
+            "title": "Current Password"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -11455,6 +11521,53 @@
         "title": "SharedUsageTotalsOut",
         "type": "object"
       },
+      "SignInState": {
+        "properties": {
+          "auth": {
+            "enum": [
+              "session",
+              "token"
+            ],
+            "title": "Auth",
+            "type": "string"
+          },
+          "csrf_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Csrf Token"
+          },
+          "failed_sign_ins": {
+            "description": "Failed attempts to sign in to this account since the last successful one. Told only here.",
+            "title": "Failed Sign Ins",
+            "type": "integer"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserOut"
+          }
+        },
+        "required": [
+          "user",
+          "auth",
+          "csrf_token",
+          "scopes",
+          "failed_sign_ins"
+        ],
+        "title": "SignInState",
+        "type": "object"
+      },
       "SkippedSymbolOut": {
         "properties": {
           "message": {
@@ -12603,6 +12716,11 @@
       "TokenCreate": {
         "additionalProperties": false,
         "properties": {
+          "current_password": {
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          },
           "expires_in_days": {
             "anyOf": [
               {
@@ -12614,6 +12732,8 @@
                 "type": "null"
               }
             ],
+            "default": 90,
+            "description": "Days until the token ends. Left out: 90 days. An explicit `null`: it never ends.",
             "title": "Expires In Days"
           },
           "name": {
@@ -12641,7 +12761,8 @@
           }
         },
         "required": [
-          "name"
+          "name",
+          "current_password"
         ],
         "title": "TokenCreate",
         "type": "object"
@@ -16754,7 +16875,7 @@
     },
     "/api/v1/admin/users/{user_id}": {
       "patch": {
-        "description": "Change a user's role, status or daily model quota. Disabling a user ends their sessions and event streams\nand cancels their jobs, agent runs and model requests in progress.",
+        "description": "Change a user's role, status or daily model quota. Giving the administrator role needs `current_password` of\nthe acting administrator. Disabling a user ends their sessions and event streams and cancels their jobs, agent\nruns and model requests in progress.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -16817,7 +16938,7 @@
     },
     "/api/v1/admin/users/{user_id}/reset-password": {
       "post": {
-        "description": "Give a user who forgot the password a temporary one, valid for 72 hours. It is part of this response only\nand has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens.",
+        "description": "Give a user who forgot the password a temporary one, valid for 72 hours. It is part of this response only\nand has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens and forgets\ntheir browsers. `current_password` is the administrator's own.",
         "operationId": "reset_user_password",
         "parameters": [
           {
@@ -16830,6 +16951,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -17999,7 +18130,7 @@
     },
     "/api/v1/auth/login": {
       "post": {
-        "description": "Start a session. The session cookie is set on the response.",
+        "description": "Start a session. The session cookie is set on the response; a session the browser still had ends.\n\nA wrong password, an unknown name and an account that is locked after failed attempts answer the same\n`401 invalid_credentials`. Only a browser in which the user has signed in before is told about its lock\n(`403 account_locked` with `Retry-After`).",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -18016,7 +18147,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthState"
+                  "$ref": "#/components/schemas/SignInState"
                 }
               }
             },
@@ -18169,7 +18300,7 @@
         ]
       },
       "patch": {
-        "description": "Change profile fields and preferences. Preference keys are merged; ``null`` removes a key.",
+        "description": "Change profile fields and preferences. Preference keys are merged; ``null`` removes a key. Another e-mail\naddress needs `current_password`.",
         "operationId": "update_me",
         "requestBody": {
           "content": {
@@ -18221,7 +18352,7 @@
     },
     "/api/v1/auth/password": {
       "post": {
-        "description": "Change the password. Every other session of the user is revoked. After a password reset this is the only\nway on: the new password must differ from the temporary one.",
+        "description": "Change the password. Every other session of the user is revoked, and every API token unless `revoke_tokens`\nis false. After a password reset this is the only way on: the new password must differ from the temporary one.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -18238,7 +18369,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RevokedSessions"
+                  "$ref": "#/components/schemas/PasswordChangedOut"
                 }
               }
             },
@@ -18461,7 +18592,7 @@
         ]
       },
       "post": {
-        "description": "Create a personal API token. The secret is part of this response only.",
+        "description": "Create a personal API token. The secret is part of this response only. The token ends after 90 days unless\n`expires_in_days` says otherwise; `null` means never.",
         "operationId": "create_token",
         "requestBody": {
           "content": {

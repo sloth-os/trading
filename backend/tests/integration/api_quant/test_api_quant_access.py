@@ -13,7 +13,10 @@ ClientFactory = Callable[..., Awaitable[ApiClient]]
 
 
 async def token_client(client: ApiClient, factory: ClientFactory, *scopes: str) -> ApiClient:
-    created = await client.post(f"{API}/auth/tokens", json={"name": "-".join(scopes), "scopes": list(scopes)})
+    created = await client.post(
+        f"{API}/auth/tokens",
+        json={"current_password": client.password, "name": "-".join(scopes), "scopes": list(scopes)},
+    )
     assert created.status_code == 201, created.text
     return await factory(headers={"Authorization": f"Bearer {created.json()['token']}"})
 

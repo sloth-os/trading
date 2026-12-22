@@ -6,7 +6,7 @@ import { useSession } from '@/lib/session'
 import { Button, Callout, Field, Input, useToast } from '@/ui'
 
 import { AuthLayout } from './AuthLayout'
-import { describeAuthError, type FormFailure } from './errors'
+import { describeAuthError, newPasswordHint, type FormFailure } from './errors'
 import { useCountdown } from './SignInPage'
 
 export interface NewPasswordForm {
@@ -88,7 +88,7 @@ export function NewPasswordPage() {
         <Field label="Temporary password" error={fields.current_password} required>
           <Input name="current_password" type="password" autoComplete="current-password" autoFocus value={form.current} onChange={set('current')} />
         </Field>
-        <Field label="New password" error={fields.new_password} required hint={`At least ${minLength} characters.`}>
+        <Field label="New password" error={fields.new_password} required hint={newPasswordHint(minLength)}>
           <Input name="new_password" type="password" autoComplete="new-password" value={form.next} onChange={set('next')} />
         </Field>
         <Field label="Repeat new password" error={fields.confirm} required>

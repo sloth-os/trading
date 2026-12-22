@@ -1,4 +1,4 @@
-// Accounts and access: registration, sign-in, lockout, settings, API tokens, password reset, invitation-only mode,
+// Accounts and access: registration, sign-in, lockout and known browsers, settings, API tokens, password reset, invitation-only mode,
 // deletion.
 
 import { check, checkEqual, PASSWORD, until } from '../harness.mjs'
@@ -62,6 +62,19 @@ export async function run(h) {
     await ben.goto('/admin/users')
     await page.getByText('Administrators only').waitFor()
     checkEqual(await page.getByRole('table').count(), 0, 'tables on the administration page of an ordinary user')
+    // A password everybody tries first is refused, and the form says why.
+    await visitor.goto('/register')
+    const guessable = visitor.page.getByRole('form', { name: 'Create an account' })
+    await guessable.getByLabel('User name').fill('carl')
+    for (const [password, reason] of [['1234567890', /most common passwords/], ['carl-2026-carl', /your user name with little added/]]) {
+      await guessable.locator('input[name=password]').fill(password)
+      await guessable.getByLabel('Repeat password').fill(password)
+      await visitor.expectingStatus(422, '/auth/register', async () => {
+        await guessable.getByRole('button', { name: 'Create account' }).click()
+        await guessable.getByText(reason).waitFor()
+      })
+    }
+    await visitor.shot('password-refused')
     // A taken user name is refused with the server's message.
     await visitor.goto('/register')
     const taken = visitor.page.getByRole('form', { name: 'Create an account' })
@@ -74,7 +87,7 @@ export async function run(h) {
     })
   })
 
-  await h.step('a wrong password is refused and repeated failures lock the account', async () => {
+  await h.step('a wrong password is refused, repeated failures lock the account, and no answer tells which it was', async () => {
     const page = visitor.page
     const registered = await visitor.api('POST', '/auth/register', { username: 'carl', password: PASSWORD })
     checkEqual(registered.status, 201, 'registration of carl through the API')
@@ -88,16 +101,29 @@ export async function run(h) {
       checkEqual(await page.getByLabel('Password').inputValue(), '', 'password field after a refused sign-in')
     }
     await visitor.shot('wrong-password')
-    await visitor.expectingStatus(403, '/auth/login', async () => {
+    await visitor.expectingStatus(401, '/auth/login', async () => {
       await visitor.submitSignIn('carl', PASSWORD)
-      await page.getByText('Account locked').waitFor()
-      await page.getByText('Too many failed sign-in attempts. The account is locked for a while.').waitFor()
+      await page.getByText('signing in is paused for a while, even with the right password').waitFor()
     })
     await visitor.shot('account-locked')
     const locked = await visitor.api('POST', '/auth/login', { username: 'carl', password: PASSWORD })
-    checkEqual(locked.status, 403, 'sign-in to a locked account with the right password')
-    checkEqual(locked.body.error.code, 'account_locked', 'error code of a locked account')
+    const unknown = await visitor.api('POST', '/auth/login', { username: 'a-typed-secret', password: PASSWORD })
+    checkEqual(locked.status, 401, 'sign-in to a locked account with the right password')
+    checkEqual(unknown.status, 401, 'sign-in with an unknown name')
+    checkEqual(JSON.stringify(locked.body), JSON.stringify(unknown.body), 'the answer for a locked account against an unknown name')
     checkEqual((await visitor.api('GET', '/auth/me')).status, 401, 'GET /auth/me after refused sign-ins')
+  })
+
+  await h.step('the administrator sees the failed sign-ins, without the names that were typed', async () => {
+    const page = admin.page
+    await admin.goto('/admin/audit')
+    await page.getByLabel('Filter by action').fill('user.login_failed')
+    const table = page.getByRole('table', { name: 'Audit log' })
+    const carl = (await admin.get('/admin/users', { q: 'carl' })).items[0]
+    await table.locator('tbody tr').filter({ hasText: `Somebody, as user ${carl.id}` }).getByText(/attempts: 5/).waitFor()
+    await table.locator('tbody tr').filter({ hasText: 'Unknown name' }).getByText(/attempts: 1/).waitFor()
+    await admin.shot('failed-sign-ins')
+    check(!JSON.stringify(await admin.get('/admin/audit')).includes('a-typed-secret'), 'the audit log contains a typed name')
   })
 
   await h.step('sign out ends the session, sign in starts a new one', async () => {
@@ -120,7 +146,9 @@ export async function run(h) {
     await openSettings(ben, 'Profile')
     const form = page.getByRole('form', { name: 'Profile' })
     await form.getByLabel('Display name').fill('Benjamin T.')
+    checkEqual(await form.getByLabel('Your password').count(), 0, 'password fields before the e-mail address changes')
     await form.getByLabel('E-mail').fill('not-an-address')
+    await form.getByLabel('Your password').fill(PASSWORD)
     await ben.expectingStatus(422, '/auth/me', async () => {
       await form.getByRole('button', { name: 'Save profile' }).click()
       await form.getByRole('alert').first().waitFor()
@@ -203,8 +231,9 @@ export async function run(h) {
     await other.page.getByRole('form', { name: 'Sign in' }).waitFor()
   })
 
-  await h.step('password change signs out the other sessions', async () => {
+  await h.step('password change signs out the other sessions and ends the API tokens', async () => {
     const page = ben.page
+    const token = await ben.call('POST', '/auth/tokens', { current_password: PASSWORD, name: 'old script', scopes: ['read'] })
     await other.submitSignIn('ben', PASSWORD)
     await other.page.getByRole('navigation', { name: 'Main' }).waitFor()
     const form = page.getByRole('form', { name: 'Change password' })
@@ -217,9 +246,19 @@ export async function run(h) {
     })
     checkEqual((await ben.api('GET', '/auth/me')).status, 200, 'the session after a refused password change')
     await form.getByLabel('Current password').fill(PASSWORD)
+    await form.locator('input[name=new_password]').fill('Password1234')
+    await form.getByLabel('Repeat new password').fill('Password1234')
+    await ben.expectingStatus(422, '/auth/password', async () => {
+      await form.getByRole('button', { name: 'Change password' }).click()
+      await form.getByText(/most common passwords/).waitFor()
+    })
+    await form.locator('input[name=new_password]').fill(NEW_PASSWORD)
+    await form.getByLabel('Repeat new password').fill(NEW_PASSWORD)
+    checkEqual(await form.getByRole('checkbox', { name: /End all API tokens/ }).isChecked(), true, 'ending the API tokens is on by default')
     await form.getByRole('button', { name: 'Change password' }).click()
     await page.getByText('Password changed').first().waitFor()
-    await page.getByText('1 other session was signed out.').first().waitFor()
+    await page.getByText('Ended: 1 other session and 1 API token.').first().waitFor()
+    checkEqual((await ben.api('GET', '/accounts', undefined, { token: token.token })).status, 401, 'GET /accounts with a token from before the change')
     await ben.shot('password-changed')
     ben.csrf = null
     checkEqual((await ben.api('GET', '/auth/me')).status, 200, 'the session that changed the password')
@@ -233,6 +272,38 @@ export async function run(h) {
     await page.getByRole('navigation', { name: 'Main' }).waitFor()
   })
 
+  await h.step('a lock that others caused does not keep the owner out of a browser they used before', async () => {
+    const page = ben.page
+    await ben.signOut()
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const refused = await visitor.api('POST', '/auth/login', { username: 'ben', password: `guess-number-${attempt}` })
+      checkEqual(refused.status, 401, 'a guess from another browser')
+    }
+    checkEqual((await visitor.api('POST', '/auth/login', { username: 'ben', password: NEW_PASSWORD })).status, 401, 'the right password in an unknown browser during the lock')
+    await ben.submitSignIn('ben', NEW_PASSWORD)
+    await page.getByRole('navigation', { name: 'Main' }).waitFor()
+    await page.getByText(/^\d+ sign-ins failed since your last visit$/).first().waitFor()
+    await ben.shot('failed-sign-ins-notice')
+    ben.csrf = null
+    // Told once: the next sign-in is silent.
+    await ben.signOut()
+    await page.reload()
+    await ben.submitSignIn('ben', NEW_PASSWORD)
+    await page.getByRole('heading', { name: 'Dashboard' }).waitFor()
+    checkEqual(await page.getByText('since your last visit').count(), 0, 'notices about failed sign-ins at the next sign-in')
+    ben.csrf = null
+    // Signing in where somebody is signed in already ends that session.
+    const before = await ben.cookieHeader()
+    const again = await page.evaluate(async (password) => {
+      const headers = { 'content-type': 'application/json' }
+      return (await fetch('/api/v1/auth/login', { method: 'POST', headers, body: JSON.stringify({ username: 'ben', password }) })).status
+    }, NEW_PASSWORD)
+    checkEqual(again, 200, 'a sign-in over an open session')
+    const replayed = await fetch(`${h.baseUrl}/api/v1/auth/me`, { headers: { cookie: before } })
+    checkEqual(replayed.status, 401, 'the session the browser had before')
+    checkEqual((await ben.get('/auth/sessions')).length, 1, 'sessions after signing in twice in one browser')
+  })
+
   let tokenSecret = ''
   await h.step('API token: created once, reads, cannot trade without the scope, revoked', async () => {
     const page = ben.page
@@ -243,6 +314,8 @@ export async function run(h) {
     await dialog.getByLabel('Name').fill('reporting script')
     checkEqual(await dialog.getByRole('checkbox', { name: /^Read/ }).isChecked(), true, 'the Read scope is always included')
     checkEqual(await dialog.getByRole('checkbox', { name: /^Trade/ }).isChecked(), false, 'the Trade scope is off by default')
+    await dialog.getByText('A token works without your password').waitFor()
+    await dialog.getByLabel('Your password').fill(NEW_PASSWORD)
     await ben.shot('token-dialog')
     await dialog.getByRole('button', { name: 'Create token' }).click()
     await page.getByText('This is the only time the token is shown').waitFor()
@@ -258,6 +331,9 @@ export async function run(h) {
     checkEqual(tokens.length, 1, 'tokens in the API')
     checkEqual(JSON.stringify(tokens[0].scopes), '["read"]', 'scopes of the token')
     check(!JSON.stringify(tokens).includes(tokenSecret), 'the token list contains the secret')
+    checkEqual(Math.round((Date.parse(tokens[0].expires_at) - Date.now()) / 86_400_000), 90, 'days until the token ends')
+    const without = await ben.api('POST', '/auth/tokens', { name: 'no password', scopes: ['read'] })
+    checkEqual(without.status, 422, 'a token without the password')
 
     const read = await ben.api('GET', '/accounts', undefined, { token: tokenSecret })
     checkEqual(read.status, 200, 'GET /accounts with the token')
@@ -279,7 +355,7 @@ export async function run(h) {
 
   let temporaryPassword = ''
   await h.step('the administrator resets a forgotten password: the old sessions and tokens end', async () => {
-    const token = await ben.call('POST', '/auth/tokens', { name: 'forgotten script', scopes: ['read'] })
+    const token = await ben.call('POST', '/auth/tokens', { current_password: NEW_PASSWORD, name: 'forgotten script', scopes: ['read'] })
     checkEqual((await ben.api('GET', '/accounts', undefined, { token: token.token })).status, 200, 'GET /accounts with the token before the reset')
     await ben.goto('/')
     await ben.page.getByRole('heading', { name: 'Dashboard' }).waitFor()
@@ -291,6 +367,7 @@ export async function run(h) {
     await page.getByRole('menuitem', { name: 'Reset password' }).click()
     const question = page.getByRole('alertdialog')
     await question.getByText('Reset the password of ben?').waitFor()
+    await question.getByLabel('Your password').fill(PASSWORD)
     await admin.shot('reset-password-question')
     await question.getByRole('button', { name: 'Reset password' }).click()
     const dialog = page.getByRole('dialog')
@@ -311,7 +388,7 @@ export async function run(h) {
     await ben.page.getByRole('form', { name: 'Sign in' }).waitFor()
     checkEqual((await ben.api('GET', '/auth/me')).status, 401, 'GET /auth/me with the session from before the reset')
     checkEqual((await ben.api('GET', '/accounts', undefined, { token: token.token })).status, 401, 'GET /accounts with the token after the reset')
-    const own = await admin.api('POST', `/admin/users/${(await admin.get('/auth/me')).user.id}/reset-password`)
+    const own = await admin.api('POST', `/admin/users/${(await admin.get('/auth/me')).user.id}/reset-password`, { current_password: PASSWORD })
     checkEqual(own.status, 409, 'an administrator resetting their own password')
   })
 

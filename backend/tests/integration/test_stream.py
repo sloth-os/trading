@@ -168,7 +168,9 @@ async def test_a_password_reset_closes_the_users_streams_at_once(
     ):
         for stream in (first, second, others):
             assert await stream.chunk() == ": connected\n\n"
-        reset = await admin_client.post(f"{API}/admin/users/{alice}/reset-password")
+        reset = await admin_client.post(
+            f"{API}/admin/users/{alice}/reset-password", json={"current_password": admin_client.password}
+        )
         assert reset.json()["closed_streams"] == 2
         context.bus.emit("order", alice, order_id=1)
         context.bus.emit("order", bob, order_id=2)

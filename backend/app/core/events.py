@@ -25,6 +25,8 @@ class Event:
 class Subscription:
     user_id: int
     queue: asyncio.Queue[Event]
+    #: The cookie session it was opened with; ``None`` for an API token.
+    session_id: int | None = None
     #: Extra predicate for broadcast events (``user_id is None``), e.g. quote interest.
     accepts_broadcast: Callable[[Event], bool] = field(default=lambda event: True)
     dropped: int = 0
@@ -59,8 +61,14 @@ class EventBus:
         self._subs: set[Subscription] = set()
         self._closed = False
 
-    def subscribe(self, user_id: int, accepts_broadcast: Callable[[Event], bool] | None = None) -> Subscription:
-        sub = Subscription(user_id=user_id, queue=asyncio.Queue(self._max_queue))
+    def subscribe(
+        self,
+        user_id: int,
+        accepts_broadcast: Callable[[Event], bool] | None = None,
+        *,
+        session_id: int | None = None,
+    ) -> Subscription:
+        sub = Subscription(user_id=user_id, session_id=session_id, queue=asyncio.Queue(self._max_queue))
         if accepts_broadcast is not None:
             sub.accepts_broadcast = accepts_broadcast
         if self._closed:
@@ -79,7 +87,13 @@ class EventBus:
 
     def end_user(self, user_id: int) -> int:
         """End a user's subscriptions at once, without what is still queued. Returns how many there were."""
-        ended = [sub for sub in self._subs if sub.user_id == user_id]
+        return self._end([sub for sub in self._subs if sub.user_id == user_id])
+
+    def end_session(self, session_id: int) -> int:
+        """Like :meth:`end_user`, for the subscriptions opened with one cookie session."""
+        return self._end([sub for sub in self._subs if sub.session_id == session_id])
+
+    def _end(self, ended: list[Subscription]) -> int:
         for sub in ended:
             self._subs.discard(sub)
             sub.queue.shutdown(immediate=True)

@@ -615,8 +615,9 @@ export interface paths {
         head?: never;
         /**
          * Update User
-         * @description Change a user's role, status or daily model quota. Disabling a user ends their sessions and event streams
-         *     and cancels their jobs, agent runs and model requests in progress.
+         * @description Change a user's role, status or daily model quota. Giving the administrator role needs `current_password` of
+         *     the acting administrator. Disabling a user ends their sessions and event streams and cancels their jobs, agent
+         *     runs and model requests in progress.
          */
         patch: operations["update_user"];
         trace?: never;
@@ -633,7 +634,8 @@ export interface paths {
         /**
          * Reset User Password
          * @description Give a user who forgot the password a temporary one, valid for 72 hours. It is part of this response only
-         *     and has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens.
+         *     and has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens and forgets
+         *     their browsers. `current_password` is the administrator's own.
          */
         post: operations["reset_user_password"];
         delete?: never;
@@ -960,7 +962,11 @@ export interface paths {
         put?: never;
         /**
          * Login
-         * @description Start a session. The session cookie is set on the response.
+         * @description Start a session. The session cookie is set on the response; a session the browser still had ends.
+         *
+         *     A wrong password, an unknown name and an account that is locked after failed attempts answer the same
+         *     `401 invalid_credentials`. Only a browser in which the user has signed in before is told about its lock
+         *     (`403 account_locked` with `Retry-After`).
          */
         post: operations["login"];
         delete?: never;
@@ -1012,7 +1018,8 @@ export interface paths {
         head?: never;
         /**
          * Update Me
-         * @description Change profile fields and preferences. Preference keys are merged; ``null`` removes a key.
+         * @description Change profile fields and preferences. Preference keys are merged; ``null`` removes a key. Another e-mail
+         *     address needs `current_password`.
          */
         patch: operations["update_me"];
         trace?: never;
@@ -1028,8 +1035,8 @@ export interface paths {
         put?: never;
         /**
          * Change Password
-         * @description Change the password. Every other session of the user is revoked. After a password reset this is the only
-         *     way on: the new password must differ from the temporary one.
+         * @description Change the password. Every other session of the user is revoked, and every API token unless `revoke_tokens`
+         *     is false. After a password reset this is the only way on: the new password must differ from the temporary one.
          */
         post: operations["change_password"];
         delete?: never;
@@ -1113,7 +1120,8 @@ export interface paths {
         put?: never;
         /**
          * Create Token
-         * @description Create a personal API token. The secret is part of this response only.
+         * @description Create a personal API token. The secret is part of this response only. The token ends after 90 days unless
+         *     `expires_in_days` says otherwise; `null` means never.
          */
         post: operations["create_token"];
         delete?: never;
@@ -3169,6 +3177,11 @@ export interface components {
         };
         /** AdminUserUpdate */
         AdminUserUpdate: {
+            /**
+             * Current Password
+             * @description The administrator's own; needed to give somebody the administrator role.
+             */
+            current_password?: string | null;
             /** Llm Daily Token Limit */
             llm_daily_token_limit?: number | null;
             /** Role */
@@ -5978,6 +5991,27 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+            /**
+             * Revoke Tokens
+             * @description End all API tokens of the user as well.
+             * @default true
+             */
+            revoke_tokens: boolean;
+        };
+        /** PasswordChangedOut */
+        PasswordChangedOut: {
+            /** Revoked Sessions */
+            revoked_sessions: number;
+            /** Revoked Tokens */
+            revoked_tokens: number;
+        };
+        /**
+         * PasswordConfirmation
+         * @description The password of the acting user again, before something that outlasts their session.
+         */
+        PasswordConfirmation: {
+            /** Current Password */
+            current_password: string;
         };
         /**
          * PasswordResetOut
@@ -6150,6 +6184,11 @@ export interface components {
         };
         /** ProfileUpdate */
         ProfileUpdate: {
+            /**
+             * Current Password
+             * @description Needed when `email` changes; ignored otherwise.
+             */
+            current_password?: string | null;
             /** Display Name */
             display_name?: string | null;
             /** Email */
@@ -6826,6 +6865,24 @@ export interface components {
             /** Total Tokens */
             total_tokens: number;
         };
+        /** SignInState */
+        SignInState: {
+            /**
+             * Auth
+             * @enum {string}
+             */
+            auth: "session" | "token";
+            /** Csrf Token */
+            csrf_token: string | null;
+            /**
+             * Failed Sign Ins
+             * @description Failed attempts to sign in to this account since the last successful one. Told only here.
+             */
+            failed_sign_ins: number;
+            /** Scopes */
+            scopes: string[];
+            user: components["schemas"]["UserOut"];
+        };
         /** SkippedSymbolOut */
         SkippedSymbolOut: {
             /** Message */
@@ -7257,8 +7314,14 @@ export interface components {
         };
         /** TokenCreate */
         TokenCreate: {
-            /** Expires In Days */
-            expires_in_days?: number | null;
+            /** Current Password */
+            current_password: string;
+            /**
+             * Expires In Days
+             * @description Days until the token ends. Left out: 90 days. An explicit `null`: it never ends.
+             * @default 90
+             */
+            expires_in_days: number | null;
             /** Name */
             name: string;
             /**
@@ -9503,7 +9566,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordConfirmation"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -10336,7 +10403,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthState"];
+                    "application/json": components["schemas"]["SignInState"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */
@@ -10534,7 +10601,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RevokedSessions"];
+                    "application/json": components["schemas"]["PasswordChangedOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

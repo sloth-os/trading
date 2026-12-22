@@ -13,19 +13,19 @@ export interface FormFailure {
   retryAfter: number | null
 }
 
+/** The rules a new password is checked against, for the hint below its field. */
+export function newPasswordHint(minLength: number): string {
+  return `At least ${minLength} characters. Common passwords and variants of your name are refused.`
+}
+
 /** Turn a failed sign-in or registration into what the form shows. */
 export function describeAuthError(error: unknown): FormFailure {
   if (!(error instanceof ApiError)) {
     return { message: 'Something went wrong. Try again.', tone: 'danger', fields: {}, retryAfter: null }
   }
   if (error.code === 'account_locked') {
-    return {
-      title: 'Account locked',
-      message: `${error.message} Wait a while before you try again; more attempts do not unlock it sooner.`,
-      tone: 'warning',
-      fields: {},
-      retryAfter: error.retryAfter,
-    }
+    // No countdown: the pause concerns this account only, another user can sign in here meanwhile.
+    return { title: 'Signing in is paused', message: error.message, tone: 'warning', fields: {}, retryAfter: null }
   }
   if (error.code === 'temporary_password_expired') {
     return { title: 'Temporary password expired', message: error.message, tone: 'warning', fields: {}, retryAfter: null }

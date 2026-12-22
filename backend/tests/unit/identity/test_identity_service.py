@@ -119,9 +119,9 @@ async def test_login_checks_credentials_and_locks_after_repeated_failures(
     for _ in range(settings.login_max_failures):
         with pytest.raises(NotAuthenticated):
             await identity.login("alice", "wrong-password")
-    with pytest.raises(Forbidden) as locked:
+    with pytest.raises(NotAuthenticated) as locked:
         await identity.login("alice", PASSWORD)
-    assert locked.value.code == "account_locked"
+    assert (locked.value.code, locked.value.message) == (unknown.value.code, unknown.value.message)
 
     async with db.write_session() as session:
         await session.execute(
@@ -173,7 +173,7 @@ async def test_password_change_revokes_other_sessions(identity: IdentityService)
         first.user.id, PASSWORD, "another-good-password", keep_session_id=first.session.id
     )
 
-    assert revoked == 1
+    assert (revoked.revoked_sessions, revoked.revoked_tokens) == (1, 0)
     await identity.authenticate_session(first.token)
     with pytest.raises(NotAuthenticated):
         await identity.authenticate_session(second.token)
@@ -187,7 +187,10 @@ async def test_api_tokens_are_scoped_hashed_and_revocable(db: Database, identity
     user = (await identity.register(_signup("alice"))).user
     other = (await identity.register(_signup("bob"))).user
 
-    token, secret = await identity.create_token(user.id, "script", ["trade"], expires_in_days=30)
+    proof = await identity.confirm_password(user.id, PASSWORD)
+    with pytest.raises(NotAuthenticated):  # somebody else's
+        await identity.create_token(other.id, "script", ["trade"], 30, proof)
+    token, secret = await identity.create_token(user.id, "script", ["trade"], 30, proof)
 
     assert secret.startswith("sqt_") and secret.startswith(token.prefix)
     assert token.scopes == ["read", "trade"]
@@ -265,6 +268,12 @@ async def test_bootstrap_admin_is_created_once_and_existing_users_are_promoted(
         await service(admin_username="boss", admin_password=None).ensure_bootstrap_admin()
     with pytest.raises(ValueError, match="at least"):
         await service(admin_username="boss", admin_password=SecretStr("short")).ensure_bootstrap_admin()
+    for guessable, reason in (
+        ("1234567890", "most common passwords"),
+        ("boss-2026-boss", "user name with little added"),
+    ):
+        with pytest.raises(ValueError, match=f"SQ_ADMIN_PASSWORD must not be .*{reason}"):
+            await service(admin_username="boss", admin_password=SecretStr(guessable)).ensure_bootstrap_admin()
 
     configured = service(admin_username="Boss", admin_password=SecretStr("first-long-password"))
     created = await configured.ensure_bootstrap_admin()
@@ -300,9 +309,13 @@ async def test_profile_updates_merge_preferences(identity: IdentityService) -> N
     assert updated.display_name == "Alice A." and updated.locale == "de-DE"
     assert updated.settings == {"theme": "dark", "tz": "UTC"}
     assert updated.email == "a@example.org"  # untouched when omitted
+    with pytest.raises(ValidationFailed) as unproven:
+        await identity.update_profile(user.id, ProfileUpdate(email=""))
+    assert unproven.value.details["fields"][0]["field"] == "body.current_password"
+    proof = await identity.confirm_password(user.id, PASSWORD)
     with pytest.raises(Conflict):
-        await identity.update_profile(user.id, ProfileUpdate(email="B@example.org"))
-    assert (await identity.update_profile(user.id, ProfileUpdate(email=""))).email is None
+        await identity.update_profile(user.id, ProfileUpdate(email="B@example.org"), proof)
+    assert (await identity.update_profile(user.id, ProfileUpdate(email=""), proof)).email is None
 
 
 async def test_account_deletion_needs_the_password_and_removes_owned_rows(
@@ -310,7 +323,8 @@ async def test_account_deletion_needs_the_password_and_removes_owned_rows(
 ) -> None:
     admin = await identity.create_user("root", PASSWORD, role="admin")
     grant = await identity.register(_signup("alice"))
-    await identity.create_token(grant.user.id, "script", ["read"])
+    proof = await identity.confirm_password(grant.user.id, PASSWORD)
+    await identity.create_token(grant.user.id, "script", ["read"], None, proof)
     await identity.notify(grant.user.id, "info", "Welcome")
 
     with pytest.raises(NotAuthenticated):
@@ -349,9 +363,12 @@ async def test_admin_can_disable_users_but_not_themselves(identity: IdentityServ
         await identity.login("alice", PASSWORD)
     assert refused.value.code == "account_disabled"
 
-    restored = await identity.admin_update_user(
-        admin.id, grant.user.id, AdminUserUpdate(status="active", role="admin", llm_daily_token_limit=0)
-    )
+    promotion = AdminUserUpdate(status="active", role="admin", llm_daily_token_limit=0)
+    with pytest.raises(ValidationFailed) as unproven:
+        await identity.admin_update_user(admin.id, grant.user.id, promotion)
+    assert unproven.value.details["fields"][0]["field"] == "body.current_password"
+    proof = await identity.confirm_password(admin.id, PASSWORD)
+    restored = await identity.admin_update_user(admin.id, grant.user.id, promotion, proof)
     assert restored.role == "admin" and restored.llm_daily_token_limit is None
     await identity.login("alice", PASSWORD)
 

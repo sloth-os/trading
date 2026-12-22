@@ -90,6 +90,8 @@ async def test_request_limits(user_client: ApiClient, client: ApiClient, context
 
 
 async def test_a_read_token_may_screen(user_client: ApiClient, client: ApiClient) -> None:
-    created = await user_client.post(f"{API}/auth/tokens", json={"name": "script", "scopes": ["read"]})
+    created = await user_client.post(
+        f"{API}/auth/tokens", json={"current_password": user_client.password, "name": "script", "scopes": ["read"]}
+    )
     headers = {"Authorization": f"Bearer {created.json()['token']}"}
     assert (await client.post(SCREEN, json=request(), headers=headers)).status_code == 200

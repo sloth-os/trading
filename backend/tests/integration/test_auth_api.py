@@ -113,7 +113,9 @@ async def test_origin_must_match_the_configured_public_url(user_client: ApiClien
 async def test_bearer_tokens_are_limited_to_their_scopes(
     user_client: ApiClient, admin_client: ApiClient, client_factory: ClientFactory
 ) -> None:
-    created = await user_client.post(f"{API}/auth/tokens", json={"name": "script", "scopes": ["read"]})
+    created = await user_client.post(
+        f"{API}/auth/tokens", json={"current_password": user_client.password, "name": "script", "scopes": ["read"]}
+    )
     assert created.status_code == 201
     secret = created.json()["token"]
     assert secret.startswith("sqt_")
@@ -131,7 +133,10 @@ async def test_bearer_tokens_are_limited_to_their_scopes(
     # Credentials, sessions, tokens and administration are out of reach for any token.
     forbidden = [
         await bearer.get(f"{API}/auth/tokens"),
-        await bearer.post(f"{API}/auth/tokens", json={"name": "more", "scopes": ["read", "trade", "quant", "ai"]}),
+        await bearer.post(
+            f"{API}/auth/tokens",
+            json={"current_password": bearer.password, "name": "more", "scopes": ["read", "trade", "quant", "ai"]},
+        ),
         await bearer.get(f"{API}/auth/sessions"),
         await bearer.patch(f"{API}/auth/me", json={"display_name": "x"}),
         await bearer.post(
@@ -146,7 +151,9 @@ async def test_bearer_tokens_are_limited_to_their_scopes(
         assert response.json()["error"]["code"] == "token_not_allowed"
 
     # An administrator's token does not open the administration either.
-    admin_secret = (await admin_client.post(f"{API}/auth/tokens", json={"name": "ops"})).json()["token"]
+    admin_secret = (
+        await admin_client.post(f"{API}/auth/tokens", json={"current_password": admin_client.password, "name": "ops"})
+    ).json()["token"]
     admin_bearer = await client_factory(headers={"Authorization": f"Bearer {admin_secret}"})
     assert (await admin_bearer.get(f"{API}/admin/stats")).status_code == 403
 
@@ -169,8 +176,8 @@ async def test_account_locks_after_repeated_failures(user_client: ApiClient, cli
 
     locked = await client.login(USER_NAME, PASSWORD)
 
-    assert locked.status_code == 403
-    assert locked.json()["error"]["code"] == "account_locked"
+    assert locked.status_code == 401
+    assert locked.json()["error"]["code"] == "invalid_credentials"
     assert (await user_client.get(f"{API}/auth/me")).status_code == 200  # existing sessions keep working
 
 
@@ -207,7 +214,7 @@ async def test_password_change_and_session_management(user_client: ApiClient, cl
     changed = await user_client.post(
         f"{API}/auth/password", json={"current_password": PASSWORD, "new_password": "a-brand-new-password"}
     )
-    assert changed.status_code == 200 and changed.json() == {"revoked": 1}
+    assert changed.status_code == 200 and changed.json() == {"revoked_sessions": 1, "revoked_tokens": 0}
     assert (await user_client.get(f"{API}/auth/me")).status_code == 200
     assert (await second.get(f"{API}/auth/me")).status_code == 401
     assert (await (await client_factory()).login(USER_NAME, "a-brand-new-password")).status_code == 200
@@ -215,7 +222,9 @@ async def test_password_change_and_session_management(user_client: ApiClient, cl
 
 async def test_sessions_of_other_users_are_not_found(user_client: ApiClient, other_client: ApiClient) -> None:
     other_session = (await other_client.get(f"{API}/auth/sessions")).json()[0]["id"]
-    other_token = (await other_client.post(f"{API}/auth/tokens", json={"name": "t"})).json()["id"]
+    other_token = (
+        await other_client.post(f"{API}/auth/tokens", json={"current_password": other_client.password, "name": "t"})
+    ).json()["id"]
 
     assert (await user_client.delete(f"{API}/auth/sessions/{other_session}")).status_code == 404
     assert (await user_client.delete(f"{API}/auth/tokens/{other_token}")).status_code == 404

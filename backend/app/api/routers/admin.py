@@ -37,6 +37,7 @@ from app.identity.schemas import (
     InviteCreate,
     InviteCreated,
     InviteOut,
+    PasswordConfirmation,
     PasswordResetOut,
     RevokedSessions,
     RuntimeSettingsOut,
@@ -109,11 +110,17 @@ async def list_users(
 
 @router.patch("/users/{user_id}", response_model=AdminUserOut)
 async def update_user(
-    user_id: int, body: AdminUserUpdate, admin: AdminUser, ctx: Context, ip: ClientAddress
+    user_id: int, body: AdminUserUpdate, principal: CurrentPrincipal, ctx: Context, ip: ClientAddress
 ) -> AdminUserOut:
-    """Change a user's role, status or daily model quota. Disabling a user ends their sessions and event streams
-    and cancels their jobs, agent runs and model requests in progress."""
-    user = await ctx.identity.admin_update_user(admin.id, user_id, body, ip=ip)
+    """Change a user's role, status or daily model quota. Giving the administrator role needs `current_password` of
+    the acting administrator. Disabling a user ends their sessions and event streams and cancels their jobs, agent
+    runs and model requests in progress."""
+    admin, proof = principal.user, None
+    if body.current_password is not None and body.role == "admin":
+        proof = await ctx.identity.confirm_password(
+            admin.id, body.current_password, session_id=principal.session_id, ip=ip
+        )
+    user = await ctx.identity.admin_update_user(admin.id, user_id, body, proof, ip=ip)
     if user.status == "disabled":
         await ctx.end_user_work(user_id)
     return AdminUserOut.model_validate(user)
@@ -132,10 +139,16 @@ async def revoke_user_sessions(user_id: int, principal: CurrentPrincipal, ctx: C
     response_model=PasswordResetOut,
     dependencies=[Depends(rate_limit_user("write"))],
 )
-async def reset_user_password(user_id: int, admin: AdminUser, ctx: Context, ip: ClientAddress) -> PasswordResetOut:
+async def reset_user_password(
+    user_id: int, body: PasswordConfirmation, principal: CurrentPrincipal, ctx: Context, ip: ClientAddress
+) -> PasswordResetOut:
     """Give a user who forgot the password a temporary one, valid for 72 hours. It is part of this response only
-    and has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens."""
-    return PasswordResetOut.model_validate(await ctx.identity.reset_password(user_id, admin_id=admin.id, ip=ip))
+    and has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens and forgets
+    their browsers. `current_password` is the administrator's own."""
+    proof = await ctx.identity.confirm_password(
+        principal.user.id, body.current_password, session_id=principal.session_id, ip=ip
+    )
+    return PasswordResetOut.model_validate(await ctx.identity.reset_password(user_id, by=proof, ip=ip))
 
 
 # --- invitations ------------------------------------------------------------------------------------

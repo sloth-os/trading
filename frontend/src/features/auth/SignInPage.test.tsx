@@ -90,15 +90,25 @@ describe('sign-in form', () => {
     expect(screen.getByText('Check the highlighted fields.')).toBeInTheDocument()
   })
 
-  it('explains a locked account', async () => {
+  it('tells about failed attempts since the last sign-in', async () => {
     const user = userEvent.setup()
-    const signIn = vi.fn().mockRejectedValue(new ApiError({ status: 403, code: 'account_locked', message: 'Too many failed sign-in attempts. The account is locked for a while.' }))
+    setup(vi.fn().mockResolvedValueOnce({ user: makeUser(), failedSignIns: 3 }))
+    await user.type(screen.getByLabelText(/User name/), 'alice')
+    await user.type(screen.getByLabelText(/Password/), 'the-right-password')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText('3 sign-ins failed since your last visit')).toBeInTheDocument()
+  })
+
+  it('says how long this browser has to wait, and lets another user sign in meanwhile', async () => {
+    const user = userEvent.setup()
+    const signIn = vi.fn().mockRejectedValue(new ApiError({ status: 403, code: 'account_locked', message: 'Too many wrong passwords in this browser. Try again in 15 minutes.', retryAfter: 900 }))
     setup(signIn)
     await user.type(screen.getByLabelText(/User name/), 'alice')
     await user.type(screen.getByLabelText(/Password/), 'whatever-it-is')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(await screen.findByText('Account locked')).toBeInTheDocument()
-    expect(screen.getByText(/The account is locked for a while\./)).toBeInTheDocument()
+    expect(await screen.findByText('Signing in is paused')).toBeInTheDocument()
+    expect(screen.getByText(/Try again in 15 minutes\./)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
   })
 
   it('says that a temporary password has expired', async () => {

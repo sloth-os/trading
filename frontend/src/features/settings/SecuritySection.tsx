@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 
 import { useMeta } from '@/app/meta'
@@ -5,9 +6,10 @@ import { ApiError } from '@/lib/api/errors'
 import type { AuthSession } from '@/lib/api/types'
 import { announce } from '@/lib/mutations'
 import { useSession } from '@/lib/session'
-import { Badge, Button, Callout, Card, DataTable, EmptyState, Field, Input, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
+import { Badge, Button, Callout, Card, Checkbox, DataTable, EmptyState, Field, Input, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
 
-import { useRevokeSession, useSessions } from './api'
+import { newPasswordHint } from '../auth/errors'
+import { sessionsKey, tokensKey, useRevokeSession, useSessions } from './api'
 
 /** A short, readable name for a user-agent string. Display only. */
 export function describeUserAgent(userAgent: string): string {
@@ -22,10 +24,12 @@ function PasswordCard() {
   const { changePassword } = useSession()
   const meta = useMeta()
   const toast = useToast()
+  const queryClient = useQueryClient()
   const minLength = meta.data?.password_min_length ?? 10
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [endTokens, setEndTokens] = useState(true)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -42,11 +46,18 @@ function PasswordCard() {
     if (Object.keys(errors).length > 0) return
     setBusy(true)
     try {
-      const revoked = await changePassword(current, next)
+      const ended = await changePassword(current, next, { keepTokens: !endTokens })
+      void queryClient.invalidateQueries({ queryKey: tokensKey })
+      void queryClient.invalidateQueries({ queryKey: sessionsKey })
       setCurrent('')
       setNext('')
       setConfirm('')
-      toast.success('Password changed', revoked > 0 ? `${revoked} other ${revoked === 1 ? 'session was' : 'sessions were'} signed out.` : undefined)
+      setEndTokens(true)
+      const parts = [
+        ended.revoked_sessions > 0 ? `${ended.revoked_sessions} other ${ended.revoked_sessions === 1 ? 'session' : 'sessions'}` : null,
+        ended.revoked_tokens > 0 ? `${ended.revoked_tokens} API ${ended.revoked_tokens === 1 ? 'token' : 'tokens'}` : null,
+      ].filter(Boolean)
+      toast.success('Password changed', parts.length > 0 ? `Ended: ${parts.join(' and ')}.` : undefined)
     } catch (error) {
       if (error instanceof ApiError && error.code === 'invalid_credentials') setFields({ current_password: 'That is not your current password.' })
       else if (error instanceof ApiError && error.isValidation && Object.keys(error.fieldErrors).length > 0) setFields(error.fieldErrors)
@@ -63,12 +74,18 @@ function PasswordCard() {
         <Field label="Current password" error={fields.current_password} required>
           <Input name="current_password" type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
         </Field>
-        <Field label="New password" error={fields.new_password} required hint={`At least ${minLength} characters.`}>
+        <Field label="New password" error={fields.new_password} required hint={newPasswordHint(minLength)}>
           <Input name="new_password" type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
         </Field>
         <Field label="Repeat new password" error={fields.confirm} required>
           <Input name="confirm" type="password" autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)} />
         </Field>
+        <Checkbox
+          label="End all API tokens"
+          description="Scripts that use them need new ones. Clear this only if you are sure that nobody else has a token of yours."
+          checked={endTokens}
+          onCheckedChange={(checked) => setEndTokens(checked === true)}
+        />
         <div>
           <Button type="submit" variant="primary" loading={busy}>
             Change password

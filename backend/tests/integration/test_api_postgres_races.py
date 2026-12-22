@@ -59,7 +59,9 @@ async def settings(data_dir: Path) -> AsyncIterator[Settings]:
 
 @pytest.fixture
 async def second_admin(admin_client: ApiClient, user_client: ApiClient) -> ApiClient:
-    promoted = await admin_client.patch(f"{API}/admin/users/{user_client.user['id']}", json={"role": "admin"})
+    promoted = await admin_client.patch(
+        f"{API}/admin/users/{user_client.user['id']}", json={"role": "admin", "current_password": admin_client.password}
+    )
     assert promoted.status_code == 200, promoted.text
     return user_client
 
@@ -146,7 +148,10 @@ async def test_two_password_changes_at_once_cannot_both_win(
 
 async def test_parallel_requests_cannot_exceed_the_token_limit(user_client: ApiClient, context: AppContext) -> None:
     await asyncio.gather(
-        *(user_client.post(f"{API}/auth/tokens", json={"name": str(n)}) for n in range(MAX_TOKENS_PER_USER + 5))
+        *(
+            user_client.post(f"{API}/auth/tokens", json={"current_password": user_client.password, "name": str(n)})
+            for n in range(MAX_TOKENS_PER_USER + 5)
+        )
     )
     async with context.db.read_session() as session:
         assert await session.scalar(select(func.count()).select_from(ApiToken)) == MAX_TOKENS_PER_USER

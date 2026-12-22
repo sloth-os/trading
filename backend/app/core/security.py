@@ -93,7 +93,9 @@ class SecretBox:
     def __init__(self, keys: list[str]) -> None:
         if not keys:
             raise ValueError("at least one encryption key is required")
-        self._fernet = MultiFernet([Fernet(key.encode("ascii")) for key in keys])
+        fernets = [Fernet(key.encode("ascii")) for key in keys]
+        self._newest = fernets[0]
+        self._fernet = MultiFernet(fernets)
 
     def encrypt(self, plaintext: str) -> str:
         return self._fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
@@ -104,18 +106,25 @@ class SecretBox:
         except InvalidToken as exc:
             raise ValueError("stored secret cannot be decrypted with the configured key") from exc
 
-    def rotate(self, ciphertext: str) -> str:
-        """Re-encrypt under the primary key."""
-        return self._fernet.rotate(ciphertext.encode("ascii")).decode("ascii")
+    def reencrypt(self, ciphertext: str) -> str | None:
+        """``ciphertext`` under the first key, or ``None`` when it is already. Raises like :meth:`decrypt`."""
+        try:
+            self._newest.decrypt(ciphertext.encode("ascii"))
+        except InvalidToken:
+            return self.encrypt(self.decrypt(ciphertext))
+        return None
 
 
-def load_secret_keys(settings: Settings) -> list[str]:
-    """Return the configured Fernet keys, creating ``<data_dir>/secret.key`` on first start."""
+def load_secret_keys(settings: Settings, *, create: bool = True) -> list[str]:
+    """Return the configured Fernet keys, creating ``<data_dir>/secret.key`` on first start (unless not ``create``:
+    then a missing key is a ``ValueError``)."""
     if settings.secret_key is not None and settings.secret_key.get_secret_value().strip():
         return [k.strip() for k in settings.secret_key.get_secret_value().split(",") if k.strip()]
     path = Path(settings.data_dir) / "secret.key"
     if path.exists():
         return [path.read_text(encoding="ascii").strip()]
+    if not create:
+        raise ValueError("no encryption key is configured")
     path.parent.mkdir(parents=True, exist_ok=True)
     key = Fernet.generate_key().decode("ascii")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

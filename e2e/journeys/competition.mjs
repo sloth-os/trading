@@ -1,7 +1,7 @@
 // A private competition on a generated market: an organizer who does not play, two members and an outsider.
 // From the creation dialog to standings that no later action changes.
 
-import { check, checkEqual, money, sumUnits, units, until } from '../harness.mjs'
+import { check, checkEqual, money, PASSWORD, sumUnits, units, until } from '../harness.mjs'
 
 const NAME = 'Spring cup'
 const START = '2024-01-02'
@@ -174,7 +174,7 @@ export async function run(h) {
     await ben.call('POST', `/accounts/${accounts.ben}/orders`, { symbol: 'SYN-BYTE', side: 'buy', type: 'market', qty: '5' })
     const other = await ben.api('POST', `/accounts/${accounts.ben}/orders`, { symbol: 'SYN-MKTX', side: 'buy', type: 'market', qty: '1' })
     checkEqual(other.body.error?.code, 'competition_symbol_not_allowed', 'reason for refusing a symbol that is not listed')
-    const { token } = await ben.call('POST', '/auth/tokens', { name: 'script', scopes: ['read', 'trade'] })
+    const { token } = await ben.call('POST', '/auth/tokens', { current_password: PASSWORD, name: 'script', scopes: ['read', 'trade'] })
     const script = await ben.api('POST', `/accounts/${accounts.ben}/orders`, { symbol: SYMBOL, side: 'buy', type: 'market', qty: '1' }, { token })
     checkEqual(script.body.error?.code, 'competition_automation_not_allowed', 'reason for refusing an order of a script')
     checkEqual((await ben.api('POST', `/accounts/${accounts.ben}/cash`, { action: 'deposit', amount: '1000', memo: '' })).status, 403, 'status of adding cash')

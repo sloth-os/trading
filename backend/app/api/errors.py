@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 
+from app.api.refusals import RefusalLog
 from app.api.schemas.common import ErrorEnvelope
 from app.core.errors import AppError
 
@@ -57,8 +58,10 @@ def error_response(
     return JSONResponse({"error": body}, status_code=status_code, headers=headers)
 
 
-async def _handle_app_error(_request: Request, exc: Exception) -> JSONResponse:
+async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
+    refusals: RefusalLog = request.app.state.refusals
+    refusals.note(request, exc.status_code, exc.code)
     return JSONResponse(exc.to_dict(), status_code=exc.status_code, headers=exc.headers or None)
 
 
@@ -81,6 +84,7 @@ async def _handle_http_exception(_request: Request, exc: Exception) -> JSONRespo
 
 
 def install_error_handlers(app: FastAPI) -> None:
+    app.state.refusals = RefusalLog()
     app.add_exception_handler(AppError, _handle_app_error)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)

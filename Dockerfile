@@ -22,7 +22,7 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY backend/app ./app
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini ./
-COPY backend/scripts/backup.py backend/scripts/reset_password.py ./scripts/
+COPY backend/scripts/backup.py backend/scripts/reset_password.py backend/scripts/reencrypt_secrets.py ./scripts/
 RUN uv sync --locked --no-dev
 
 # --- runtime ------------------------------------------------------------------------------------
@@ -32,6 +32,7 @@ RUN useradd --system --uid 10001 --home-dir /srv/slothquant --shell /usr/sbin/no
 COPY --from=backend /opt/venv /opt/venv
 COPY --from=backend /srv/slothquant/backend /srv/slothquant/backend
 COPY --from=client /build/dist /srv/slothquant/web
+COPY THIRD_PARTY_NOTICES.md /srv/slothquant/
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

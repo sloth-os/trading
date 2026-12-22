@@ -4,27 +4,38 @@ import { ApiError } from '@/lib/api/errors'
 import { useUser, useSession } from '@/lib/session'
 import { Button, Callout, Card, Field, Input, KeyValueList, Time, useToast } from '@/ui'
 
+import { PasswordAgainField, passwordProblem } from '../auth/PasswordAgain'
+
 export function ProfileSection() {
   const user = useUser()
   const { updateProfile } = useSession()
   const toast = useToast()
   const [displayName, setDisplayName] = useState(user.display_name)
   const [email, setEmail] = useState(user.email ?? '')
+  const [password, setPassword] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const dirty = displayName.trim() !== user.display_name || email.trim() !== (user.email ?? '')
+  const emailChanged = email.trim() !== (user.email ?? '')
+  const dirty = displayName.trim() !== user.display_name || emailChanged
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    setFields({})
     setFailure(null)
+    if (emailChanged && !password) {
+      setFields({ current_password: 'Enter your password to change the e-mail address.' })
+      return
+    }
+    setFields({})
     setBusy(true)
     try {
-      await updateProfile({ display_name: displayName.trim(), email: email.trim() || null })
+      await updateProfile({ display_name: displayName.trim(), ...(emailChanged ? { email: email.trim() || null, current_password: password } : {}) })
+      setPassword('')
       toast.success('Profile saved')
     } catch (error) {
-      if (error instanceof ApiError && error.isValidation) setFields(error.fieldErrors)
+      const refused = passwordProblem(error)
+      if (refused) setFields({ current_password: refused })
+      else if (error instanceof ApiError && error.isValidation) setFields(error.fieldErrors)
       else if (error instanceof ApiError && error.code === 'already_exists') setFields({ email: error.message })
       else setFailure(error instanceof Error ? error.message : 'Could not save the profile.')
     } finally {
@@ -43,6 +54,7 @@ export function ProfileSection() {
           <Field label="E-mail" error={fields.email} labelAside="Optional" hint="Only stored for your own reference; this server sends no e-mail.">
             <Input name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
           </Field>
+          {emailChanged ? <PasswordAgainField reason="A new address needs your password, so that nobody changes it at an unlocked screen." value={password} onChange={setPassword} error={fields.current_password} /> : null}
           <div>
             <Button type="submit" variant="primary" loading={busy} disabled={!dirty}>
               Save profile

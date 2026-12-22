@@ -3,7 +3,7 @@
 
 import { DatabaseSync } from 'node:sqlite'
 
-import { check, checkEqual, until } from '../harness.mjs'
+import { check, checkEqual, PASSWORD, until } from '../harness.mjs'
 
 export const env = { SQ_LIVE_TICK_SECONDS: '1' }
 
@@ -141,7 +141,7 @@ export async function run(h) {
     const competition = await alice.call('POST', '/competitions', { name: 'Alice cup', market: 'generated', visibility: 'private', start: '2024-01-02', end: '2024-01-31' })
     const strategy = await alice.call('POST', '/strategies', { spec: STRATEGY })
     const backtest = await alice.call('POST', '/backtests', { strategy_id: strategy.id, config: BACKTEST })
-    const token = await alice.call('POST', '/auth/tokens', { name: 'alice script', scopes: ['read'] })
+    const token = await alice.call('POST', '/auth/tokens', { current_password: PASSWORD, name: 'alice script', scopes: ['read'] })
     const [session] = await alice.get('/auth/sessions')
     const listed = (await alice.get('/auth/tokens')).find((item) => item.name === 'alice script')
     check(token.token.startsWith('sqt_'), 'the API token was not created')

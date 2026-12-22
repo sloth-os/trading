@@ -67,7 +67,7 @@ class EventStreamResponse(StreamingResponse):
             return all(accepts(user_id, event) for accepts in ctx.broadcast_filters)
 
         self._bus = ctx.bus
-        self._subscription = ctx.bus.subscribe(user_id, accepts_broadcast)
+        self._subscription = ctx.bus.subscribe(user_id, accepts_broadcast, session_id=principal.session_id)
         super().__init__(
             _events(ctx, principal, self._subscription),
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "Connection": "keep-alive"},

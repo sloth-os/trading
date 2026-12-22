@@ -6,6 +6,7 @@ import { formatCompact } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, SearchIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
+import { ConfirmWithPassword } from '../auth/PasswordAgain'
 import { useAdminUsers, useUserMutations, type AdminUser, type PasswordReset } from './api'
 
 function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; defaultLimit: number | null; onClose: () => void }) {
@@ -113,16 +114,19 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
   const users = useAdminUsers({ q, cursor: pager.cursor, limit: pager.limit })
   const { update, revokeSessions, resetPassword } = useUserMutations()
   const [limitFor, setLimitFor] = useState<AdminUser | null>(null)
+  const [promoting, setPromoting] = useState<AdminUser | null>(null)
+  const [resetting, setResetting] = useState<AdminUser | null>(null)
   const [passwordReset, setPasswordReset] = useState<{ user: AdminUser; reset: PasswordReset } | null>(null)
 
-  const setRole = async (row: AdminUser, role: 'admin' | 'user') => {
-    const ok = await confirm(
-      role === 'admin'
-        ? { title: `Make ${row.username} an administrator?`, description: 'Administrators manage users, invites, shared model providers and server limits.', confirmLabel: 'Make administrator', tone: 'danger' }
-        : { title: `Remove administrator rights from ${row.username}?`, description: 'The user keeps their account and data.', confirmLabel: 'Remove rights', tone: 'danger' },
-    )
+  const promote = async (row: AdminUser, password: string) => {
+    await update.mutateAsync({ id: row.id, changes: { role: 'admin', current_password: password } })
+    update.reset() // forgets the password
+    toast.success(`${row.username} is now an administrator`)
+  }
+  const demote = async (row: AdminUser) => {
+    const ok = await confirm({ title: `Remove administrator rights from ${row.username}?`, description: 'The user keeps their account and data.', confirmLabel: 'Remove rights', tone: 'danger' })
     if (!ok) return
-    announce(update.mutateAsync({ id: row.id, changes: { role } }), { onSuccess: () => toast.success(role === 'admin' ? `${row.username} is now an administrator` : `${row.username} is now a regular user`), onError: (error) => toast.error('Could not change the role', error) })
+    announce(update.mutateAsync({ id: row.id, changes: { role: 'user' } }), { onSuccess: () => toast.success(`${row.username} is now a regular user`), onError: (error) => toast.error('Could not change the role', error) })
   }
   const setStatus = async (row: AdminUser, status: 'active' | 'disabled') => {
     if (status === 'disabled') {
@@ -136,15 +140,8 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
     if (!ok) return
     announce(revokeSessions.mutateAsync(row.id), { onSuccess: () => toast.success(`Sessions of ${row.username} ended`), onError: (error) => toast.error('Could not end the sessions', error) })
   }
-  const onResetPassword = async (row: AdminUser) => {
-    const ok = await confirm({
-      title: `Reset the password of ${row.username}?`,
-      description: `${row.username} gets a temporary password, valid for 72 hours, and has to choose a new one after signing in. The current password stops working, every session ends and all API tokens are revoked. Accounts, strategies, bots and agents stay as they are.`,
-      confirmLabel: 'Reset password',
-      tone: 'danger',
-    })
-    if (!ok) return
-    announce(resetPassword.mutateAsync(row.id, { onSuccess: (reset) => setPasswordReset({ user: row, reset }) }), { onError: (error) => toast.error('Could not reset the password', error) })
+  const onResetPassword = async (row: AdminUser, password: string) => {
+    await resetPassword.mutateAsync({ id: row.id, password }, { onSuccess: (reset) => setPasswordReset({ user: row, reset }) })
   }
   const closePasswordReset = () => {
     setPasswordReset(null)
@@ -176,7 +173,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
           </Badge>
           {row.locked_until && new Date(row.locked_until).getTime() > Date.now() ? (
             <span className="text-xs text-muted">
-              Locked until <Time value={row.locked_until} />
+              Locked for unknown browsers until <Time value={row.locked_until} />
             </span>
           ) : null}
           {passwordNote(row)}
@@ -223,16 +220,36 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
         rowActions={(row) => {
           const self = row.id === me?.id
           return [
-            { label: row.role === 'admin' ? 'Remove administrator rights' : 'Make administrator', disabled: self, onSelect: () => void setRole(row, row.role === 'admin' ? 'user' : 'admin') },
+            { label: row.role === 'admin' ? 'Remove administrator rights' : 'Make administrator', disabled: self, onSelect: () => (row.role === 'admin' ? void demote(row) : setPromoting(row)) },
             { label: 'Set daily token allowance', onSelect: () => setLimitFor(row) },
             { label: 'Sign out everywhere', onSelect: () => void signOut(row) },
-            { label: 'Reset password', disabled: self || resetPassword.isPending, onSelect: () => void onResetPassword(row) },
+            { label: 'Reset password', disabled: self || resetPassword.isPending, onSelect: () => setResetting(row) },
             row.status === 'active' ? { label: 'Disable', tone: 'danger' as const, disabled: self, onSelect: () => void setStatus(row, 'disabled') } : { label: 'Enable', disabled: self, onSelect: () => void setStatus(row, 'active') },
           ]
         }}
         pagination={pager.bind(users.data, users.isFetching)}
       />
       {limitFor ? <LimitDialog user={limitFor} defaultLimit={defaultLimit} onClose={() => setLimitFor(null)} /> : null}
+      {promoting ? (
+        <ConfirmWithPassword
+          title={`Make ${promoting.username} an administrator?`}
+          description="Administrators manage users, invites, shared model providers and server limits."
+          confirmLabel="Make administrator"
+          reason="Shows that it is you who gives these rights, not somebody at your unlocked screen."
+          onConfirm={(password) => promote(promoting, password)}
+          onClose={() => setPromoting(null)}
+        />
+      ) : null}
+      {resetting ? (
+        <ConfirmWithPassword
+          title={`Reset the password of ${resetting.username}?`}
+          description={`${resetting.username} gets a temporary password, valid for 72 hours, and has to choose a new one after signing in. The current password stops working, every session ends and all API tokens are revoked. Accounts, strategies, bots and agents stay as they are.`}
+          confirmLabel="Reset password"
+          reason="A temporary password opens the account, so the server makes sure that it is you who asks."
+          onConfirm={(password) => onResetPassword(resetting, password)}
+          onClose={() => setResetting(null)}
+        />
+      ) : null}
       {passwordReset ? <TemporaryPasswordDialog user={passwordReset.user} reset={passwordReset.reset} onClose={closePasswordReset} /> : null}
     </Card>
   )

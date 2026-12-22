@@ -40,6 +40,8 @@ def sse_events(body: str) -> list[tuple[str, Any]]:
 
 
 async def bearer_client(client_factory: Any, user_client: ApiClient, scopes: list[str]) -> ApiClient:
-    created = await user_client.post(f"{API}/auth/tokens", json={"name": "script", "scopes": scopes})
+    created = await user_client.post(
+        f"{API}/auth/tokens", json={"current_password": user_client.password, "name": "script", "scopes": scopes}
+    )
     assert created.status_code == 201, created.text
     return await client_factory(headers={"Authorization": f"Bearer {created.json()['token']}"})  # type: ignore[no-any-return]

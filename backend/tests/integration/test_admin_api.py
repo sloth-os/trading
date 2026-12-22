@@ -64,7 +64,11 @@ async def test_admin_manages_users(admin_client: ApiClient, user_client: ApiClie
 
     own = await admin_client.patch(f"{API}/admin/users/{admin_id}", json={"status": "disabled"})
     assert own.status_code == 409 and own.json()["error"]["code"] == "cannot_modify_self"
-    assert (await admin_client.patch(f"{API}/admin/users/424242", json={"role": "admin"})).status_code == 404
+    assert (
+        await admin_client.patch(
+            f"{API}/admin/users/424242", json={"role": "admin", "current_password": admin_client.password}
+        )
+    ).status_code == 404
     assert (await admin_client.patch(f"{API}/admin/users/{user_id}", json={"role": "owner"})).status_code == 422
 
     disabled = await admin_client.patch(
@@ -83,7 +87,10 @@ async def test_admin_manages_users(admin_client: ApiClient, user_client: ApiClie
     assert kept.json() == {"revoked": 0}
     assert (await admin_client.get(f"{API}/auth/me")).status_code == 200
 
-    promoted = await admin_client.patch(f"{API}/admin/users/{other_client.user['id']}", json={"role": "admin"})
+    promoted = await admin_client.patch(
+        f"{API}/admin/users/{other_client.user['id']}",
+        json={"role": "admin", "current_password": admin_client.password},
+    )
     assert promoted.json()["role"] == "admin"
     actions = [row["action"] for row in (await admin_client.get(f"{API}/admin/audit")).json()["items"]]
     assert actions.count("admin.user_update") == 2 and "admin.revoke_sessions" in actions
@@ -162,7 +169,10 @@ async def test_market_source_routes_refuse_users_and_api_tokens(
 ) -> None:
     reset = f"{API}/admin/market/providers/nasdaq/reset"
     assert (await user_client.post(reset)).status_code == 403
-    created = await admin_client.post(f"{API}/auth/tokens", json={"name": "script", "scopes": ["read", "trade"]})
+    created = await admin_client.post(
+        f"{API}/auth/tokens",
+        json={"current_password": admin_client.password, "name": "script", "scopes": ["read", "trade"]},
+    )
     headers = {"Authorization": f"Bearer {created.json()['token']}"}
     for method, url in (("GET", f"{API}/admin/market/providers"), ("POST", reset)):
         refused = await client.request(method, url, headers=headers)

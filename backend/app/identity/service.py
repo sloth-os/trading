@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
@@ -19,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
 from app.core.config import Settings
-from app.core.errors import Conflict, Forbidden, NotAuthenticated, NotFound, ValidationFailed
+from app.core.errors import AppError, Conflict, Forbidden, NotAuthenticated, NotFound, ValidationFailed
 from app.core.events import Event, EventBus
 from app.core.security import (
     DUMMY_PASSWORD_HASH,
@@ -37,10 +38,13 @@ from app.db.models import (
     Competition,
     CompetitionMember,
     Invite,
+    KnownBrowser,
     Notification,
     User,
 )
 from app.db.session import Database
+from app.identity import attempts
+from app.identity.passwords import weakness
 from app.identity.schemas import (
     TOKEN_SCOPES,
     AdminUserUpdate,
@@ -52,6 +56,8 @@ from app.identity.schemas import (
 __all__ = [
     "API_TOKEN_PREFIX",
     "IdentityService",
+    "PasswordChanged",
+    "PasswordProof",
     "PasswordReset",
     "Principal",
     "SessionGrant",
@@ -66,6 +72,8 @@ MAX_TOKENS_PER_USER: Final = 20
 MAX_SESSIONS_PER_USER: Final = 30
 #: How long a temporary password can be used to sign in and choose a new one.
 TEMPORARY_PASSWORD_TTL: Final = timedelta(hours=72)
+#: The id of no user.
+_NOBODY: Final = 0
 #: A session's ``last_seen_at`` and sliding expiry are refreshed at most this often.
 _SESSION_TOUCH_INTERVAL: Final = timedelta(minutes=5)
 _TOKEN_TOUCH_INTERVAL: Final = timedelta(minutes=1)
@@ -91,14 +99,31 @@ class Principal:
 
 @dataclass(frozen=True, slots=True)
 class SessionGrant:
-    """A freshly created session. ``token`` is the cookie value; only its hash is stored."""
+    """A freshly created session. ``token`` and ``browser_token`` are cookie values; only their hashes are stored."""
 
     user: User
     session: AuthSession
     token: str
+    browser_token: str
+    #: Failed attempts on the account since its last sign-in.
+    failed_sign_ins: int = 0
 
     def __repr__(self) -> str:
         return f"<SessionGrant user={self.user.id} session={self.session.id}>"
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordProof:
+    """The user has just repeated their password. It is worth nothing any more once the password changed."""
+
+    user_id: int
+    password_hash: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordChanged:
+    revoked_sessions: int
+    revoked_tokens: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +139,26 @@ class PasswordReset:
 
 
 def _invalid_credentials() -> NotAuthenticated:
-    return NotAuthenticated("The user name or password is not correct.", code="invalid_credentials")
+    """The one answer to every failed sign-in, also to a right password while the account is locked."""
+    return NotAuthenticated(
+        "The user name or password is not correct. After several failed attempts signing in is paused for a while, "
+        "even with the right password.",
+        code="invalid_credentials",
+    )
+
+
+def _wrong_password() -> NotAuthenticated:
+    return NotAuthenticated("The password is not correct.", code="invalid_credentials")
+
+
+def _locked(seconds: float) -> Forbidden:
+    """Only for a browser in which the user has signed in before: to anybody else it would tell that the name exists."""
+    minutes = math.ceil(seconds / 60)
+    return Forbidden(
+        f"Too many wrong passwords in this browser. Try again in {minutes} {'minute' if minutes == 1 else 'minutes'}.",
+        code="account_locked",
+        headers={"Retry-After": str(math.ceil(seconds))},
+    )
 
 
 def password_change_required() -> Forbidden:
@@ -143,17 +187,29 @@ class IdentityService:
     async def _verify(self, password_hash: str, password: str) -> tuple[bool, bool]:
         return await asyncio.to_thread(verify_password, password_hash, password, self._settings())
 
-    def _check_new_password(self, password: str, username: str, field: str = "body.password") -> None:
-        minimum = self._settings().password_min_length
+    def _check_new_password(
+        self, password: str, username: str, email: str | None, field: str = "body.password"
+    ) -> None:
+        settings = self._settings()
+        minimum = settings.password_min_length
         if len(password) < minimum:
             raise _field_error(field, f"must be at least {minimum} characters long", "string_too_short")
-        if password.strip().lower() == username.lower():
-            raise _field_error(field, "must not be the same as the user name")
+        problem = weakness(password, username=username, email=email, product=settings.app_name)
+        if problem is not None:
+            raise _field_error(field, problem, "password_too_common")
 
     # --- registration and sign-in ---------------------------------------------------------------
 
-    async def register(self, data: RegisterRequest, *, ip: str = "", user_agent: str = "") -> SessionGrant:
-        """Create a user according to the registration mode and sign them in.
+    async def register(
+        self,
+        data: RegisterRequest,
+        *,
+        ip: str = "",
+        user_agent: str = "",
+        browser_token: str | None = None,
+        session_token: str | None = None,
+    ) -> SessionGrant:
+        """Create a user according to the registration mode and sign them in (for the cookies see :meth:`login`).
 
         Outside production the first user of an installation becomes its administrator, so that a local
         trial needs no configuration. In production nobody gains the role by registering (whoever reaches a
@@ -165,7 +221,7 @@ class IdentityService:
             raise Forbidden("Registration is closed on this server.", code="registration_closed")
         if mode == "invite" and not data.invite_code:
             raise Forbidden("An invitation code is required to register.", code="invite_required")
-        self._check_new_password(data.password, data.username)
+        self._check_new_password(data.password, data.username, data.email)
         password_hash = await self._hash(data.password)
         try:
             async with self._db.write_session() as session:
@@ -184,43 +240,47 @@ class IdentityService:
                 )
                 session.add(user)
                 await session.flush()
-                auth_session, token = self._new_session(session, user.id, ip, user_agent)
+                auth_session, tokens, ended = await self._begin_session(
+                    session, user.id, ip, user_agent, browser_token=browser_token, session_token=session_token
+                )
                 self._audit(session, "user.register", user.id, ip=ip)
                 if is_first_user:
                     self._audit(session, "admin.bootstrap", user.id, ip=ip, meta={"first_user": True})
                 await session.flush()
         except IntegrityError as exc:
             raise Conflict("That user name or e-mail address is already taken.", code="already_exists") from exc
-        return SessionGrant(user, auth_session, token)
+        self._end_streams(ended)
+        return SessionGrant(user, auth_session, *tokens)
 
-    async def login(self, username: str, password: str, *, ip: str = "", user_agent: str = "") -> SessionGrant:
+    async def login(
+        self,
+        username: str,
+        password: str,
+        *,
+        ip: str = "",
+        user_agent: str = "",
+        browser_token: str | None = None,
+        session_token: str | None = None,
+    ) -> SessionGrant:
         """Verify credentials and start a session.
 
-        Unknown users cost the same hashing work as known ones. Repeated failures lock the account for
-        ``login_lock_minutes``. Checking the password takes a while: a password change or a lock that happened
-        meanwhile counts.
+        ``browser_token`` and ``session_token`` are the cookies the browser presented. A browser that signed in to
+        this account before has a counter and a lock of its own (:mod:`app.identity.attempts`); a session it still
+        had ends, whoever it belonged to.
+
+        An unknown name, a wrong password and an account that is locked for this browser get the same answer after
+        the same work; only a known browser is told about its lock. Checking the password takes a while: a password
+        change or a lock that happened meanwhile counts.
         """
-        settings = self._settings()
         async with self._db.read_session() as session:
             user = await session.scalar(select(User).where(User.username == normalize_username(username)))
-        if user is None:
-            await asyncio.to_thread(verify_password, DUMMY_PASSWORD_HASH, password, None)
-            raise _invalid_credentials()
-        now = utcnow()
-        self._check_not_locked(user)
-        matches, needs_rehash = await self._verify(user.password_hash, password)
-        if not matches:
-            async with self._db.write_session() as session:
-                row = await session.get(User, user.id, with_for_update=True)
-                if row is not None:
-                    # Locked meanwhile: a wrong guess gets the answer a right one would get.
-                    self._check_not_locked(row)
-                    row.failed_logins += 1
-                    if row.failed_logins >= settings.login_max_failures:
-                        row.failed_logins = 0
-                        row.locked_until = now + timedelta(minutes=settings.login_lock_minutes)
-                        self._audit(session, "user.locked", row.id, ip=ip)
-            raise _invalid_credentials()
+            browser = None if user is None else await attempts.find_browser(session, user.id, browser_token)
+        checked = user is not None and not attempts.locked_seconds(browser or user)
+        matches, needs_rehash = await self._verify(
+            user.password_hash if user is not None and checked else DUMMY_PASSWORD_HASH, password
+        )
+        if user is None or not checked or not matches:
+            raise await self._refuse_login(user, browser, ip)
         if user.status != "active":
             raise Forbidden("This account is disabled.", code="account_disabled")
         new_hash = await self._hash(password) if needs_rehash else None
@@ -228,29 +288,101 @@ class IdentityService:
             row = await session.get(User, user.id, with_for_update=True)
             if row is None or row.status != "active":
                 raise _invalid_credentials()
-            self._check_not_locked(row)
+            counter = await self._counter(session, row, browser)
+            locked = attempts.locked_seconds(counter) > 0
             verified = row.password_hash == user.password_hash
-            if verified:
+            if verified and not locked:
                 self._check_temporary_password(row)
-                row.failed_logins = 0
-                row.locked_until = None
-                row.last_login_at = now
+                attempts.clear(counter)
+                failed_sign_ins, row.failed_since_login = row.failed_since_login, 0
+                row.last_login_at = utcnow()
                 if new_hash is not None:
                     row.password_hash = new_hash
                 await self._trim_sessions(session, row.id)
-                auth_session, token = self._new_session(session, row.id, ip, user_agent)
+                auth_session, tokens, ended = await self._begin_session(
+                    session, row.id, ip, user_agent, browser_token=browser_token, session_token=session_token
+                )
                 self._audit(session, "user.login", row.id, ip=ip)
                 await session.flush()
+        if locked:  # meanwhile: the right password gets the answer a wrong one gets
+            raise await self._refuse_login(user, browser, ip)
         if not verified:  # the stored hash is another one now: check against that
-            return await self.login(username, password, ip=ip, user_agent=user_agent)
-        return SessionGrant(row, auth_session, token)
+            return await self.login(
+                username,
+                password,
+                ip=ip,
+                user_agent=user_agent,
+                browser_token=browser_token,
+                session_token=session_token,
+            )
+        self._end_streams(ended)
+        return SessionGrant(row, auth_session, *tokens, failed_sign_ins=failed_sign_ins)
+
+    async def _refuse_login(self, user: User | None, browser: KnownBrowser | None, ip: str) -> AppError:
+        """Count and record a failed sign-in. Returns the answer."""
+        refusal: AppError = _invalid_credentials()
+        async with self._db.write_session() as session:
+            user_id = _NOBODY if user is None else user.id
+            row = await session.get(User, user_id, with_for_update=True)
+            await session.execute(  # for nobody, too: the same statements take the same time
+                update(User).where(User.id == user_id).values(failed_since_login=User.failed_since_login + 1)
+            )
+            if row is not None:
+                counter = await self._counter(session, row, browser)
+                locked = self._count_failure(session, row, counter, ip)
+                if locked and isinstance(counter, KnownBrowser):
+                    refusal = _locked(locked)
+            await attempts.record_failure(
+                session, attempts.LOGIN_FAILED, user_id=None if row is None else row.id, ip=ip
+            )
+        return refusal
 
     @staticmethod
-    def _check_not_locked(user: User) -> None:
-        if user.locked_until is not None and user.locked_until > utcnow():
-            raise Forbidden(
-                "Too many failed sign-in attempts. The account is locked for a while.", code="account_locked"
-            )
+    async def _counter(session: AsyncSession, user: User, browser: KnownBrowser | None) -> attempts.Counter:
+        """The current state of what counts wrong passwords: the browser's row, or without one the user's."""
+        row = None if browser is None else await session.get(KnownBrowser, browser.id, with_for_update=True)
+        return user if row is None or row.user_id != user.id else row
+
+    def _count_failure(self, session: AsyncSession, user: User, counter: attempts.Counter, ip: str) -> float:
+        """Count a wrong password unless ``counter`` is locked. Returns the seconds of the lock that was found."""
+        locked = attempts.locked_seconds(counter)
+        if not locked:
+            minutes = attempts.count_failure(counter, self._settings())
+            if minutes is not None:
+                known = isinstance(counter, KnownBrowser)
+                self._audit(session, "user.locked", user.id, ip=ip, meta={"minutes": minutes, "known_browser": known})
+        return locked
+
+    async def confirm_password(
+        self, user_id: int, password: str, *, session_id: int | None = None, ip: str = ""
+    ) -> PasswordProof:
+        """The password of a signed-in user again, before something that would outlast their session.
+
+        Wrong answers count like failed sign-ins of the browser the session was started in, so an unlocked screen
+        is no place to guess the password.
+        """
+        async with self._db.read_session() as session:
+            user = await session.get(User, user_id)
+            auth_session = None if session_id is None else await session.get(AuthSession, session_id)
+            browser_id = None if auth_session is None else auth_session.browser_id
+            browser = None if browser_id is None else await session.get(KnownBrowser, browser_id)
+        if user is None:
+            raise NotFound("User not found.")
+        if locked := attempts.locked_seconds(browser or user):
+            raise _locked(locked)
+        matches, _ = await self._verify(user.password_hash, password)
+        async with self._db.write_session() as session:
+            row = await self._require_user(session, user_id)
+            counter = await self._counter(session, row, browser)
+            if matches:
+                locked = attempts.locked_seconds(counter)
+                if not locked and row.password_hash == user.password_hash:
+                    attempts.clear(counter)
+                    return PasswordProof(user_id, row.password_hash)
+            else:
+                locked = self._count_failure(session, row, counter, ip)
+                await attempts.record_failure(session, attempts.PASSWORD_REFUSED, user_id=user_id, ip=ip)
+        raise _locked(locked) if locked else _wrong_password()
 
     @staticmethod
     def _check_temporary_password(user: User) -> None:
@@ -265,9 +397,31 @@ class IdentityService:
     async def logout(self, user_id: int, session_id: int) -> None:
         await self.revoke_session(user_id, session_id)
 
-    def _new_session(self, session: AsyncSession, user_id: int, ip: str, user_agent: str) -> tuple[AuthSession, str]:
+    async def _begin_session(
+        self,
+        session: AsyncSession,
+        user_id: int,
+        ip: str,
+        user_agent: str,
+        *,
+        browser_token: str | None,
+        session_token: str | None,
+    ) -> tuple[AuthSession, tuple[str, str], int | None]:
+        """Start a session in place of the one the browser had. Returns its row, the values of the two cookies and
+        the id of the session that ended."""
         settings = self._settings()
         now = utcnow()
+        ended: int | None = None
+        if session_token:
+            former = await session.scalar(
+                select(AuthSession).where(
+                    AuthSession.token_hash == hash_token(session_token), AuthSession.revoked_at.is_(None)
+                )
+            )
+            if former is not None:
+                former.revoked_at = now
+                ended = former.id
+        browser, fresh_browser_token = await attempts.remember_browser(session, user_id, browser_token)
         absolute = now + timedelta(hours=settings.session_absolute_ttl_hours)
         token = new_token()
         auth_session = AuthSession(
@@ -279,9 +433,14 @@ class IdentityService:
             last_seen_at=now,
             ip=ip[:64],
             user_agent=user_agent[:255],
+            browser_id=browser.id,
         )
         session.add(auth_session)
-        return auth_session, token
+        return auth_session, (token, fresh_browser_token), ended
+
+    def _end_streams(self, session_id: int | None) -> None:
+        if session_id is not None:
+            self._bus.end_session(session_id)
 
     async def _trim_sessions(self, session: AsyncSession, user_id: int) -> None:
         """Keep the number of live sessions per user bounded: the oldest ones are revoked."""
@@ -430,8 +589,9 @@ class IdentityService:
             raise NotFound("User not found.")
         return user
 
-    async def update_profile(self, user_id: int, changes: ProfileUpdate) -> User:
-        """Apply the fields present in ``changes``. Preference keys are merged; ``null`` removes a key."""
+    async def update_profile(self, user_id: int, changes: ProfileUpdate, proof: PasswordProof | None = None) -> User:
+        """Apply the fields present in ``changes``. Preference keys are merged; ``null`` removes a key. Another
+        e-mail address needs a ``proof``: it may one day be the way to a new password."""
         provided = changes.model_fields_set
         try:
             async with self._db.write_session() as session:
@@ -441,6 +601,7 @@ class IdentityService:
                 if "locale" in provided and changes.locale is not None:
                     user.locale = changes.locale
                 if "email" in provided and changes.email != user.email:
+                    self._check_proof(user, proof, "the e-mail address")
                     if changes.email is not None:
                         taken = await session.scalar(
                             select(User.id).where(User.email == changes.email, User.id != user_id)
@@ -460,47 +621,59 @@ class IdentityService:
             raise Conflict("That e-mail address is already in use.", code="already_exists") from exc
         return user
 
-    async def change_password(self, user_id: int, current: str, new: str, *, keep_session_id: int | None) -> int:
-        """Change the password and revoke every other session. Returns the number of revoked sessions.
+    async def change_password(
+        self,
+        user_id: int,
+        current: str,
+        new: str,
+        *,
+        keep_session_id: int | None,
+        revoke_tokens: bool = True,
+        ip: str = "",
+    ) -> PasswordChanged:
+        """Change the password, revoke every other session and, unless told otherwise, all API tokens.
 
         This also ends the state after a password reset, in which the user can do nothing else.
         """
+        proof = await self.confirm_password(user_id, current, session_id=keep_session_id, ip=ip)
         user = await self.get_user(user_id)
-        matches, _ = await self._verify(user.password_hash, current)
-        if not matches:
-            raise _invalid_credentials()
         self._check_temporary_password(user)
-        self._check_new_password(new, user.username, "body.new_password")
+        self._check_new_password(new, user.username, user.email, "body.new_password")
         if user.must_change_password and new == current:
             raise _field_error("body.new_password", "must not be the temporary password")
         new_hash = await self._hash(new)
         async with self._db.write_session() as session:
             row = await self._require_user(session, user_id)
-            if row.password_hash != user.password_hash:  # changed meanwhile: ``current`` is not the password any more
-                raise _invalid_credentials()
+            self._check_proof(row, proof)
             row.password_hash = new_hash
             row.must_change_password = False
             row.temporary_password_expires_at = None
-            row.failed_logins = 0
-            row.locked_until = None
-            revoked = await self._revoke_sessions(session, user_id, except_session_id=keep_session_id)
-            self._audit(session, "user.password_change", user_id)
-        return revoked
+            attempts.clear(row)
+            changed = PasswordChanged(
+                revoked_sessions=await self._revoke_sessions(session, user_id, except_session_id=keep_session_id),
+                revoked_tokens=await self._revoke_tokens(session, user_id) if revoke_tokens else 0,
+            )
+            self._audit(session, "user.password_change", user_id, ip=ip, meta=asdict(changed))
+        return changed
 
-    async def delete_account(self, user_id: int, password: str) -> None:
+    @staticmethod
+    def _check_proof(user: User, proof: PasswordProof | None, purpose: str = "") -> None:
+        """``user`` is the locked row. Without a proof the client learns which field is missing."""
+        if proof is None:
+            raise _field_error("body.current_password", f"is needed to change {purpose}", "missing")
+        if (proof.user_id, proof.password_hash) != (user.id, user.password_hash):  # changed meanwhile
+            raise _wrong_password()
+
+    async def delete_account(self, user_id: int, password: str, *, session_id: int | None = None, ip: str = "") -> None:
         """Delete the user and, through cascades, everything they own. Needs the current password."""
-        user = await self.get_user(user_id)
-        matches, _ = await self._verify(user.password_hash, password)
-        if not matches:
-            raise _invalid_credentials()
+        proof = await self.confirm_password(user_id, password, session_id=session_id, ip=ip)
         async with self._db.write_session() as session:
             # The administrators too: two of them who leave at the same time must not both count the other.
             others = await self._lock_users(session, or_(User.id == user_id, User.role == "admin"))
             row = others.pop(user_id, None)
             if row is None:
                 raise NotFound("User not found.")
-            if row.password_hash != user.password_hash:  # changed meanwhile
-                raise _invalid_credentials()
+            self._check_proof(row, proof)
             if row.role == "admin":
                 if not any(other.role == "admin" and other.status == "active" for other in others.values()):
                     raise Conflict("The only administrator cannot delete their account.", code="last_admin")
@@ -579,9 +752,13 @@ class IdentityService:
         return int(getattr(result, "rowcount", 0) or 0)
 
     async def purge_expired_sessions(self) -> int:
-        """Delete sessions that expired or were revoked a while ago (periodic housekeeping)."""
+        """Delete sessions that expired or were revoked a while ago, and browsers nobody has signed in with for a
+        year (periodic housekeeping). Returns the number of sessions."""
         cutoff = utcnow() - _SESSION_RETENTION
         async with self._db.write_session() as session:
+            await session.execute(
+                delete(KnownBrowser).where(KnownBrowser.last_used_at < utcnow() - attempts.KNOWN_BROWSER_TTL)
+            )
             result = await session.execute(
                 delete(AuthSession).where(
                     or_(
@@ -606,9 +783,15 @@ class IdentityService:
             ).all()
 
     async def create_token(
-        self, user_id: int, name: str, scopes: Sequence[str], expires_in_days: int | None = None
+        self,
+        user_id: int,
+        name: str,
+        scopes: Sequence[str],
+        expires_in_days: int | None,
+        proof: PasswordProof,
     ) -> tuple[ApiToken, str]:
-        """Create a personal API token. Returns the row and the secret, which is never stored."""
+        """Create a personal API token, without an end when ``expires_in_days`` is ``None``. Returns the row and the
+        secret, which is never stored."""
         unknown = set(scopes) - set(TOKEN_SCOPES)
         if unknown:
             raise _field_error("body.scopes", f"unknown scope: {', '.join(sorted(unknown))}")
@@ -619,6 +802,7 @@ class IdentityService:
             user = await self._require_user(session, user_id)  # locked: parallel requests count each other's tokens
             if user.must_change_password:  # reset meanwhile: the tokens it revoked must stay the last ones
                 raise password_change_required()
+            self._check_proof(user, proof)
             count = await session.scalar(
                 select(func.count())
                 .select_from(ApiToken)
@@ -688,6 +872,8 @@ class IdentityService:
             raise ValueError("SQ_ADMIN_USERNAME is set but SQ_ADMIN_PASSWORD is empty: there is no default password")
         if len(password) < settings.password_min_length:
             raise ValueError(f"SQ_ADMIN_PASSWORD must be at least {settings.password_min_length} characters long")
+        if (problem := weakness(password, username=username, product=settings.app_name)) is not None:
+            raise ValueError(f"SQ_ADMIN_PASSWORD {problem}")
         user = await self.create_user(username, password, role="admin", audit_action="admin.bootstrap")
         log.info("created the bootstrap administrator account")
         return user
@@ -733,8 +919,17 @@ class IdentityService:
         async with self._db.read_session() as session:
             return await _page(session, statement, User.id, limit, before_id)
 
-    async def admin_update_user(self, admin_id: int, user_id: int, changes: AdminUserUpdate, *, ip: str = "") -> User:
-        """Change a user's role, status or model quota. Administrators cannot change themselves.
+    async def admin_update_user(
+        self,
+        admin_id: int,
+        user_id: int,
+        changes: AdminUserUpdate,
+        proof: PasswordProof | None = None,
+        *,
+        ip: str = "",
+    ) -> User:
+        """Change a user's role, status or model quota. Administrators cannot change themselves, and giving the
+        administrator role needs a ``proof`` of the acting one.
 
         The acting administrator's rights are checked again inside the transaction: two administrators who
         remove each other at the same time would otherwise leave none.
@@ -754,14 +949,15 @@ class IdentityService:
                 raise Conflict("Administrators cannot change their own role or status.", code="cannot_modify_self")
             meta: dict[str, Any] = {}
             if changes.role is not None and changes.role != user.role:
+                if changes.role == "admin":
+                    self._check_proof(acting, proof, "somebody's role to administrator")
                 user.role = meta["role"] = changes.role
             if changes.status is not None and changes.status != user.status:
                 user.status = meta["status"] = changes.status
                 if changes.status == "disabled":
                     await self._revoke_sessions(session, user_id, except_session_id=None)
                 else:
-                    user.failed_logins = 0
-                    user.locked_until = None
+                    attempts.clear(user)
             if "llm_daily_token_limit" in provided and changes.llm_daily_token_limit is not None:
                 user.llm_daily_token_limit = changes.llm_daily_token_limit or None
                 meta["llm_daily_token_limit"] = user.llm_daily_token_limit
@@ -776,13 +972,14 @@ class IdentityService:
             self._audit(session, "admin.revoke_sessions", admin_id, "user", str(user_id))
         return revoked
 
-    async def reset_password(self, user_id: int, *, admin_id: int | None = None, ip: str = "") -> PasswordReset:
+    async def reset_password(self, user_id: int, *, by: PasswordProof | None = None, ip: str = "") -> PasswordReset:
         """Replace a forgotten password by a temporary one, which the user has to change after signing in.
 
-        Ends the lock, all sessions, open event streams and API tokens of the user; data, bots and agents stay
-        as they are. ``admin_id`` is the acting administrator, whose rights are checked again inside the
-        transaction and who cannot reset their own password; ``None`` is the operator's command line.
+        Ends the lock, all sessions, open event streams and API tokens of the user and forgets their browsers; data,
+        bots and agents stay as they are. ``by`` proves the acting administrator, whose rights are checked again
+        inside the transaction and who cannot reset their own password; ``None`` is the operator's command line.
         """
+        admin_id = None if by is None else by.user_id
         password = new_temporary_password()
         password_hash = await self._hash(password)
         expires_at = utcnow() + TEMPORARY_PASSWORD_TTL
@@ -794,14 +991,15 @@ class IdentityService:
                     raise Forbidden("Administrator rights are required.")
                 if user_id == admin_id:
                     raise Conflict("Change your own password on your profile page.", code="cannot_modify_self")
+                self._check_proof(acting, by)
             user = users.get(user_id)
             if user is None:
                 raise NotFound("User not found.")
             user.password_hash = password_hash
             user.must_change_password = True
             user.temporary_password_expires_at = expires_at
-            user.failed_logins = 0
-            user.locked_until = None
+            attempts.clear(user)
+            await session.execute(delete(KnownBrowser).where(KnownBrowser.user_id == user_id))
             revoked_sessions = await self._revoke_sessions(session, user_id, except_session_id=None)
             revoked_tokens = await self._revoke_tokens(session, user_id)
             meta: dict[str, Any] = {"revoked_sessions": revoked_sessions, "revoked_tokens": revoked_tokens}

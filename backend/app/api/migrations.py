@@ -13,15 +13,27 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from alembic import command
+from app.core.config import Settings
 from app.db.session import Database
 
-__all__ = ["alembic_config", "current_revision", "head_revision", "upgrade_database"]
+__all__ = [
+    "UnusableDatabase",
+    "alembic_config",
+    "current_revision",
+    "head_revision",
+    "open_existing_database",
+    "upgrade_database",
+]
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+class UnusableDatabase(Exception):
+    """A command line tool cannot work on the configured database; the message says why."""
 
 
 def alembic_config() -> Config:
@@ -46,6 +58,28 @@ async def current_revision(db: Database) -> str | None:
 
     async with db.read_engine.connect() as connection:
         return await connection.run_sync(read)
+
+
+def _require_file(settings: Settings) -> None:
+    """Opening a SQLite file that does not exist would create it."""
+    path = make_url(settings.resolved_database_url).database
+    if settings.is_sqlite and not Path(path or "").is_file():
+        raise UnusableDatabase(f"no database at {path}: check SQ_DATA_DIR")
+
+
+async def open_existing_database(settings: Settings) -> Database:
+    """The server's database for a command line tool, which neither creates nor migrates it."""
+    _require_file(settings)
+    db = Database(settings.resolved_database_url)
+    try:
+        if await current_revision(db) != head_revision():
+            raise UnusableDatabase(
+                "the database belongs to another version: start this version of the server once first"
+            )
+    except BaseException:
+        await db.dispose()
+        raise
+    return db
 
 
 async def upgrade_database(db: Database, revision: str = "head") -> bool:

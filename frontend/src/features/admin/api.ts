@@ -45,6 +45,8 @@ export interface UserChanges {
   status?: 'active' | 'disabled'
   /** A number sets the user's own allowance; `null` returns the user to the server default. */
   llm_daily_token_limit?: number | null
+  /** The administrator's own password; needed with `role: 'admin'`. */
+  current_password?: string
 }
 
 export function useUserMutations() {
@@ -57,14 +59,16 @@ export function useUserMutations() {
     // Sent untyped: the generated type cannot tell "leave the limit" from "clear the limit" (null).
     mutationFn: ({ id, changes }: { id: number; changes: UserChanges }): Promise<AdminUser> => http.patch<AdminUser>(`/admin/users/${id}`, changes),
     onSuccess: refresh,
+    gcTime: 0, // may hold the administrator's password
   })
   const revokeSessions = useMutation({
     mutationFn: (id: number): Promise<Schemas['RevokedSessions']> => unwrap(api.POST('/api/v1/admin/users/{user_id}/revoke-sessions', { params: { path: { user_id: id } } })),
   })
   const resetPassword = useMutation({
-    mutationFn: (id: number): Promise<PasswordReset> => unwrap(api.POST('/api/v1/admin/users/{user_id}/reset-password', { params: { path: { user_id: id } } })),
+    mutationFn: ({ id, password }: { id: number; password: string }): Promise<PasswordReset> =>
+      unwrap(api.POST('/api/v1/admin/users/{user_id}/reset-password', { params: { path: { user_id: id } }, body: { current_password: password } })),
     onSuccess: refresh,
-    gcTime: 0, // the answer holds a password
+    gcTime: 0, // the request and the answer hold passwords
   })
   return { update, revokeSessions, resetPassword }
 }

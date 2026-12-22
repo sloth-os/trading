@@ -28,6 +28,7 @@ from fastapi import FastAPI
 from sqlalchemy import func, select
 from starlette.responses import FileResponse, Response
 
+from app.api.cookies import outdated_cookies
 from app.api.errors import install_error_handlers
 from app.api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
 from app.api.migrations import upgrade_database
@@ -45,6 +46,7 @@ from app.db.session import Database, make_database
 from app.identity.runtime_settings import RuntimeSettings
 from app.identity.service import IdentityService
 from app.jobs.procpool import ProcessRunner
+from app.jobs.retention import delete_outdated
 from app.jobs.runner import JobRunner
 from app.jobs.scheduler import Scheduler
 from app.marketdata.types import MODE_CONNECTING
@@ -63,6 +65,7 @@ PLUGIN_MODULES: tuple[str, ...] = (
 )
 
 _SESSION_PURGE_INTERVAL_SECONDS = 6 * 3600.0
+_RETENTION_INTERVAL_SECONDS = 24 * 3600.0
 _LOCK_FILE_NAME = "server.lock"
 
 
@@ -75,6 +78,13 @@ def build_registry(modules: tuple[str, ...] | None = None) -> Registry:
 
     registry.add_periodic(
         "identity.purge_sessions", purge_sessions, interval_seconds=_SESSION_PURGE_INTERVAL_SECONDS, jitter_seconds=300
+    )
+
+    async def apply_retention(ctx: AppContext) -> None:
+        await delete_outdated(ctx.db, ctx.settings)
+
+    registry.add_periodic(
+        "system.retention", apply_retention, interval_seconds=_RETENTION_INTERVAL_SECONDS, run_immediately=True
     )
     for module_name in PLUGIN_MODULES if modules is None else modules:
         importlib.import_module(module_name).register(registry)
@@ -349,7 +359,10 @@ def create_app(settings: Settings | None = None, *, context_overrides: dict[str,
     install_error_handlers(app)
     app.add_middleware(BodySizeLimitMiddleware)
     app.add_middleware(
-        RequestContextMiddleware, docs_paths=(docs_url,) if docs_url else (), hsts=settings.cookies_secure
+        RequestContextMiddleware,
+        docs_paths=(docs_url,) if docs_url else (),
+        hsts=settings.cookies_secure,
+        outdated_cookies=outdated_cookies(settings),
     )
     include_routers(app)
     if settings.static_dir:

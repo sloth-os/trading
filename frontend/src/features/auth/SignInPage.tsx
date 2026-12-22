@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router'
 
 import { useMeta } from '@/app/meta'
 import { useSession } from '@/lib/session'
-import { Button, Callout, Field, Input } from '@/ui'
+import { Button, Callout, Field, Input, useToast } from '@/ui'
 
 import { AuthLayout } from './AuthLayout'
 import { describeAuthError, type FormFailure } from './errors'
@@ -22,6 +22,7 @@ export function useCountdown(until: number | null): number {
 
 export function SignInPage() {
   const { signIn } = useSession()
+  const { toast } = useToast()
   const meta = useMeta()
   const location = useLocation()
   const [username, setUsername] = useState('')
@@ -47,7 +48,15 @@ export function SignInPage() {
     setBusy(true)
     try {
       // On success the route guard takes over and opens the page that was asked for.
-      await signIn({ username: username.trim(), password })
+      const { failedSignIns } = await signIn({ username: username.trim(), password })
+      if (failedSignIns > 0) {
+        toast({
+          title: failedSignIns === 1 ? 'One sign-in failed since your last visit' : `${failedSignIns} sign-ins failed since your last visit`,
+          description: 'If that was not you, somebody is trying passwords on your account: use a long one that you use nowhere else.',
+          tone: 'warning',
+          duration: 30_000,
+        })
+      }
     } catch (error) {
       const described = describeAuthError(error)
       setFailure(described)

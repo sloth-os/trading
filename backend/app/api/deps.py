@@ -1,7 +1,7 @@
 """Dependencies shared by all routers.
 
 Authentication
-    A request is authenticated by the ``sq_session`` cookie or by ``Authorization: Bearer sqt_...``.
+    A request is authenticated by the session cookie (:func:`session_cookie`) or by ``Authorization: Bearer sqt_...``.
 
     * ``CurrentUser`` / ``current_user`` / ``current_principal`` declared **without a scope** accept cookie
       sessions only. This is the safe default: credential, session, token, LLM-key and admin routes use
@@ -47,8 +47,10 @@ from fastapi import Depends, Query, Request, Security
 from fastapi.security import SecurityScopes
 from starlette.requests import HTTPConnection
 
+from app.api.cookies import session_cookie
 from app.api.schemas.common import Page
 from app.api.state import AppContext
+from app.core.addresses import client_network, parse_ip
 from app.core.caller import caller_id_var
 from app.core.config import Settings
 from app.core.errors import AppError, Forbidden, NotAuthenticated
@@ -57,7 +59,6 @@ from app.identity.service import Principal, csrf_matches, password_change_requir
 
 __all__ = [
     "CSRF_HEADER",
-    "SESSION_COOKIE",
     "AdminUser",
     "ClientAddress",
     "Context",
@@ -90,7 +91,6 @@ __all__ = [
     "signed_in_with_scope",
 ]
 
-SESSION_COOKIE: Final = "sq_session"
 CSRF_HEADER: Final = "X-CSRF-Token"
 _SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_PORTS: Final = {"http": 80, "https": 443}
@@ -122,20 +122,10 @@ def _trusted_networks(entries: tuple[str, ...]) -> tuple[ipaddress.IPv4Network |
         except ValueError:
             continue
         mapped = network.network_address.ipv4_mapped if isinstance(network, ipaddress.IPv6Network) else None
-        if mapped is not None and network.prefixlen >= 96:  # like _parse_ip: ::ffff:10.0.0.1 is 10.0.0.1
+        if mapped is not None and network.prefixlen >= 96:  # like parse_ip: ::ffff:10.0.0.1 is 10.0.0.1
             network = ipaddress.ip_network((mapped, network.prefixlen - 96))
         networks.append(network)
     return tuple(networks)
-
-
-def _parse_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    """The address, or ``None``. An IPv4 peer of a dual-stack socket (``::ffff:10.0.0.1``) counts as IPv4."""
-    try:
-        address = ipaddress.ip_address(value.strip())
-    except ValueError:
-        return None
-    mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
-    return address if mapped is None else mapped
 
 
 def client_address(request: HTTPConnection, settings: Settings) -> str:
@@ -148,12 +138,12 @@ def client_address(request: HTTPConnection, settings: Settings) -> str:
     """
     peer = request.client.host if request.client else ""
     networks = _trusted_networks(tuple(settings.trusted_proxies))
-    peer_ip = _parse_ip(peer)
+    peer_ip = parse_ip(peer)
     if not networks or peer_ip is None or not any(peer_ip in network for network in networks):
         return peer
     forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
     for hop in reversed([part for part in forwarded.split(",") if part.strip()]):
-        hop_ip = _parse_ip(hop)
+        hop_ip = parse_ip(hop)
         if hop_ip is None:
             break
         if not any(hop_ip in network for network in networks):
@@ -240,7 +230,7 @@ async def authenticate_request(request: Request, ctx: AppContext) -> Principal |
     if bearer is not None:
         principal = await ctx.identity.authenticate_token(bearer)
     else:
-        cookie = request.cookies.get(SESSION_COOKIE)
+        cookie = request.cookies.get(session_cookie(ctx.settings))
         if cookie:
             principal = await ctx.identity.authenticate_session(cookie)
     if principal is not None:
@@ -345,20 +335,15 @@ AdminUser = Annotated[User, Depends(require_admin)]
 # --- rate limits ------------------------------------------------------------------------------------
 
 
-def _address_key(address: str) -> str:
-    """The bucket of a client address. One IPv6 subscriber holds at least a /64 and can use a new address for
-    every request, so the whole network shares a bucket."""
-    parsed = _parse_ip(address)
-    if isinstance(parsed, ipaddress.IPv6Address):
-        return f"ip:{ipaddress.ip_network((parsed, 64), strict=False).network_address}/64"
-    return f"ip:{address if parsed is None else parsed}"
+def _address_key(request: Request, ctx: AppContext) -> str:
+    return f"ip:{client_network(client_address(request, ctx.settings))}"
 
 
 def rate_limit_ip(name: str = "auth", *, cost: float = 1.0) -> Callable[..., Awaitable[None]]:
     """Dependency: take ``cost`` tokens from the bucket ``name``, keyed by client address."""
 
     async def dependency(request: Request, ctx: Context) -> None:
-        ctx.limits.get(name).check(_address_key(client_address(request, ctx.settings)), cost)
+        ctx.limits.get(name).check(_address_key(request, ctx), cost)
 
     return dependency
 
@@ -375,7 +360,7 @@ def rate_limit_user(name: str = "write", *, cost: float = 1.0) -> Callable[..., 
         if principal is not None:
             key = f"user:{principal.user.id}"
         else:
-            key = _address_key(client_address(request, ctx.settings))
+            key = _address_key(request, ctx)
         ctx.limits.get(name).check(key, cost)
 
     return dependency

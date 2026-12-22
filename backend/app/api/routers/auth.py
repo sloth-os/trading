@@ -10,8 +10,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
 
+from app.api.cookies import browser_cookie, clear_session_cookie, session_cookie, set_sign_in_cookies
 from app.api.deps import (
-    SESSION_COOKIE,
     ClientAddress,
     Context,
     CurrentPrincipal,
@@ -30,36 +30,34 @@ from app.identity.schemas import (
     AuthState,
     LoginRequest,
     PasswordChange,
+    PasswordChangedOut,
     ProfileUpdate,
     RegisterRequest,
-    RevokedSessions,
     SessionOut,
+    SignInState,
     TokenCreate,
     TokenCreated,
     TokenOut,
     UserOut,
 )
-from app.identity.service import Principal, SessionGrant
+from app.identity.service import PasswordProof, Principal, SessionGrant
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _auth_limits = [Depends(rate_limit_ip("auth")), Depends(enforce_origin)]
 
 
-def _set_session_cookie(response: Response, ctx: AppContext, token: str) -> None:
-    response.set_cookie(
-        SESSION_COOKIE,
-        token,
-        max_age=ctx.settings.session_absolute_ttl_hours * 3600,
-        path="/",
-        httponly=True,
-        secure=ctx.settings.cookies_secure,
-        samesite="lax",
-    )
+async def _confirmed(ctx: AppContext, principal: Principal, password: str, ip: str) -> PasswordProof:
+    return await ctx.identity.confirm_password(principal.user.id, password, session_id=principal.session_id, ip=ip)
 
 
-def _clear_session_cookie(response: Response, ctx: AppContext) -> None:
-    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, secure=ctx.settings.cookies_secure, samesite="lax")
+def _presented(request: Request, ctx: AppContext) -> dict[str, str]:
+    """What the browser says about itself when somebody signs in."""
+    return {
+        "user_agent": request.headers.get("user-agent", ""),
+        "browser_token": request.cookies.get(browser_cookie(ctx.settings), ""),
+        "session_token": request.cookies.get(session_cookie(ctx.settings), ""),
+    }
 
 
 def _signed_in(grant: SessionGrant) -> AuthState:
@@ -76,19 +74,23 @@ async def register(
     body: RegisterRequest, request: Request, response: Response, ctx: Context, ip: ClientAddress
 ) -> AuthState:
     """Create an account (subject to the registration mode) and sign in."""
-    grant = await ctx.identity.register(body, ip=ip, user_agent=request.headers.get("user-agent", ""))
-    _set_session_cookie(response, ctx, grant.token)
+    grant = await ctx.identity.register(body, ip=ip, **_presented(request, ctx))
+    set_sign_in_cookies(response, ctx.settings, grant)
     return _signed_in(grant)
 
 
-@router.post("/login", response_model=AuthState, dependencies=_auth_limits)
-async def login(body: LoginRequest, request: Request, response: Response, ctx: Context, ip: ClientAddress) -> AuthState:
-    """Start a session. The session cookie is set on the response."""
-    grant = await ctx.identity.login(
-        body.username, body.password, ip=ip, user_agent=request.headers.get("user-agent", "")
-    )
-    _set_session_cookie(response, ctx, grant.token)
-    return _signed_in(grant)
+@router.post("/login", response_model=SignInState, dependencies=_auth_limits)
+async def login(
+    body: LoginRequest, request: Request, response: Response, ctx: Context, ip: ClientAddress
+) -> SignInState:
+    """Start a session. The session cookie is set on the response; a session the browser still had ends.
+
+    A wrong password, an unknown name and an account that is locked after failed attempts answer the same
+    `401 invalid_credentials`. Only a browser in which the user has signed in before is told about its lock
+    (`403 account_locked` with `Retry-After`)."""
+    grant = await ctx.identity.login(body.username, body.password, ip=ip, **_presented(request, ctx))
+    set_sign_in_cookies(response, ctx.settings, grant)
+    return SignInState(**_signed_in(grant).model_dump(), failed_sign_ins=grant.failed_sign_ins)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(enforce_origin)])
@@ -101,7 +103,7 @@ async def logout(request: Request, response: Response, ctx: Context) -> None:
     if principal is not None and principal.session_id is not None:
         enforce_csrf(request, ctx, principal)
         await ctx.identity.logout(principal.user.id, principal.session_id)
-    _clear_session_cookie(response, ctx)
+    clear_session_cookie(response, ctx.settings)
 
 
 @router.get("/me", response_model=AuthState)
@@ -116,27 +118,40 @@ async def get_me(principal: Annotated[Principal, signed_in_with_scope("read")]) 
 
 
 @router.patch("/me", response_model=UserOut, dependencies=[Depends(rate_limit_user("write"))])
-async def update_me(body: ProfileUpdate, principal: CurrentPrincipal, ctx: Context) -> UserOut:
-    """Change profile fields and preferences. Preference keys are merged; ``null`` removes a key."""
-    return UserOut.model_validate(await ctx.identity.update_profile(principal.user.id, body))
+async def update_me(body: ProfileUpdate, principal: CurrentPrincipal, ctx: Context, ip: ClientAddress) -> UserOut:
+    """Change profile fields and preferences. Preference keys are merged; ``null`` removes a key. Another e-mail
+    address needs `current_password`."""
+    proof = None
+    if body.current_password is not None and "email" in body.model_fields_set:
+        proof = await _confirmed(ctx, principal, body.current_password, ip)
+    return UserOut.model_validate(await ctx.identity.update_profile(principal.user.id, body, proof))
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(rate_limit_ip("auth"))])
-async def delete_me(body: AccountDeletion, principal: CurrentPrincipal, response: Response, ctx: Context) -> None:
+async def delete_me(
+    body: AccountDeletion, principal: CurrentPrincipal, response: Response, ctx: Context, ip: ClientAddress
+) -> None:
     """Delete the account and everything it owns. The current password is required."""
-    await ctx.identity.delete_account(principal.user.id, body.password)
+    await ctx.identity.delete_account(principal.user.id, body.password, session_id=principal.session_id, ip=ip)
     await ctx.end_user_work(principal.user.id)
-    _clear_session_cookie(response, ctx)
+    clear_session_cookie(response, ctx.settings)
 
 
-@router.post("/password", response_model=RevokedSessions, dependencies=[Depends(rate_limit_ip("auth"))])
-async def change_password(body: PasswordChange, principal: SignedInPrincipal, ctx: Context) -> RevokedSessions:
-    """Change the password. Every other session of the user is revoked. After a password reset this is the only
-    way on: the new password must differ from the temporary one."""
-    revoked = await ctx.identity.change_password(
-        principal.user.id, body.current_password, body.new_password, keep_session_id=principal.session_id
+@router.post("/password", response_model=PasswordChangedOut, dependencies=[Depends(rate_limit_ip("auth"))])
+async def change_password(
+    body: PasswordChange, principal: SignedInPrincipal, ctx: Context, ip: ClientAddress
+) -> PasswordChangedOut:
+    """Change the password. Every other session of the user is revoked, and every API token unless `revoke_tokens`
+    is false. After a password reset this is the only way on: the new password must differ from the temporary one."""
+    changed = await ctx.identity.change_password(
+        principal.user.id,
+        body.current_password,
+        body.new_password,
+        keep_session_id=principal.session_id,
+        revoke_tokens=body.revoke_tokens,
+        ip=ip,
     )
-    return RevokedSessions(revoked=revoked)
+    return PasswordChangedOut.model_validate(changed)
 
 
 @router.get("/sessions", response_model=list[SessionOut])
@@ -162,7 +177,7 @@ async def revoke_session(session_id: int, principal: CurrentPrincipal, response:
     """Revoke one of the user's sessions (revoking the current one signs out)."""
     await ctx.identity.revoke_session(principal.user.id, session_id)
     if session_id == principal.session_id:
-        _clear_session_cookie(response, ctx)
+        clear_session_cookie(response, ctx.settings)
 
 
 @router.get("/tokens", response_model=list[TokenOut])
@@ -177,9 +192,13 @@ async def list_tokens(principal: CurrentPrincipal, ctx: Context) -> list[TokenOu
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(rate_limit_user("write"))],
 )
-async def create_token(body: TokenCreate, principal: CurrentPrincipal, ctx: Context) -> TokenCreated:
-    """Create a personal API token. The secret is part of this response only."""
-    row, secret = await ctx.identity.create_token(principal.user.id, body.name, body.scopes, body.expires_in_days)
+async def create_token(body: TokenCreate, principal: CurrentPrincipal, ctx: Context, ip: ClientAddress) -> TokenCreated:
+    """Create a personal API token. The secret is part of this response only. The token ends after 90 days unless
+    `expires_in_days` says otherwise; `null` means never."""
+    proof = await _confirmed(ctx, principal, body.current_password, ip)
+    row, secret = await ctx.identity.create_token(
+        principal.user.id, body.name, body.scopes, body.expires_in_days, proof
+    )
     return TokenCreated(**TokenOut.model_validate(row).model_dump(), token=secret)
 
 

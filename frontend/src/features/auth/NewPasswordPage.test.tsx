@@ -28,7 +28,7 @@ async function fill(user: ReturnType<typeof userEvent.setup>, current: string, n
 
 describe('new password page', () => {
   it('sends the temporary and the new password', async () => {
-    const changePassword = vi.fn().mockResolvedValue(0)
+    const changePassword = vi.fn().mockResolvedValue({ revoked_sessions: 0, revoked_tokens: 0 })
     const user = setup({ changePassword })
     expect(screen.getByRole('heading', { name: 'Choose a new password' })).toBeInTheDocument()
     await fill(user, TEMPORARY, 'my-own-password')
@@ -45,6 +45,15 @@ describe('new password page', () => {
     expect(changePassword).not.toHaveBeenCalled()
     expect(validateNewPassword({ current: TEMPORARY, next: 'short', confirm: 'other' }, 12)).toEqual({ new_password: 'Use at least 12 characters.', confirm: 'The two passwords are not the same.' })
     expect(validateNewPassword({ current: TEMPORARY, next: TEMPORARY, confirm: TEMPORARY }, 12)).toEqual({ new_password: 'Choose a password that differs from the temporary one.' })
+  })
+
+  it('says why the server refuses a common password', async () => {
+    const message = 'must not be one of the most common passwords, which are tried first'
+    const refused = new ApiError({ status: 422, code: 'validation_failed', message: 'Some values are not valid.', details: { fields: [{ field: 'body.new_password', message }] } })
+    const user = setup({ changePassword: vi.fn().mockRejectedValue(refused) })
+    await fill(user, TEMPORARY, 'password1234')
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^New password/)).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('explains a wrong and an expired temporary password', async () => {

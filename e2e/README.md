@@ -35,7 +35,7 @@ Settings of the calling shell (`SQ_*` and keys of model providers) are not passe
 
 | Journey | Covers |
 |---|---|
-| `auth` | registration, sign-in and lockout, profile, preferences, sessions, API tokens, password reset by the administrator, invitations, account deletion |
+| `auth` | registration, common passwords, sign-in, lockout and known browsers, failed attempts in the audit log, profile, preferences, sessions, API tokens, password reset by the administrator, invitations, account deletion |
 | `trading` | replay world, account, charts, every order type, remarks in the ticket and the switch for them, play and pause, fills and the cash ledger to the cent, habits |
 | `competition` | an organizer, two members and an outsider on a generated market: join code, the rules before joining, order refusals before the start, beyond the largest position and after the end, a member with too few trades, the clock moves for the organizer only, standings against the accounts' equity, final standings after a restart |
 | `isolation` | two users: pages, every route with an id, event stream; the opt-in leaderboard |

@@ -5,6 +5,7 @@ import { TOKEN_SCOPES, type ApiToken, type CreatedApiToken, type TokenScope } fr
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, Field, Input, KeyIcon, PlusIcon, Select, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
 
+import { PasswordAgainField, passwordProblem } from '../auth/PasswordAgain'
 import { useCreateToken, useRevokeToken, useTokens } from './api'
 
 export const SCOPE_HELP: Record<TokenScope, { label: string; description: string }> = {
@@ -21,6 +22,19 @@ const EXPIRY_OPTIONS = [
   { value: 'never', label: 'No expiry' },
 ] as const
 type Expiry = (typeof EXPIRY_OPTIONS)[number]['value']
+
+const SOON_MS = 7 * 86_400_000
+
+function Expires({ at }: { at: string | null }) {
+  if (!at) return <span className="text-muted">Never</span>
+  const left = new Date(at).getTime() - Date.now()
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <Time value={at} format="date" />
+      {left <= 0 ? <Badge tone="danger">Ended</Badge> : left <= SOON_MS ? <Badge tone="warning">Ends soon</Badge> : null}
+    </span>
+  )
+}
 
 const COLUMNS: Column<ApiToken>[] = [
   {
@@ -47,7 +61,7 @@ const COLUMNS: Column<ApiToken>[] = [
   },
   { id: 'created', header: 'Created', hideBelow: 'md', nowrap: true, sortValue: (row) => row.created_at, cell: (row) => <Time value={row.created_at} format="date" /> },
   { id: 'used', header: 'Last used', nowrap: true, sortValue: (row) => row.last_used_at, cell: (row) => (row.last_used_at ? <Time value={row.last_used_at} format="relative" /> : <span className="text-muted">Never</span>) },
-  { id: 'expires', header: 'Expires', hideBelow: 'md', nowrap: true, cell: (row) => (row.expires_at ? <Time value={row.expires_at} format="date" /> : <span className="text-muted">Never</span>) },
+  { id: 'expires', header: 'Expires', nowrap: true, sortValue: (row) => row.expires_at, cell: (row) => <Expires at={row.expires_at} /> },
 ]
 
 function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (token: CreatedApiToken) => void }) {
@@ -55,6 +69,7 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
   const [name, setName] = useState('')
   const [scopes, setScopes] = useState<Set<TokenScope>>(new Set(['read']))
   const [expiry, setExpiry] = useState<Expiry>('90')
+  const [password, setPassword] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
   const [failure, setFailure] = useState<string | null>(null)
 
@@ -63,6 +78,8 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
       setName('')
       setScopes(new Set(['read']))
       setExpiry('90')
+      setPassword('')
+      create.reset() // forgets the password and the answer
       setFields({})
       setFailure(null)
     }
@@ -72,20 +89,22 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
   const submit = (event: FormEvent) => {
     event.preventDefault()
     setFailure(null)
-    if (!name.trim()) {
-      setFields({ name: 'Give the token a name so you can recognize it later.' })
-      return
-    }
-    setFields({})
+    const missing: Record<string, string> = {}
+    if (!name.trim()) missing.name = 'Give the token a name so you can recognize it later.'
+    if (!password) missing.current_password = 'Enter your password to create a token.'
+    setFields(missing)
+    if (Object.keys(missing).length > 0) return
     create.mutate(
-      { name: name.trim(), scopes: TOKEN_SCOPES.filter((scope) => scopes.has(scope)), expires_in_days: expiry === 'never' ? null : Number(expiry) },
+      { name: name.trim(), scopes: TOKEN_SCOPES.filter((scope) => scopes.has(scope)), expires_in_days: expiry === 'never' ? null : Number(expiry), current_password: password },
       {
         onSuccess: (token) => {
           close(false)
           onCreated(token)
         },
         onError: (error) => {
-          if (error instanceof ApiError && error.isValidation && Object.keys(error.fieldErrors).length > 0) setFields(error.fieldErrors)
+          const refused = passwordProblem(error)
+          if (refused) setFields({ current_password: refused })
+          else if (error instanceof ApiError && error.isValidation && Object.keys(error.fieldErrors).length > 0) setFields(error.fieldErrors)
           else setFailure(error instanceof Error ? error.message : 'Could not create the token.')
         },
       },
@@ -140,6 +159,7 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
         <Field label="Expires after" error={fields.expires_in_days} className="max-w-48">
           <Select<Expiry> value={expiry} onValueChange={setExpiry} options={EXPIRY_OPTIONS} />
         </Field>
+        <PasswordAgainField reason="A token works without your password, also after you have signed out." value={password} onChange={setPassword} error={fields.current_password} />
       </form>
     </Dialog>
   )

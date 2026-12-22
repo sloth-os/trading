@@ -291,7 +291,9 @@ async def build_estate(client: ApiClient, context: AppContext) -> Estate:
     competition = await create_competition(client)
     await join(client, competition["id"])
     watchlist = (await client.post(f"{API}/watchlists", json={"name": "Mine", "symbols": [SYMBOL]})).json()
-    token = (await client.post(f"{API}/auth/tokens", json={"name": "script"})).json()
+    token = (
+        await client.post(f"{API}/auth/tokens", json={"current_password": client.password, "name": "script"})
+    ).json()
     await context.identity.notify(user_id, "test", "Private")
     now = utcnow()
     async with context.db.write_session() as session:
@@ -565,7 +567,9 @@ async def test_a_temporary_password_opens_nothing_but_its_change(
     app: FastAPI, context: AppContext, admin_client: ApiClient, client: ApiClient, role: Literal["user", "admin"]
 ) -> None:
     user = await context.identity.create_user("carol", PASSWORD, role=role)
-    reset = await admin_client.post(f"{API}/admin/users/{user.id}/reset-password")
+    reset = await admin_client.post(
+        f"{API}/admin/users/{user.id}/reset-password", json={"current_password": admin_client.password}
+    )
     signed_in = await client.login("carol", reset.json()["temporary_password"])
     assert signed_in.status_code == 200, signed_in.text
 
@@ -591,7 +595,10 @@ async def test_every_route_enforces_the_documented_token_scope(
     """Even an administrator's token reaches nothing beyond its scopes."""
 
     async def bearer(*scopes: str) -> ApiClient:
-        created = await admin_client.post(f"{API}/auth/tokens", json={"name": "script", "scopes": list(scopes)})
+        created = await admin_client.post(
+            f"{API}/auth/tokens",
+            json={"current_password": admin_client.password, "name": "script", "scopes": list(scopes)},
+        )
         assert created.status_code == 201, created.text
         return await client_factory(headers={"Authorization": f"Bearer {created.json()['token']}"})
 
@@ -630,7 +637,9 @@ async def test_every_route_enforces_the_documented_token_scope(
 async def test_tokens_die_with_their_user(
     context: AppContext, admin_client: ApiClient, user_client: ApiClient, client_factory: ClientFactory
 ) -> None:
-    created = await user_client.post(f"{API}/auth/tokens", json={"name": "script", "scopes": ["read"]})
+    created = await user_client.post(
+        f"{API}/auth/tokens", json={"current_password": user_client.password, "name": "script", "scopes": ["read"]}
+    )
     script = await client_factory(headers={"Authorization": f"Bearer {created.json()['token']}"})
     assert (await script.get(f"{API}/auth/me")).status_code == 200
     target = f"{API}/admin/users/{user_client.user['id']}"

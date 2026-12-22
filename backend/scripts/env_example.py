@@ -96,9 +96,15 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
             Entry("session_ttl_hours", "Sliding session lifetime."),
             Entry("session_absolute_ttl_hours", "Absolute session lifetime."),
             Entry("cookie_secure", "Force the Secure cookie flag; empty = derived from SQ_PUBLIC_URL."),
-            Entry("password_min_length", "Minimum password length."),
-            Entry("login_max_failures", "Failed sign-ins before an account is locked."),
-            Entry("login_lock_minutes", "Duration of that lock."),
+            Entry(
+                "password_min_length",
+                "Minimum password length; 15 is recommended for a server that is open to everybody.",
+            ),
+            Entry("login_max_failures", "Failed sign-ins before a lock."),
+            Entry(
+                "login_lock_minutes",
+                "Duration of the first lock; the second lasts 4 times, every further one 24 times as long.",
+            ),
         ),
     ),
     (
@@ -163,6 +169,16 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
             Entry("worker_processes", "Worker processes for backtests and optimizations (0 = CPUs minus one)."),
             Entry("job_timeout_seconds", "Time limit of one job."),
             Entry("walk_forward_max_runs", "Most backtests of one walk-forward analysis (windows x parameter sets)."),
+        ),
+    ),
+    (
+        "Retention (0 keeps the entries)",
+        (
+            Entry("retention_audit_days", "Days after which entries of the audit log are deleted."),
+            Entry("retention_notifications_days", "Days after which read notifications are deleted."),
+            Entry(
+                "retention_news_days", "Days after which stored headlines that no source lists any more are deleted."
+            ),
         ),
     ),
 )

@@ -1,4 +1,5 @@
-"""Operational scripts: the generated ``.env.example``, online backup / restore and the password reset."""
+"""Operational scripts: the generated ``.env.example``, online backup / restore, the password reset, the change of the
+master key."""
 
 from __future__ import annotations
 
@@ -15,13 +16,22 @@ from typing import Any
 import httpx2
 import pytest
 from cryptography.fernet import Fernet
+from sqlalchemy import select, update
 
+from app.ai.key_change import KeyChange, reencrypt_secrets
+from app.ai.providers import open_key, seal_key
+from app.api.migrations import upgrade_database
 from app.core.config import Settings, production_config_errors
+from app.core.security import SecretBox
+from app.db.base import Base
+from app.db.models import LLMProvider
+from app.db.session import make_database
 from app.main import create_app
 from app.quant.expr import CATALOG
 
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 REPOSITORY_DIR = BACKEND_DIR.parent
+BASE_URL = "https://llm.example.org/v1"
 
 
 def load_script(name: str) -> ModuleType:
@@ -325,14 +335,14 @@ async def test_restore_refuses_while_a_production_server_holds_the_data_director
 # --- password reset -----------------------------------------------------------------------------------
 
 
-async def run_reset(data_dir: Path, username: str) -> tuple[int, str, str]:
-    """The script as an operator runs it: another process than the server."""
+async def run_script(name: str, *arguments: str, data_dir: Path, **environment: str) -> tuple[int, str, str]:
+    """A script as an operator runs it: another process than the server."""
     process = await asyncio.create_subprocess_exec(
         sys.executable,
-        "scripts/reset_password.py",
-        username,
+        f"scripts/{name}.py",
+        *arguments,
         cwd=BACKEND_DIR,
-        env={"PATH": os.environ["PATH"], "SQ_ENV": "test", "SQ_DATA_DIR": str(data_dir)},
+        env={"PATH": os.environ["PATH"], "SQ_ENV": "test", "SQ_DATA_DIR": str(data_dir), **environment},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -353,7 +363,7 @@ async def test_password_reset_from_the_command_line_reaches_the_running_server(t
             assert (await sign_in("a-long-password-1")).status_code == 200
             assert (await client.get("/api/v1/accounts")).status_code == 200
 
-            status, output, errors = await run_reset(tmp_path, "Root")
+            status, output, errors = await run_script("reset_password", "Root", data_dir=tmp_path)
             assert status == 0, errors
             password = output.removesuffix("\n")
             assert re.fullmatch(r"[a-z2-9]{5}(-[a-z2-9]{5}){3}", password)  # nothing else on standard output
@@ -363,17 +373,126 @@ async def test_password_reset_from_the_command_line_reaches_the_running_server(t
             assert (await sign_in("a-long-password-1")).status_code == 401
             assert (await sign_in(password)).json()["user"]["must_change_password"] is True
 
-            status, output, errors = await run_reset(tmp_path, "nobody")
+            status, output, errors = await run_script("reset_password", "nobody", data_dir=tmp_path)
             assert (status, output) == (1, "") and errors == "error: there is no user named 'nobody'\n"
 
 
 async def test_password_reset_needs_the_servers_database(tmp_path: Path) -> None:
-    status, output, errors = await run_reset(tmp_path, "root")
+    status, output, errors = await run_script("reset_password", "root", data_dir=tmp_path)
     assert (status, output) == (1, "") and "no database at" in errors
     assert os.listdir(tmp_path) == []
 
     with sqlite3.connect(tmp_path / "slothquant.db") as connection:
         connection.execute("CREATE TABLE alembic_version (version_num VARCHAR(32))")
         connection.execute("INSERT INTO alembic_version VALUES ('0002')")
-    status, output, errors = await run_reset(tmp_path, "root")
+    status, output, errors = await run_script("reset_password", "root", data_dir=tmp_path)
     assert (status, output) == (1, "") and "belongs to another version" in errors
+
+
+# --- change of the master key -------------------------------------------------------------------------
+
+
+async def reencrypt(data_dir: Path, *keys: str) -> tuple[int, str, str]:
+    return await run_script("reencrypt_secrets", data_dir=data_dir, SQ_SECRET_KEY=",".join(keys))
+
+
+async def test_stored_secrets_move_to_the_new_master_key_beside_the_running_server(tmp_path: Path) -> None:
+    old, new, lost = (Fernet.generate_key().decode("ascii") for _ in range(3))
+    model_keys = [f"key-of-a-model-provider-{number}" for number in range(3)]
+
+    def sealed(key: str, number: int) -> str:
+        return seal_key(SecretBox([key]), model_keys[number], user_id=1, provider_id=number + 1, base_url=BASE_URL)
+
+    def opened(key: str) -> list[str]:
+        with sqlite3.connect(tmp_path / "slothquant.db") as connection:
+            rows = connection.execute("SELECT id, api_key_enc FROM llm_providers WHERE api_key_enc != '' ORDER BY id")
+            box = SecretBox([key])
+            return [open_key(box, text, user_id=1, provider_id=id_, base_url=BASE_URL) for id_, text in rows]
+
+    application = create_app(app_settings(tmp_path, secret_key=f"{new},{old}"))
+    async with application.router.lifespan_context(application):
+        await register(application, "alice")
+        async with application.state.context.db.write_session() as session:
+            for number in range(3):
+                secret = sealed(new if number == 1 else old, number)  # one was stored after the change
+                session.add(LLMProvider(user_id=1, name=str(number), protocol="openai", base_url=BASE_URL))
+                await session.flush()
+                await session.execute(
+                    update(LLMProvider).where(LLMProvider.id == number + 1).values(api_key_enc=secret)
+                )
+            session.add(LLMProvider(user_id=1, name="no key", protocol="openai", base_url=BASE_URL))
+
+        assert await reencrypt(tmp_path, new, old) == (0, "encrypted again: 2, already under the newest key: 1\n", "")
+        assert opened(new) == model_keys
+        assert await reencrypt(tmp_path, new, old) == (0, "encrypted again: 0, already under the newest key: 3\n", "")
+
+        # Without the key a secret was encrypted with, everything stays as it is and the status says so.
+        status, output, errors = await reencrypt(tmp_path, lost)
+        assert (status, output) == (1, "encrypted again: 0, already under the newest key: 0\n")
+        assert errors.startswith("error: 3 stored secrets cannot be opened with any of the 1 configured keys")
+        assert opened(new) == model_keys
+
+
+async def test_the_change_of_the_master_key_goes_on_after_an_interruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old, new = (Fernet.generate_key().decode("ascii") for _ in range(2))
+    settings = app_settings(tmp_path)
+    database = make_database(settings)
+    try:
+        await upgrade_database(database)
+        async with database.write_session() as session:
+            session.add_all(
+                LLMProvider(
+                    name=str(n), protocol="openai", base_url=BASE_URL, api_key_enc=SecretBox([old]).encrypt(str(n))
+                )
+                for n in range(5)
+            )
+        box = SecretBox([new, old])
+        original, calls = box.reencrypt, 0
+
+        def stops(ciphertext: str) -> str | None:
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                raise KeyboardInterrupt
+            return original(ciphertext)
+
+        monkeypatch.setattr(box, "reencrypt", stops)
+        with pytest.raises(KeyboardInterrupt):
+            await reencrypt_secrets(database, box)
+        monkeypatch.undo()
+        assert await reencrypt_secrets(database, box) == KeyChange(changed=3, unchanged=2, unreadable=0)
+        async with database.read_session() as session:
+            stored = (await session.scalars(select(LLMProvider.api_key_enc).order_by(LLMProvider.id))).all()
+        assert [SecretBox([new]).decrypt(text) for text in stored] == ["0", "1", "2", "3", "4"]
+    finally:
+        await database.dispose()
+
+
+async def test_the_change_of_the_master_key_never_quotes_what_was_configured(tmp_path: Path) -> None:
+    database = make_database(app_settings(tmp_path))
+    await upgrade_database(database)
+    await database.dispose()
+    for configured in ("not-a-key-but-a-password", ""):
+        status, output, errors = await reencrypt(tmp_path, configured)
+        assert (status, output) == (1, "")
+        assert errors == "error: SQ_SECRET_KEY is missing or holds something that is not a key\n"
+    assert not (tmp_path / "secret.key").exists()
+    status, output, errors = await reencrypt(tmp_path / "elsewhere", Fernet.generate_key().decode("ascii"))
+    assert (status, output) == (1, "") and "no database at" in errors
+
+
+def test_the_change_of_the_master_key_covers_every_encrypted_column() -> None:
+    encrypted = {
+        f"{t.name}.{c.name}" for t in Base.metadata.sorted_tables for c in t.columns if c.name.endswith("_enc")
+    }
+    assert encrypted == {"llm_providers.api_key_enc"}  # reencrypt_secrets has to know each of them
+
+
+def test_the_image_holds_the_scripts_the_guides_name() -> None:
+    dockerfile = (REPOSITORY_DIR / "Dockerfile").read_text(encoding="utf-8")
+    ignored = (REPOSITORY_DIR / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    for path in (*(f"backend/scripts/{n}.py" for n in ("backup", "reset_password", "reencrypt_secrets")),
+                 "THIRD_PARTY_NOTICES.md"):  # fmt: skip
+        assert path in dockerfile and f"!{path}" in ignored and (REPOSITORY_DIR / path).is_file()

@@ -6,7 +6,7 @@ import { useSession } from '@/lib/session'
 import { Button, Callout, ErrorState, Field, Input, SkeletonText } from '@/ui'
 
 import { AuthLayout } from './AuthLayout'
-import { describeAuthError, type FormFailure } from './errors'
+import { describeAuthError, newPasswordHint, type FormFailure } from './errors'
 import { useCountdown } from './SignInPage'
 
 const USERNAME_RULE = /^[a-z0-9][a-z0-9_.-]{1,30}[a-z0-9]$/
@@ -134,7 +134,7 @@ export function RegisterPage() {
         <Field label="E-mail" error={fields.email} labelAside="Optional">
           <Input name="email" type="email" autoComplete="email" value={form.email} onChange={set('email')} />
         </Field>
-        <Field label="Password" error={fields.password} required hint={`At least ${passwordMinLength} characters.`}>
+        <Field label="Password" error={fields.password} required hint={newPasswordHint(passwordMinLength)}>
           <Input name="password" type="password" autoComplete="new-password" value={form.password} onChange={set('password')} />
         </Field>
         <Field label="Repeat password" error={fields.confirm} required>

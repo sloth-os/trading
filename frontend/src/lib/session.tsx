@@ -7,7 +7,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, u
 
 import { api, http, setCsrfToken, setStaleTokenHandler, setUnauthorizedHandler, unwrap } from './api/client'
 import { ApiError } from './api/errors'
-import type { LoginRequest, Me, Preferences, ProfileUpdate, RegisterRequest, User } from './api/types'
+import type { LoginRequest, Me, PasswordChangeResult, Preferences, ProfileUpdate, RegisterRequest, User } from './api/types'
 import { authKeys } from './query'
 import { eventStream } from './stream/eventStream'
 
@@ -17,6 +17,13 @@ export type SessionStatus = 'loading' | 'authenticated' | 'anonymous' | 'unreach
 export interface EndedSession {
   userId: number
   signedOut: boolean
+}
+
+/** A finished sign-in. */
+export interface SignedIn {
+  user: User
+  /** Attempts that failed since the previous sign-in. The server tells this once. */
+  failedSignIns: number
 }
 
 export interface SessionValue {
@@ -29,12 +36,12 @@ export interface SessionValue {
   error: ApiError | null
   /** Ask the server again (after an `unreachable` state, or to pick up profile changes). */
   refresh: () => Promise<void>
-  signIn: (credentials: LoginRequest) => Promise<User>
+  signIn: (credentials: LoginRequest) => Promise<SignedIn>
   register: (input: RegisterRequest) => Promise<User>
   signOut: () => Promise<void>
   updateProfile: (patch: ProfileUpdate) => Promise<User>
-  /** Resolves with the number of other sessions that were signed out. */
-  changePassword: (currentPassword: string, newPassword: string) => Promise<number>
+  /** Signs out every other session and, unless told otherwise, ends the API tokens. */
+  changePassword: (currentPassword: string, newPassword: string, options?: { keepTokens?: boolean }) => Promise<PasswordChangeResult>
   deleteAccount: (password: string) => Promise<void>
 }
 
@@ -207,7 +214,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       refresh: async () => {
         await refetchMe()
       },
-      signIn: async (credentials) => loadAfterAuth(await unwrap(api.POST('/api/v1/auth/login', { body: credentials }))),
+      signIn: async (credentials) => {
+        const answer = await unwrap(api.POST('/api/v1/auth/login', { body: credentials }))
+        return { user: await loadAfterAuth(answer), failedSignIns: answer.failed_sign_ins }
+      },
       register: async (input) => loadAfterAuth(await unwrap(api.POST('/api/v1/auth/register', { body: input }))),
       signOut: async () => {
         try {
@@ -225,11 +235,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         putMe({ user, csrf_token: current?.csrf_token ?? '' })
         return user
       },
-      changePassword: async (currentPassword, newPassword) => {
-        const result = await unwrap(api.POST('/api/v1/auth/password', { body: { current_password: currentPassword, new_password: newPassword } }))
+      changePassword: async (currentPassword, newPassword, { keepTokens = false } = {}) => {
+        const body = { current_password: currentPassword, new_password: newPassword, revoke_tokens: !keepTokens }
+        const result = await unwrap(api.POST('/api/v1/auth/password', { body }))
         const current = queryClient.getQueryData<Me | null>(ME_KEY)
         if (current?.user.must_change_password) putMe({ ...current, user: { ...current.user, must_change_password: false } })
-        return result.revoked
+        return result
       },
       deleteAccount: async (password) => {
         await http.delete('/auth/me', { body: { password } })
@@ -274,7 +285,7 @@ export function StaticSessionProvider({ value, children }: { value: Partial<Sess
     register: noop,
     signOut: async () => {},
     updateProfile: noop,
-    changePassword: async () => 0,
+    changePassword: async () => ({ revoked_sessions: 0, revoked_tokens: 0 }),
     deleteAccount: async () => {},
     ...value,
   }

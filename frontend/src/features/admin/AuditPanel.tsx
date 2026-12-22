@@ -13,6 +13,15 @@ export function auditDetails(meta: Record<string, unknown>): string {
     .join(' · ')
 }
 
+/** Who did it. A failed sign-in was done by whoever sat there: the entry names the account they tried. */
+function Actor({ entry }: { entry: AuditEntry }) {
+  if (entry.action === 'user.login_failed') {
+    const who = entry.user_id !== null ? `Somebody, as user ${entry.user_id}` : entry.meta.more_addresses ? 'Many addresses' : 'Unknown name'
+    return <span className="text-muted">{who}</span>
+  }
+  return entry.user_id === null ? <span className="text-muted">System</span> : `User ${entry.user_id}`
+}
+
 export function AuditPanel() {
   const [text, setText] = useState('')
   const action = useDebounce(text.trim(), 300)
@@ -22,7 +31,7 @@ export function AuditPanel() {
   const columns: Column<AuditEntry>[] = [
     { id: 'ts', header: 'When', nowrap: true, times: true, cell: (row) => <Time value={row.ts} seconds /> },
     { id: 'action', header: 'Action', cell: (row) => <span className="font-mono text-xs">{row.action}</span> },
-    { id: 'user', header: 'By', nowrap: true, cell: (row) => (row.user_id === null ? <span className="text-muted">System</span> : `User ${row.user_id}`) },
+    { id: 'user', header: 'By', nowrap: true, cell: (row) => <Actor entry={row} /> },
     { id: 'target', header: 'Target', hideBelow: 'md', cell: (row) => (row.target_type ? `${row.target_type} ${row.target_id}`.trim() : <span className="text-muted">None</span>) },
     { id: 'details', header: 'Details', hideBelow: 'lg', cell: (row) => <span className="text-xs break-words text-muted">{auditDetails(row.meta)}</span> },
     { id: 'ip', header: 'Address', hideBelow: 'lg', nowrap: true, cell: (row) => (row.ip ? <span className="font-mono text-xs">{row.ip}</span> : <span className="text-muted">None</span>) },
@@ -31,7 +40,7 @@ export function AuditPanel() {
   return (
     <Card
       title="Audit log"
-      description="Sign-ins, account and role changes, provider and settings changes. Entries cannot be edited or removed here."
+      description="Sign-ins and failed attempts (counted per account, address and quarter of an hour), account and role changes, provider and settings changes. Entries cannot be edited or removed here."
       actions={
         <div className="w-56">
           <Input aria-label="Filter by action" placeholder="Action, e.g. user.login" prefix={<SearchIcon size={14} />} controlSize="sm" value={text} onChange={(event) => { setText(event.target.value); pager.reset() }} />

@@ -24,6 +24,8 @@ TOKEN_SCOPES: tuple[str, ...] = ("read", "trade", "quant", "ai")
 _USERNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9_.-]{1,30})[a-z0-9]$")
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s.]+(?:\.[^@\s.]+)+$")
 _PREFERENCES_MAX_BYTES = 16_384
+#: End of a new API token when the request does not name one.
+DEFAULT_TOKEN_DAYS = 90
 
 
 def normalize_username(value: str) -> str:
@@ -90,6 +92,9 @@ class ProfileUpdate(RequestModel):
     locale: Locale | None = None
     #: Client preferences (theme, layout, defaults). Keys are merged; a ``null`` value removes a key.
     settings: dict[str, Any] | None = None
+    current_password: PasswordInput | None = Field(
+        default=None, repr=False, description="Needed when `email` changes; ignored otherwise."
+    )
 
     @field_validator("settings")
     @classmethod
@@ -109,6 +114,13 @@ class ProfileUpdate(RequestModel):
 class PasswordChange(RequestModel):
     current_password: PasswordInput
     new_password: NewPassword
+    revoke_tokens: bool = Field(default=True, description="End all API tokens of the user as well.")
+
+
+class PasswordConfirmation(RequestModel):
+    """The password of the acting user again, before something that outlasts their session."""
+
+    current_password: PasswordInput = Field(repr=False)
 
 
 class AccountDeletion(RequestModel):
@@ -118,7 +130,11 @@ class AccountDeletion(RequestModel):
 class TokenCreate(RequestModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
     scopes: list[TokenScope] = Field(default=["read"], max_length=4)
-    expires_in_days: Annotated[int, Field(ge=1, le=3650)] | None = None
+    expires_in_days: Annotated[int, Field(ge=1, le=3650)] | None = Field(
+        default=DEFAULT_TOKEN_DAYS,
+        description="Days until the token ends. Left out: 90 days. An explicit `null`: it never ends.",
+    )
+    current_password: PasswordInput = Field(repr=False)
 
 
 class NotificationsRead(RequestModel):
@@ -131,6 +147,9 @@ class AdminUserUpdate(RequestModel):
     status: UserStatus | None = None
     #: Daily token allowance on shared model providers; ``0`` restores the application default.
     llm_daily_token_limit: Annotated[int, Field(ge=0, le=1_000_000_000)] | None = None
+    current_password: PasswordInput | None = Field(
+        default=None, repr=False, description="The administrator's own; needed to give somebody the administrator role."
+    )
 
 
 class InviteCreate(RequestModel):
@@ -181,6 +200,12 @@ class AuthState(ApiModel):
     auth: Literal["session", "token"]
     csrf_token: str | None
     scopes: list[str]
+
+
+class SignInState(AuthState):
+    failed_sign_ins: int = Field(
+        description="Failed attempts to sign in to this account since the last successful one. Told only here."
+    )
 
 
 class SessionOut(ApiModel):
@@ -298,6 +323,11 @@ class AuditEntryOut(ApiModel):
 
 class RevokedSessions(ApiModel):
     revoked: int
+
+
+class PasswordChangedOut(ApiModel):
+    revoked_sessions: int
+    revoked_tokens: int
 
 
 def invite_state(*, uses: int, max_uses: int, expires_at: datetime | None, revoked_at: datetime | None) -> str:

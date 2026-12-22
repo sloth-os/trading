@@ -112,7 +112,8 @@ async def test_a_sign_in_that_overlaps_a_lock_is_refused(
         )
     paused.go_on.set()
     refused = await guess
-    assert refused.status_code == 403 and refused.json()["error"]["code"] == "account_locked"
+    assert refused.status_code == 401 and refused.json()["error"]["code"] == "invalid_credentials"
+    assert await _live_sessions(context, user_client.user["id"]) == 1
 
 
 async def test_two_password_changes_at_once_cannot_both_win(
@@ -187,7 +188,9 @@ async def test_two_administrators_cannot_remove_each_other(
 ) -> None:
     """Both requests pass the role check before either is applied; one administrator must remain."""
     root, alice = admin_client.user["id"], user_client.user["id"]
-    promoted = await admin_client.patch(f"{API}/admin/users/{alice}", json={"role": "admin"})
+    promoted = await admin_client.patch(
+        f"{API}/admin/users/{alice}", json={"role": "admin", "current_password": admin_client.password}
+    )
     assert promoted.status_code == 200
     held = asyncio.Event()
 

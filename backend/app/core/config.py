@@ -62,8 +62,9 @@ class Settings(BaseSettings):
     session_absolute_ttl_hours: int = 24 * 30
     cookie_secure: bool | None = None
     password_min_length: int = 10
-    login_max_failures: int = 8
-    login_lock_minutes: int = 15
+    login_max_failures: int = Field(default=8, ge=1)
+    #: The first lock; the second one lasts 4 times and every further one 24 times as long.
+    login_lock_minutes: int = Field(default=15, ge=1)
 
     # --- per-user limits -----------------------------------------------------------------------
     max_accounts_per_user: int = 12
@@ -132,6 +133,13 @@ class Settings(BaseSettings):
     job_timeout_seconds: int = 900
     #: Most backtests one walk-forward analysis may need (windows times parameter sets).
     walk_forward_max_runs: int = 5000
+
+    # --- retention -----------------------------------------------------------------------------
+    #: Days after which entries are deleted; 0 keeps them.
+    retention_audit_days: int = Field(default=365, ge=0)
+    #: Read notifications only: unread ones stay.
+    retention_notifications_days: int = Field(default=180, ge=0)
+    retention_news_days: int = Field(default=90, ge=0)
 
     @field_validator("env", mode="before")
     @classmethod

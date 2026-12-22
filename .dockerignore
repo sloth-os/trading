@@ -8,6 +8,8 @@
 !backend/README.md
 !backend/scripts/backup.py
 !backend/scripts/reset_password.py
+!backend/scripts/reencrypt_secrets.py
+!THIRD_PARTY_NOTICES.md
 !frontend/index.html
 !frontend/package.json
 !frontend/pnpm-lock.yaml
