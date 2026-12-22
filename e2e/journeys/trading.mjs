@@ -190,6 +190,10 @@ export async function run(h) {
     checkEqual(estimate.est_commission, '1.00', 'estimated commission for 100 shares')
     await preview.getByText(money(estimate.est_notional), { exact: true }).waitFor()
     await preview.getByText(money(estimate.est_commission), { exact: true }).waitFor()
+    // The order is worth more than a fifth of the account: one remark says so, with the same figures as the server.
+    checkEqual(estimate.remarks.map((remark) => `${remark.kind} ${remark.symbol}`).join(), `concentration ${SYMBOL}`, 'remarks on the order')
+    check(Math.abs(estimate.remarks[0].share - (100 * Number(estimate.ref_price)) / 50_000) < 1e-9, `share of the account ${estimate.remarks[0].share}`)
+    await ticket.getByText(`With this order ${SYMBOL} would make up ${Math.round(estimate.remarks[0].share * 1000) / 10}% of your account`).waitFor()
     await trader.shot('ticket-preview')
     const order = await submitTicket()
     checkEqual(order.status, 'new', 'status of the submitted order')
@@ -438,7 +442,41 @@ export async function run(h) {
     checkEqual(report.trades.closed, 1, 'closed round trips in the report')
     const percent = `${Math.abs(report.metrics.total_return * 100).toFixed(2)}%`
     await page.getByText(percent).first().waitFor()
+    const habits = await trader.get(accountPath('/habits'))
+    checkEqual(habits.closed, 1, 'closed round trips in the habits')
+    checkEqual(habits.executions, (await trader.list(accountPath('/fills'))).length, 'fills in the habits')
+    checkEqual(habits.turnover, null, 'turnover from one round trip')
+    const measured = (label) => page.locator('dl > div').filter({ hasText: label })
+    await measured('Commissions and slippage').getByText(money(habits.costs)).waitFor()
+    await measured('Turnover').getByTitle('Given from 20 closed round trips on; there is 1 so far.').waitFor()
     await trader.shot('performance')
+    await trader.checkLayout('performance')
+  })
+
+  await h.step('remarks: once a day for a symbol, off in the ticket, on again in the settings', async () => {
+    const button = ticket.getByRole('button', { name: 'Do not show such remarks' })
+    await trader.goto(`/trade?symbol=${SYMBOL}`)
+    await ticket.getByLabel('Quantity').fill('100')
+    await ticket.getByRole('region', { name: 'Order preview' }).waitFor()
+    checkEqual(await button.count(), 0, 'the remark on the same symbol later that day')
+
+    const preview = (qty) => trader.call('POST', accountPath('/orders/preview'), { symbol: 'SYN-BYTE', side: 'buy', type: 'market', qty })
+    const quantity = String(Math.ceil(15_000 / Number((await preview('1')).ref_price)))
+    checkEqual((await preview(quantity)).remarks.length, 1, 'remarks while they are on')
+    await trader.goto('/trade?symbol=SYN-BYTE')
+    await ticket.getByLabel('Quantity').fill(quantity)
+    await ticket.getByText(/^With this order SYN-BYTE would make up /).waitFor()
+    await button.click()
+    await toast('Remarks are off').first().waitFor()
+    await until(async () => (await button.count()) === 0, 'the remark to go')
+    checkEqual((await preview(quantity)).remarks.length, 0, 'remarks while they are off')
+
+    await trader.goto('/settings/appearance')
+    const choice = page.getByRole('switch', { name: /Remarks in the order ticket/ })
+    checkEqual(await choice.getAttribute('aria-checked'), 'false', 'the switch in the settings')
+    await choice.click()
+    await until(async () => (await preview(quantity)).remarks.length === 1, 'the remarks to be on again')
+    await trader.goto('/simulator/performance')
   })
 
   await h.step('deposit and reset', async () => {

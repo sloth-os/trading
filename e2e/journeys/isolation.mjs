@@ -47,6 +47,7 @@ function attempts(ids) {
     ['GET', '/accounts/{account_id}/positions', account],
     ['GET', '/accounts/{account_id}/equity', account],
     ['GET', '/accounts/{account_id}/performance', account],
+    ['GET', '/accounts/{account_id}/habits', account],
     ['GET', '/accounts/{account_id}/fills', account],
     ['GET', '/accounts/{account_id}/ledger', account],
     ['GET', '/accounts/{account_id}/trades', account],

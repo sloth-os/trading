@@ -9,6 +9,7 @@ const END = '2024-02-15'
 const AFTER_TEN_SESSIONS = '2024-01-17' // 15 January is a holiday
 const CASH = '50000.00'
 const SYMBOL = 'SYN-ALFA'
+const MAX_POSITION = 0.4
 
 export async function run(h) {
   const admin = await h.actor('admin')
@@ -34,8 +35,15 @@ export async function run(h) {
   const joinWithCode = async (actor, text) => {
     const dialog = await openJoinDialog(actor)
     await dialog.getByLabel('Join code').fill(text)
+    await dialog.getByRole('button', { name: 'Show the rules' }).click()
+    // The rules can be read before joining; until then nothing has been joined.
+    await dialog.getByText('At most 40% of the equity in one instrument').waitFor()
+    await dialog.getByText('Trades needed for a rank').waitFor()
+    checkEqual((await actor.api('GET', competitionPath())).status, 404, 'status of the competition before joining')
+    if (actor === mia) await actor.shot('rules-before-joining')
     await dialog.getByRole('button', { name: 'Join', exact: true }).click()
-    await actor.page.getByRole('heading', { name: NAME }).waitFor()
+    await actor.page.waitForURL(`**${pagePath()}`)
+    await actor.page.getByRole('heading', { name: NAME, exact: true }).waitFor()
     accounts[actor.name] = (await actor.get(competitionPath())).account_id
   }
 
@@ -53,6 +61,11 @@ export async function run(h) {
     await dialog.getByLabel('Starting cash').fill('50000')
     await dialog.getByLabel('Allowed symbols').fill('SYN-ALFA, SYN-BYTE')
     await dialog.getByLabel('Strategy bots may trade').click()
+    checkEqual(await dialog.getByRole('radio', { name: 'Difference to the benchmark' }).count(), 0, 'ranking by the difference without joining later')
+    await dialog.getByLabel('Largest position').fill('4')
+    await dialog.getByText('Between 5 and 100 percent.').waitFor()
+    await dialog.getByLabel('Largest position').fill('40')
+    await dialog.getByLabel('Trades needed for a rank').fill('2')
     await olga.shot('creation-dialog')
     await dialog.getByRole('button', { name: 'Create competition' }).click()
     code = (await page.getByTestId('join-code').innerText()).trim()
@@ -63,6 +76,8 @@ export async function run(h) {
     checkEqual(game.state, 'scheduled', 'state of the new competition')
     checkEqual(game.members, 0, 'members of the new competition')
     checkEqual(units(game.rules.starting_cash), units(CASH), 'starting cash')
+    checkEqual(game.rules.max_position_pct, MAX_POSITION, 'largest position')
+    checkEqual(game.rules.min_trades, 2, 'trades needed for a rank')
     check(!JSON.stringify(await olga.get(competitionPath())).includes(code), 'the join code is readable again')
   })
 
@@ -75,7 +90,7 @@ export async function run(h) {
     checkEqual((await eve.api('POST', `/worlds/${game.world_id}/step`, { steps: 1 })).status, 404, 'status of moving the clock as an outsider')
     const dialog = await openJoinDialog(eve)
     await dialog.getByLabel('Join code').fill('AAAA-BBBB-CCCC-DDDD')
-    await eve.expectingStatus(404, '/competitions/join', () => dialog.getByRole('button', { name: 'Join', exact: true }).click())
+    await eve.expectingStatus(404, '/competitions/find', () => dialog.getByRole('button', { name: 'Show the rules' }).click())
     await dialog.getByText('This join code is not valid.').waitFor()
     await eve.shot('wrong-code')
   })
@@ -137,12 +152,26 @@ export async function run(h) {
     const ticket = ticketOf(mia)
     await ticket.getByRole('combobox', { name: /symbol/i }).fill(SYMBOL)
     await mia.page.keyboard.press('Enter')
-    await ticket.getByLabel('Quantity').fill('100')
-    await ticket.getByRole('region', { name: 'Order preview' }).waitFor()
+    await ticket.getByText(/^Rules of the competition: at most 40% of the equity in one instrument\.$/).waitFor()
+    const { position_limit: limit } = await mia.call('POST', `/accounts/${accounts.mia}/orders/preview`, { symbol: SYMBOL, side: 'buy', type: 'market', qty: '1' })
+    checkEqual(units(limit.max_value), units('20000.00'), 'largest value of a position')
+    const most = Math.floor(Number(limit.max_qty))
+    check(most > 0, `the largest quantity is ${limit.max_qty}`)
+    await ticket.getByLabel('Quantity').fill(String(most + 1))
+    await ticket.getByRole('alert').getByText(/^The largest quantity you can order now is /).waitFor()
+    await mia.shot('order-too-large')
+    const tooLarge = await mia.api('POST', `/accounts/${accounts.mia}/orders`, { symbol: SYMBOL, side: 'buy', type: 'market', qty: String(most + 1) })
+    checkEqual(tooLarge.body.error?.code, 'competition_position_too_large', 'reason for refusing a position that is too large')
+    // Two orders at the same moment, each of which would fit alone: one of them is refused.
+    const half = String(Math.ceil(most * 0.6))
+    const race = await Promise.all([1, 2].map(() => ben.api('POST', `/accounts/${accounts.ben}/orders`, { symbol: SYMBOL, side: 'buy', type: 'market', qty: half })))
+    checkEqual(race.map((answer) => answer.status).sort().join(), '201,422', 'status of two orders that do not fit together')
+    await ticket.getByLabel('Quantity').fill(String(most))
+    await ticket.getByRole('region', { name: 'Order preview' }).getByText('Largest quantity allowed').waitFor()
     const submitted = mia.page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith(`/accounts/${accounts.mia}/orders`))
     await ticket.getByRole('button', { name: `Buy ${SYMBOL}` }).click()
     checkEqual((await submitted).status(), 201, 'status of the order')
-    await ben.call('POST', `/accounts/${accounts.ben}/orders`, { symbol: 'SYN-BYTE', side: 'buy', type: 'market', qty: '50' })
+    await ben.call('POST', `/accounts/${accounts.ben}/orders`, { symbol: 'SYN-BYTE', side: 'buy', type: 'market', qty: '5' })
     const other = await ben.api('POST', `/accounts/${accounts.ben}/orders`, { symbol: 'SYN-MKTX', side: 'buy', type: 'market', qty: '1' })
     checkEqual(other.body.error?.code, 'competition_symbol_not_allowed', 'reason for refusing a symbol that is not listed')
     const { token } = await ben.call('POST', '/auth/tokens', { name: 'script', scopes: ['read', 'trade'] })
@@ -161,18 +190,22 @@ export async function run(h) {
       const found = await mia.get(competitionPath('/standings'))
       return found.as_of_ts === game.now_ts ? found : null
     }, 'standings as of the clock')
-    checkEqual(standings.entries.length, 2, 'ranked members')
+    // Mia has one filled order of the two that are needed, whatever her return is.
+    checkEqual(standings.entries.map((entry) => `${entry.rank} ${entry.name} ${entry.unranked} ${entry.trades_missing}`).join(), '1 Ben null 0,null Mia too_few_trades 1', 'ranking')
+    const [first, second] = standings.entries
+    check(first.excess_return !== null && first.excess_return !== first.return_pct, 'the difference to the benchmark')
+    check(Math.abs(first.return_pct - first.excess_return - (second.return_pct - second.excess_return)) < 1e-9, 'members with the same start are compared with the same benchmark')
     for (const entry of standings.entries) {
       checkEqual(units(entry.equity), units(details[entry.name].equity), `equity of ${entry.name}`)
       check(Math.abs(entry.return_pct - (Number(entry.equity) / Number(CASH) - 1)) < 1e-9, `return of ${entry.name}`)
       check(units(entry.equity) !== units(CASH), `${entry.name} has not traded`)
     }
-    check(units(standings.entries[0].equity) >= units(standings.entries[1].equity), 'the ranking is by return')
     check(!/position|order|symbol|user/i.test(JSON.stringify(standings)), 'the standings show more than names and results')
     await mia.goto(pagePath())
     const row = standingsOf(mia).getByRole('row', { name: /Mia/ })
     await row.getByText(money(details.Mia.equity)).waitFor()
     await row.getByText('You').waitFor()
+    await row.getByText('1 more trade needed for a rank').waitFor()
     await mia.shot('standings')
     await mia.checkLayout('the competition page')
   })
