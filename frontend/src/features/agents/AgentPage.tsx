@@ -69,7 +69,7 @@ function JournalTab({ agent, replay }: { agent: Agent; replay: boolean }) {
     deleteMemory.mutate({ id: agent.id, memoryId: memory.id }, { onSuccess: () => toast.success('Note deleted'), onError: (error) => toast.error('Could not delete the note', error) })
   }
   if (memories.isPending) return <SkeletonText lines={4} className="p-4" />
-  if (memories.error) return <ErrorState error={memories.error} onRetry={() => void memories.refetch()} compact />
+  if (!memories.data) return <ErrorState error={memories.error} onRetry={() => void memories.refetch()} compact />
   const items = memories.data.items
   if (items.length === 0) return <EmptyState compact title="The journal is empty" description="Notes the agent writes for its future runs appear here. It reads the most recent ten at the start of every run." />
   return (
@@ -95,13 +95,17 @@ function JournalTab({ agent, replay }: { agent: Agent; replay: boolean }) {
   )
 }
 
+/** Keyed by agent: the pages of its runs and journal belong to one agent. */
 export function AgentPage() {
   const params = useParams()
+  return <AgentView key={params.agentId} id={Number(params.agentId)} />
+}
+
+function AgentView({ id }: { id: number }) {
   const navigate = useNavigate()
   const toast = useToast()
   const confirm = useConfirm()
-  const parsed = Number(params.agentId)
-  const agentId = Number.isInteger(parsed) && parsed > 0 ? parsed : null
+  const agentId = Number.isInteger(id) && id > 0 ? id : null
   const agent = useAgent(agentId)
   const accounts = useAccounts(true)
   const providers = useProviders()
@@ -125,7 +129,7 @@ export function AgentPage() {
       </AiPage>
     )
   }
-  if (agent.error || !agent.data) {
+  if (!agent.data) {
     return (
       <AiPage>
         <ErrorState error={agent.error} onRetry={() => void agent.refetch()} />

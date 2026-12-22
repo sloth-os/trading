@@ -1,12 +1,13 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { renderRoutes } from '@/test/render'
+import { createTestQueryClient, renderRoutes } from '@/test/render'
 
-import { mockApi } from '../trade/testing'
+import { apiError, mockApi } from '../trade/testing'
+import { strategyKeys } from './api'
 import { STARTER_SPEC } from './spec'
-import { StrategyEditor } from './StrategyEditorPage'
+import { StrategyEditor, StrategyEditorPage } from './StrategyEditorPage'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -43,6 +44,29 @@ describe('StrategyEditor', () => {
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Edited as text')
     expect(within(screen.getByRole('list', { name: 'Universe symbols' })).getByText('MSFT')).toBeInTheDocument()
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
+  })
+
+  it('keeps unsaved edits when the strategy cannot be read again in the background', async () => {
+    let reachable = true
+    mockApi((call) => {
+      if (call.path === '/quant/reference') return { body: reference }
+      if (call.path.endsWith('/openapi.json')) return { body: { paths: {} } }
+      if (call.path === '/quant/validate') return { body: { valid: true, issues: [], normalized: null } }
+      if (call.path === '/strategies/4') return reachable ? { body: { id: 4, name: 'Trend', version: 1, tags: [], spec: { ...STARTER_SPEC, universe: ['AAPL'] } } } : apiError(503, 'unavailable', 'The server is restarting.')
+      return undefined
+    })
+    const queryClient = createTestQueryClient()
+    renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4', queryClient })
+    const user = userEvent.setup()
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), ' two')
+    reachable = false
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: strategyKeys.detail(4), exact: true })
+      // Observers are told in a task of their own.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(queryClient.getQueryState(strategyKeys.detail(4))?.status).toBe('error')
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${STARTER_SPEC.name} two`)
   })
 
   it('asks before unsaved changes are left behind, and not after they were saved', async () => {

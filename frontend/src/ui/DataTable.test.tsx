@@ -71,6 +71,14 @@ describe('DataTable', () => {
     expect(screen.getByText('No positions yet')).toBeInTheDocument()
   })
 
+  it('keeps the loaded rows when refreshing them failed, and says so', () => {
+    const error = new ApiError({ status: 503, code: 'market_data_unavailable', message: 'The market data source is not answering.' })
+    render(<DataTable caption="Positions" columns={COLUMNS} rows={ROWS} error={error} onRetry={() => {}} rowKey={(row) => row.id} />)
+    expect(symbols()).toEqual(['MSFT', 'AAPL', 'NVDA'])
+    expect(screen.getByText('Could not refresh positions')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /try again|retry/i })).toBeInTheDocument()
+  })
+
   it('shows the server message and error code with a retry', async () => {
     const user = userEvent.setup()
     const onRetry = vi.fn()

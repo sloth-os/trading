@@ -3,12 +3,13 @@ import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { renderRoutes } from '@/test/render'
+import { createTestQueryClient, renderRoutes } from '@/test/render'
 
+import { AccountSummary } from './AccountSummary'
 import { FillsTable } from './ActivityTables'
 import { OrdersTable } from './OrdersTable'
 import { PositionsTable } from './PositionsTable'
-import { makeFill, makeOrder, makeOrderDetail, makePosition, mockApi } from './testing'
+import { apiError, makeAccount, makeFill, makeOrder, makeOrderDetail, makePosition, mockApi } from './testing'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -149,4 +150,16 @@ describe('changing the account', () => {
     await act(async () => answer())
     expect(await screen.findByText('MSFT')).toBeInTheDocument()
   })
+})
+
+it('keeps the figures of the account on screen when refreshing them failed', async () => {
+  let reachable = true
+  mockApi((call) => (call.path !== '/accounts/12' ? undefined : reachable ? { body: makeAccount({ equity: '123456.78' }) } : apiError(503, 'unavailable', 'The server is restarting.')))
+  const queryClient = createTestQueryClient()
+  renderRoutes([{ path: '/', element: <AccountSummary accountId={12} /> }], { queryClient })
+  expect(await screen.findByText('$123,456.78')).toBeInTheDocument()
+  reachable = false
+  await act(() => queryClient.refetchQueries())
+  expect(await screen.findByText('Could not refresh the account')).toBeInTheDocument()
+  expect(screen.getByText('$123,456.78')).toBeInTheDocument()
 })

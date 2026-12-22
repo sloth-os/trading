@@ -93,7 +93,7 @@ export function BacktestPage() {
       </div>
     )
   }
-  if (backtest.error || !data) return <ErrorState error={backtest.error} title="Could not load the backtest" onRetry={() => void backtest.refetch()} />
+  if (!data) return <ErrorState error={backtest.error} title="Could not load the backtest" onRetry={() => void backtest.refetch()} />
 
   const active = isActive(data.status)
   const menu: MenuItem[] = [

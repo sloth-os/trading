@@ -183,9 +183,13 @@ function ConfigurationCard({ bot, accountName }: { bot: Deployment; accountName:
   )
 }
 
+/** Keyed by bot: the page of the run log, an open run and the dialog belong to one bot. */
 export function BotPage() {
-  const routeParams = useParams()
-  const id = Number(routeParams.botId)
+  const { botId } = useParams()
+  return <BotView key={botId} id={Number(botId)} />
+}
+
+function BotView({ id }: { id: number }) {
   const valid = Number.isInteger(id) && id > 0
   const navigate = useNavigate()
   const toast = useToast()
@@ -209,7 +213,7 @@ export function BotPage() {
       </div>
     )
   }
-  if (bot.error || !data) return <ErrorState error={bot.error} title="Could not load the bot" onRetry={() => void bot.refetch()} />
+  if (!data) return <ErrorState error={bot.error} title="Could not load the bot" onRetry={() => void bot.refetch()} />
 
   const accountName = (accounts.data ?? []).find((account) => account.id === data.account_id)?.name ?? `Account ${data.account_id}`
   const setStatus = (status: 'active' | 'paused' | 'stopped') =>

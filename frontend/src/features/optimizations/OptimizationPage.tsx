@@ -195,7 +195,7 @@ export function OptimizationPage() {
       </div>
     )
   }
-  if (optimization.error || !data) return <ErrorState error={optimization.error} title="Could not load the optimization" onRetry={() => void optimization.refetch()} />
+  if (!data) return <ErrorState error={optimization.error} title="Could not load the optimization" onRetry={() => void optimization.refetch()} />
 
   const backtestConfig = (data.config.backtest ?? {}) as Record<string, unknown>
   const gridSize = (data.summary as OptimizationSummary).grid_size

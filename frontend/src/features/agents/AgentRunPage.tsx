@@ -81,7 +81,7 @@ export function transcriptMessages(transcript: readonly Record<string, unknown>[
 function OrderRow({ accountId, orderId }: { accountId: number; orderId: number }) {
   const order = useOrderDetail(accountId, orderId)
   if (order.isPending) return <li className="text-sm text-muted">Order #{orderId}…</li>
-  if (order.error || !order.data) return <li className="text-sm text-muted">Order #{orderId} (details are not available)</li>
+  if (!order.data) return <li className="text-sm text-muted">Order #{orderId} (details are not available)</li>
   const data = order.data
   return (
     <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-md border border-line px-3 py-2 text-sm">
@@ -160,7 +160,7 @@ export function AgentRunPage() {
       </AiPage>
     )
   }
-  if (run.error || !run.data) {
+  if (!run.data) {
     return (
       <AiPage>
         <ErrorState error={run.error} onRetry={() => void run.refetch()} />

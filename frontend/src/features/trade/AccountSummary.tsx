@@ -19,7 +19,7 @@ export function AccountSummary({ accountId, dayChange, narrow = false, className
   const account = detail.data
   const loading = detail.isPending && accountId !== null
   const currency = account?.currency ?? 'USD'
-  if (detail.error) return <ErrorState error={detail.error} title="Could not load the account" onRetry={() => void detail.refetch()} compact className={className} />
+  if (detail.error && !account) return <ErrorState error={detail.error} title="Could not load the account" onRetry={() => void detail.refetch()} compact className={className} />
   return (
     <div className={className}>
       <div className={cn('grid grid-cols-2 gap-3', narrow ? '2xl:grid-cols-4' : 'lg:grid-cols-4')}>
@@ -52,6 +52,7 @@ export function AccountSummary({ accountId, dayChange, narrow = false, className
           hint={account ? `Realized ${formatMoney(account.realized_pnl, { currency, sign: 'always' })}` : undefined}
         />
       </div>
+      {detail.error ? <ErrorState error={detail.error} title="Could not refresh the account" onRetry={() => void detail.refetch()} compact /> : null}
       {account?.margin_call ? (
         <Callout tone="danger" title="Margin call" className="mt-3">
           Equity is below the maintenance requirement of {formatMoney(account.maintenance_requirement, { currency })}. Only orders that reduce risk are accepted, and positions are liquidated if the deficit

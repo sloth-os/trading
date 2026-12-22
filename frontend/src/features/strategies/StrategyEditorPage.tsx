@@ -467,7 +467,8 @@ export function StrategyEditorPage() {
       </div>
     )
   }
-  if (strategy.error || !strategy.data) return <ErrorState error={strategy.error} title="Could not load the strategy" onRetry={() => void strategy.refetch()} />
+  // An editor that is open stays open when a background refresh fails: it holds the unsaved edits.
+  if (!strategy.data) return <ErrorState error={strategy.error} title="Could not load the strategy" onRetry={() => void strategy.refetch()} />
   // Remount per strategy: the editor's state belongs to one document.
   return <StrategyEditor key={strategy.data.id} strategy={strategy.data} initialSpec={strategy.data.spec as StrategySpec} />
 }

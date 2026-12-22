@@ -202,7 +202,7 @@ export interface DataTableProps<T> {
   /** Names the table for assistive technology (rendered as a visually hidden caption). */
   caption: string
   loading?: boolean
-  /** Shown instead of the rows; pass the query error. */
+  /** Pass the query error. It takes the place of rows that never loaded; rows that did stay, with the error below. */
   error?: unknown
   onRetry?: () => void
   /** Shown when there are no rows: explain what to do next. */
@@ -272,6 +272,7 @@ export function DataTable<T>({
       .map((entry) => entry.row)
   }, [rows, columns, activeSort, controlled])
 
+  const failed = Boolean(error) && !rows?.length
   const showSkeleton = (loading || rows === undefined) && !error && (rows === undefined || rows.length === 0)
   const isEmpty = !showSkeleton && !error && sortedRows !== undefined && sortedRows.length === 0
   const cellPad = dense ? 'px-2.5 py-1' : 'px-3 py-2'
@@ -331,7 +332,7 @@ export function DataTable<T>({
                   </tr>
                 ))
               : null}
-            {!showSkeleton && !error
+            {!showSkeleton && !failed
               ? sortedRows?.map((row, index) => {
                   const actions = rowActions?.(row) ?? []
                   const clickable = Boolean(onRowClick)
@@ -378,9 +379,9 @@ export function DataTable<T>({
           </tbody>
         </table>
       </div>
-      {error ? <ErrorState error={error} onRetry={onRetry} title={`Could not load ${caption.toLowerCase()}`} compact /> : null}
+      {error ? <ErrorState error={error} onRetry={onRetry} title={`Could not ${failed ? 'load' : 'refresh'} ${caption.toLowerCase()}`} compact /> : null}
       {isEmpty ? (empty ?? <EmptyState title="Nothing here yet" compact />) : null}
-      {pagination && !error && (pagination.hasNext || pagination.hasPrevious || pagination.onPageSizeChange) ? (
+      {pagination && !failed && (pagination.hasNext || pagination.hasPrevious || pagination.onPageSizeChange) ? (
         <Pagination {...pagination} className={cn('border-t border-line px-3 py-2', pagination.className)} />
       ) : null}
     </div>

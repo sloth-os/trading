@@ -212,7 +212,7 @@ function Templates() {
       </div>
     )
   }
-  if (templates.error) return <ErrorState error={templates.error} title="Could not load the templates" onRetry={() => void templates.refetch()} />
+  if (!templates.data) return <ErrorState error={templates.error} title="Could not load the templates" onRetry={() => void templates.refetch()} />
   if (templates.data.length === 0) return <EmptyState title="No templates" description="This installation ships no strategy templates. Start from scratch instead." />
   return (
     <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Templates">

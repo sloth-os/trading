@@ -1,9 +1,11 @@
-import { screen, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { mockApi } from '@/features/trade/testing'
-import { renderRoutes } from '@/test/render'
+import { createTestQueryClient, renderRoutes } from '@/test/render'
 
+import { deploymentKeys } from './api'
 import { BotPage } from './BotPage'
 import { BotsPage } from './BotsPage'
 import type { Deployment, DeploymentRun } from './types'
@@ -59,4 +61,33 @@ it('names the last evaluated bar by its session in the list of bots', async () =
   open('/bots')
   const list = await screen.findByRole('table', { name: 'Bots' })
   expect(await within(list).findByText('Feb 15, 2022')).toBeInTheDocument()
+})
+
+it('starts anew when the address changes to another bot', async () => {
+  let answer = () => {}
+  const loaded = new Promise<void>((resolve) => (answer = resolve))
+  const calls = mockApi(async (call) => {
+    if (call.path === '/deployments/5') return { body: bot }
+    if (call.path === '/deployments/5/runs') return { body: { items: [{ ...run, log: 'first bot' }], next_cursor: 'older-of-5' } }
+    if (call.path === '/deployments/6') return { body: { ...bot, id: 6, name: 'Other bot' } }
+    if (call.path === '/deployments/6/runs') {
+      await loaded
+      return { body: { items: [], next_cursor: null } }
+    }
+    if (call.path === '/accounts') return { body: [] }
+    return undefined
+  })
+  const queryClient = createTestQueryClient()
+  queryClient.setQueryData(deploymentKeys.detail(6), { ...bot, id: 6, name: 'Other bot' })
+  const { router } = renderRoutes([{ path: '/bots/:botId', element: <BotPage /> }], { path: '/bots/5', queryClient, preferences: { timeZone: 'America/New_York' } })
+  await screen.findAllByText('Feb 15, 2022')
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Next' }))
+  await screen.findByText('Page 2 · 1 row')
+  // A notification links to the other bot.
+  await act(() => router.navigate('/bots/6'))
+  expect(await screen.findByRole('heading', { level: 1, name: /Other bot/ })).toBeInTheDocument()
+  expect(within(screen.getByRole('table', { name: 'Run log' })).queryByText('Feb 15, 2022')).not.toBeInTheDocument()
+  await act(async () => answer())
+  expect(await screen.findByText('No runs yet')).toBeInTheDocument()
+  expect(calls.filter((call) => call.path === '/deployments/6/runs').map((call) => call.query.get('cursor'))).toEqual([null])
 })

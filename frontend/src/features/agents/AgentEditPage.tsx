@@ -71,7 +71,7 @@ export function EditAgentPage() {
       </AiPage>
     )
   }
-  if (agent.error || !agent.data) {
+  if (!agent.data) {
     return (
       <AiPage>
         <ErrorState error={agent.error} onRetry={() => void agent.refetch()} />
@@ -79,12 +79,14 @@ export function EditAgentPage() {
     )
   }
   const data = agent.data
+  const initial = formFromAgent(data)
   return (
     <AiPage>
       <PageHeader eyebrow={<Link to={`/ai/agents/${data.id}`} className="text-accent-text hover:underline">{data.name}</Link>} title="Edit agent" description="Changes apply from the next run." />
       <AgentForm
-        key={data.updated_at}
-        initial={formFromAgent(data)}
+        // Starts anew when the configuration was changed elsewhere, not when a run updated the agent's record.
+        key={JSON.stringify(initial)}
+        initial={initial}
         editing
         submitLabel="Save changes"
         submitting={update.isPending}

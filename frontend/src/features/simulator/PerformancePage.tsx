@@ -53,7 +53,7 @@ export function PerformancePage() {
       </Card>
     )
   }
-  if (report.error) return <ErrorState error={report.error} title="Could not load the performance report" onRetry={() => void report.refetch()} />
+  if (report.error && !data) return <ErrorState error={report.error} title="Could not load the performance report" onRetry={() => void report.refetch()} />
 
   const pending = report.isPending
   const metrics = data?.metrics

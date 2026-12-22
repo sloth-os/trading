@@ -47,7 +47,7 @@ export function AnalysisPage() {
       </AiPage>
     )
   }
-  if (analysis.error || !data) {
+  if (!data) {
     return (
       <AiPage>
         <ErrorState error={analysis.error} onRetry={() => void analysis.refetch()} />
