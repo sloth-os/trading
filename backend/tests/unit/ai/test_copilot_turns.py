@@ -186,6 +186,8 @@ async def test_history_is_well_formed_after_a_tool_error_and_a_provider_error(en
     assert roles[-2:] == [("user", ""), ("assistant", "error")]
     detail = await env.chat.get_thread(env.h.alice, thread_id)
     assert "upstream exploded" in detail.messages[-1].error
+    # The closing text is the platform's, not the model's: clients that show the error can leave it out.
+    assert [part.get("notice") for part in detail.messages[-1].parts] == [True]
 
     events = await _say(env, thread_id, "Once more.", "Back again.")
     assert events[-1].data["stop_reason"] == "end_turn"

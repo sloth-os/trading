@@ -227,6 +227,8 @@ export function historyEntries(messages: readonly ChatMessage[]): HistoryEntry[]
     const current = turn
     for (const raw of message.parts) {
       const part = record(raw)
+      // The platform closes a turn without an answer with a notice; the stop reason or the error says it already.
+      if (part.notice === true) continue
       if (part.type === 'text' && text(part.text)) current.items.push({ kind: 'text', text: text(part.text) })
       else if (part.type === 'tool_call') current.items.push({ kind: 'tool', callId: text(part.id), name: text(part.name), arguments: part.args ?? {}, status: 'canceled', summary: '' })
       else if (part.type === 'tool_result') {

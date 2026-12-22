@@ -125,6 +125,17 @@ describe('historyEntries', () => {
     expect(turn.items[2]).toMatchObject({ proposalId: 7 })
   })
 
+  it('leaves out closing notices of the platform: how the turn ended is shown already', () => {
+    const [, failed, , stopped] = historyEntries([
+      message(1, 'user', [{ type: 'text', text: 'hi' }], { text: 'hi' }),
+      message(2, 'assistant', [{ type: 'text', text: 'The API key was rejected.', notice: true }], { stop_reason: 'error', error: 'The API key was rejected.' }),
+      message(3, 'user', [{ type: 'text', text: 'again' }], { text: 'again' }),
+      message(4, 'assistant', [{ type: 'text', text: 'Half an ans' }], { stop_reason: 'canceled' }),
+    ])
+    expect(failed).toMatchObject({ items: [], stopReason: 'error', error: 'The API key was rejected.' })
+    expect(stopped).toMatchObject({ items: [{ kind: 'text', text: 'Half an ans' }], stopReason: 'canceled' })
+  })
+
   it('summarizes results by field and passes error messages through', () => {
     expect(summarizeResult('{"as_of":"x","world_id":1,"quotes":[{"symbol":"AAPL"}],"unavailable":[]}')).toBe('quotes: 1 item, unavailable: 0 items')
     expect(summarizeResult('{"error":{"code":"risk_limit","message":"The order exceeds 10% of equity."}}')).toBe('The order exceeds 10% of equity.')

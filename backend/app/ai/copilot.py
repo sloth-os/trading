@@ -178,10 +178,14 @@ class ThreadDetail:
 # --------------------------------------------------------------------------------------------------
 
 
-def _text_part(text: str, *, context: bool = False) -> dict[str, Any]:
+def _text_part(text: str, *, context: bool = False, notice: bool = False) -> dict[str, Any]:
+    """``context`` and ``notice`` mark text the platform wrote: the context block in front of a user's
+    words, and the closing text of a turn that ended without an answer."""
     part: dict[str, Any] = {"type": "text", "text": text}
     if context:
         part["context"] = True
+    if notice:
+        part["notice"] = True
     return part
 
 
@@ -617,11 +621,15 @@ class ChatTurn:
         if closed:
             rows[-1].update(stop_reason=end_reason, usage=usage, error=error)
         else:
+            unfinished = self._unfinished.strip()
             notice = (result.notice if result is not None else "") or _CLOSING_NOTICES.get(end_reason, "")
+            closing = (
+                _text_part(unfinished) if unfinished else _text_part(notice or _CLOSING_NOTICES["error"], notice=True)
+            )
             rows.append(
                 {
                     "role": "assistant",
-                    "parts": [_text_part(self._unfinished.strip() or notice or _CLOSING_NOTICES["error"])],
+                    "parts": [closing],
                     "stop_reason": end_reason,
                     "usage": usage,
                     "error": error,
