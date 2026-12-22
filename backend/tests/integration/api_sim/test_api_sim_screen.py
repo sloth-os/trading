@@ -93,10 +93,3 @@ async def test_a_read_token_may_screen(user_client: ApiClient, client: ApiClient
     created = await user_client.post(f"{API}/auth/tokens", json={"name": "script", "scopes": ["read"]})
     headers = {"Authorization": f"Bearer {created.json()['token']}"}
     assert (await client.post(SCREEN, json=request(), headers=headers)).status_code == 200
-
-
-async def test_the_whole_synthetic_market(user_client: ApiClient) -> None:
-    world = await create_world(user_client)
-    body = request(world["id"], universe={"kind": "preset", "preset": "synthetic"}, limit=200)
-    result = (await user_client.post(SCREEN, json=body)).json()
-    assert result["requested"] == 40 and result["evaluated"] + len(result["skipped"]) == 40

@@ -457,6 +457,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/market/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Market Sources
+         * @description Health of every market data source, in the order they are asked; disabled ones last.
+         */
+        get: operations["list_market_sources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/market/providers/{name}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Market Source
+         * @description End a source's cool-down: its circuit breakers are closed and it is asked again at once.
+         */
+        post: operations["reset_market_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/settings": {
         parameters: {
             query?: never;
@@ -1730,6 +1770,31 @@ export interface paths {
         get: operations["get_quotes"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/market/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Screen Market
+         * @description Filter and rank up to 200 symbols with strategy-language expressions on their last completed daily bar.
+         *
+         *     Expression errors are reported per expression, like those of `POST /market/indicators`: with an invalid
+         *     filter or rank nothing is evaluated, an invalid column stays empty. Symbols that could not be evaluated
+         *     are listed in `skipped` with the reason. History that is not stored yet is fetched in the background:
+         *     while `loading` is not 0, asking again returns more complete results.
+         */
+        post: operations["screen_market"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4153,6 +4218,34 @@ export interface components {
             username: string;
         };
         /**
+         * MarketSourceOut
+         * @description Health of one market data source, for administrators.
+         */
+        MarketSourceOut: {
+            /** Capabilities */
+            capabilities: string[];
+            /** Cooldown Until */
+            cooldown_until: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Error Count */
+            error_count: number;
+            /** Last Error */
+            last_error: string;
+            /** Last Error At */
+            last_error_at: string | null;
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /** Name */
+            name: string;
+            /** Note */
+            note: string;
+            /** Ok Count */
+            ok_count: number;
+            /** Requires Key */
+            requires_key: boolean;
+        };
+        /**
          * Message
          * @description A bare acknowledgement.
          */
@@ -5108,6 +5201,24 @@ export interface components {
             /** Template */
             template: boolean;
         };
+        /**
+         * PresetUniverseIn
+         * @description ``broad_market``: index, bond, gold and bitcoin proxies (generated ones in a synthetic world);
+         *     ``sector_funds``: the US sector funds; ``synthetic``: the instruments of the built-in synthetic market;
+         *     ``watchlists``: every symbol on the caller's watchlists.
+         */
+        PresetUniverseIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "preset";
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "broad_market" | "sector_funds" | "synthetic" | "watchlists";
+        };
         /** ProbeIn */
         ProbeIn: {
             /**
@@ -5549,6 +5660,121 @@ export interface components {
              */
             time?: string | null;
         };
+        /** ScreenColumnIn */
+        ScreenColumnIn: {
+            /** Expr */
+            expr: string;
+            /** Label */
+            label: string;
+        };
+        /**
+         * ScreenExpressionOut
+         * @description How one expression of the request was understood.
+         */
+        ScreenExpressionOut: {
+            error?: components["schemas"]["ExpressionErrorOut"] | null;
+            /** Expr */
+            expr: string;
+            /** Label */
+            label: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "filter" | "rank" | "column";
+            /** Type */
+            type?: ("series" | "bool" | "number") | null;
+            /** Warmup */
+            warmup?: number | null;
+        };
+        /**
+         * ScreenIn
+         * @description A filter, a rank or both are required.
+         */
+        ScreenIn: {
+            /** Columns */
+            columns?: components["schemas"]["ScreenColumnIn"][];
+            /**
+             * Direction
+             * @default desc
+             * @enum {string}
+             */
+            direction: "asc" | "desc";
+            /** Filter */
+            filter?: string | null;
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+            /** Rank */
+            rank?: string | null;
+            /** Universe */
+            universe: components["schemas"]["SymbolsUniverseIn"] | components["schemas"]["WatchlistUniverseIn"] | components["schemas"]["PresetUniverseIn"];
+            /**
+             * World Id
+             * @default 1
+             */
+            world_id: number;
+        };
+        /** ScreenOut */
+        ScreenOut: {
+            /**
+             * As Of Ts
+             * Format: date-time
+             */
+            as_of_ts: string;
+            /** Evaluated */
+            evaluated: number;
+            /** Expressions */
+            expressions: components["schemas"]["ScreenExpressionOut"][];
+            /** Last Session */
+            last_session: string | null;
+            /** Loading */
+            loading: number;
+            /** Passed */
+            passed: number;
+            /** Requested */
+            requested: number;
+            /** Rows */
+            rows: components["schemas"]["ScreenRowOut"][];
+            /** Skipped */
+            skipped: components["schemas"]["SkippedSymbolOut"][];
+            /** Sources */
+            sources: string[];
+            /** Universe */
+            universe: string;
+            /** World Id */
+            world_id: number;
+        };
+        /** ScreenRowOut */
+        ScreenRowOut: {
+            /** Asset Class */
+            asset_class: string;
+            /**
+             * Bar Date
+             * Format: date
+             */
+            bar_date: string;
+            /** Change */
+            change: number | null;
+            /** Change Pct */
+            change_pct: number | null;
+            /** Close */
+            close: number;
+            /** Name */
+            name: string;
+            /** Rank */
+            rank: number | null;
+            /** Source */
+            source: string;
+            /** Symbol */
+            symbol: string;
+            /** Values */
+            values: (number | null)[];
+        };
         /** SearchHitOut */
         SearchHitOut: {
             /** Asset Class */
@@ -5589,6 +5815,18 @@ export interface components {
             last_seen_at: string;
             /** User Agent */
             user_agent: string;
+        };
+        /** SkippedSymbolOut */
+        SkippedSymbolOut: {
+            /** Message */
+            message: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "unknown_symbol" | "not_loaded" | "no_data" | "insufficient_history" | "evaluation_error" | "time_limit";
+            /** Symbol */
+            symbol: string;
         };
         /** StatsOut */
         StatsOut: {
@@ -5787,6 +6025,16 @@ export interface components {
             };
             /** Version */
             version: number;
+        };
+        /** SymbolsUniverseIn */
+        SymbolsUniverseIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "symbols";
+            /** Symbols */
+            symbols: string[];
         };
         /** SystemProviderIn */
         SystemProviderIn: {
@@ -6301,6 +6549,19 @@ export interface components {
             name: string;
             /** Position */
             position: number;
+        };
+        /**
+         * WatchlistUniverseIn
+         * @description One of the caller's watchlists.
+         */
+        WatchlistUniverseIn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "watchlist";
+            /** Watchlist Id */
+            watchlist_id: number;
         };
         /** WatchlistUpdateIn */
         WatchlistUpdateIn: {
@@ -7711,6 +7972,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_market_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketSourceOut"][];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reset_market_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketSourceOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */
@@ -10929,6 +11268,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuotesOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    screen_market: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScreenIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

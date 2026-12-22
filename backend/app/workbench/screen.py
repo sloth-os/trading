@@ -69,7 +69,8 @@ _CALENDAR_DAYS_PER_BAR: Final = 1.5
 
 _LOAD_CONCURRENCY: Final = 4
 _MAX_PENDING_LOADS: Final = 1000
-_READ_CONCURRENCY: Final = 8
+#: Reading in parallel gains nothing (the rows are decoded in Python) and would occupy the connection pool.
+_READ_CONCURRENCY: Final = 2
 _CONCURRENT_EVALUATIONS: Final = 2
 
 Preset = Literal["broad_market", "sector_funds", "synthetic", "watchlists"]

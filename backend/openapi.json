@@ -4546,6 +4546,97 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "MarketSourceOut": {
+        "description": "Health of one market data source, for administrators.",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "cooldown_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cooldown Until"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "error_count": {
+            "title": "Error Count",
+            "type": "integer"
+          },
+          "last_error": {
+            "title": "Last Error",
+            "type": "string"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "ok_count": {
+            "title": "Ok Count",
+            "type": "integer"
+          },
+          "requires_key": {
+            "title": "Requires Key",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "enabled",
+          "capabilities",
+          "ok_count",
+          "error_count",
+          "last_ok_at",
+          "last_error_at",
+          "last_error",
+          "cooldown_until",
+          "requires_key",
+          "note"
+        ],
+        "title": "MarketSourceOut",
+        "type": "object"
+      },
       "Message": {
         "description": "A bare acknowledgement.",
         "properties": {
@@ -7776,6 +7867,33 @@
         "title": "PresetOut",
         "type": "object"
       },
+      "PresetUniverseIn": {
+        "additionalProperties": false,
+        "description": "``broad_market``: index, bond, gold and bitcoin proxies (generated ones in a synthetic world);\n``sector_funds``: the US sector funds; ``synthetic``: the instruments of the built-in synthetic market;\n``watchlists``: every symbol on the caller's watchlists.",
+        "properties": {
+          "kind": {
+            "const": "preset",
+            "title": "Kind",
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "broad_market",
+              "sector_funds",
+              "synthetic",
+              "watchlists"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "preset"
+        ],
+        "title": "PresetUniverseIn",
+        "type": "object"
+      },
       "ProbeIn": {
         "additionalProperties": false,
         "properties": {
@@ -9013,6 +9131,367 @@
         "title": "Schedule",
         "type": "object"
       },
+      "ScreenColumnIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expr": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Expr",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "expr"
+        ],
+        "title": "ScreenColumnIn",
+        "type": "object"
+      },
+      "ScreenExpressionOut": {
+        "description": "How one expression of the request was understood.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpressionErrorOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expr": {
+            "title": "Expr",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "filter",
+              "rank",
+              "column"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "series",
+                  "bool",
+                  "number"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "warmup": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup"
+          }
+        },
+        "required": [
+          "role",
+          "label",
+          "expr",
+          "ok"
+        ],
+        "title": "ScreenExpressionOut",
+        "type": "object"
+      },
+      "ScreenIn": {
+        "additionalProperties": false,
+        "description": "A filter, a rank or both are required.",
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenColumnIn"
+            },
+            "maxItems": 6,
+            "title": "Columns",
+            "type": "array"
+          },
+          "direction": {
+            "default": "desc",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "universe": {
+            "discriminator": {
+              "mapping": {
+                "preset": "#/components/schemas/PresetUniverseIn",
+                "symbols": "#/components/schemas/SymbolsUniverseIn",
+                "watchlist": "#/components/schemas/WatchlistUniverseIn"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SymbolsUniverseIn"
+              },
+              {
+                "$ref": "#/components/schemas/WatchlistUniverseIn"
+              },
+              {
+                "$ref": "#/components/schemas/PresetUniverseIn"
+              }
+            ],
+            "title": "Universe"
+          },
+          "world_id": {
+            "default": 1,
+            "title": "World Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "universe"
+        ],
+        "title": "ScreenIn",
+        "type": "object"
+      },
+      "ScreenOut": {
+        "properties": {
+          "as_of_ts": {
+            "format": "date-time",
+            "title": "As Of Ts",
+            "type": "string"
+          },
+          "evaluated": {
+            "title": "Evaluated",
+            "type": "integer"
+          },
+          "expressions": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenExpressionOut"
+            },
+            "title": "Expressions",
+            "type": "array"
+          },
+          "last_session": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Session"
+          },
+          "loading": {
+            "title": "Loading",
+            "type": "integer"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "integer"
+          },
+          "requested": {
+            "title": "Requested",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ScreenRowOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedSymbolOut"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "universe": {
+            "title": "Universe",
+            "type": "string"
+          },
+          "world_id": {
+            "title": "World Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "world_id",
+          "as_of_ts",
+          "last_session",
+          "universe",
+          "requested",
+          "evaluated",
+          "passed",
+          "loading",
+          "sources",
+          "expressions",
+          "rows",
+          "skipped"
+        ],
+        "title": "ScreenOut",
+        "type": "object"
+      },
+      "ScreenRowOut": {
+        "properties": {
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "bar_date": {
+            "format": "date",
+            "title": "Bar Date",
+            "type": "string"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "close": {
+            "title": "Close",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbol",
+          "name",
+          "asset_class",
+          "bar_date",
+          "close",
+          "change",
+          "change_pct",
+          "rank",
+          "values",
+          "source"
+        ],
+        "title": "ScreenRowOut",
+        "type": "object"
+      },
       "SearchHitOut": {
         "properties": {
           "asset_class": {
@@ -9095,6 +9574,37 @@
           "current"
         ],
         "title": "SessionOut",
+        "type": "object"
+      },
+      "SkippedSymbolOut": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "unknown_symbol",
+              "not_loaded",
+              "no_data",
+              "insufficient_history",
+              "evaluation_error",
+              "time_limit"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "reason",
+          "message"
+        ],
+        "title": "SkippedSymbolOut",
         "type": "object"
       },
       "StatsOut": {
@@ -9623,6 +10133,33 @@
           "created_at"
         ],
         "title": "StrategyVersionOut",
+        "type": "object"
+      },
+      "SymbolsUniverseIn": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "symbols",
+            "title": "Kind",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "symbols"
+        ],
+        "title": "SymbolsUniverseIn",
         "type": "object"
       },
       "SystemProviderIn": {
@@ -11001,6 +11538,27 @@
           "items"
         ],
         "title": "WatchlistOut",
+        "type": "object"
+      },
+      "WatchlistUniverseIn": {
+        "additionalProperties": false,
+        "description": "One of the caller's watchlists.",
+        "properties": {
+          "kind": {
+            "const": "watchlist",
+            "title": "Kind",
+            "type": "string"
+          },
+          "watchlist_id": {
+            "title": "Watchlist Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "watchlist_id"
+        ],
+        "title": "WatchlistUniverseIn",
         "type": "object"
       },
       "WatchlistUpdateIn": {
@@ -13476,6 +14034,105 @@
           }
         },
         "summary": "Test System Llm Provider",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/market/providers": {
+      "get": {
+        "description": "Health of every market data source, in the order they are asked; disabled ones last.",
+        "operationId": "list_market_sources",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MarketSourceOut"
+                  },
+                  "title": "Response List Market Sources",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "List Market Sources",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/market/providers/{name}/reset": {
+      "post": {
+        "description": "End a source's cool-down: its circuit breakers are closed and it is asked again at once.",
+        "operationId": "reset_market_source",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketSourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Reset Market Source",
         "tags": [
           "admin"
         ]
@@ -18146,6 +18803,58 @@
           }
         },
         "summary": "Get Quotes",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/v1/market/screen": {
+      "post": {
+        "description": "Filter and rank up to 200 symbols with strategy-language expressions on their last completed daily bar.\n\nExpression errors are reported per expression, like those of `POST /market/indicators`: with an invalid\nfilter or rank nothing is evaluated, an invalid column stays empty. Symbols that could not be evaluated\nare listed in `skipped` with the reason. History that is not stored yet is fetched in the background:\nwhile `loading` is not 0, asking again returns more complete results.",
+        "operationId": "screen_market",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Screen Market",
         "tags": [
           "market"
         ]
