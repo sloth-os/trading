@@ -14,6 +14,9 @@ Every upstream host belongs to a *host group* (usually the host name). Per group
   cool-down. After the cool-down one probe request is admitted (*half-open*): success closes the
   circuit, failure re-opens it for longer.
 
+:class:`FairQueue` puts requests that many users may cause (lookups of new symbols, searches) in one line in
+which the users take turns, before they compete for the tokens of a host.
+
 The defaults are deliberately conservative: the public sources are undocumented, so the platform stays
 well below anything that was observed to work. Nothing here retries or evades a block.
 """
@@ -24,8 +27,8 @@ import asyncio
 import contextlib
 import itertools
 import time
-from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections import Counter, deque
+from collections.abc import AsyncIterator, Awaitable, Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Final
@@ -451,3 +454,69 @@ class Pacer:
                 )
             )
         return out
+
+
+class QueueFullError(Exception):
+    """The caller has too many requests waiting already."""
+
+
+class FairQueue:
+    """Lets one request at a time through. Callers take turns, whatever number of requests each has waiting;
+    the requests of one caller keep their order."""
+
+    def __init__(self, max_per_caller: int) -> None:
+        self._max_per_caller = max_per_caller
+        #: Waiting requests by caller; the first caller is the next one to be served.
+        self._lines: dict[Hashable, deque[asyncio.Future[None]]] = {}
+        #: Requests per caller, waiting or running.
+        self._held: Counter[Hashable] = Counter()
+        self._busy = False
+
+    def waiting(self, caller: Hashable) -> int:
+        """Requests of ``caller`` in the queue, the running one included."""
+        return self._held[caller]
+
+    @contextlib.asynccontextmanager
+    async def turn(self, caller: Hashable) -> AsyncIterator[None]:
+        """Waits for the caller's turn; raises :class:`QueueFullError` when too many of its requests wait."""
+        if self._held[caller] >= self._max_per_caller:
+            raise QueueFullError
+        self._held[caller] += 1
+        try:
+            await self._wait(caller)
+            try:
+                yield
+            finally:
+                self._pass_on()
+        finally:
+            self._held[caller] -= 1
+            if not self._held[caller]:
+                del self._held[caller]
+
+    async def _wait(self, caller: Hashable) -> None:
+        if not self._busy:
+            self._busy = True
+            return
+        turn = asyncio.get_running_loop().create_future()
+        self._lines.setdefault(caller, deque()).append(turn)
+        try:
+            await turn
+        except asyncio.CancelledError:
+            if turn.done() and not turn.cancelled():
+                self._pass_on()  # cancelled just after its turn had come
+            raise
+
+    def _pass_on(self) -> None:
+        """Gives the turn to the next caller, who then goes to the end of the round."""
+        while self._lines:
+            caller = next(iter(self._lines))
+            line = self._lines.pop(caller)
+            while line and line[0].cancelled():
+                line.popleft()
+            if not line:
+                continue
+            line.popleft().set_result(None)
+            if line:
+                self._lines[caller] = line
+            return
+        self._busy = False

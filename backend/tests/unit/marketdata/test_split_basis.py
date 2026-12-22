@@ -363,3 +363,37 @@ def test_a_split_is_measured_exactly_from_prices_rounded_to_cents(
     check = compare_overlap(series(stored), series([(ts, price / ratio) for ts, price in rows]))
     assert (check.verdict, check.ratio) == ("split", pytest.approx(ratio, rel=1e-12))
     assert check.ex_date == (None if ex_index is None else days[ex_index])
+
+
+@given(
+    ratio=st.sampled_from([1.5, 2, 3, 10, 50, 2 / 3, 1 / 2, 1 / 8, 1 / 10, 1 / 25, 1 / 40]),
+    base=st.floats(0.05, 3),
+    moves=st.lists(st.floats(-0.08, 0.08), min_size=10, max_size=10),
+)
+@example(ratio=1.5, base=0.015, moves=[0.0] * 10)
+def test_prices_below_a_dollar_have_four_decimals_and_give_the_exact_ratio(
+    ratio: float, base: float, moves: list[float]
+) -> None:
+    days = get_calendar("XNYS").sessions_between(date(2026, 12, 1), date(2026, 12, 14))[:10]
+    factor = max(1.0, ratio)
+    before = [base * factor * float(np.prod([1 + move for move in moves[: n + 1]])) for n in range(10)]
+
+    def series(values: list[float]) -> BarData:
+        rounded = [round(price, 4 if price < 1 else 2) for price in values]
+        rows = [(date_to_epoch(day), *[price] * 4, 1.0) for day, price in zip(days, rounded, strict=True)]
+        return BarData.from_rows("X", rows)
+
+    check = compare_overlap(series(before), series([price / ratio for price in before]))
+    assert (check.verdict, check.ratio) == ("split", pytest.approx(ratio, rel=1e-12))
+
+
+def test_a_correction_of_a_penny_stock_is_not_a_split() -> None:
+    days = get_calendar("XNYS").sessions_between(date(2026, 12, 1), date(2026, 12, 14))[:10]
+    wrong = [0.0512, 0.0498, 0.0534, 0.0511, 0.0472, 0.0509, 0.0533, 0.0481, 0.0522, 0.0497]
+    right = [0.0462, 0.0471, 0.0449, 0.0466, 0.0451, 0.0442, 0.0499, 0.0463, 0.0451, 0.0472]
+
+    def series(values: list[float]) -> BarData:
+        rows = [(date_to_epoch(day), *[price] * 4, 1.0) for day, price in zip(days, values, strict=True)]
+        return BarData.from_rows("X", rows)
+
+    assert compare_overlap(series(wrong), series(right)).verdict == "mismatch"

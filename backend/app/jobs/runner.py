@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import func, select, update
 
+from app.core.caller import caller_id_var
 from app.core.clock import utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, NotFound, RateLimited, ValidationFailed
@@ -381,6 +382,7 @@ class JobRunner:
             self._announce(job)
 
     async def _execute(self, ctx: JobContext) -> None:
+        caller_id_var.set(ctx.user_id)
         registration = self._handlers[ctx.kind]
         timeout = registration.timeout_seconds or float(self._settings.job_timeout_seconds)
         status, result, error = "done", None, ""

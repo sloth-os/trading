@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from app.core.caller import caller_id_var
 from app.core.config import Settings
 from app.core.errors import NotFound, ServiceUnavailable
 from app.db.base import Base
@@ -125,7 +126,7 @@ async def test_too_many_waiting_lookups_are_refused_not_reported_as_unknown(cloc
     source.gate = asyncio.Event()
     names = [f"{chr(65 + n // 26)}Q{chr(65 + n % 26)}" for n in range(MAX_DISCOVERIES)]
     crowd = [asyncio.create_task(service.resolve(name)) for name in names]
-    await wait_until(lambda: service._discoveries == MAX_DISCOVERIES)
+    await wait_until(lambda: service._discovery.waiting(None) == MAX_DISCOVERIES)
     with pytest.raises(ServiceUnavailable):
         await service.resolve("ZZTOP")
     with pytest.raises(ServiceUnavailable):
@@ -134,6 +135,32 @@ async def test_too_many_waiting_lookups_are_refused_not_reported_as_unknown(cloc
     source.gate.set()
     assert len(await asyncio.gather(*crowd)) == MAX_DISCOVERIES
     assert (await service.resolve("ZZTOP")).symbol == "ZZTOP"
+
+
+async def test_the_lookups_of_one_user_do_not_keep_others_waiting(clock: FakeClock, build: Build) -> None:
+    """Whoever fills the queue, on purpose or not, waits alone: users take turns."""
+    source = FakeProvider("one", ALL, clock=clock)
+    service = build([source])
+    await service.resolve("AAPL")
+    source.gate = asyncio.Event()
+
+    async def ask(user_id: int, symbol: str) -> str:
+        caller_id_var.set(user_id)
+        return (await service.resolve(symbol)).symbol
+
+    names = [f"{chr(65 + n // 26)}Q{chr(65 + n % 26)}" for n in range(MAX_DISCOVERIES)]
+    crowd = [asyncio.create_task(ask(1, name)) for name in names]
+    await wait_until(lambda: service._discovery.waiting(1) == MAX_DISCOVERIES)
+    with pytest.raises(ServiceUnavailable):
+        await ask(1, "ZZTOP")
+    others = [asyncio.create_task(ask(user_id, names[-1])) for user_id in (2, 3)]
+    others.append(asyncio.create_task(ask(2, "MSFT")))
+    await wait_until(lambda: service._discovery.waiting(2) == 2 and service._discovery.waiting(3) == 1)
+    source.gate.set()
+    assert await asyncio.gather(*others) == [names[-1], names[-1], "MSFT"]
+    order = source.calls["lookup"][2:]  # after AAPL and the one that was running
+    assert {"MSFT", names[-1]} <= set(order[:6]) and order[:6].count(names[-1]) == 2
+    await asyncio.gather(*crowd)
 
 
 # ---------------------------------------------------------------------------------------------- intraday
@@ -271,6 +298,46 @@ async def test_hybrid_mode_never_puts_a_generated_price_next_to_real_ones(
     assert quote is None or quote.source == "real"
 
 
+async def test_a_generated_price_ends_when_real_bars_arrive(clock: FakeClock, build: Build) -> None:
+    real = FakeProvider("real", ALL, clock=clock)
+    service = build([real, SyntheticProvider(7, clock)], mode="hybrid")
+    real.errors["quotes"] = UnavailableError("one bad hour")
+    assert (await service.quotes(["AAPL"]))["AAPL"].source == "synthetic"  # nothing real is known yet
+    assert (await service.bars("AAPL")).source == "real"
+    for _ in range(2):
+        assert service.cached_quote("AAPL") is None
+        assert await service.quotes(["AAPL"]) == {}
+        clock.advance(60)
+
+
+async def test_a_generated_price_is_dropped_when_real_bars_arrive_while_it_is_made(
+    clock: FakeClock, build: Build
+) -> None:
+    class Failing(FakeProvider):
+        async def quotes(
+            self, instruments: Sequence[InstrumentRef], *, priority: str = PRIORITY_POLLING
+        ) -> dict[str, QuoteData]:
+            await service.bars("AAPL")  # the history source answers before this one gives up
+            raise UnavailableError("timed out")
+
+    service = build([Failing("real", ALL, clock=clock), SyntheticProvider(7, clock)], mode="hybrid")
+    assert await service.quotes(["AAPL"]) == {}
+
+
+async def test_a_restart_does_not_bring_back_a_generated_price(clock: FakeClock, build: Build) -> None:
+    real = FakeProvider("real", ALL, clock=clock)
+    real.errors["quotes"] = UnavailableError("down")
+    generator = SyntheticProvider(7, clock)
+    first = build([real, generator], mode="hybrid")
+    await first.quotes(["AAPL", "SYN-ALFA"])
+    await first.flush()
+    await first.bars("AAPL")
+    second = build([real, generator], mode="hybrid")
+    await second.start()
+    assert second.cached_quote("AAPL") is None
+    assert second.cached_quote("SYN-ALFA") is not None
+
+
 async def test_one_unknown_symbol_does_not_cost_the_others_their_quotes(clock: FakeClock, build: Build) -> None:
     class Strict(FakeProvider):
         async def quotes(
@@ -314,3 +381,25 @@ async def test_unknown_symbols_stay_unknown_in_every_real_mode(clock: FakeClock,
         for symbol in ("ZZZZZ", "SYN-", "", "A" * 80, "ZZ-USD", "^NOPE"):
             with pytest.raises(NotFound):
                 await service.resolve(symbol)
+
+
+async def test_live_mode_forgets_stand_ins_that_no_source_knows(clock: FakeClock, build: Build) -> None:
+    """A mistyped ticker looked up in synthetic mode got a generated name; it is not an instrument."""
+    generator = SyntheticProvider(7, clock)
+    simulated = build([generator], mode="synthetic")
+    for symbol in ("AAPL", "APPL", "SYN-ALFA"):
+        await simulated.resolve(symbol)
+    source = FakeProvider("one", ALL, clock=clock, known=["AAPL"])
+    source.errors["lookup"] = UnavailableError("down")
+    service = build([source, generator], mode="live")
+    assert (await service.resolve("APPL")).symbol == "APPL"  # an outage proves nothing
+
+    source.errors = {}
+    service = build([source, generator], mode="live")
+    for _ in range(2):
+        with pytest.raises(NotFound):
+            await service.resolve("APPL")
+        assert [hit.symbol for hit in await service.search("appl")] == []
+        assert set(await service.resolve_many(["AAPL", "APPL", "SYN-ALFA"])) == {"AAPL", "SYN-ALFA"}
+        clock.advance(25 * 3600)
+    assert (await service.resolve("AAPL")).name == "AAPL Inc"

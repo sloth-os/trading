@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from app.core.caller import caller_id_var
 from app.core.config import Settings
 from app.core.errors import AppError, NotFound, ValidationFailed
 from app.core.events import EventBus
@@ -76,6 +77,17 @@ async def test_successful_job_stores_result_and_notifies_only_the_owner(
         "ref_id": 7,
     }
     assert theirs.queue.empty()
+
+
+async def test_a_job_works_on_behalf_of_its_owner(runner: JobRunner, owner: int) -> None:
+    async def handler(ctx: JobContext) -> dict[str, Any]:
+        return {"caller": caller_id_var.get()}
+
+    runner.register("whoami", handler)
+    await runner.start()
+    job = await runner.enqueue("whoami", owner)
+    assert (await runner.wait(job.id)).result == {"caller": owner}
+    assert caller_id_var.get() is None
 
 
 async def test_failures_keep_application_messages_and_hide_internal_ones(runner: JobRunner, owner: int) -> None:

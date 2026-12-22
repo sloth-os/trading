@@ -6,10 +6,12 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 import numpy as np
+import pytest
 
 from app.api.routers.market import dividend_adjusted
 from app.api.routers.worlds import get_simulator
 from app.api.state import AppContext
+from app.core.caller import caller_id_var
 from app.marketdata.types import ActionData, BarData
 from tests.conftest import API, ApiClient
 from tests.integration.api_sim.support import SYMBOL, create_world, step
@@ -79,6 +81,31 @@ async def test_live_quotes_register_the_callers_interest(user_client: ApiClient,
         live.watch = original
     assert body["world_id"] == 1 and len(body["quotes"]) == 2
     assert watched == [([SYMBOL, "SYN-MKTX"], user_client.user["id"])]
+
+
+async def test_searches_and_lookups_wait_in_the_line_of_the_signed_in_user(
+    user_client: ApiClient, other_client: ApiClient, context: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The market data service lets the users take turns, so it must know whose request it handles."""
+    seen: list[int | None] = []
+    market_data = get_simulator(context).market_data
+    search, resolve = market_data.search, market_data.resolve
+
+    async def spy_search(query: str, *, limit: int = 12) -> Any:
+        seen.append(caller_id_var.get())
+        return await search(query, limit=limit)
+
+    async def spy_resolve(symbol: str) -> Any:
+        seen.append(caller_id_var.get())
+        return await resolve(symbol)
+
+    monkeypatch.setattr(market_data, "search", spy_search)
+    monkeypatch.setattr(market_data, "resolve", spy_resolve)
+    for signed_in in (user_client, other_client):
+        seen.clear()
+        await signed_in.get(f"{MARKET}/search", params={"q": "syn"})
+        await signed_in.get(f"{MARKET}/instruments/{SYMBOL}")
+        assert len(seen) >= 2 and set(seen) == {signed_in.user["id"]}
 
 
 async def test_market_reads_in_a_replay_world_never_look_ahead(user_client: ApiClient) -> None:

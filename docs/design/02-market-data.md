@@ -93,8 +93,9 @@ each Tencent host), priorities `interactive > polling > backfill` (backfill only
 bucket that is at least half full), a global concurrency cap, jitter on periodic work, and `Retry-After` always
 wins. A request takes its token only when it can go out, so requests that queue behind a slow answer do not leave as
 a burst, and after three requests that overtook one of a lower priority the oldest of those goes first. First-use
-lookups and searches go to the real sources one at a time; at most 200 may wait, further ones are answered with
-503 `lookup_busy`. Circuits: open on rate limiting with exponential cool-down, six hours on a block, half-open probes after
+lookups and searches go to the real sources one at a time, and users take turns: one user may have 200 of them
+waiting, further ones are answered with 503 `lookup_busy`, and nobody else waits longer for it.
+Circuits: open on rate limiting with exponential cool-down, six hours on a block, half-open probes after
 ordinary failures.
 
 **Caching and refresh.**
@@ -142,7 +143,14 @@ extended once is extended to all there is, so ever earlier start dates cost one 
 * A quote replaces the cached one only when it is newer; `prev_close` comes from our own bar of the previous session
   when a source does not give it, and stays empty when that bar is not stored.
 * In `hybrid` mode a generated quote is never served for a symbol that has real bars or had a real quote: the two are
-  on different price levels, and orders would fill at the wrong one.
+  on different price levels, and orders would fill at the wrong one. A generated quote served before real bars
+  arrived is dropped with their arrival and is not restored after a restart.
+* In `live` mode a ticker that was only ever a generated stand-in (looked up in `synthetic` mode) is unknown once the
+  real sources have answered that they do not have it.
+* Headlines without a time of day are stamped with midnight in New York; a replay world shows them from the next day
+  on. Daily bars of 24×7 instruments end at 00:00 UTC: in an `XNYS` replay world the bar of the session date is
+  visible at the close, a few hours early. Orders decided on it fill at the open of the next session date's bar,
+  which is never earlier than the end of the bar they were decided on.
 
 ## 6. Synthetic market
 

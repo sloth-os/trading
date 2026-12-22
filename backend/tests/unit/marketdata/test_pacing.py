@@ -17,8 +17,10 @@ from app.marketdata.pacing import (
     STATE_OPEN,
     CircuitOpenError,
     CircuitPolicy,
+    FairQueue,
     GroupLimits,
     Pacer,
+    QueueFullError,
 )
 from app.marketdata.providers.base import (
     PRIORITY_BACKFILL,
@@ -363,3 +365,47 @@ async def test_waiting_requests_are_refused_as_soon_as_the_circuit_opens() -> No
     assert all(task.done() for task in waiting)
     outcomes = await asyncio.gather(*waiting, return_exceptions=True)
     assert all(isinstance(outcome, CircuitOpenError) for outcome in outcomes)
+
+
+async def test_callers_of_the_fair_queue_take_turns() -> None:
+    queue = FairQueue(3)
+    order: list[str] = []
+    release = asyncio.Event()
+
+    async def ask(caller: int, name: str) -> None:
+        async with queue.turn(caller):
+            order.append(name)
+            await release.wait()
+
+    tasks = {
+        name: asyncio.create_task(ask(caller, name))
+        for caller, name in ((1, "a1"), (1, "a2"), (1, "a3"), (2, "b1"), (2, "b2"), (3, "c1"))
+    }
+    await settle()
+    assert order == ["a1"]
+    with pytest.raises(QueueFullError):
+        await ask(1, "a4")
+    tasks["b1"].cancel()  # leaves the queue
+    release.set()
+    await asyncio.gather(*tasks.values(), return_exceptions=True)
+    assert order == ["a1", "a2", "b2", "c1", "a3"]
+    assert [queue.waiting(caller) for caller in (1, 2, 3)] == [0, 0, 0]
+
+
+async def test_a_turn_given_to_a_cancelled_request_goes_on_to_the_next() -> None:
+    queue = FairQueue(5)
+    served: list[int] = []
+
+    async def ask(number: int) -> None:
+        async with queue.turn(None):
+            served.append(number)
+
+    async with queue.turn(None):
+        tasks = [asyncio.create_task(ask(number)) for number in range(4)]
+        await settle()
+        tasks[0].cancel()  # still in line when the turn is passed on
+    tasks[1].cancel()  # its turn has come, but it has not run yet
+    await asyncio.gather(*tasks, return_exceptions=True)
+    assert served == [2, 3]
+    async with asyncio.timeout(1), queue.turn(None):
+        pass

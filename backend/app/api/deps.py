@@ -42,6 +42,7 @@ from starlette.requests import HTTPConnection
 
 from app.api.schemas.common import Page
 from app.api.state import AppContext
+from app.core.caller import caller_id_var
 from app.core.config import Settings
 from app.core.errors import AppError, Forbidden, NotAuthenticated
 from app.db.models import User
@@ -229,6 +230,7 @@ async def authenticate_request(request: Request, ctx: AppContext) -> Principal |
             principal = await ctx.identity.authenticate_session(cookie)
     if principal is not None:
         request.state.principal = principal
+        caller_id_var.set(principal.user.id)
     return principal
 
 

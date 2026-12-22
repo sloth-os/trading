@@ -37,6 +37,7 @@ from typing import Any, Final, Protocol, cast
 
 import numpy as np
 
+from app.core.caller import caller_id_var
 from app.core.clock import day_start, ensure_utc, utcnow
 from app.core.config import Settings
 from app.core.errors import NotFound, ServiceUnavailable, ValidationFailed
@@ -46,7 +47,7 @@ from app.db.session import Database
 from app.marketdata import synthetic
 from app.marketdata.api import QuoteListener, TradingCalendar
 from app.marketdata.calendar import get_calendar
-from app.marketdata.pacing import CircuitOpenError, Pacer
+from app.marketdata.pacing import CircuitOpenError, FairQueue, Pacer, QueueFullError
 from app.marketdata.providers.base import (
     BASIS_RAW,
     BASIS_TOTAL,
@@ -113,8 +114,9 @@ RATIO_TOLERANCE: Final = 0.003
 #: Smallest relative change of a whole history that is treated as a split (a 3 % stock dividend).
 MIN_SPLIT_CHANGE: Final = 0.03
 
-#: First-use lookups and searches that may wait for the real sources; further ones are refused. They go out
-#: one at a time, so whoever tries many symbols waits in this queue and not in front of everybody's quotes.
+#: First-use lookups and searches one user may have waiting for the real sources; further ones are refused.
+#: They go out one at a time and users take turns, so whoever tries many symbols waits in this queue and not
+#: in front of everybody's quotes or of the lookups of others.
 MAX_DISCOVERIES: Final = 200
 
 SplitListener = Callable[[ActionData], Awaitable[None] | None]
@@ -204,6 +206,14 @@ class OverlapCheck:
     ex_date: date | None = None
 
 
+def _rounding_error(prices: Any) -> Any:
+    """The relative error rounding may have put into each price: sources give whole cents, below one dollar
+    usually four decimals (seen by any such price that is not a whole number of cents)."""
+    small = prices < 1.0
+    finer = bool(np.any(np.abs(prices[small] * 100 - np.round(prices[small] * 100)) > 1e-6))
+    return np.where(small & finer, 0.000051, 0.0051) / prices
+
+
 def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
     """Detects a rewritten history.
 
@@ -223,9 +233,9 @@ def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
         return OverlapCheck(VERDICT_MISMATCH)
     head = ratios[:rewritten]
     ratio = float(np.median(head))
-    # One source rewrites all sessions by exactly the same factor; only rounding to cents on both sides
-    # may blur it, which matters more the lower the price is. The median is itself such a blurred value.
-    rounding = (0.0051 / stored.close[in_stored] + 0.0051 / fresh.close[in_fresh])[:rewritten]
+    # One source rewrites all sessions by exactly the same factor; only rounding on both sides may blur it,
+    # which matters more the lower the price is. The median is itself such a blurred value.
+    rounding = _rounding_error(stored.close[in_stored][:rewritten]) + _rounding_error(fresh.close[in_fresh][:rewritten])
     blur = float(rounding.max())
     common = bool(np.all(np.abs(head / ratio - 1.0) <= np.maximum(RATIO_TOLERANCE, rounding + blur)))
     if not common or not math.isfinite(ratio) or ratio <= 0 or abs(math.log(ratio)) < math.log1p(MIN_SPLIT_CHANGE):
@@ -526,8 +536,7 @@ class MarketDataService:
 
         self._stats: dict[str, _Stats] = {}
         self._flights: dict[Hashable, asyncio.Task[Any]] = {}
-        self._discovery = asyncio.Semaphore(1)
-        self._discoveries = 0
+        self._discovery = FairQueue(MAX_DISCOVERIES)
         self._tasks: set[asyncio.Task[Any]] = set()
         self._poller: asyncio.Task[None] | None = None
         self._started = False
@@ -660,16 +669,13 @@ class MarketDataService:
     @asynccontextmanager
     async def _discover(self) -> AsyncIterator[None]:
         """The turn of a request about something new (a first-use lookup, a search) at the real sources."""
-        if self._discoveries >= MAX_DISCOVERIES:
+        try:
+            async with self._discovery.turn(caller_id_var.get()):
+                yield
+        except QueueFullError:
             raise ServiceUnavailable(
                 "Too many new symbols are being looked up. Try again in a few minutes.", code="lookup_busy"
-            )
-        self._discoveries += 1
-        try:
-            async with self._discovery:
-                yield
-        finally:
-            self._discoveries -= 1
+            ) from None
 
     # ------------------------------------------------------------------ mode and chains
 
@@ -893,7 +899,9 @@ class MarketDataService:
     async def _warm_quotes(self) -> None:
         delayed = {provider.name: provider.delayed for provider in self._providers}
         for quote in await self._store.read_quote_snapshots():
-            if quote.symbol not in self._quotes and self._kind_fits(quote.symbol, quote.source):
+            # A generated last resort (hybrid mode) is made anew when it is still needed.
+            stand_in = quote.source == SYNTHETIC and self.mode == MODE_HYBRID and not is_synthetic_symbol(quote.symbol)
+            if quote.symbol not in self._quotes and self._kind_fits(quote.symbol, quote.source) and not stand_in:
                 self._quotes[quote.symbol] = replace(quote, delayed=delayed.get(quote.source, True))
 
     async def flush(self) -> None:
@@ -1086,7 +1094,11 @@ class MarketDataService:
         stored = await self._store.get_instrument(symbol)
         if stored is not None:
             if self._is_stale_stand_in(stored):
-                stored = await self._refresh_reference(stored)
+                refreshed = await self._refresh_reference(stored)
+                if refreshed is None:
+                    self._unknown.put(symbol, True, _UNKNOWN_SYMBOL_TTL)
+                    return None
+                stored = refreshed
             return self._remember(stored)
         answer = await self._lookup(symbol)
         if answer.value is None or answer.provider is None:
@@ -1095,12 +1107,15 @@ class MarketDataService:
         created = await self._store.create_instrument(self._new_instrument(symbol, answer.value, answer.provider.name))
         return self._remember(created)
 
-    async def _refresh_reference(self, instrument: InstrumentRef) -> InstrumentRef:
-        """Replaces the generator's stand-in reference data once real sources know the symbol."""
+    async def _refresh_reference(self, instrument: InstrumentRef) -> InstrumentRef | None:
+        """Replaces the generator's stand-in reference data once real sources know the symbol; ``None`` in
+        live mode when they answered that there is no such instrument."""
         try:
             answer = await self._lookup(instrument.symbol)
         except ServiceUnavailable:
             return instrument
+        if answer.value is None and not answer.errors and self.mode == MODE_LIVE:
+            return None
         self._reference_checked.add(instrument.symbol)
         if answer.value is None or answer.provider is None or answer.provider.name == SYNTHETIC:
             return instrument
@@ -1135,7 +1150,9 @@ class MarketDataService:
             return cached
         if self._unknown.has(canonical):
             raise self._unknown_symbol(canonical)
-        instrument = await self._single(("resolve", canonical), lambda: self._resolve_uncached(canonical))
+        # Shared by the requests of one user only: another one's may be at the end of a long queue.
+        key = ("resolve", caller_id_var.get(), canonical)
+        instrument = await self._single(key, lambda: self._resolve_uncached(canonical))
         if instrument is None:
             raise self._unknown_symbol(canonical)
         return instrument
@@ -1212,13 +1229,15 @@ class MarketDataService:
                 known=True,
             )
             for ref in local
+            if not self._unknown.has(ref.symbol)
         }
         # A full page of similar names must not hide the instrument whose ticker was typed.
         if len(hits) < limit or (exact is not None and exact not in hits):
             key = (needle.upper(), limit)
             remote = self._search_cache.get(key)
             if remote is None:
-                remote = await self._single(("search", *key), lambda: self._remote_search(needle, limit))
+                flight = ("search", caller_id_var.get(), *key)  # see :meth:`resolve`
+                remote = await self._single(flight, lambda: self._remote_search(needle, limit))
             for hit in remote:
                 hits.setdefault(hit.symbol, hit)
         upper = needle.upper()
@@ -1305,6 +1324,10 @@ class MarketDataService:
     def _series_changed(self, instrument: InstrumentRef, series: SeriesCoverage | None) -> None:
         self._series[instrument.id] = series
         self._prev_close.pop(instrument.symbol, None)
+        quote = self._quotes.get(instrument.symbol)
+        if quote is not None and self._is_misplaced(instrument, quote, series):
+            del self._quotes[instrument.symbol]
+            self._dirty.pop(instrument.id, None)
 
     def _backfill_start(self, last: date) -> date:
         years = max(1, self._settings.market_backfill_years)
@@ -1707,6 +1730,15 @@ class MarketDataService:
                 return False
         return age <= max(max_age, _CLOSED_TTL)
 
+    def _is_misplaced(self, instrument: InstrumentRef, quote: QuoteData, series: SeriesCoverage | None) -> bool:
+        """A generated quote next to real bars would be on a different price level."""
+        return (
+            quote.source == SYNTHETIC
+            and not self._wants_synthetic(instrument)
+            and series is not None
+            and series.source != SYNTHETIC
+        )
+
     async def _quote_chain(self, instrument: InstrumentRef) -> list[MarketDataProvider]:
         chain = self._chain(Capability.QUOTES, instrument)
         if self.mode != MODE_HYBRID or self._wants_synthetic(instrument):
@@ -1885,6 +1917,8 @@ class MarketDataService:
         updated: list[QuoteData] = []
         for instrument, fresh in accepted:
             quote = fresh
+            if self._is_misplaced(instrument, quote, await self._series_of(instrument)):
+                continue  # the real bars arrived while the sources of real quotes were being asked
             if quote.prev_close is None:
                 quote = replace(quote, prev_close=await self._own_prev_close(instrument, quote))
             current = self._quotes.get(instrument.symbol)
