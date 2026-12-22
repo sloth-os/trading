@@ -22,13 +22,13 @@ export interface VersionHistoryProps {
 }
 
 export function VersionHistory({ strategyId, currentVersion, open, onOpenChange, onLoad }: VersionHistoryProps) {
-  const versions = useVersions(strategyId, open)
-  const items = versions.data?.items ?? []
+  const versions = useVersions(strategyId, { enabled: open })
+  const items = versions.versions
   return (
     <Drawer open={open} onOpenChange={onOpenChange} title="Version history" description="Each saved change of the spec is a version. Backtests and bots keep pointing at the version they used.">
       {versions.isPending ? (
         <SkeletonText lines={6} />
-      ) : versions.error ? (
+      ) : versions.error && items.length === 0 ? (
         <ErrorState compact error={versions.error} title="Could not load the versions" onRetry={() => void versions.refetch()} />
       ) : items.length === 0 ? (
         <EmptyState compact title="No versions yet" />
@@ -64,6 +64,12 @@ export function VersionHistory({ strategyId, currentVersion, open, onOpenChange,
           })}
         </ol>
       )}
+      {versions.error && items.length > 0 ? <ErrorState compact error={versions.error} title="Could not load all versions" onRetry={() => void (versions.isFetchNextPageError ? versions.fetchNextPage() : versions.refetch())} /> : null}
+      {versions.hasNextPage && !versions.error ? (
+        <Button className="mt-3" loading={versions.isFetchingNextPage} onClick={() => void versions.fetchNextPage()}>
+          Show older versions
+        </Button>
+      ) : null}
     </Drawer>
   )
 }

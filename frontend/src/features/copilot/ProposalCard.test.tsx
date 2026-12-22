@@ -56,6 +56,18 @@ describe('proposal entries', () => {
   })
 })
 
+describe('ProposalCard', () => {
+  it('names the account and its world, also outside the selected world', async () => {
+    mockApi((call) => {
+      if (call.path === '/accounts') return { body: { items: [{ id: 1, name: 'Main', world_id: 1 }, { id: 2, name: 'Agent account', world_id: 5 }], next_cursor: null } }
+      if (call.path === '/worlds') return { body: { items: [{ id: 1, name: 'Live market' }, { id: 5, name: 'Spring 2020' }], next_cursor: null } }
+      return undefined
+    })
+    renderCard(makeProposal({ account_id: 2 }))
+    expect(await screen.findByText('Agent account in Spring 2020 (simulated money)')).toBeInTheDocument()
+  })
+})
+
 describe('ProposalsPage', () => {
   it.each([
     { button: 'Approve and submit order', path: 'approve', status: 'executed', notice: 'Proposal approved' },

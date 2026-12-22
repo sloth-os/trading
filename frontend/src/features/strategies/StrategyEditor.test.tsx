@@ -69,6 +69,57 @@ describe('StrategyEditor', () => {
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${STARTER_SPEC.name} two`)
   })
 
+  describe('when a newer version is saved elsewhere', () => {
+    const spec = (name: string) => ({ ...STARTER_SPEC, name, universe: ['AAPL'] })
+    async function openAndSaveElsewhere(edit: string) {
+      let stored = { id: 4, name: 'Trend', version: 1, tags: [], spec: spec('One') }
+      const calls = mockApi((call) => {
+        if (call.path === '/quant/reference') return { body: reference }
+        if (call.path.endsWith('/openapi.json')) return { body: { paths: {} } }
+        if (call.path === '/quant/validate') return { body: { valid: true, issues: [], normalized: null } }
+        if (call.path === '/strategies/4' && call.method === 'PATCH') stored = { ...stored, version: stored.version + 1, spec: (call.body as { spec: ReturnType<typeof spec> }).spec }
+        if (call.path === '/strategies/4') return { body: stored }
+        return undefined
+      })
+      const queryClient = createTestQueryClient()
+      renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4', queryClient })
+      const user = userEvent.setup()
+      const name = await screen.findByRole('textbox', { name: 'Name' })
+      if (edit) await user.type(name, edit)
+      stored = { ...stored, version: 2, spec: spec('Two') }
+      await act(() => queryClient.refetchQueries({ queryKey: strategyKeys.detail(4), exact: true }))
+      expect(await screen.findByText('Version 2 was saved elsewhere')).toBeInTheDocument()
+      return { user, calls, name }
+    }
+
+    it('keeps the edits, loads the version on request and gives the edits back', async () => {
+      const { user, name } = await openAndSaveElsewhere(' edited')
+      expect(name).toHaveValue('One edited')
+
+      await user.click(screen.getByRole('button', { name: 'Load version 2' }))
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Two')
+      expect(screen.queryByText('Version 2 was saved elsewhere')).not.toBeInTheDocument()
+      expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Take my edits back' }))
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('One edited')
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
+      expect(screen.queryByText('Your unsaved edits are set aside')).not.toBeInTheDocument()
+    })
+
+    it('lets the user go on and save a version after it', async () => {
+      const { user, calls } = await openAndSaveElsewhere(' edited')
+      await user.click(screen.getByRole('button', { name: 'Go on with version 1' }))
+      expect(screen.queryByText('Version 2 was saved elsewhere')).not.toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('One edited')
+      await user.click(screen.getByRole('button', { name: 'Save new version' }))
+      await user.click(await screen.findByRole('button', { name: 'Save version' }))
+      expect(await screen.findByText('Saved as version 3')).toBeInTheDocument()
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({ spec: { name: 'One edited' } })
+      expect(screen.queryByText(/was saved elsewhere/)).not.toBeInTheDocument()
+    })
+  })
+
   it('asks before unsaved changes are left behind, and not after they were saved', async () => {
     mockApi((call) => {
       if (call.path === '/quant/reference') return { body: reference }

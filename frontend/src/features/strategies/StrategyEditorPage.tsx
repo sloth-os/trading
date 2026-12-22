@@ -119,7 +119,12 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
   const confirm = useConfirm()
   const [searchParams, setSearchParams] = useSearchParams()
   const [state, dispatch] = useReducer(editorReducer, initialSpec, initEditor)
-  const [saved, setSaved] = useState<StrategySpec>(initialSpec)
+  /** The saved version the editor continues from. */
+  const [base, setBase] = useState<{ version: number; spec: StrategySpec }>({ version: strategy?.version ?? 0, spec: initialSpec })
+  /** Unsaved edits that made way for a newer version, until they are taken back or dropped. */
+  const [setAside, setSetAside] = useState<{ version: number; spec: StrategySpec; text: string } | null>(null)
+  /** The newer version the user chose to ignore. */
+  const [ignored, setIgnored] = useState(0)
   const reference = useReference()
   const language = languageOf(reference.data)
   const aiRoute = useAiBuilderRoute().data ?? null
@@ -144,7 +149,7 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
   const counts = countIssues(issues)
   const suggestions = useMemo(() => buildSuggestions(language, state.spec), [language, state.spec])
 
-  const dirty = state.parseError !== null || !sameSpec(state.spec, saved)
+  const dirty = state.parseError !== null || !sameSpec(state.spec, base.spec)
   const isNew = strategy === null
   useEffect(() => {
     if (!dirty) return
@@ -201,7 +206,7 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
         { spec, note: note.trim() },
         {
           onSuccess: (result) => {
-            setSaved(spec)
+            setBase({ version: result.version, spec })
             toast.success('Strategy saved', `${result.name} is in your library.`)
             leaving.current = true
             void navigate(`/strategies/${result.id}`, { replace: true })
@@ -214,15 +219,29 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
         { id: strategy.id, changes: { spec: spec as Record<string, unknown>, note: note.trim() } },
         {
           onSuccess: (result) => {
-            setSaved(spec)
+            setBase({ version: result.version, spec })
             setNote('')
             setNoteOpen(false)
-            toast.success(`Saved as version ${result.version}`)
+            toast.success(`Saved as version ${result.version}`, result.version > base.version + 1 ? `It continues from version ${base.version}. What was saved in between is in the version history.` : undefined)
           },
           onError: onSaveError,
         },
       )
     }
+  }
+
+  // Nothing is lost either way: a loaded version leaves the edits set aside, and saving on never replaces a version.
+  const newer = strategy !== null && strategy.version > base.version && !update.isPending ? strategy : null
+  const loadNewer = (latest: Strategy) => {
+    if (dirty) setSetAside({ version: base.version, spec: state.spec, text: state.text })
+    const spec = latest.spec as StrategySpec
+    setBase({ version: latest.version, spec })
+    change({ type: 'replace', spec })
+  }
+  const takeBack = (edits: NonNullable<typeof setAside>) => {
+    change({ type: 'replace', spec: edits.spec })
+    change({ type: 'text', text: edits.text })
+    setSetAside(null)
   }
 
   const canSave = dirty && state.parseError === null && !saving
@@ -306,7 +325,7 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
           title={isNew ? state.spec.name || 'New strategy' : strategy.name}
           description={
             <span className="flex flex-wrap items-center gap-2">
-              {isNew ? <Badge>Not saved yet</Badge> : <Badge>Version {strategy.version}</Badge>}
+              {isNew ? <Badge>Not saved yet</Badge> : <Badge>Version {base.version}</Badge>}
               {strategy?.visibility === 'public' ? <Badge tone="info">Public</Badge> : null}
               {strategy?.archived ? <Badge tone="warning">Archived</Badge> : null}
               {dirty ? (
@@ -344,6 +363,36 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
             </>
           }
         />
+        {newer && newer.version !== ignored ? (
+          <Callout tone="info" className="mb-4" title={`Version ${newer.version} was saved elsewhere`}>
+            <p>
+              This editor continues from version {base.version}.{' '}
+              {dirty ? `Loading version ${newer.version} sets your unsaved edits aside; you can take them back.` : ''} If you go on here, saving creates version {newer.version + 1}, and version {newer.version} stays in the
+              history.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="primary" onClick={() => loadNewer(newer)}>
+                Load version {newer.version}
+              </Button>
+              <Button size="sm" onClick={() => setIgnored(newer.version)}>
+                Go on with version {base.version}
+              </Button>
+            </div>
+          </Callout>
+        ) : null}
+        {setAside ? (
+          <Callout tone="info" className="mb-4" title="Your unsaved edits are set aside">
+            <p>They were made on version {setAside.version}. Taking them back replaces what the editor shows now; nothing is saved until you save.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => takeBack(setAside)}>
+                Take my edits back
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSetAside(null)}>
+                Drop them
+              </Button>
+            </div>
+          </Callout>
+        ) : null}
         {saveError && !issuesOfError(saveError) ? <ErrorState compact className="mb-4" error={saveError} title="Could not save the strategy" /> : null}
         {saveIssues ? (
           <Callout tone="danger" className="mb-4" title="The strategy was not saved">
@@ -453,12 +502,18 @@ export function StrategyEditorPage() {
   const isNew = params.strategyId === undefined || params.strategyId === 'new'
   const id = isNew ? null : Number(params.strategyId)
   const valid = id === null || (Number.isInteger(id) && id > 0)
-  const strategy = useStrategy(valid ? id : null)
+  const strategy = useStrategy(valid ? id : null, { watch: true })
+  // The editor opens on the current version: a copy remembered from an earlier visit is refreshed first.
+  const [openId, setOpenId] = useState<number | null>(null)
+  const ready = strategy.data !== undefined && (openId === id || strategy.isFetchedAfterMount || !strategy.isFetching)
+  useEffect(() => {
+    if (ready) setOpenId(id)
+  }, [ready, id])
   useProvidePageContext({ page: 'strategy', strategyId: id ?? undefined })
 
   if (!valid) return <ErrorState error={new Error('This address does not name a strategy.')} title="Strategy not found" />
   if (isNew) return <StrategyEditor key="new" strategy={null} initialSpec={STARTER_SPEC} />
-  if (strategy.isPending) {
+  if (strategy.isPending || (strategy.data && !ready)) {
     return (
       <div role="status" aria-label="Loading strategy" className="flex flex-col gap-4">
         <Skeleton className="h-8 w-64" />

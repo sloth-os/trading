@@ -6,6 +6,7 @@ import { ApiError } from '@/lib/api/errors'
 import { postStream } from '@/lib/stream/postStream'
 
 import { usageKeys } from '../providers/api'
+import { strategyKeys } from '../strategies/api'
 import { proposalKeys, threadKeys, type ThreadContext } from './api'
 import { IDLE_TURN, reduceTurn, type TurnState } from './stream'
 
@@ -56,6 +57,8 @@ export function useCopilotTurn(): CopilotTurn {
         if (pending.current?.threadId === threadId && controller.current === null) setSettled(true)
         void queryClient.invalidateQueries({ queryKey: proposalKeys.all })
         void queryClient.invalidateQueries({ queryKey: usageKeys.all })
+        // A tool of the turn may have saved a strategy or a new version of one.
+        void queryClient.invalidateQueries({ queryKey: strategyKeys.all })
       }
     },
     [queryClient],

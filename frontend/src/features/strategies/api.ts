@@ -1,5 +1,6 @@
 /** Queries and mutations of the strategy library, the templates, the reference and the validator. */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo } from 'react'
 
 import { api, unwrap } from '@/lib/api/client'
 import { useDebounce } from '@/lib/hooks'
@@ -12,6 +13,9 @@ export const strategyKeys = createKeys('strategies')
 export const quantKeys = createKeys('quant')
 
 type Body = Record<string, unknown>
+
+/** How often an open editor asks whether its strategy was changed elsewhere (paused while the tab is hidden). */
+const WATCH_INTERVAL_MS = 20_000
 
 /** `GET /quant/reference`: the expression language, the spec schema and the limits. Rarely changes. */
 export function useReference() {
@@ -87,20 +91,36 @@ export function useGallery(params: { q?: string; cursor?: string; limit?: number
   })
 }
 
-export function useStrategy(strategyId: number | null) {
+/** One strategy. `watch` also notices what is saved elsewhere (another tab, the copilot) while the page is open. */
+export function useStrategy(strategyId: number | null, { watch = false }: { watch?: boolean } = {}) {
   return useQuery({
     queryKey: strategyKeys.detail(strategyId ?? 0),
     queryFn: (): Promise<Strategy> => unwrap(api.GET('/api/v1/strategies/{strategy_id}', { params: { path: { strategy_id: strategyId as number } } })),
     enabled: strategyId !== null,
+    ...(watch ? { refetchInterval: WATCH_INTERVAL_MS, refetchOnWindowFocus: 'always' as const } : {}),
   })
 }
 
-export function useVersions(strategyId: number | null, enabled = true) {
-  return useQuery({
+/**
+ * The versions of a strategy, newest first, a page at a time. With `all`, the remaining pages follow by
+ * themselves: what offers a choice of versions must offer every one.
+ */
+export function useVersions(strategyId: number | null, { enabled = true, all = false }: { enabled?: boolean; all?: boolean } = {}) {
+  const query = useInfiniteQuery({
     queryKey: strategyKeys.detail(strategyId ?? 0, 'versions'),
-    queryFn: (): Promise<Paged<StrategyVersion>> => unwrap(api.GET('/api/v1/strategies/{strategy_id}/versions', { params: { path: { strategy_id: strategyId as number }, query: { limit: 100 } } })),
+    queryFn: ({ pageParam }): Promise<Paged<StrategyVersion>> =>
+      unwrap(api.GET('/api/v1/strategies/{strategy_id}/versions', { params: { path: { strategy_id: strategyId as number }, query: { limit: 100, cursor: pageParam } } })),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
     enabled: enabled && strategyId !== null,
   })
+  const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query
+  const next = enabled && all && hasNextPage && !isFetching && !isFetchNextPageError
+  useEffect(() => {
+    if (next) void fetchNextPage()
+  }, [next, fetchNextPage])
+  const versions = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data])
+  return { ...query, versions }
 }
 
 export interface CreateStrategyInput {

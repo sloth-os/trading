@@ -5,10 +5,10 @@
  */
 import { Link } from 'react-router'
 
-import { useSelection } from '@/app/selection'
 import { formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { Badge, Button, Callout, Time, useToast, type Tone } from '@/ui'
 
+import { useAccounts, useWorlds } from '../simulator/api'
 import { useProposalDecision, type Proposal, type ProposalStatus } from './api'
 
 const STATUS: Record<ProposalStatus, { label: string; tone: Tone }> = {
@@ -109,11 +109,14 @@ function sourceLabel(proposal: Proposal): { text: string; to: string | null } {
 export function ProposalCard({ proposal, showSource = false }: { proposal: Proposal; showSource?: boolean }) {
   const { approve, reject } = useProposalDecision()
   const toast = useToast()
-  const selection = useSelection()
+  // Any account of the user, also a closed one or one outside the selected world.
+  const accounts = useAccounts(true)
+  const worlds = useWorlds()
   const entries = proposalEntries(proposal)
   const outcomes = outcomesOf(proposal)
   const status = STATUS[proposal.status] ?? { label: proposal.status, tone: 'neutral' as const }
-  const account = selection.accounts.find((item) => item.id === proposal.account_id)
+  const account = accounts.data?.find((item) => item.id === proposal.account_id)
+  const world = worlds.data?.find((item) => item.id === account?.world_id)
   const source = sourceLabel(proposal)
   const busy = approve.isPending || reject.isPending
   const submits = entries.filter((entry) => entry.action !== 'cancel').length
@@ -167,7 +170,7 @@ export function ProposalCard({ proposal, showSource = false }: { proposal: Propo
       </ul>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted">Account</dt>
-        <dd>{account ? account.name : `Account ${proposal.account_id}`} (simulated money)</dd>
+        <dd>{account ? `${account.name}${world ? ` in ${world.name}` : ''}` : `Account ${proposal.account_id}`} (simulated money)</dd>
         {proposal.rationale ? (
           <>
             <dt className="text-muted">Model’s reason</dt>
