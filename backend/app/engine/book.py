@@ -1085,14 +1085,24 @@ def apply_split(
 
 
 def accrue_financing(
-    state: AccountState, marks: Mapping[str, Decimal], days: int, ts: datetime, effects: Effects
+    state: AccountState,
+    marks: Mapping[str, Decimal],
+    days: int,
+    ts: datetime,
+    effects: Effects,
+    *,
+    later_flows: Decimal = ZERO,
 ) -> None:
-    """Post margin interest on a negative cash balance and borrow fees on short market value."""
+    """Post margin interest on a negative cash balance and borrow fees on short market value.
+
+    ``later_flows`` is the part of the cash balance that was paid in (or, negative, out) after ``ts``.
+    """
     if state.kind != "margin" or days <= 0:
         return
     s = state.settings
-    if state.cash < 0 and s.margin_rate_apr > 0:
-        interest = money(div(mul(mul(-state.cash, s.margin_rate_apr), Decimal(days)), _DAYS))
+    balance = state.cash - later_flows
+    if balance < 0 and s.margin_rate_apr > 0:
+        interest = money(div(mul(mul(-balance, s.margin_rate_apr), Decimal(days)), _DAYS))
         if interest > 0:
             _post_cash(state, effects, ts, "interest", -interest, memo=f"{days}d margin interest")
             state.financing -= interest

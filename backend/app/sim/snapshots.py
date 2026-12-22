@@ -24,7 +24,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import floor_to
-from app.db.models.sim import Account, EquitySnapshot
+from app.db.models.sim import Account, CashTransaction, EquitySnapshot
 from app.engine.types import Valuation
 from app.marketdata.types import BarData, date_to_epoch
 
@@ -39,9 +39,11 @@ __all__ = [
     "build_report",
     "compute_metrics",
     "delete_snapshots",
+    "flows_after",
     "flows_since",
     "load_snapshots",
     "record_flow",
+    "restate_flows",
     "round_trips",
     "session_returns",
     "trade_stats",
@@ -70,28 +72,65 @@ _CENT: Final = 0.005
 # --------------------------------------------------------------------------------------------------
 
 
+async def flows_after(session: AsyncSession, account_id: int, ts: datetime) -> Decimal:
+    """What the owner paid in, less what was paid out, after ``ts``."""
+    amounts = await session.scalars(
+        select(CashTransaction.amount).where(
+            CashTransaction.account_id == account_id,
+            CashTransaction.kind.in_(("deposit", "withdrawal")),
+            CashTransaction.ts > ts,
+        )
+    )
+    return sum(amounts, _ZERO)
+
+
+async def restate_flows(session: AsyncSession, account_id: int, ts: datetime, booked: Decimal) -> None:
+    """Add ``booked``, posted with the date ``ts``, to the valuations taken at later cash flows."""
+    if not booked:
+        return
+    points = await session.scalars(
+        select(EquitySnapshot).where(
+            EquitySnapshot.account_id == account_id, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts > ts
+        )
+    )
+    for point in points:
+        point.equity += float(booked)
+        point.cash += float(booked)
+
+
 async def write_snapshot(
-    session: AsyncSession, account: Account, valuation: Valuation, ts: datetime, kind: str = KIND_EOD
+    session: AsyncSession,
+    account: Account,
+    valuation: Valuation,
+    ts: datetime,
+    kind: str = KIND_EOD,
+    *,
+    later_flows: Decimal | None = None,
 ) -> EquitySnapshot:
     """Insert or overwrite the snapshot of ``account`` at ``ts`` (idempotent per timestamp).
 
     An end-of-day snapshot records the external cash flow since the previous one, derived from the
     account's cumulative net deposits, so it stays correct however often a day is re-processed.
+
+    ``later_flows`` (see :func:`flows_after`) is given for a day that is closed long after its end: the money is
+    part of ``valuation`` but not of the day. Otherwise the flows since ``ts`` count as flows of the day.
     """
     net_flow = 0.0
+    later = later_flows or _ZERO
     if kind == KIND_EOD:
         booked = await session.scalar(
             select(func.coalesce(func.sum(EquitySnapshot.net_flow), 0.0)).where(
                 EquitySnapshot.account_id == account.id, EquitySnapshot.kind == KIND_EOD, EquitySnapshot.ts < ts
             )
         )
-        net_flow = float(account.net_deposits - account.starting_cash) - float(booked or 0.0)
-        # Flows between the close and the maintenance that writes its snapshot are part of this day.
-        await session.execute(
-            delete(EquitySnapshot).where(
-                EquitySnapshot.account_id == account.id, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts > ts
+        net_flow = float(account.net_deposits - account.starting_cash - later) - float(booked or 0.0)
+        if later_flows is None:
+            # Flows between the close and the maintenance that writes its snapshot are part of this day.
+            await session.execute(
+                delete(EquitySnapshot).where(
+                    EquitySnapshot.account_id == account.id, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts > ts
+                )
             )
-        )
     row = await session.get(EquitySnapshot, (account.id, ts))
     if row is None:
         row = EquitySnapshot(account_id=account.id, ts=ts)
@@ -99,8 +138,8 @@ async def write_snapshot(
     elif row.kind != KIND_INTRADAY and kind == KIND_INTRADAY:
         return row  # never downgrade a snapshot that performance is computed from
     row.kind = kind
-    row.equity = float(valuation.equity)
-    row.cash = float(valuation.cash)
+    row.equity = float(valuation.equity - later)
+    row.cash = float(valuation.cash - later)
     row.long_value = float(valuation.long_value)
     row.short_value = float(valuation.short_value)
     row.net_flow = net_flow

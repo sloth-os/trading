@@ -2,9 +2,10 @@
 
 :meth:`LiveCycle.tick` is idempotent and crash-safe. Quotes are fetched first; then each account is
 matched inside its guard in one short transaction, where the engine only lets a quote fill an order that
-is still working and was accepted before the quote was observed. Session-close maintenance records its
-progress per account (``accounts.last_bar_ts``) and for the world (``worlds.settings``), so a tick that
-dies half-way is simply completed by the next one.
+is still working and was accepted before the quote was observed. Session-close maintenance runs before
+the matching and records its progress per account (``accounts.last_bar_ts``) and for the world
+(``worlds.settings``), so a tick that dies half-way is simply completed by the next one. Sessions that
+ended while the server was off are closed the same way, one after the other, from the stored daily bars.
 """
 
 from __future__ import annotations
@@ -14,12 +15,12 @@ import contextlib
 import functools
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
@@ -32,10 +33,11 @@ from app.engine import book
 from app.engine.costs import to_price
 from app.engine.types import WORKING_STATUSES, Effects, Quote
 from app.marketdata.api import TradingCalendar
-from app.marketdata.types import CALENDAR_24X7, ActionData, QuoteData
+from app.marketdata.types import CALENDAR_24X7, ActionData, BarData, QuoteData
 from app.sim import corporate, snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
+from app.sim.closes import CLOSE_HISTORY, SessionClose, quote_is_of_session, stored_close
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
 from app.sim.mapping import Persisted, effects_empty, load_state, persist
@@ -57,6 +59,11 @@ _SPLITS_DUE_KEY: Final = "splits_due"
 _SPLITS_REMEMBERED: Final = 500
 #: Corporate actions are looked up this many days back at a session close: some sources publish them late.
 _ACTION_LOOKBACK_DAYS: Final = 10
+#: How long the closing price of a missed session is waited for before the session is closed without a snapshot.
+_CLOSE_PATIENCE: Final = timedelta(minutes=15)
+#: A longer pause between two ticks means that nobody watched the market (the server was off, or the machine
+#: suspended). An official open that is older than this and was missed that way is a price of the past.
+_ABSENCE: Final = timedelta(minutes=10)
 _KICK_DELAY_SECONDS: Final = 0.5
 _WATCH_TTL_SECONDS: Final = 180.0
 
@@ -70,7 +77,7 @@ class TickReport:
     quotes: int
     accounts_matched: int
     fills: int
-    #: The session whose close maintenance ran in this tick.
+    #: The last completed session, when its close maintenance ran first in this tick.
     session_closed: date | None
     snapshots: int
     splits: int
@@ -140,8 +147,15 @@ class LiveCycle:
         self._overdue: dict[str, frozenset[int] | None] = {}
         #: The UTC day the automations have been called for, as stored in the world's settings.
         self._utc_day: date | None = None
-        #: Accounts may still lack the last session's close: one failed, or a previous process ended.
+        #: Accounts may still lack the close of a session: one failed, or a previous process ended.
         self._closes_missing = True
+        #: The accounts known to lack one. They are neither matched nor valued meanwhile.
+        self._behind: frozenset[int] = frozenset()
+        #: Since when a closing price is waited for.
+        self._price_missing_since: datetime | None = None
+        #: The market has been watched without a longer pause since then.
+        self._watching_since: datetime | None = None
+        self._last_tick: datetime | None = None
         self._holders: dict[str, frozenset[int]] = {}
         self._subscribers: dict[str, dict[int | None, datetime]] = {}
         self._listening = False
@@ -242,12 +256,15 @@ class LiveCycle:
             quotes = await self._fetch_quotes(hot, symbols)
             # Everything booked by this tick is stamped after the quotes were fetched.
             now = self._deps.clock()
+            if self._last_tick is None or now - self._last_tick > _ABSENCE:
+                self._watching_since = now
+            self._last_tick = now
             splits = await self._due_splits(now)  # before anything trades on the new basis
             changed = self._publish_quotes(quotes)
+            closed, more_splits = await self._maintain_sessions(hot, quotes, now)
+            await self._end_utc_day(now)
             marks = await self._marks(hot, quotes)
             matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, now)
-            closed, more_splits = await self._maintain_sessions(now, marks)
-            await self._end_utc_day(now)
             taken = await self._intraday(hot, marks, now)
             return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
 
@@ -363,12 +380,19 @@ class LiveCycle:
     def _calendar(self, hot: _Hot, symbol: str) -> TradingCalendar:
         return self._deps.market_data.calendar(hot.calendars.get(symbol, "XNYS"))
 
+    def _without_missed_open(self, quote: Quote, now: datetime) -> Quote:
+        """Orders that waited for an open that nobody watched meet the quote only."""
+        opened, watching = quote.session_start, self._watching_since
+        if opened is None or watching is None or opened >= watching or now - opened <= _ABSENCE:
+            return quote
+        return replace(quote, session_open=None, session_start=None)
+
     async def _match(
         self, hot: _Hot, quotes: Mapping[str, QuoteData], symbols: set[str], marks: Mapping[str, Decimal], now: datetime
     ) -> tuple[int, int]:
         """Match the working orders on ``symbols`` (new quote or new order) account by account."""
         usable = {
-            symbol: converted
+            symbol: self._without_missed_open(converted, now)
             for symbol in quotes
             if (converted := engine_quote(quotes[symbol], self._calendar(hot, symbol))).in_session
         }
@@ -386,7 +410,7 @@ class LiveCycle:
             return None if effects_empty(effects) else await persist(session, loaded, effects)
 
         matched = fills = 0
-        for account_id in sorted(hot.working):
+        for account_id in sorted(hot.working.keys() - self._behind):
             # An account whose last matching failed is matched on everything it has working.
             wanted = usable.keys() if account_id in self._retry else symbols & usable.keys()
             relevant = sorted((hot.working[account_id] & wanted) - self._unsplit(account_id))
@@ -448,9 +472,11 @@ class LiveCycle:
             return False
         return now - since >= MARGIN_CALL_GRACE or calendar.next_open(since) <= now
 
-    async def _maintain_sessions(self, now: datetime, marks: Mapping[str, Decimal]) -> tuple[date | None, int]:
-        """Run the close maintenance of the live world's last completed session, once per account. An account
-        whose share failed is taken up again by the next ticks."""
+    async def _maintain_sessions(
+        self, hot: _Hot, quotes: Mapping[str, QuoteData], now: datetime
+    ) -> tuple[date | None, int]:
+        """Close every completed session of the live world's calendar once per account, in order. An account whose
+        share failed or has to wait is taken up again by the next ticks."""
         deps = self._deps
         async with deps.db.read_session() as session:
             world = await session.get(World, LIVE_WORLD_ID)
@@ -467,9 +493,9 @@ class LiveCycle:
             return None, 0
         if last <= date.fromisoformat(marker):
             if self._closes_missing:
-                return None, await self._close_session(last, calendar, now, marks)
+                return None, await self._close_sessions(last, calendar, hot, quotes, now)
             return None, 0
-        splits = await self._close_session(last, calendar, now, marks)
+        splits = await self._close_sessions(last, calendar, hot, quotes, now)
         await self._update_world_settings(**{_MAINTAINED_KEY: last.isoformat()})
         view = build_view(world, deps.market_data, now)
         self._spawn(self._automation.run_bar(view, day_start(last)), f"sim-live-automation-{last.isoformat()}")
@@ -495,103 +521,207 @@ class LiveCycle:
                 f"sim-live-automation-utc-{day.isoformat()}",
             )
 
-    async def _close_session(
-        self, day: date, calendar: TradingCalendar, now: datetime, quote_marks: Mapping[str, Decimal]
+    async def _close_sessions(
+        self, last: date, calendar: TradingCalendar, hot: _Hot, quotes: Mapping[str, QuoteData], now: datetime
     ) -> int:
+        """Close the sessions up to ``last`` for every account that lacks some. Returns the number of accounts
+        that were adjusted for a split."""
         deps = self._deps
-        key = day_start(day)
-        next_day = calendar.next_session(day)
-        session_info = calendar.session(day)
-        close_ts = now if session_info is None else session_info.close
+        held: set[str] = set()
+        ordered: set[str] = set()
+        traded: set[str] = set()
+        lookback = last - timedelta(days=_ACTION_LOOKBACK_DAYS)
         async with deps.db.read_session() as session:
-            account_ids = list(
-                await session.scalars(
-                    select(Account.id)
-                    .where(
-                        Account.world_id == LIVE_WORLD_ID,
-                        Account.status == "active",
-                        or_(Account.last_bar_ts.is_(None), Account.last_bar_ts < key),
-                    )
-                    .order_by(Account.id)
+            rows = await session.execute(
+                select(Account.id, Account.last_bar_ts)
+                .where(
+                    Account.world_id == LIVE_WORLD_ID,
+                    Account.status == "active",
+                    or_(Account.last_bar_ts.is_(None), Account.last_bar_ts < day_start(last)),
                 )
+                .order_by(Account.id)
             )
-            held: set[str] = set()
-            ordered: set[str] = set()
-            traded: set[str] = set()
-            lookback = day - timedelta(days=_ACTION_LOOKBACK_DAYS)
-            if account_ids:
-                since = await session.scalar(select(func.min(Account.last_bar_ts)).where(Account.id.in_(account_ids)))
-                if since is not None:
-                    lookback = min(lookback, ensure_utc(since).date())
+            missing: dict[int, list[date]] = {}
+            for account_id, last_bar_ts in rows:
+                closed = None if last_bar_ts is None else ensure_utc(last_bar_ts).date()
+                missing[account_id] = (
+                    [last] if closed is None else calendar.sessions_between(closed + timedelta(days=1), last)
+                )
+                lookback = lookback if closed is None else min(lookback, closed)
+            if missing:
                 held, ordered, traded = [
                     set(await session.scalars(query.distinct()))
                     for query in (
-                        select(Position.symbol).where(Position.account_id.in_(account_ids)),
+                        select(Position.symbol).where(Position.account_id.in_(missing)),
                         select(OrderRow.symbol).where(
-                            OrderRow.account_id.in_(account_ids), OrderRow.status.in_(("held", *_WORKING_VALUES))
+                            OrderRow.account_id.in_(missing), OrderRow.status.in_(("held", *_WORKING_VALUES))
                         ),
                         # Shares sold since they went ex are still entitled to a dividend published late.
-                        select(Fill.symbol).where(Fill.account_id.in_(account_ids), Fill.ts >= day_start(lookback)),
+                        select(Fill.symbol).where(Fill.account_id.in_(missing), Fill.ts >= day_start(lookback)),
                     )
                 ]
             world = await session.get(World, LIVE_WORLD_ID)
-        if world is None or not account_ids:
-            self._closes_missing = False
+        if world is None or not missing:
+            self._closes_missing, self._behind, self._price_missing_since = False, frozenset(), None
             return 0
 
-        market = market_for(deps, build_view(world, deps.market_data, now))
-        marks = dict(quote_marks)
-        missing = held - marks.keys()
-        if missing:
-            marks.update(await market.marks(missing))
+        days = sorted(set().union(*missing.values()))
+        # Loading the bars may reveal a split, and the dividends are stated on the basis of all known splits.
+        bars = await self._bars_since(days[0], held, hot, now)
+        splits = await self._due_splits(now) if self._pending_splits else 0
+        actions, ex_from = await self._actions_between(lookback, calendar.next_session(last), held | ordered | traded)
+        for symbol in sorted(actions):
+            for action in actions[symbol]:
+                if action.kind == "split":
+                    splits += await self.apply_split(action)
+
+        marks = await self._marks(hot, quotes)
+        unquoted = held - marks.keys()
+        if unquoted:
+            marks.update(await market_for(deps, build_view(world, deps.market_data, now)).marks(unquoted))
+        prices: dict[date, dict[str, SessionClose]] = {}
+        for day in days:
+            prices[day] = {
+                symbol: SessionClose(marks.get(symbol), certain=True)
+                if quote_is_of_session(own := self._calendar(hot, symbol), day, now)
+                else stored_close(bars[symbol], own, day)
+                for symbol in held
+            }
+
+        patient = self._price_missing_since is None or now - self._price_missing_since < _CLOSE_PATIENCE
+        waiting: set[int] = set()
+        failed: set[int] = set()
+        blocked = False
+        for account_id, sessions in missing.items():
+            symbols = hot.holdings.get(account_id, set()) | hot.working.get(account_id, set())
+            if symbols & self._unsplit(account_id):
+                blocked = True  # the closes follow the split; the other instruments of the account trade on
+                continue
+            for day in sessions:
+                uncertain = [
+                    symbol
+                    for symbol in sorted(hot.holdings.get(account_id, ()))
+                    if symbol in prices[day] and not prices[day][symbol].certain
+                ]
+                if uncertain and patient:
+                    waiting.add(account_id)
+                    break
+                if uncertain:
+                    log.warning("account %s: no snapshot of %s, the close of %s is unknown", account_id, day, uncertain)
+                work = functools.partial(
+                    self._close,
+                    account_id=account_id,
+                    day=day,
+                    calendar=calendar,
+                    actions=actions,
+                    ex_from=ex_from,
+                    closes={symbol: item.price for symbol, item in prices[day].items() if item.price is not None},
+                    marks=marks if day == last else None,
+                    now=now,
+                    certain=not uncertain,
+                )
+                await self._in_account(account_id, work, "session close", retry=failed)
+                if account_id in failed:
+                    break  # the following sessions build on this one
+        if waiting and self._price_missing_since is None:
+            log.warning("%d accounts wait for the closing prices of missed sessions", len(waiting))
+        self._price_missing_since = (self._price_missing_since or now) if waiting else None
+        self._behind = frozenset(waiting | failed)
+        self._closes_missing = blocked or bool(self._behind)
+        return splits
+
+    async def _bars_since(self, first: date, held: Iterable[str], hot: _Hot, now: datetime) -> dict[str, BarData]:
+        """Daily bars of the holdings whose market has traded again since the session of ``first``."""
+        md = self._deps.market_data
+
+        async def load(symbol: str) -> BarData:
+            if quote_is_of_session(self._calendar(hot, symbol), first, now):
+                return BarData(symbol=symbol)
+            try:
+                return await md.bars(symbol, start=first - CLOSE_HISTORY)
+            except AppError as exc:
+                log.warning("daily bars of %s unavailable for the missed sessions: %s", symbol, exc.code)
+                return BarData(symbol=symbol)
+
+        symbols = sorted(held)
+        return dict(zip(symbols, await asyncio.gather(*(load(symbol) for symbol in symbols)), strict=True))
+
+    async def _actions_between(
+        self, start: date, end: date, symbols: Iterable[str]
+    ) -> tuple[dict[str, list[ActionData]], dict[str, datetime]]:
+        """The corporate actions of ``symbols`` and, by :func:`corporate.action_key`, when they take effect."""
+        md = self._deps.market_data
         actions: dict[str, list[ActionData]] = {}
         ex_from: dict[str, datetime] = {}
-        for symbol in sorted(held | ordered | traded):
+        for symbol in sorted(symbols):
             try:
-                actions[symbol] = await deps.market_data.actions(symbol, start=lookback, end=next_day)
-                own = deps.market_data.calendar_for(await deps.market_data.resolve(symbol))
+                actions[symbol] = await md.actions(symbol, start=start, end=end)
+                own = md.calendar_for(await md.resolve(symbol))
             except AppError as exc:
                 log.warning("corporate actions of %s unavailable at the session close: %s", symbol, exc.code)
                 continue
             for action in actions[symbol]:
                 ex_from[corporate.action_key(symbol, action.ex_date)] = corporate.new_basis_from(own, action.ex_date)
-        splits = 0
-        for symbol in sorted(actions):
-            for action in actions[symbol]:
-                if action.kind == "split":
-                    splits += await self.apply_split(action)
-        failed: set[int] = set()
+        return actions, ex_from
 
-        async def close(session: AsyncSession, account_id: int) -> Persisted | None:
-            loaded = await load_state(session, account_id)
-            account = loaded.account
-            if not loaded.active or (account.last_bar_ts is not None and account.last_bar_ts >= key):
-                return None
-            if loaded.symbols() & self._unsplit(account_id):
-                raise RuntimeError("a due split is missing on the books")
-            # Financing up to ``settled`` was booked by earlier closes (or precedes the account).
-            settled = day
-            if account.last_bar_ts is not None:
-                settled = calendar.next_session(ensure_utc(account.last_bar_ts).date())
-            state = loaded.state
-            effects = Effects()
-            book.expire_orders(state, now, effects)
-            await corporate.pay_dividends(
-                session, loaded, actions, ex_from=ex_from, upto=next_day, ts=now, effects=effects
-            )
-            book.accrue_financing(state, marks, (next_day - settled).days, now, effects)
+    async def _close(
+        self,
+        session: AsyncSession,
+        *,
+        account_id: int,
+        day: date,
+        calendar: TradingCalendar,
+        actions: Mapping[str, list[ActionData]],
+        ex_from: Mapping[str, datetime],
+        closes: Mapping[str, Decimal],
+        marks: Mapping[str, Decimal] | None,
+        now: datetime,
+        certain: bool,
+    ) -> Persisted | None:
+        """Close the session of ``day`` on one account.
+
+        ``closes`` are the prices of that session. ``marks``, given for the last completed session only, are the
+        present prices: a margin call is about the present, not about a price the account has left behind.
+        A close that is made up after the market has traded again is booked as of its own time, and what the owner
+        has paid in or out since then is not part of it. No snapshot is written without ``certain`` prices, or
+        when the account has traded since: its positions of that time are gone.
+        """
+        key = day_start(day)
+        loaded = await load_state(session, account_id)
+        account = loaded.account
+        if not loaded.active or (account.last_bar_ts is not None and account.last_bar_ts >= key):
+            return None
+        if loaded.symbols() & self._unsplit(account_id):
+            raise RuntimeError("a due split is missing on the books")
+        next_day = calendar.next_session(day)
+        info = calendar.session(day)
+        close_ts = now if info is None else info.close
+        made_up = not quote_is_of_session(calendar, day, now)
+        ts = close_ts if made_up else now
+        later = await snapshots.flows_after(session, account_id, close_ts) if made_up else None
+        if made_up and await session.scalar(select(exists().where(Fill.account_id == account_id, Fill.ts > close_ts))):
+            certain = False
+        # Financing up to ``settled`` was booked by earlier closes (or precedes the account).
+        settled = day
+        if account.last_bar_ts is not None:
+            settled = calendar.next_session(ensure_utc(account.last_bar_ts).date())
+        state = loaded.state
+        effects = Effects()
+        book.expire_orders(state, ts, effects)
+        await corporate.pay_dividends(session, loaded, actions, ex_from=ex_from, upto=next_day, ts=ts, effects=effects)
+        book.accrue_financing(state, closes, (next_day - settled).days, ts, effects, later_flows=later or Decimal(0))
+        booked = sum((entry.amount for entry in effects.cash), Decimal(0))
+        valuation = book.valuation(state, closes)
+        if marks is not None:
             due = self._liquidation_due(state.margin_call_since_ts, now, calendar)
             book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
-            persisted = await persist(session, loaded, effects)
-            account.last_bar_ts = key
-            await snapshots.write_snapshot(session, account, book.valuation(state, marks), close_ts)
-            return persisted
-
-        for account_id in account_ids:
-            work = functools.partial(close, account_id=account_id)
-            await self._in_account(account_id, work, "session close", retry=failed)
-        self._closes_missing = bool(failed)
-        return splits
+        persisted = await persist(session, loaded, effects)
+        account.last_bar_ts = key
+        if later is not None:
+            await snapshots.restate_flows(session, account_id, close_ts, booked)
+        if certain:
+            await snapshots.write_snapshot(session, account, valuation, close_ts, later_flows=later)
+        return persisted
 
     # ------------------------------------------------------------------ intraday snapshots and margin
 
@@ -623,7 +753,7 @@ class LiveCycle:
             taken += 1
             return persisted
 
-        for account_id in sorted(hot.holdings):
+        for account_id in sorted(hot.holdings.keys() - self._behind):
             if any(self._calendar(hot, symbol).is_open(now) for symbol in hot.holdings[account_id]):
                 await self._in_account(account_id, functools.partial(snapshot, account_id=account_id), "valuation")
         return taken
