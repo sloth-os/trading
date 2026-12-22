@@ -362,3 +362,27 @@ def test_the_yardstick_is_the_more_frequent_direction_of_the_same_analyses() -> 
         (0.7, 0.8): (0, 0),
         (0.8, 1.0): (11, 5),
     }
+
+
+async def test_a_short_time_at_other_prices_costs_no_measurement(h: Harness, outcomes: OutcomeService) -> None:
+    """Without an answer from its sources a server begins with generated prices and changes when they answer."""
+    after(h, "SPY", [100.0] * 5)
+    ident = await analysis(h)
+    h.clock.set(AFTER_FIFTH)
+    h.market.mode = "synthetic"
+    h.market.set_bars("AAA", date(2024, 11, 1), [40.0 + index % 7 for index in range(20)])
+    after(h, "AAA", [44.0] * 5)
+    assert await outcomes.measure_due() == 1
+    assert (await stored(h, ident))[5].status == "other_prices"
+    assert await outcomes.measure_due() == 0  # looked at once per kind of prices, not every quarter of an hour
+
+    h.market.mode = "live"
+    h.market.set_bars("AAA", date(2024, 11, 1), [100.0] * 20)
+    after(h, "AAA", [100.0] * 4)
+    del h.market._bars["AAA"][FIFTH]  # the last close is still on its way
+    assert await outcomes.measure_due() == 0
+    assert await stored(h, ident) == {}
+    after(h, "AAA", [101.0, 102.0, 103.0, 104.0, 105.0])
+    assert await outcomes.measure_due() == 1
+    outcome = (await stored(h, ident))[5]
+    assert (outcome.status, outcome.symbol_return) == ("done", pytest.approx(0.05))

@@ -11,7 +11,7 @@ import { TrialsPage } from './Trials'
 import { NewTrialPage } from './NewTrialPage'
 import type { RepetitionDetail, Trial, TrialDetail, TrialPlan } from './api'
 import { defaultTrialForm, toTrialInput, validateTrialForm } from './form'
-import { allowanceText, comparisonSeries, comparisonText, progressShare, progressText, tokensText, trialSeries } from './text'
+import { allowanceText, comparisonSeries, comparisonText, differencesText, progressShare, progressText, tokensText, trialSeries } from './text'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -69,6 +69,14 @@ describe('the sentences of a trial', () => {
     expect(comparisonText(makeTrial(), other(0.04, 0.2))).toMatch(/overlap: repeating either/)
     expect(comparisonText(makeTrial(), other(0.06, 0.2))).toMatch(/do not overlap\. That is a hint, not a proof/)
     expect(comparisonText(makeTrial(), makeTrial({ id: 8 }))).toBe('Both trials have the same median and the same range.')
+  })
+
+  it('name what else differs between two trials than the model and the instructions', () => {
+    const other = (overrides: Partial<TrialDetail>) => differencesText(makeTrial({ account_settings: { costs: 1, margin: 2 } }), makeTrial({ id: 8, model: 'model-y', instructions: 'Sell', account_settings: { margin: 2, costs: 1 }, ...overrides }))
+    expect(other({})).toBeNull()
+    expect(other({ account_settings: { costs: 0, margin: 2 } })).toBe('These differ as well and can be the reason for a different result: the trading rules of the account, such as costs and margin.')
+    expect(other({ account_kind: 'margin' })).toMatch(/trading rules of the account/)
+    expect(other({ config: { universe: { mode: 'list', symbols: ['MSFT'] }, risk: { max_position_pct: 0.5 } } as TrialDetail['config'] })).toMatch(/: the symbols of the agent; its limits and budgets\.$/)
   })
 
   it('draw every repetition thin and keep the colour of an alternative when another one is missing', () => {

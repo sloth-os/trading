@@ -155,7 +155,8 @@ order ticket for the symbol — an analysis never places an order by itself.
   A replay that has ended has no such day any more: the analysis counts under *not measured*, until somebody gives the replay a later end.
 * **Missing prices**: trading halted on the last day only: the last close stands. No price 14 days after the due date although the benchmark has one: recorded
   as `no_price`. When the benchmark is missing as well, the source is silent and the measurement waits. When the closes in the stored
-  data pack do not fit the bars, the installation has changed between real and generated prices: `other_prices`.
+  data pack do not fit the bars, the installation has changed between real and generated prices: `other_prices`. These are looked at again
+  once when the kind of prices changes and after a restart, because a server whose sources are silent may begin with generated prices for a while.
   All are counted on the page.
 * **Figures**: per rating the number, the median return and the share that beat the benchmark; per band of confidence (below 0.5, 0.5–0.6, 0.6–0.7, 0.7–0.8,
   0.8 and more) the mean stated confidence and the share that was right. A rating is right when the sign of the return is the one it names; `hold` names none
@@ -257,7 +258,8 @@ orders, the figures and the reports of its runs. The market is history between t
 * **What is shown.** Median, lowest and highest value of return, largest decline, trades and costs from two finished
   repetitions on, and in how many repetitions the agent earned more than each alternative. Nothing is called
   significant: the repetitions are few and cover one period. Two trials with the same market, kind of prices, days, rhythm
-  and cash can be laid over each other.
+  and cash can be laid over each other; the page names what else differs between them (symbols, limits and budgets of the agent,
+  trading rules of the account).
 * **Job.** Kind `agent_trial`, one unfinished trial per user, up to four at a time in a lane of their own, so that they do not hold
   up backtests. A finished repetition is a checkpoint: after a restart only the interrupted one starts again, and a
   repetition that is interrupted twice ends the trial. Cancelling takes effect within seconds, also during a model

@@ -7,7 +7,8 @@ the same split-adjusted series. The benchmark is measured between the same dates
 
 A measurement is written once, when the clock of the analysis' world has passed its last session: in the live world
 by a periodic task, in a replay world after its steps. Prices are read through :class:`WorldMarket`, which knows
-nothing beyond that clock. A price that never comes is recorded too.
+nothing beyond that clock. A price that never comes is recorded too. Only "other prices" is not final: a server that
+begins with generated prices because its sources are silent changes when they answer, and then it is measured again.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Final, Literal, cast
 
 import numpy as np
-from sqlalchemy import func, select
+from sqlalchemy import and_, delete, func, select, true
 
 from app.core.clock import ensure_utc
 from app.core.errors import NotFound
@@ -135,6 +136,8 @@ class OutcomeService:
         self._lock = asyncio.Lock()
         self._tasks: dict[int, asyncio.Task[None]] = {}
         self._again: set[int] = set()
+        #: By world: the mode of the market data in which its measurements at other prices were last looked at.
+        self._looked_at: dict[int, str] = {}
 
     # ------------------------------------------------------------------ when
 
@@ -185,7 +188,9 @@ class OutcomeService:
     async def measure_world(self, world_id: int) -> int:
         """Write the measurements of a world that its clock has made due."""
         async with self._lock:
-            pending = await self._pending(world_id)
+            mode = self._market_data.mode
+            again = self._looked_at.get(world_id) != mode
+            pending = await self._pending(world_id, again=again)
             if not pending:
                 return 0
             try:
@@ -199,12 +204,15 @@ class OutcomeService:
                 if instrument is None:
                     continue
                 try:
-                    written += await self._measure(market, instrument, item)
+                    written += await self._measure(market, instrument, item, again=again)
                 except Exception:
                     log.exception("the outcome of analysis %s could not be measured", item.analysis_id)
+            self._looked_at[world_id] = mode
             return written
 
-    async def _pending(self, world_id: int) -> list[_Pending]:
+    async def _pending(self, world_id: int, *, again: bool) -> list[_Pending]:
+        """Finished analyses that lack a measurement, with ``again`` also those measured at other prices."""
+        final = AnalysisOutcome.status != "other_prices" if again else true()
         statement = (
             select(
                 Analysis.id,
@@ -213,7 +221,7 @@ class OutcomeService:
                 Analysis.as_of,
                 Analysis.finished_at,
             )
-            .outerjoin(AnalysisOutcome, AnalysisOutcome.analysis_id == Analysis.id)
+            .outerjoin(AnalysisOutcome, and_(AnalysisOutcome.analysis_id == Analysis.id, final))
             .where(Analysis.world_id == world_id, Analysis.status == "done")
             .group_by(Analysis.id)
             .having(func.count(AnalysisOutcome.id) < len(FOLLOWED_SESSIONS))
@@ -231,7 +239,7 @@ class OutcomeService:
     def _due(calendar: TradingCalendar, view: WorldView, span: Span) -> bool:
         return session_close(calendar, span.exit) <= view.now
 
-    async def _measure(self, market: WorldMarket, instrument: InstrumentRef, item: _Pending) -> int:
+    async def _measure(self, market: WorldMarket, instrument: InstrumentRef, item: _Pending, *, again: bool) -> int:
         calendar = market.calendar_for(instrument)
         spans = [span_after(calendar, item.known_at, sessions) for sessions in FOLLOWED_SESSIONS]
         due = [span for span in spans if self._due(calendar, market.view, span)]
@@ -239,27 +247,43 @@ class OutcomeService:
             return 0
         async with self._db.read_session() as session:
             row = await session.get(Analysis, item.analysis_id)
-            measured = set(
-                await session.scalars(
-                    select(AnalysisOutcome.sessions).where(AnalysisOutcome.analysis_id == item.analysis_id)
+            measured = {
+                sessions: status
+                for sessions, status in await session.execute(
+                    select(AnalysisOutcome.sessions, AnalysisOutcome.status).where(
+                        AnalysisOutcome.analysis_id == item.analysis_id
+                    )
                 )
-            )
+            }
         if row is None:
             return 0
         shown = (row.data_pack.get("recent_bars") or {}).get("rows") or []
         outcomes: list[AnalysisOutcome] = []
+        outdated: list[int] = []
         for span in due:
-            if span.sessions in measured:
+            before = measured.get(span.sessions)
+            if before is not None and not (again and before == "other_prices"):
                 continue
             outcome = await self._outcome(market, calendar, item, span, shown)
+            if before is not None:
+                if outcome is not None and outcome.status == before:
+                    continue
+                outdated.append(
+                    span.sessions
+                )  # the prices are those of the analysis again, perhaps not all of them yet
             if outcome is not None:
                 outcome.rating, outcome.confidence = row.signal["rating"], float(row.signal["confidence"])
                 outcomes.append(outcome)
-        if not outcomes:
+        if not outcomes and not outdated:
             return 0
         async with self._db.write_session() as session:
             if await session.get(Analysis, item.analysis_id) is None:
                 return 0  # deleted in the meantime
+            await session.execute(
+                delete(AnalysisOutcome).where(
+                    AnalysisOutcome.analysis_id == item.analysis_id, AnalysisOutcome.sessions.in_(outdated)
+                )
+            )
             session.add_all(outcomes)
         return len(outcomes)
 

@@ -160,6 +160,7 @@ always answers the same, so its range is zero.
 
 **Two models, or two wordings.** Open a trial, choose an agent under *Lay another trial over this one* and press *Go on*: it is repeated over the same market,
 days, rhythm and cash, and both are shown together. To compare two wordings, change the instructions of the agent first; a finished trial keeps the old ones.
+The page says when something else differs too: the symbols, the limits or the trading rules of the account. Then a difference in the results need not come from the model.
 
 **Training date.** Enter the month in which the training data of your model ends under *Training data until* in the form of the provider; its maker states it,
 no endpoint reports it. Agents in replay worlds, their runs and trials then say whether the period is known to the model. The date belongs to the

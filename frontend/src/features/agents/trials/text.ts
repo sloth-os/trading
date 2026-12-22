@@ -75,6 +75,20 @@ export function comparisonText(one: Trial, other: Trial): string | null {
     : 'The ranges of the returns do not overlap. That is a hint, not a proof: the repetitions are few and cover one period.'
 }
 
+const sorted = (value: object | null | undefined) => JSON.stringify(Object.entries(value ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)))
+
+/** What else differs between two trials besides the model and the instructions; `null` when nothing does. */
+export function differencesText(one: TrialDetail, other: TrialDetail): string | null {
+  const symbols = ({ config }: TrialDetail) => JSON.stringify([config.universe?.mode, ...[...(config.universe?.symbols ?? [])].sort()])
+  const differ = [
+    symbols(one) !== symbols(other) && 'the symbols of the agent',
+    (sorted(one.config.risk) !== sorted(other.config.risk) || sorted(one.config.budgets) !== sorted(other.config.budgets)) && 'its limits and budgets',
+    (one.account_kind !== other.account_kind || sorted(one.account_settings) !== sorted(other.account_settings)) && 'the trading rules of the account, such as costs and margin',
+  ].filter((item) => item !== false)
+  if (differ.length === 0) return null
+  return `These differ as well and can be the reason for a different result: ${differ.join('; ')}.`
+}
+
 const points = (days: readonly string[], curve: readonly number[]) => curve.flatMap((value, index) => (days[index] === undefined ? [] : [{ time: days[index], value: value - 1 }]))
 
 /** Fixed colours: an alternative keeps its own when another one has no result. */

@@ -14,7 +14,7 @@ import { useAgents, type RunStatus } from '../api'
 import { RunStatusBadge } from '../Status'
 import { TrainingBadge, trainingText } from '../training'
 import { isAtWork, useRepetition, useTrial, useTrialMutations, useTrials, type Alternative, type Repetition, type Spread, type Trial, type TrialDetail } from './api'
-import { alternativeName, comparisonSeries, comparisonText, count, DEMO_TEXT, limitsText, marketText, modelName, money, percent, progressShare, progressText, rangeText, trialName, trialSeries } from './text'
+import { alternativeName, comparisonSeries, comparisonText, count, DEMO_TEXT, differencesText, limitsText, marketText, modelName, money, percent, progressShare, progressText, rangeText, trialName, trialSeries } from './text'
 import { TrialStatusBadge, useDeleteTrial } from './Trials'
 
 const positive = (text: string | null | undefined): number | null => {
@@ -189,9 +189,11 @@ function SideBySide({ trials }: { trials: readonly [TrialDetail, TrialDetail] })
     ...trials.map((trial) => ({ id: String(trial.id), header: `Trial ${trial.id}`, align: 'right' as const, cell: (row: (typeof ROWS)[number]) => row.cell(trial) })),
   ]
   const sentence = comparisonText(trials[0], trials[1])
+  const differences = differencesText(trials[0], trials[1])
   return (
     <div className="flex flex-col gap-4">
       {sentence ? <p className="text-sm">{sentence}</p> : null}
+      {differences ? <Callout tone="warning">{differences}</Callout> : null}
       <DataTable caption="The two trials side by side" columns={columns} rows={ROWS} rowKey={(row) => row.label} />
       <TimeSeriesChart title="Both trials over the same days" description="Change since the start. Strong: the median of the repetitions. Thin: the lowest and the highest value of each day." series={series} formatValue={percent} baseline={0} height={300} />
     </div>
