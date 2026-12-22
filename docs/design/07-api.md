@@ -113,12 +113,13 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /accounts` · `POST /accounts` · `GET/PATCH/DELETE /accounts/{id}` | paper accounts; the detail includes cash, equity, buying power, margin state and P&L |
 | `POST /accounts/{id}/reset` · `POST /accounts/{id}/cash` | start over; deposit or withdraw virtual cash |
 | `GET /accounts/{id}/positions` · `POST /accounts/{id}/positions/{symbol}/close` | positions; flatten one |
-| `POST /accounts/{id}/orders/preview` | validate and estimate cost, fees and buying-power effect without submitting |
+| `POST /accounts/{id}/orders/preview` | validate and estimate cost, fees and buying-power effect without submitting. `position_limit`: what the largest position of a competition leaves. `remarks`: facts about the account that bear on the order (`03-simulator.md` §9), none when the preference `order_remarks` in `settings` of `PATCH /auth/me` is `false` |
 | `POST /accounts/{id}/orders` | submit an order (optionally with bracket legs) |
 | `GET /accounts/{id}/orders` · `GET /accounts/{id}/orders/{order_id}` | list (`status=open\|closed\|all`, `symbol=`); detail with events and fills |
 | `PATCH /accounts/{id}/orders/{order_id}` · `DELETE /accounts/{id}/orders/{order_id}` · `DELETE /accounts/{id}/orders` | replace; cancel; cancel all |
 | `GET /accounts/{id}/fills` · `/ledger` · `/trades` | executions; cash ledger; round trips |
 | `GET /accounts/{id}/equity?range=` · `GET /accounts/{id}/performance` | equity curve; metrics with benchmark |
+| `GET /accounts/{id}/habits` | how the account trades: largest position, turnover and costs, holding times of winners and losers. Figures from fewer than `minimum` observations are `null` |
 | `GET /leaderboard?period=` | opt-in ranking of live accounts |
 
 ### Competitions
@@ -128,16 +129,17 @@ Rules: `03-simulator.md` §8. Reading needs the scope `read`, everything else `t
 | Method & path | Purpose |
 |---|---|
 | `GET /competitions?mine=` | public ones and the caller's own, newest first |
-| `POST /competitions` | create one: `market` (`live`, `history`, `generated`), window (`start_at`, `end_at` or `start`, `end`), `visibility` and the rules. The answer to a private one holds `join_code`, this once. 409 `competition_limit_reached` |
+| `POST /competitions` | create one: `market` (`live`, `history`, `generated`), window (`start_at`, `end_at` or `start`, `end`), `visibility` and the rules, among them `max_position_pct`, `min_price`, `min_trades` and `rank_by` (`return`, or `excess_return` together with `late_join`). The answer to a private one holds `join_code`, this once. 409 `competition_limit_reached` |
 | `GET/PATCH/DELETE /competitions/{id}` | one competition; name and description, and the window of a live one before its start (409 `window_fixed`); delete (409 `competition_has_members` once others have played) |
 | `POST /competitions/{id}/join` | join a public one, or one's own. 409 `already_member`, `competition_started`, `competition_ended`, `competition_full`, `competition_withdrawn` |
-| `POST /competitions/join` | `{code}`: join a private one. Any code that fits none: 404 `invalid_join_code`. 10 attempts, then one a minute |
+| `POST /competitions/find` · `/competitions/join` | `{code}`: read the rules of a private one without joining; join it. Any code that fits none: 404 `invalid_join_code`. 10 attempts for both together, then one a minute |
 | `POST /competitions/{id}/leave` | before the start the account is deleted, later it is closed |
 | `POST /competitions/{id}/join-code` | a new code, shown once; the old one stops working |
-| `GET /competitions/{id}/standings` | ranking and equity lines for members, the organizer and administrators; at most 60 a minute per user |
+| `GET /competitions/{id}/standings` | ranking (`ranked_by`; `unranked` says why somebody has no rank), difference to the `benchmark` and equity lines for members, the organizer and administrators; at most 60 a minute per user |
 
 Orders of a competition account can additionally be refused with `competition_not_started`, `competition_ended`,
-`competition_symbol_not_allowed` and `competition_automation_not_allowed`. Changing the settings, cash or state of such an account
+`competition_symbol_not_allowed`, `competition_automation_not_allowed`, `competition_price_too_low` and `competition_position_too_large`, whose
+`details` hold the largest quantity that is possible (`max_qty`). Changing the settings, cash or state of such an account
 answers 403 `competition_account`; renaming, extending or deleting the world of a competition 409 `competition_world`.
 
 ### Quant

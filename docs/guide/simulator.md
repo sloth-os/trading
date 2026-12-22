@@ -115,8 +115,8 @@ Nobody else sees them, in a competition neither.
 
 The idea comes from an [experiment at the University of Mainz](https://download.uni-mainz.de/RePEc/pdf/Discussion_Paper_2603.pdf) with 704 students, of whom
 488 finished: a trading game raised their financial knowledge by 0.25 to 0.30 standard deviations, the same game with short messages like these by about
-0.5. It is a single working paper of May 2026 that has not been peer-reviewed, and it measured knowledge, not returns. The authors also report that badges
-and similar game elements lead to more, and more random, trading. There are none here.
+0.5. It is a single working paper of May 2026 that has not been peer-reviewed, and it measured knowledge, not returns. The authors also cite work in which badges
+and similar game elements led to more, and more random, trading. There are none here.
 
 ## How orders fill
 

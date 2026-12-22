@@ -18,7 +18,7 @@ It is one Python process with a web client and an SQLite database.
 ## Features
 
 **Paper trading.** Cash and margin accounts; market, limit, stop, stop-limit and trailing-stop orders; brackets; commissions, slippage,
-interest, dividends and splits; a ledger that adds up to the cent.
+interest, dividends and splits; a ledger that adds up to the cent; short factual remarks in the order ticket, which can be switched off.
 
 ![Order ticket and positions of a paper account](docs/images/trade.png)
 
@@ -40,7 +40,7 @@ OpenAI-compatible or Claude-compatible API. A scripted demo model is built in, s
 ![Report of the analyst with rating, evidence and key levels](docs/images/analysis.png)
 
 **For groups.** Separate users, invitations, quotas, a shared model with a daily allowance, an opt-in leaderboard, competitions on
-equal terms (public or with a join code, live, on real history or on a generated market of their own), a strategy gallery, an administration area, and an HTTP API with scoped tokens.
+equal terms (public or with a join code, live, on real history or on a generated market of their own, with limits on positions and a ranking against the index), a strategy gallery, an administration area, and an HTTP API with scoped tokens.
 
 The screenshots show the generated market and the demo model.
 

@@ -16,7 +16,8 @@ not a catalogue. Nothing was installed or tried out: the comparison rests on doc
    more markets, more statistics and real brokers. It runs user-written Python and needs a database server, a message broker and
    two caches. This platform has no user code to contain, needs one process, and has the replay of history that learners profit from (section 2).
 3. **Behind the education simulators in classroom rules.** They limit the size of a position, forbid very cheap shares, demand a minimum of
-   activity, compare the result with an index and give the teacher a view of the class. Here competitions exist, but not these rules (section 3).
+   activity, compare the result with an index and give the teacher a view of the class. When this was written, competitions here had none of these rules.
+   All but the teacher's view have been built since (sections 3 and 8).
 4. **No study we read shows that a language model beats the market reliably.** The careful ones find that the advantage disappears with
    longer periods, more symbols, or dates after the model was trained. The public contests were too short and too small to
    prove anything, in either direction (section 4).
@@ -88,11 +89,11 @@ this one [I]. We did not find out what the service costs. Investopedia's simulat
 
 | Rule | StockTrak | Stock Market Game contest | TradingView contest | Here |
 |---|---|---|---|---|
-| Largest position | 25 % by default | 20 % | contracts per product | **missing** (agents have a limit, people do not) |
-| No very cheap or illiquid shares | from 3 dollars; order up to 200 % of the day's volume | above 5 dollars and 100 million market value | fixed list | from 1 dollar and 10 % of the average volume, on public accounts |
+| Largest position | 25 % by default | 20 % | contracts per product | optional, 5 to 100 % of the equity (built after this report) |
+| No very cheap or illiquid shares | from 3 dollars; order up to 200 % of the day's volume | above 5 dollars and 100 million market value | fixed list | from 1 dollar and 10 % of the average volume, on public accounts; optional lowest price for a competition (built after this report) |
 | Fixed list of symbols | yes | by type | yes | yes |
-| Minimum activity | not found | 10,000 dollars in each of three asset classes | 3 trading days | **missing** |
-| Score | return, optionally the Sharpe ratio | return compared with the S&P 500 | realized profit | return; drawdown and number of trades beside it |
+| Minimum activity | not found | 10,000 dollars in each of three asset classes | 3 trading days | optional number of filled orders, up to 100 (built after this report) |
+| Score | return, optionally the Sharpe ratio | return compared with the S&P 500 | realized profit | return, or the difference to the benchmark since the member joined; both are shown, with drawdown and number of trades (the difference was built after this report) |
 | No second try | ? | one team per pupil | no reset, one account | one account per member |
 | Reason for each trade | "trading note" required by default | no | no | a note field exists on orders; it cannot be demanded |
 | Bots and models | not found | not found | not found | the organizer allows or forbids each |
@@ -106,7 +107,7 @@ what a beginner should learn [I].
 A [randomized experiment with 704 students](https://download.uni-mainz.de/RePEc/pdf/Discussion_Paper_2603.pdf), of whom 488 finished (working paper, May 2026, not peer-reviewed), says yes [V]. A game of 20 rounds with short lessons raised
 financial knowledge two weeks later by 0.25 to 0.30 standard deviations. The same game with short messages during play, about diversification,
 overtrading, holding on to losers and following the crowd, raised it by about 0.5. The authors also cite work in which badges and other game elements led to
-more, and more random, trading [D]. So the cheap, effective step is a remark at the right moment, not a badge.
+more, and more random, trading [D]. So the cheap, effective step is a remark at the right moment, not a badge. The order ticket has such remarks now (section 8).
 
 ## 4. Language models that analyse or trade
 
@@ -212,13 +213,13 @@ in sections 2 to 4.
 | Model as trader under fixed limits | yes: size, exposure, daily loss, decline, orders, tokens | paper trading by "Mia" | no | yes, with tokens for outside agents | no | no | approval and off switch |
 | Works without any key | yes, with the demo model | not for the assistant | yes | not for AI | not applicable | not applicable | no |
 | Competitions | yes | ? | no | no | yes | yes | no |
-| Classroom tools | no | no | no | no | yes: assignments, reports, teams | ? | no |
+| Classroom tools | rules for competitions, no view for a teacher | no | no | no | yes: assignments, reports, teams | ? | no |
 | Real trading | no, on purpose | yes | yes | yes | no | yes, through brokers | no |
 
 **Ahead**: the replay in which people, bots and models all trade without seeing the future; strategies that cannot harm the server; limits on models that do not
 depend on the model; everything usable offline and without a key; one process to operate.
 
-**Behind**: classroom rules and tools; statistics about repeated and earlier tries; asset classes; intraday bars; any record of how good the models' statements
+**Behind**: tools for a teacher; statistics about repeated and earlier tries; asset classes; intraday bars; any record of how good the models' statements
 were; age and number of users, which find the errors that tests do not [I].
 
 ## 7. What to build next
@@ -229,10 +230,10 @@ subsystem. All judgements in this table are [I]; the reasons are in the sections
 | Rank | Gap | Benefit | Effort | Recommendation |
 |---:|---|---|---|---|
 | 1 | **Repeat an agent and show the spread.** Run the same agent several times over the same replay, each in its own account. Show the median and the range beside the index and a simple rule-based bot | Turns a misleading single curve into evidence; none of the products read here offers it. A second model or prompt can then be compared fairly (section 4) | medium: worlds, accounts and the queue exist; costs tokens, so the number of runs needs a limit and an estimate | **build** |
-| 2 | **Classroom rules for competitions**: largest position, lowest share price, minimum number of trades, score as return above the index | Every organizer studied uses them; without a position limit one lucky bet wins (section 3) | small: all orders pass one function (`competition_rules.py`) and accounts already have a benchmark | **build** |
+| 2 | **Classroom rules for competitions**: largest position, lowest share price, minimum number of trades, score as return above the index | Every organizer studied uses them; without a position limit one lucky bet wins (section 3) | small: all orders pass one function (`competition_rules.py`) and accounts already have a benchmark | **built** (section 8) |
 | 3 | **A scorecard for the analyst**: what the price did after each rating, against the index and against always naming the more frequent direction | Tells users whether the ratings and the "confidence" mean anything (QuantDinger's audit, section 2) | small to medium: a daily task and one page; needs months of reports to say something | **build** |
 | 4 | **Count the tries** per strategy across backtests and optimizations, and show the number in the report | Closes a stated hole in the overfitting warnings (section 2) | small: backtests are stored with their strategy | **build** |
-| 5 | **Remarks at the right moment** in the order ticket and the report: one position too large, many trades and their cost, winners sold and losers kept | The best supported idea in this report: about twice the learning effect in a controlled experiment (section 3) | small to medium; must be quiet and possible to switch off | **build** |
+| 5 | **Remarks at the right moment** in the order ticket and the report: one position too large, many trades and their cost, winners sold and losers kept | The best supported idea in this report: about twice the learning effect in a controlled experiment (section 3) | small to medium; must be quiet and possible to switch off | **built** (section 8) |
 | 6 | **Training date of a model** as a field of the provider; replays are marked "known to the model" or "after its training" | Makes the warning precise and shows which replays count (section 4) | small; the date has to be entered by hand, since the protocols do not report it | **build** |
 | 7 | **Groups with a leader** who sees members' trades and notes, and can export them | Necessary for real use in a class; a trade note exists already | medium to large: a new role touches every access rule, and privacy needs care | **maybe later**, when a teacher asks |
 | 8 | **Model budgets in money**, per month and per group, with a price per model | Fairer than tokens on a shared provider (section 5) | medium; prices change and must be maintained | **maybe later**; LiteLLM in front does it today |
@@ -249,9 +250,11 @@ One decision costs nothing and matters more than any row above: **choose a licen
 | Lesson | Change |
 |---|---|
 | One run is one sample, and a gain needs a comparison | The notice in the form of an agent for a replay world and on the agent's page now says so; the [AI guide](../guide/ai.md#agents) explains how to repeat a run |
+| Organizers limit positions, demand activity and compare with an index | A competition can have a largest position, a lowest share price, a minimum number of trades and a ranking by the difference to the benchmark; the standings always show the difference ([simulator](../design/03-simulator.md#competitions)) |
+| Short messages during play teach more than the game alone, badges do harm | One factual remark at a time in the order ticket, possible to switch off, and a section *Habits* on the performance page; no game elements ([simulator](../design/03-simulator.md#9-remarks-and-habits)). Whether they help the users of this platform has not been measured |
 | Telling a model to forget does not help; a period after its training does | One sentence in the same guide |
 
-No default was changed. The present ones agree with the evidence: agents *propose* until their owner decides otherwise, borrowing and short selling are
+No default of the limits for agents was changed. The present ones agree with the evidence: agents *propose* until their owner decides otherwise, borrowing and short selling are
 off for them, and daily loss, decline and number of orders are limited. The minimum interval of five minutes for a live agent is generous.
 Frequent trading was one of the ways in which model strategies [lost money](https://arxiv.org/html/2505.07078v5) [V], but the limit of 20 orders a day already contains it [I].
 

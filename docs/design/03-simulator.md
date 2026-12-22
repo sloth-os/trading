@@ -372,7 +372,7 @@ its working orders on request.
 ### Competitions
 
 A competition is a game among users of one installation: everybody starts with the same simulated cash in the same market
-and is ranked by the return on it. `app.sim.competitions` is the service, `app.sim.competition_rules` the rules,
+and is ranked by the return on it, or by its difference to the benchmark. `app.sim.competitions` is the service, `app.sim.competition_rules` the rules,
 `app.sim.competition_clock` the start and the end, `app.sim.standings` the ranking.
 
 **Markets.**
@@ -401,16 +401,33 @@ reaches the last session. Outside the window every order is refused with `compet
 source.
 
 **Rules.** Fixed at creation, equal for all: starting cash, account type, account settings (costs, shorting, margin, limits),
-an optional list of at most 50 symbols, whether bots may trade, whether AI agents may trade, whether one can join after the start.
-The function `competition_rules.refusal` is the only place that applies them. Submission, preview, replacement and closing a position ask it, for
+an optional list of at most 50 symbols, whether bots may trade, whether AI agents may trade, whether one can join after the start,
+and four optional rules on positions and ranking (below). They can be read before joining: on the page of a public competition, and with the
+join code for a private one. The module `competition_rules` is the only place that applies them to orders. Submission, preview, replacement and closing a position ask it, for
 orders by hand, approved proposals of the copilot, bots, agents and API tokens. An order sent with an API token counts as a bot's order, an approved
 proposal as the user's own. A bot or agent whose kind is not allowed cannot be attached to the account either. The liquidity guard
 is always on in live competitions. Competition accounts take no deposits, withdrawals or resets, their settings are fixed,
 they are not on the global leaderboard, and they are closed by leaving or by the end, not by hand.
 
+**Largest position and lowest price.** `competition_rules.order_limit` judges an order inside the account guard, on the state it is
+going to change, so that two orders at the same moment cannot pass together.
+
+* *Largest position* (5 to 100 % of the equity). Counted is the absolute value of the position that would result if this order and every working
+  order on the same side were filled, each at the highest price at which it can be expected to fill. An order beyond that is refused with
+  `competition_position_too_large` and the largest quantity that is still possible; it is not cut, whoever sends it. The preview names this
+  quantity before the order is sent (`position_limit`). A position that has grown beyond the limit through its price is not cut either, but
+  cannot be enlarged.
+* An order that only reduces the position is always accepted. If it could open a position beyond the limit because a working stop or target closes the
+  position first, it is accepted as a *reduce-only* order. Only if other working sales already amount to more than the position and the limit
+  together is a reduce-only order refused as well; canceling one of them helps.
+* An order that crosses zero is judged by the position on the other side.
+* *Lowest share price* (up to 10,000). Below it no position can be opened or enlarged (`competition_price_too_low`), but any can be closed. Coins are exempt, because
+  the price of one coin says nothing about its liquidity.
+* Replacing an order is judged like a new one, without the order that is replaced. Splits, liquidations and the exits of a bracket are not orders of a member and are not judged.
+
 **Joining.** Public competitions are listed for every user. A private one is invisible (404) to everybody but its members, its
 organizer and administrators, and needs a join code: 16 characters, 79 random bits, shown once to the organizer, stored as a SHA-256 hash
-only, renewable (the old one stops working at once), entered without regard to case, spaces and dashes, limited to 10 attempts and then one a minute per user.
+only, renewable (the old one stops working at once), entered without regard to case, spaces and dashes, limited to 10 attempts and then one a minute per user, whether they read the rules or join.
 A wrong code always gets the same answer (`invalid_join_code`), whatever competitions exist. The code is looked up by its hash, so
 the time of the answer says nothing about how much of a guess was right. A member has one account in it. The organizer does not
 take part automatically; they join like others, without a code.
@@ -422,10 +439,23 @@ competition, but not join it again.
 **Limits.** Five competitions that have not ended per organizer (`SQ_MAX_COMPETITIONS_PER_USER`) and 100 members each
 (`SQ_MAX_COMPETITION_MEMBERS`). Competition accounts and worlds do not count against the user's limits for private ones.
 
-**Standings.** Rank, display name, equity, return on the starting cash, maximum drawdown between session closes, and the number of
-orders that were executed at least in part. Equal returns share a rank. Members, the organizer and administrators see them; nobody sees the
+**Standings.** Rank, display name, equity, return on the starting cash, the difference to the benchmark, maximum drawdown between session
+closes, and the number of orders that were executed at least in part. Equal results share a rank. With a *minimum number of trades* (up to 100 such
+orders), members below it are listed after all others, without a rank and with the number they miss; the notice of the end tells them why. Members, the organizer and administrators see them; nobody sees the
 positions, orders or accounts of others. The five leaders' equity lines and the reader's own are part
 of the answer. Standings are computed at most once in ten seconds per competition, or when its clock has moved.
+
+**Difference to the benchmark.** The member's return less the return of the world's benchmark (dividends reinvested) since the member's own start: the
+start of the competition, or the moment of joining for those who came later. The organizer can rank by it, but only where joining after the start is
+allowed: otherwise all members have the same start, and the order is that of the return. A member who has withdrawn has no such figure.
+
+* In a replay the starts are session closes and follow from the first snapshots. In a live competition the start, later joiners and the end are
+  noted as a session and the movement since its close (`app.sim.benchmark_since`, stored in the `rules` document under `benchmark`), so that a
+  later split or restated history does not falsify them.
+* If the server was off at a start inside a session, the last close before it stands in for the price of the moment.
+* While the benchmark has no price for one of the ranked members, the standings rank by return and say so; the final standings wait for it as they do for
+  other closing prices.
+* Competitions created before these rules existed have none of them.
 
 **The end.** In this order, each step one transaction: the closing prices are determined and stored; every account's working orders are canceled
 (`competition_ended`), its last value is recorded and it is closed; the final standings are stored together with the status `finished`.
@@ -444,7 +474,48 @@ competition with the account; in final standings the result stays and the name i
 **Notices.** Members are told when the competition starts, ends (with their own place) or is deleted. A notice is sent after the
 change is stored, once and without a guarantee: when the server stops in between, it is lost, the change is not.
 
-## 9. Concurrency and failure behaviour
+## 9. Remarks and habits
+
+In one experiment with students, short messages at the moment of a decision taught more than the game alone; other work found that game elements lead to more
+and more random trading ([prior art](../research/02-prior-art.md#does-a-simulator-teach-anything)). The platform therefore states facts and
+has no badges, points or praise. Remarks and habits belong to the user's own accounts; nobody else sees them, not in a competition either.
+
+### Remarks in the preview of an order
+
+`app.sim.remarks` is pure over the account state after the accepted order, the prices visible in the world, and the newest executions. In a replay
+world it therefore knows nothing later than the clock. It returns typed facts with their figures, the most relevant first; the client writes the
+sentence. A remark never refuses, delays or changes an order. Only the preview for the user asks for them, not the tools of the models or bots, and an order that would be refused
+gets none.
+
+| Order | Remark | Shown when | Why this threshold |
+|---:|---|---|---|
+| 1 | the order would make one symbol X % of the account | the order enlarges the position, and with the working orders of its side it is worth more than 20 % of the equity (single share or coin, leveraged or inverse fund) or 40 % (other fund) | 20 to 25 % is what organizers of learning games set as the largest position. A sector or bond fund spreads the risk of a single issuer, but not that of its theme |
+| 2 | the order enlarges a position at a loss | the price is at least 5 % on the wrong side of the average cost | less is the noise of a few days |
+| 3 | a winner is sold while a loser has been held much longer | the position is reduced at a gain of at least 5 %, and another one at a loss of at least 5 % has been held for at least 28 days and three times as long | both must be clear, or the remark would come at every sale |
+| 4 | many round trips and their cost | at least 10 round trips closed and 20 executions in the last 20 sessions, and costs above zero | one round trip every second session; the percentage then rests on at least 20 executions |
+
+* **Whole-market funds are never remarked by size.** Holding one of them is what diversification means. They are a fixed list in the module (total-market,
+  large-index and broad bond funds such as `VTI`, `SPY`, `VT`, `BND`, and `SYN-MKTX`): the data sources do not say what a fund holds. A fund that is not in the list
+  counts as an ordinary fund. Leveraged and inverse funds are recognized by their name.
+* Costs are commissions and the configured slippage of all orders but limit orders, relative to the present equity.
+* The database does a bounded amount of work: one indexed row tells whether there were 20 executions in the 20 sessions; only then are the newest executions read, at
+  most 1,000. If there were more, the figures are lower bounds and say *at least*.
+* The client shows one remark: the most relevant one that was not shown for this symbol and account on the same calendar day (of the user's clock; the fourth kind once a day
+  per account). It remembers that in the browser. The remark stays while the same order is being changed.
+* Preference `order_remarks` in the user's settings, on by default. It can be switched off in the remark itself and in the settings; then the server computes none.
+
+### Habits on the performance page
+
+`app.sim.habits` measures the newest 5,000 executions of an account: the largest position now, the value bought and sold, commissions and slippage, turnover (value traded relative to the average
+equity at session closes), the median holding time of winners and of losers, and the share of winners and of losers that was closed
+(closed out of closed and open ones). A winner is a round trip with a gain after commissions, or an open position above its cost.
+
+* Counts and sums are always given. Everything else needs 20 closed round trips, and a share also 20 winners or losers respectively; the
+  page shows a dash with the reason.
+* Round trips are rebuilt from the executions as in the list of round trips: partial fills belong to one trip, splits are applied, an execution that crosses zero ends one trip and begins
+  another. If the history is cut at 5,000, a trip that began before the cut is left out instead of being counted with half of its fills.
+
+## 10. Concurrency and failure behaviour
 
 * Every account mutation runs inside the account guard (in-process lock + one short write transaction).
   Matching never performs I/O: quotes or bars are loaded first, then the guard is taken.
@@ -459,7 +530,7 @@ change is stored, once and without a guarantee: when the server stops in between
 * A replay step is atomic per account and records the cursor last; after a crash the step is repeated only for
   accounts that have not yet processed that bar (`accounts.last_bar_ts`).
 
-## 10. Known limitations
+## 11. Known limitations
 
 * Quotes from public sources can be delayed and usually lack real bid/ask sizes; the simulator assumes
   unlimited liquidity at the quoted price unless participation limits are enabled.
@@ -468,5 +539,6 @@ change is stored, once and without a guarantee: when the server stops in between
   see coming. On an installation that runs on generated data only, the live market and "real history" are generated from the server's
   configuration: whoever knows it can compute coming prices, so only the generated market of a competition is safe there. Backtests use the
   installation's data and never a competition's generated market.
+* A whole-market fund that is missing in the list of §9 is remarked like a sector fund. The largest position of a competition is measured per symbol: two funds on the same index are two positions.
 * Not modelled: options and futures, extended-hours trading, settlement cycles, intraday margin rules, regulatory fees on sales, hard-
   to-borrow lists, trading halts and limit-up/limit-down bands, taxes, mergers and spin-offs.
