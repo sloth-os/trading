@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -111,3 +112,50 @@ async def test_the_actions_of_generated_bars_do_not_count_as_checked(
     source.dividend_list = [ActionData("KO", date(2026, 11, 30), "dividend", 0.51, "one")]
     assert await service._decide_again(True)
     assert [action.value for action in await service.actions("KO")] == [0.51]
+
+
+async def test_a_generated_previous_close_is_not_kept_for_the_real_quotes(
+    build: Build, clock: FakeClock, source: FakeProvider
+) -> None:
+    """The change happens while the previous close of a generated quote is being read."""
+    service = await generated(build, clock, source)
+    await service.bars("KO", limit=5)
+    gate, reached, read = asyncio.Event(), asyncio.Event(), service._store.read_bars
+    generated_quote = (await service.quotes(["KO"]))["KO"]
+    service._prev_close.clear()
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        bars = await read(*args, **kwargs)
+        reached.set()
+        await gate.wait()
+        return bars
+
+    service._store.read_bars = slow
+    instrument = await service.resolve("KO")
+    late = asyncio.create_task(service._ingest_quotes([(instrument, replace(generated_quote, prev_close=None))]))
+    await reached.wait()
+    del source.errors["quotes"]
+    assert await service._decide_again(True)
+    gate.set()
+    await late
+    assert service._prev_close.get("KO") is None
+
+
+async def test_the_change_is_told_although_the_stored_data_could_not_be_read(
+    build: Build, clock: FakeClock, source: FakeProvider
+) -> None:
+    """Accounts, bots and clients act on the mode: they have to hear of it whatever else fails."""
+    service = await generated(build, clock, source)
+    told: list[str] = []
+
+    async def listener() -> None:
+        told.append(service.mode)
+
+    async def locked(*_args: Any) -> None:
+        raise OSError("database is locked")
+
+    service.add_mode_listener(listener)
+    service._store.name_stand_ins = locked
+    del source.errors["quotes"]
+    assert await service._decide_again(True)
+    assert told == ["live"]

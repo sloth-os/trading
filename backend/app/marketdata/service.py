@@ -811,7 +811,7 @@ class MarketDataService:
             return False
         logger.info("market data mode changed from %s to %s (%s)", before, self.mode, self._mode_reason)
         self._real_prices_available = False
-        await self._read_stored()
+        await self._read_stored_quietly()
         if self._settings.market_poller_enabled:
             self._spawn(self._seed_quietly(), "marketdata:universe")
         self.preload(self._ahead)
@@ -839,10 +839,7 @@ class MarketDataService:
                 logger.exception("could not decide between real and generated prices; trying again")
                 await asyncio.sleep(_DECISION_RETRY)
         if self._started:
-            try:
-                await self._read_stored()
-            except Exception:
-                logger.exception("could not read the stored market data")
+            await self._read_stored_quietly()
 
     def _set_mode(self, mode: str) -> None:
         if mode == self._mode:
@@ -1132,6 +1129,13 @@ class MarketDataService:
         if self.mode != MODE_HYBRID:
             await self._store.name_stand_ins(synthetic.STAND_IN_LABEL if self.mode == MODE_SYNTHETIC else "")
         await self._warm_quotes()
+
+    async def _read_stored_quietly(self) -> None:
+        """The mode is decided and has to be made known whether or not the stored data can be read."""
+        try:
+            await self._read_stored()
+        except Exception:
+            logger.exception("could not read the stored market data")
 
     async def _warm_quotes(self) -> None:
         delayed = {provider.name: provider.delayed for provider in self._providers}
@@ -2339,6 +2343,8 @@ class MarketDataService:
             return cached[1]
         if cached is None or cached[0] != day:
             value = await self._stored_close_before(instrument, quote, day)
+            if not self._kind_fits(instrument.symbol, quote.source):
+                return None  # the mode changed meanwhile: neither the quote nor its previous close is of use
             self._prev_close[instrument.symbol] = (day, value)
             if value is not None:
                 return value
