@@ -11,7 +11,16 @@ from app.db.models.ai import (
     ChatThread,
     TradeProposal,
 )
-from app.db.models.identity import ApiToken, AppSetting, AuditLog, AuthSession, Invite, Notification, User
+from app.db.models.identity import (
+    ApiToken,
+    AppSetting,
+    AuditLog,
+    AuthSession,
+    Invite,
+    KnownBrowser,
+    Notification,
+    User,
+)
 from app.db.models.jobs import Job, SchedulerLease
 from app.db.models.llm import LLMProvider, LLMUsage
 from app.db.models.market import (
@@ -80,6 +89,7 @@ __all__ = [
     "Instrument",
     "Invite",
     "Job",
+    "KnownBrowser",
     "LLMProvider",
     "LLMUsage",
     "NewsItem",

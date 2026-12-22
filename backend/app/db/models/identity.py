@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.clock import utcnow
@@ -27,8 +27,13 @@ class User(Base, TimestampMixin):
     settings: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     #: Daily token allowance on shared system providers; NULL = application default.
     llm_daily_token_limit: Mapped[int | None] = mapped_column(Integer)
+    #: Wrong passwords in this round, the number of rounds that ended in a lock, and the lock itself. They concern
+    #: browsers that never signed in to the account; the others count for themselves (:class:`KnownBrowser`).
     failed_logins: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lock_rounds: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    #: Failed sign-ins from anywhere since the last successful one, which tells the user about them.
+    failed_since_login: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     #: Set when the password was reset: until the user chooses a new one, their session can do nothing else.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     #: End of validity of the temporary password; NULL when the password is the user's own.
@@ -49,6 +54,25 @@ class AuthSession(Base, CreatedMixin):
     ip: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     user_agent: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    #: The :class:`KnownBrowser` it was started in. Its row may be gone by now; ids are never used again.
+    browser_id: Mapped[int | None] = mapped_column(PK)
+
+
+class KnownBrowser(Base, CreatedMixin):
+    """A browser in which the user has signed in before. It has a lock of its own for wrong passwords, so that nobody
+    else can keep the user out of it. Users who share a browser share the value of its cookie, not the row."""
+
+    __tablename__ = "known_browsers"
+    __table_args__ = (UniqueConstraint("token_hash", "user_id"),)
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lock_rounds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    #: The last sign-in in this browser.
+    last_used_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
 
 
 class ApiToken(Base, CreatedMixin):

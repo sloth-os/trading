@@ -63,6 +63,7 @@ Constraints and indexes: index (`user_id`, `ts`).
 | `ip` | String(64) | no |  |
 | `user_agent` | String(255) | no |  |
 | `revoked_at` | UTCDateTime | yes |  |
+| `browser_id` | BigInteger | yes |  |
 | `created_at` | UTCDateTime | no |  |
 
 Constraints and indexes: unique (`token_hash`).
@@ -82,6 +83,24 @@ Constraints and indexes: unique (`token_hash`).
 | `created_at` | UTCDateTime | no |  |
 
 Constraints and indexes: unique (`code_hash`).
+
+### `known_browsers`
+
+A browser in which the user has signed in before. It has a lock of its own for wrong passwords, so that nobody
+else can keep the user out of it. Users who share a browser share the value of its cookie, not the row.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | BigInteger | no | primary key |
+| `user_id` | BigInteger | no | → `users.id`, on delete cascade; indexed |
+| `token_hash` | String(64) | no |  |
+| `failed_logins` | Integer | no |  |
+| `lock_rounds` | Integer | no |  |
+| `locked_until` | UTCDateTime | yes |  |
+| `last_used_at` | UTCDateTime | no |  |
+| `created_at` | UTCDateTime | no |  |
+
+Constraints and indexes: unique (`token_hash`, `user_id`).
 
 ### `notifications`
 
@@ -114,7 +133,9 @@ Constraints and indexes: index (`user_id`, `id`).
 | `settings` | JSON | no |  |
 | `llm_daily_token_limit` | Integer | yes |  |
 | `failed_logins` | Integer | no |  |
+| `lock_rounds` | Integer | no |  |
 | `locked_until` | UTCDateTime | yes |  |
+| `failed_since_login` | Integer | no |  |
 | `must_change_password` | Boolean | no |  |
 | `temporary_password_expires_at` | UTCDateTime | yes |  |
 | `last_login_at` | UTCDateTime | yes |  |

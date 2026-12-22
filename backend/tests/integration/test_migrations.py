@@ -182,6 +182,47 @@ async def test_agent_trials_come_and_go_without_touching_other_accounts(settings
         await database.dispose()
 
 
+async def test_known_browsers_come_and_go_without_touching_users_and_sessions(settings: Settings) -> None:
+    def undo(connection: Connection) -> None:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        config = alembic_config()
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0005")
+
+    session_columns = "id, user_id, token_hash, csrf_token"
+    database = make_database(settings)
+    try:
+        await upgrade_database(database, "0005")
+        async with database.write_session() as session:
+            await session.execute(_INSERT_USER_AT_0001, {"username": "first"})
+            await session.execute(
+                text(
+                    "INSERT INTO auth_sessions (user_id, token_hash, csrf_token, expires_at, absolute_expires_at,"
+                    " last_seen_at, ip, user_agent, created_at) VALUES (1, 'hash', 'csrf', :ts, :ts, :ts, '', '', :ts)"
+                ),
+                {"ts": "2026-12-18 00:00:00.000000"},
+            )
+        await upgrade_database(database)
+        async with database.write_session() as session:
+            user = (await session.scalars(select(models.User))).one()
+            assert (user.username, user.lock_rounds, user.failed_since_login) == ("first", 0, 0)
+            assert (await session.scalars(select(models.AuthSession.browser_id))).all() == [None]
+            session.add(models.KnownBrowser(user_id=1, token_hash="browser"))
+
+        engine = create_async_engine(database.url, poolclass=NullPool)
+        async with engine.connect() as connection:
+            await connection.run_sync(undo)
+            await connection.commit()
+        await engine.dispose()
+        async with database.read_engine.connect() as connection:
+            rows = await connection.execute(text(f"SELECT {session_columns} FROM auth_sessions"))
+            assert [tuple(row) for row in rows] == [(1, 1, "hash", "csrf")]
+            assert (await connection.execute(text("SELECT username FROM users"))).scalars().all() == ["first"]
+        assert await upgrade_database(database) is True
+    finally:
+        await database.dispose()
+
+
 async def test_upgrade_is_idempotent(settings: Settings) -> None:
     database = make_database(settings)
     try:
