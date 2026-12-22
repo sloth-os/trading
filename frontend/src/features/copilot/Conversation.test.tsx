@@ -1,0 +1,89 @@
+/** The hand-over from the live turn to the stored history. */
+import { act, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { StaticSelectionProvider } from '@/app/selection'
+import { renderRoutes } from '@/test/render'
+
+import { Conversation } from './Conversation'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const AT = '2026-12-18T10:00:00Z'
+const row = (seq: number, role: string, text: string) => ({ id: seq, seq, role, text, parts: role === 'user' ? [] : [{ type: 'text', text }], stop_reason: role === 'user' ? '' : 'end_turn', error: '', usage: {}, created_at: AT })
+const thread = { id: 9, title: '', archived: false, compacted: false, context: { world_id: 1, account_id: null, symbol: null, strategy_id: null }, created_at: AT, updated_at: AT, model: 'demo', provider_id: null, summary: '', summary_upto_seq: 0, trade_permission: 'propose' }
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+/** The turn is streamed while the first load of the thread is open; `reload` answers every load of the thread after the first, which ends with `finishFirstLoad`. */
+function stubServer(reload: () => Response) {
+  let loads = 0
+  let finishFirstLoad: (response: Response) => void = () => undefined
+  const firstLoad = new Promise<Response>((resolve) => {
+    finishFirstLoad = resolve
+  })
+  let firstLoadStarted: () => void = () => undefined
+  const loading = new Promise<void>((resolve) => {
+    firstLoadStarted = resolve
+  })
+  const sse = [
+    ['message.start', { message_id: 2, provider: { id: null, name: 'Demo', demo: true }, model: 'demo' }],
+    ['text.delta', { text: 'I prepared a proposal.' }],
+    ['message.end', { stop_reason: 'end_turn', model: 'demo' }],
+  ]
+    .map(([event, data]) => `event: ${String(event)}\ndata: ${JSON.stringify(data)}\n\n`)
+    .join('')
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input)
+    const method = input instanceof Request ? input.method : (init?.method ?? 'GET')
+    if (url.includes('/chat/threads/9/messages')) {
+      await loading
+      return new Response(sse, { headers: { 'content-type': 'text/event-stream' } })
+    }
+    if (url.includes('/chat/threads/9')) {
+      loads += 1
+      firstLoadStarted()
+      return loads === 1 ? firstLoad : reload()
+    }
+    if (url.includes('/chat/threads') && method === 'POST') return json(thread, 201)
+    if (url.includes('/llm/')) return json([])
+    return json({ items: [], next_cursor: null })
+  })
+  return { loads: () => loads, finishFirstLoad: () => finishFirstLoad(json({ ...thread, messages: [row(1, 'user', 'Buy 10 AAPL')] })) }
+}
+
+async function sendFirstMessage() {
+  const user = userEvent.setup()
+  renderRoutes([
+    {
+      path: '/',
+      element: (
+        <StaticSelectionProvider value={{}}>
+          <Conversation threadId={null} onThreadCreated={() => undefined} />
+        </StaticSelectionProvider>
+      ),
+    },
+  ])
+  await user.type(screen.getByLabelText('Message to the copilot'), 'Buy 10 AAPL{Enter}')
+}
+
+it('loads the finished turn even when the first load of the new thread was still running at its end', async () => {
+  const server = stubServer(() => json({ ...thread, messages: [row(1, 'user', 'Buy 10 AAPL'), row(2, 'assistant', 'I prepared a proposal.')] }))
+  await sendFirstMessage()
+  await waitFor(() => expect(server.loads()).toBe(2))
+  // The stale load (only the user's message) arrives last and must not win.
+  await act(async () => server.finishFirstLoad())
+  await waitFor(() => expect(screen.queryByTestId('live-turn')).not.toBeInTheDocument())
+  expect(screen.getByText('I prepared a proposal.')).toBeInTheDocument()
+  expect(screen.getAllByText('Buy 10 AAPL', { selector: 'p' })).toHaveLength(1)
+})
+
+it('keeps the live answer while the stored history holds only the message of the user', async () => {
+  const server = stubServer(() => json({ ...thread, messages: [row(1, 'user', 'Buy 10 AAPL')] }))
+  await sendFirstMessage()
+  await waitFor(() => expect(server.loads()).toBe(2))
+  await act(async () => server.finishFirstLoad())
+  expect(await screen.findByText('I prepared a proposal.')).toBeInTheDocument()
+  expect(screen.getByTestId('live-turn')).toBeInTheDocument()
+  expect(screen.getAllByText('Buy 10 AAPL', { selector: 'p' })).toHaveLength(1)
+})

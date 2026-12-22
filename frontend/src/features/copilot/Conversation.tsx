@@ -130,7 +130,9 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
   const detail = thread.data
   const messages = detail?.messages
   const lastSeq = useMemo(() => (messages ?? []).reduce((max, message) => Math.max(max, message.seq), 0), [messages])
-  const caughtUp = !liveHere || (!active && baseSeq !== null && lastSeq > baseSeq)
+  // The history replaces the live turn only when it was reloaded after the end and holds an answer: a history
+  // with just the user's message (loaded mid-turn, or a turn that failed early) must not hide the live turn.
+  const caughtUp = !liveHere || (!active && turn.settled && baseSeq !== null && (messages ?? []).some((message) => message.role !== 'user' && message.seq > baseSeq))
   const entries = useMemo(() => historyEntries((messages ?? []).filter((message) => caughtUp || baseSeq === null || message.seq <= baseSeq)), [messages, caughtUp, baseSeq])
   const showLive = liveHere && !caughtUp
 
@@ -241,9 +243,9 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
         }}
         className={cn('flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto', compact ? 'p-3' : 'p-4')}
       >
-        {threadId !== null && thread.isPending ? (
+        {threadId !== null && thread.isPending && !showLive ? (
           <SkeletonText lines={4} />
-        ) : thread.error ? (
+        ) : thread.error && !showLive ? (
           notFound ? (
             <Callout tone="warning" title="This conversation does not exist">
               It may have been deleted. Start a new one.
