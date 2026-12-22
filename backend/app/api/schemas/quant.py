@@ -11,8 +11,9 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from app.api.schemas.common import ApiModel, RequestModel, UtcDateTime
+from app.api.schemas.common import ApiModel, DailyRatio, RequestModel, UtcDateTime
 from app.db.models.quant import Optimization
+from app.quant.metrics import MIN_RATIO_RETURNS
 from app.quant.spec import BacktestConfig, OptimizationConfig
 from app.workbench.optimizations import WALK_FORWARD_REPORT
 
@@ -196,8 +197,10 @@ class BacktestOut(ApiModel):
     status: RunStatus
     #: Completed fraction in ``[0, 1]``.
     progress: float
-    #: Performance figures; empty until the backtest is done.
-    metrics: dict[str, Any]
+    metrics: dict[str, Any] = Field(
+        description="Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns "
+        f"and the comparison with the benchmark are null below {MIN_RATIO_RETURNS} daily returns."
+    )
     error: str
     job_id: int | None
     created_at: UtcDateTime
@@ -268,10 +271,10 @@ class SampleStatsOut(ApiModel):
 
     total_return: float | None
     cagr: float | None
-    volatility: float | None
-    sharpe: float | None
-    sortino: float | None
-    calmar: float | None
+    volatility: DailyRatio
+    sharpe: DailyRatio
+    sortino: DailyRatio
+    calmar: DailyRatio
     profit_factor: float | None
     max_drawdown: float
     trades: int

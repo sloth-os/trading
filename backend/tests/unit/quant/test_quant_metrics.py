@@ -17,15 +17,45 @@ TS = [0, 100 * DAY, 200 * DAY, int(730.5 * DAY)]  # exactly two years of 365.25 
 def test_return_and_risk_ratios():
     returns = m.simple_returns(EQUITY)
     assert list(returns) == pytest.approx([0.1, -0.1, 0.1])
-    # mean = 0.1 / 3; sample variance = (2 * 0.0667^2 + 0.1333^2) / 2 = 0.013333 -> std = 0.115470
     assert m.total_return(EQUITY) == pytest.approx(0.089)
     assert m.cagr(EQUITY, TS) == pytest.approx(math.sqrt(1.089) - 1)
-    assert m.volatility(returns, 252) == pytest.approx(0.115470 * math.sqrt(252), rel=1e-5)
-    assert m.sharpe_ratio(returns, 252) == pytest.approx(0.033333 / 0.115470 * math.sqrt(252), rel=1e-4)
+    # Seven times the same three returns, because a ratio needs at least 20 of them.
+    returns = np.tile(returns, 7)
+    # mean = 0.1 / 3; sample variance = 7 * (2 * 0.0667^2 + 0.1333^2) / 20 = 0.0093333 -> std = 0.0966092
+    assert m.volatility(returns, 252) == pytest.approx(0.0966092 * math.sqrt(252), rel=1e-5)
+    assert m.sharpe_ratio(returns, 252) == pytest.approx(0.033333 / 0.0966092 * math.sqrt(252), rel=1e-4)
     # With rf = 2.52 % a year the per-bar excess mean is 0.033333 - 0.0001.
-    assert m.sharpe_ratio(returns, 252, 0.0252) == pytest.approx(0.033233 / 0.115470 * math.sqrt(252), rel=1e-4)
+    assert m.sharpe_ratio(returns, 252, 0.0252) == pytest.approx(0.033233 / 0.0966092 * math.sqrt(252), rel=1e-4)
     # Downside deviation = sqrt((0 + 0.01 + 0) / 3) = 0.057735
     assert m.sortino_ratio(returns, 252) == pytest.approx(0.033333 / 0.057735 * math.sqrt(252), rel=1e-4)
+
+
+def test_ratios_need_twenty_returns():
+    rng = np.random.default_rng(11)
+    returns, bench = rng.normal(0.001, 0.01, 20), rng.normal(0.0, 0.01, 20)
+    ratios = (
+        lambda n: m.volatility(returns[:n], 252),
+        lambda n: m.sharpe_ratio(returns[:n], 252),
+        lambda n: m.sortino_ratio(returns[:n], 252),
+        lambda n: m.probabilistic_sharpe_ratio(returns[:n]),
+        lambda n: m.deflated_sharpe_ratio(returns[:n], 10, 0.01),
+        lambda n: m.benchmark_statistics(returns[:n], bench[:n], 252).beta,
+        lambda n: m.benchmark_statistics(returns[:n], bench[:n], 252).information_ratio,
+    )
+    assert all(ratio(19) is None for ratio in ratios)
+    assert all(ratio(20) is not None for ratio in ratios)
+
+    def block(count: int) -> m.Metrics:
+        equity = 100 * np.cumprod(np.concatenate(([1.0], 1 + returns[:count])))
+        index = 100 * np.cumprod(np.concatenate(([1.0], 1 + bench[:count])))
+        return m.compute_metrics([day * DAY for day in range(count + 1)], equity, benchmark=index)
+
+    withheld = ("volatility", "sharpe", "sortino", "calmar", "psr", "beta", "alpha", "correlation", "tracking_error")
+    short, enough = block(19), block(20)
+    assert [getattr(short, name) for name in withheld] == [None] * len(withheld)
+    assert None not in [getattr(enough, name) for name in withheld]
+    # What needs no distribution is still reported: a return, a decline, counts.
+    assert short.total_return is not None and short.benchmark_return is not None and short.max_drawdown < 0
 
 
 def test_drawdown_depth_and_time_under_water():
@@ -40,9 +70,9 @@ def test_drawdown_depth_and_time_under_water():
 
 
 def test_undefined_metrics_are_none_not_nan():
-    flat = [100.0, 100.0, 100.0]
+    flat = [100.0] * 30
     assert m.sharpe_ratio(m.simple_returns(flat), 252) is None
-    assert m.sortino_ratio([0.01, 0.02], 252) is None  # no downside
+    assert m.sortino_ratio([0.01, 0.02] * 10, 252) is None  # no downside
     assert m.cagr([100.0], [0]) is None
     assert m.calmar_ratio(0.1, 0.0) is None
     assert m.probabilistic_sharpe_ratio([0.01, 0.02]) is None
@@ -64,20 +94,20 @@ def test_trade_statistics():
 
 
 def test_probabilistic_sharpe_ratio_by_hand():
-    returns = [0.01, -0.01, 0.02, 0.0, 0.01]
-    # mean 0.006; sample std 0.0114018 -> SR 0.526235 per bar
+    returns = [0.01, -0.01, 0.02, 0.0, 0.01] * 4
     # population moments: variance 1.04e-4, third -2.88e-7, fourth 2.1152e-8
+    # mean 0.006; sample variance 1.04e-4 * 20 / 19 -> std 0.0104630 -> SR 0.573451 per bar
     # skew = -0.271547, kurtosis = 1.955621
-    # denominator^2 = 1 + 0.271547 * 0.526235 + (0.955621 / 4) * 0.276923 = 1.209056
-    # z = 0.526235 * sqrt(4) / 1.099571 = 0.957165 -> Phi(z) = 0.830759
+    # denominator^2 = 1 + 0.271547 * 0.573451 + (0.955621 / 4) * 0.328846 = 1.234282
+    # z = 0.573451 * sqrt(19) / 1.110982 = 2.249914 -> Phi(z) = 0.987773
     moments = m.sharpe_moments(returns)
     assert moments is not None
-    assert (moments.sharpe, moments.count) == (pytest.approx(0.526235, rel=1e-5), 5)
+    assert (moments.sharpe, moments.count) == (pytest.approx(0.573451, rel=1e-5), 20)
     assert moments.skew == pytest.approx(-0.271547, rel=1e-4)
     assert moments.kurtosis == pytest.approx(1.955621, rel=1e-5)
-    assert m.probabilistic_sharpe_ratio(returns) == pytest.approx(0.830759, abs=2e-5)
+    assert m.probabilistic_sharpe_ratio(returns) == pytest.approx(0.987773, abs=2e-5)
     # Against a higher hurdle the probability falls; against the observed Sharpe it is exactly one half.
-    assert m.probabilistic_sharpe_ratio(returns, 0.526235) == pytest.approx(0.5, abs=1e-5)
+    assert m.probabilistic_sharpe_ratio(returns, 0.573451) == pytest.approx(0.5, abs=1e-5)
     assert m.probabilistic_sharpe_ratio(returns, 1.0) < 0.3
 
 
@@ -96,7 +126,7 @@ def test_deflated_sharpe_ratio_penalizes_the_number_of_trials():
 
 
 def test_benchmark_statistics():
-    bench = np.array([0.01, -0.02, 0.015, 0.0, -0.005, 0.02, 0.01, -0.01])
+    bench = np.tile([0.01, -0.02, 0.015, 0.0, -0.005, 0.02, 0.01, -0.01], 3)
     strategy = 2.0 * bench + 0.001  # beta 2, one tenth of a percent of alpha per bar
     stats = m.benchmark_statistics(strategy, bench, 252)
     assert stats.beta == pytest.approx(2.0)

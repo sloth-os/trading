@@ -9,7 +9,6 @@ the flow comes at the end of the interval, so the account is also valued at ever
 
 from __future__ import annotations
 
-import math
 from collections import deque
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
@@ -27,6 +26,7 @@ from app.core.money import floor_to
 from app.db.models.sim import Account, CashTransaction, EquitySnapshot
 from app.engine.types import Valuation
 from app.marketdata.types import BarData, date_to_epoch
+from app.quant.metrics import benchmark_statistics, sharpe_ratio, sortino_ratio, volatility
 
 __all__ = [
     "BenchmarkComparison",
@@ -235,7 +235,8 @@ async def flows_since(session: AsyncSession, account_id: int, since: datetime) -
 
 @dataclass(frozen=True, slots=True)
 class PerformanceMetrics:
-    """Metrics of one return series. Fractions, not percentages; ``None`` when not computable."""
+    """Metrics of one return series. Fractions, not percentages; ``None`` when not computable or when the
+    series is too short for the figure to mean anything."""
 
     periods: int
     total_return: float
@@ -291,7 +292,10 @@ def _growth(returns: FloatArray) -> FloatArray:
 def compute_metrics(
     returns: FloatArray, *, years: float, risk_free_rate: float = 0.0, periods_per_year: int = 252
 ) -> PerformanceMetrics:
-    """Metrics of period ``returns`` spanning ``years`` calendar years."""
+    """Metrics of period ``returns`` spanning ``years`` calendar years.
+
+    Volatility, Sharpe and Sortino follow :mod:`app.quant.metrics` and need its minimum number of returns.
+    """
     count = len(returns)
     if count == 0:
         return PerformanceMetrics(0, 0.0, None, None, None, None, 0.0, None, None)
@@ -303,24 +307,13 @@ def compute_metrics(
     peaks = np.maximum.accumulate(curve)
     drawdown = float(np.min(curve / peaks - 1.0))
 
-    volatility = sharpe = sortino = None
-    rf_period = risk_free_rate / periods_per_year
-    excess = returns - rf_period
-    if count >= 2:
-        deviation = float(np.std(returns, ddof=1))
-        volatility = deviation * math.sqrt(periods_per_year)
-        if deviation > 1e-12:
-            sharpe = float(np.mean(excess)) / deviation * math.sqrt(periods_per_year)
-        downside = float(np.sqrt(np.mean(np.minimum(excess, 0.0) ** 2)))
-        if downside > 1e-12:
-            sortino = float(np.mean(excess)) / downside * math.sqrt(periods_per_year)
     return PerformanceMetrics(
         periods=count,
         total_return=total,
         cagr=cagr,
-        volatility=volatility,
-        sharpe=sharpe,
-        sortino=sortino,
+        volatility=volatility(returns, periods_per_year),
+        sharpe=sharpe_ratio(returns, periods_per_year, risk_free_rate),
+        sortino=sortino_ratio(returns, periods_per_year, risk_free_rate),
         max_drawdown=drawdown,
         best_period=float(np.max(returns)),
         worst_period=float(np.min(returns)),
@@ -570,21 +563,13 @@ def _compare(
     metrics = compute_metrics(
         bench_returns, years=years, risk_free_rate=risk_free_rate, periods_per_year=periods_per_year
     )
-    beta = correlation = None
-    if len(returns) >= 3:
-        variance = float(np.var(bench_returns, ddof=1))
-        deviation = float(np.std(returns, ddof=1))
-        if variance > 1e-18:
-            covariance = float(np.cov(returns, bench_returns, ddof=1)[0, 1])
-            beta = covariance / variance
-            if deviation > 1e-12:
-                correlation = covariance / (deviation * math.sqrt(variance))
+    relation = benchmark_statistics(returns, bench_returns, periods_per_year, risk_free_rate)
     return BenchmarkComparison(
         symbol=symbol,
         metrics=metrics,
         excess_return=account.total_return - metrics.total_return,
-        beta=beta,
-        correlation=correlation,
+        beta=relation.beta,
+        correlation=relation.correlation,
         curve=[float(value) for value in levels / levels[0]],
     )
 

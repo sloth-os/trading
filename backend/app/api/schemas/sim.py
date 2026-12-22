@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, model_validator
 
-from app.api.schemas.common import ApiModel, DecimalStr, RequestModel, UtcDateTime
+from app.api.schemas.common import ApiModel, DailyRatio, DecimalStr, RequestModel, UtcDateTime
 
 __all__ = [
     "AccountCreateIn",
@@ -463,9 +463,9 @@ class MetricsOut(ApiModel):
     periods: int
     total_return: float
     cagr: float | None
-    volatility: float | None
-    sharpe: float | None
-    sortino: float | None
+    volatility: DailyRatio
+    sharpe: DailyRatio
+    sortino: DailyRatio
     #: A non-positive fraction (-0.12 = 12 % below the previous peak).
     max_drawdown: float
     best_period: float | None
@@ -488,8 +488,8 @@ class BenchmarkOut(ApiModel):
     symbol: str
     metrics: MetricsOut
     excess_return: float
-    beta: float | None
-    correlation: float | None
+    beta: DailyRatio
+    correlation: DailyRatio
     #: Growth of one unit, aligned with the report's ``timestamps``.
     curve: list[float]
 
@@ -522,7 +522,7 @@ class LeaderboardEntryOut(ApiModel):
     return_pct: float
     #: A non-positive fraction.
     max_drawdown: float
-    sharpe: float | None
+    sharpe: DailyRatio
     #: Completed sessions inside the period.
     sessions: int
     #: Completed sessions since the account was opened or last reset.

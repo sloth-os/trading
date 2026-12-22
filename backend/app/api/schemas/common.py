@@ -13,13 +13,15 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, PlainSerializer, WithJsonSchema, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema, model_validator
 
 from app.core.clock import ensure_utc, iso_z
 from app.core.money import to_text
+from app.quant.metrics import MIN_RATIO_RETURNS
 
 __all__ = [
     "ApiModel",
+    "DailyRatio",
     "DecimalStr",
     "ErrorBody",
     "ErrorEnvelope",
@@ -51,6 +53,12 @@ UtcDateTime = Annotated[
     AfterValidator(ensure_utc),
     PlainSerializer(iso_z, return_type=str),
     WithJsonSchema({"type": "string", "format": "date-time"}),
+]
+
+#: A figure computed from the distribution of daily returns.
+DailyRatio = Annotated[
+    float | None,
+    Field(description=f"Null when it is undefined and for a history of fewer than {MIN_RATIO_RETURNS} daily returns."),
 ]
 
 

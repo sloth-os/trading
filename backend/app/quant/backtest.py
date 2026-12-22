@@ -44,7 +44,7 @@ from app.engine.types import (
 from app.marketdata.returns import total_return_closes
 from app.marketdata.types import SECONDS_PER_DAY, ActionData, BarData, date_to_epoch, epoch_to_date
 from app.quant.expr import EvaluationStopped
-from app.quant.metrics import compute_metrics, drawdown_series, monthly_returns
+from app.quant.metrics import compute_metrics, drawdown_series, monthly_returns, short_history_note
 from app.quant.results import (
     EXIT_REASONS,
     BacktestResult,
@@ -664,6 +664,9 @@ def _warnings(
             "The test covers less than a year: CAGR and the Calmar ratio project its result onto a whole year. "
             "Judge it by the total return."
         )
+    too_short = short_history_note(last - first)
+    if too_short is not None:
+        out.append(too_short)
     for symbol in prepared.traded:
         series = bars.get(symbol)
         if series is None or len(series) == 0:

@@ -330,6 +330,24 @@ async def test_tools_never_see_past_the_clock_of_a_replay_world(h: Harness) -> N
     assert not is_error and backtest["end"] <= present.isoformat() and backtest["metrics"]["trades"] is not None
 
 
+async def test_ratios_of_a_short_history_are_withheld_with_the_reason(h: Harness) -> None:
+    account_id = await _account(h, h.alice)
+    ctx = await _context(h, h.alice)
+    report, is_error = await _call(ctx, "get_performance", {"account_id": account_id})
+    assert not is_error
+    assert (report["volatility"], report["sharpe"], report["sortino"]) == (None, None, None)
+    assert "from 20 on" in report["note"]
+
+    window = {"spec": ALWAYS_LONG, "symbols": None, "end": "2024-11-29", "initial_capital": None}
+    short, is_error = await _call(ctx, "run_backtest", {**window, "start": "2024-11-14"})
+    assert not is_error and short["metrics"]["total_return"] is not None
+    assert (short["metrics"]["volatility"], short["metrics"]["sharpe"], short["metrics"]["sortino"]) == (None,) * 3
+    assert any("from 20 on" in warning for warning in short["warnings"])
+    long, _ = await _call(ctx, "run_backtest", {**window, "start": "2024-02-01"})
+    assert long["metrics"]["sharpe"] is not None
+    assert not any("from 20 on" in warning for warning in long["warnings"])
+
+
 # --------------------------------------------------------------------------------------------------
 # Tenancy
 # --------------------------------------------------------------------------------------------------

@@ -28,6 +28,7 @@ from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_da
 from app.quant.backtest import BacktestCancelled, BacktestError, benchmark_curve, run_backtest
 from app.quant.compiler import SpecError, require_spec
 from app.quant.metrics import (
+    MIN_RATIO_RETURNS,
     Metrics,
     SharpeMoments,
     expected_max_sharpe,
@@ -577,7 +578,10 @@ def _diagnostics(
     held_out = best.out_of_sample
     if held_out is not None and stats.sharpe is not None and stats.sharpe > 0:
         if held_out.sharpe is None:
-            out.append("The out-of-sample Sharpe ratio is undefined (no trading or no variation out of sample).")
+            out.append(
+                "The out-of-sample Sharpe ratio is undefined (no trading, no variation or fewer than "
+                f"{MIN_RATIO_RETURNS} daily returns out of sample)."
+            )
         elif held_out.sharpe < 0.5 * stats.sharpe:
             out.append(
                 f"The out-of-sample Sharpe ratio ({held_out.sharpe:.2f}) is below half the in-sample value "

@@ -13,7 +13,7 @@ import pytest
 from app.marketdata.calendar import get_calendar
 from app.marketdata.types import QuoteData
 from app.sim.guard import Guard, KeyedLocks
-from app.sim.leaderboard import SnapshotPoint
+from app.sim.leaderboard import SnapshotPoint, standing
 from app.sim.live import engine_quote
 from app.sim.snapshots import compute_metrics, round_trips, session_returns, trade_stats
 from app.sim.worlds import session_close
@@ -45,11 +45,16 @@ def test_metrics_of_a_known_series() -> None:
     assert metrics.total_return == pytest.approx(1.1 * 0.8 * 1.05 * 1.05 - 1)
     assert metrics.cagr == pytest.approx(metrics.total_return)
     assert metrics.max_drawdown == pytest.approx(-0.20)
+    assert (metrics.best_period, metrics.worst_period) == (0.10, -0.20)
+    # Four sessions are no basis for a ratio, twenty are.
+    assert (metrics.volatility, metrics.sharpe, metrics.sortino) == (None, None, None)
+    assert compute_metrics(np.tile(returns, 5)[:19], years=1.0).sharpe is None
+    returns = np.tile(returns, 5)
+    metrics = compute_metrics(returns, years=1.0, risk_free_rate=0.0, periods_per_year=252)
     deviation = float(np.std(returns, ddof=1))
     assert metrics.volatility == pytest.approx(deviation * 252**0.5)
     assert metrics.sharpe == pytest.approx(float(np.mean(returns)) / deviation * 252**0.5)
     assert metrics.sortino == pytest.approx(float(np.mean(returns)) / 0.1 * 252**0.5)
-    assert (metrics.best_period, metrics.worst_period) == (0.10, -0.20)
 
     short = compute_metrics(np.array([0.01]), years=1 / 365.25)
     assert short.cagr is None and short.volatility is None and short.sharpe is None
@@ -57,8 +62,21 @@ def test_metrics_of_a_known_series() -> None:
     assert compute_metrics(returns, years=365 / 365.25).cagr is not None
     empty = compute_metrics(np.empty(0), years=0.0)
     assert (empty.periods, empty.total_return, empty.max_drawdown) == (0, 0.0, 0.0)
-    flat = compute_metrics(np.zeros(5), years=1.0)
+    flat = compute_metrics(np.zeros(20), years=1.0)
     assert flat.volatility == 0.0 and flat.sharpe is None  # no risk taken: no ratio
+
+
+def test_the_leaderboard_withholds_a_sharpe_ratio_of_a_few_sessions() -> None:
+    def ranked(sessions: int) -> float | None:
+        growth = np.cumprod([1.0] + [1.01 if day % 3 else 0.995 for day in range(sessions)])
+        points = [SnapshotPoint(T0 + timedelta(days=day), 1000 * float(value), 0) for day, value in enumerate(growth)]
+        result = standing(points, None)
+        assert result is not None and result.sessions == sessions and result.return_pct > 0
+        return result.sharpe
+
+    assert ranked(6) is None
+    assert ranked(19) is None
+    assert ranked(20) is not None
 
 
 @dataclass(frozen=True)

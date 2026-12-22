@@ -162,14 +162,15 @@ new data keeps its last price.
 Returns are time-weighted, so a deposit is not a gain and a withdrawal is not a loss. They judge the decisions, not the timing of your
 deposits; a money-weighted return is not shown. The report shows return, volatility,
 Sharpe, Sortino, drawdown, trade statistics and a comparison with the benchmark (`SPY`, or its stand-in in a generated market), whose
-dividends count as reinvested. The annualized return appears once the history covers a year. Formulas are in the
+dividends count as reinvested. The annualized return appears once the history covers a year;
+volatility, Sharpe, Sortino, beta and correlation after 20 sessions, because over fewer days they are chance. Formulas are in the
 [strategy guide](strategies.md#metrics).
 
 ## Leaderboard
 
 Opt in per account with *Show on the public leaderboard*. Only accounts of the live world qualify, after five
 completed sessions, ranked by time-weighted return over one month, three months, the year to date or since the start. Drawdown, Sharpe
-ratio and the number of resets are shown next to the return. Resetting an account starts its record again. Other users see your
+ratio (from 20 sessions in the period on) and the number of resets are shown next to the return. Resetting an account starts its record again. Other users see your
 display name, the account name and these figures, never your positions or orders.
 
 ## Competitions

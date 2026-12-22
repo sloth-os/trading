@@ -2281,6 +2281,7 @@
           },
           "metrics": {
             "additionalProperties": true,
+            "description": "Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns and the comparison with the benchmark are null below 20 daily returns.",
             "title": "Metrics",
             "type": "object"
           },
@@ -2461,6 +2462,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Beta"
           },
           "correlation": {
@@ -2472,6 +2474,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Correlation"
           },
           "curve": {
@@ -5303,6 +5306,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Sharpe"
           },
           "since_ts": {
@@ -5668,6 +5672,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Sharpe"
           },
           "sortino": {
@@ -5679,6 +5684,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Sortino"
           },
           "total_return": {
@@ -5694,6 +5700,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Volatility"
           },
           "worst_period": {
@@ -10115,6 +10122,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Calmar"
           },
           "max_drawdown": {
@@ -10141,6 +10149,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Sharpe"
           },
           "sortino": {
@@ -10152,6 +10161,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Sortino"
           },
           "total_return": {
@@ -10178,6 +10188,7 @@
                 "type": "null"
               }
             ],
+            "description": "Null when it is undefined and for a history of fewer than 20 daily returns.",
             "title": "Volatility"
           },
           "win_rate": {

@@ -251,6 +251,8 @@ deposit just before a gain therefore cannot multiply the return. Return, CAGR,
 volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison (indexed to the same start) are
 computed from these daily returns. The benchmark counts with its dividends reinvested, because the account's equity
 contains the dividends it received. A history of less than a year is not annualized: CAGR is then undefined.
+Volatility, Sharpe, Sortino, beta and correlation need 20 daily returns, the rule of
+[04 section 5](04-quant.md#5-metrics) for every place that shows them.
 Trade statistics (win rate, profit factor, average holding time) come from
 round trips reconstructed from fills. A trade held across a split stays one round trip, on the new basis.
 
@@ -362,7 +364,8 @@ its working orders on request.
 
 * **Global leaderboard**: live-world accounts whose owner opted in (`public = true`). Ranked by time-weighted
   return over 1 month, 3 months, year-to-date and since inception; a minimum age of 5 sessions and the
-  liquidity guard apply; resets are shown. Maximum drawdown and Sharpe are displayed next to the return.
+  liquidity guard apply; resets are shown. Maximum drawdown and Sharpe are displayed next to the return;
+  Sharpe from 20 sessions inside the period on.
 * A reset erases the track record: the account must complete five sessions again before it is ranked, and its
   number of resets is shown. Deposits and withdrawals are neutralized by the time-weighted return.
 

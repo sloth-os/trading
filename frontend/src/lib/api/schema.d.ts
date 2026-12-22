@@ -3634,7 +3634,10 @@ export interface components {
             id: number;
             /** Job Id */
             job_id: number | null;
-            /** Metrics */
+            /**
+             * Metrics
+             * @description Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns and the comparison with the benchmark are null below 20 daily returns.
+             */
             metrics: {
                 [key: string]: unknown;
             };
@@ -3696,9 +3699,15 @@ export interface components {
         };
         /** BenchmarkOut */
         BenchmarkOut: {
-            /** Beta */
+            /**
+             * Beta
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             beta: number | null;
-            /** Correlation */
+            /**
+             * Correlation
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             correlation: number | null;
             /** Curve */
             curve: number[];
@@ -4723,7 +4732,10 @@ export interface components {
             return_pct: number;
             /** Sessions */
             sessions: number;
-            /** Sharpe */
+            /**
+             * Sharpe
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             sharpe: number | null;
             /**
              * Since Ts
@@ -4862,13 +4874,22 @@ export interface components {
             max_drawdown: number;
             /** Periods */
             periods: number;
-            /** Sharpe */
+            /**
+             * Sharpe
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             sharpe: number | null;
-            /** Sortino */
+            /**
+             * Sortino
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             sortino: number | null;
             /** Total Return */
             total_return: number;
-            /** Volatility */
+            /**
+             * Volatility
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             volatility: number | null;
             /** Worst Period */
             worst_period: number | null;
@@ -6236,21 +6257,33 @@ export interface components {
         SampleStatsOut: {
             /** Cagr */
             cagr: number | null;
-            /** Calmar */
+            /**
+             * Calmar
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             calmar: number | null;
             /** Max Drawdown */
             max_drawdown: number;
             /** Profit Factor */
             profit_factor: number | null;
-            /** Sharpe */
+            /**
+             * Sharpe
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             sharpe: number | null;
-            /** Sortino */
+            /**
+             * Sortino
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             sortino: number | null;
             /** Total Return */
             total_return: number | null;
             /** Trades */
             trades: number;
-            /** Volatility */
+            /**
+             * Volatility
+             * @description Null when it is undefined and for a history of fewer than 20 daily returns.
+             */
             volatility: number | null;
             /** Win Rate */
             win_rate: number | null;

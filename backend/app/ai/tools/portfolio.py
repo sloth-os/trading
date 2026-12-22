@@ -16,6 +16,7 @@ from app.ai.datapack import rounded
 from app.ai.risk import headroom
 from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure, resolve_account_id
 from app.db.models import Order
+from app.quant.metrics import short_history_note
 from app.sim.accounts import AccountDetail
 
 __all__ = ["PORTFOLIO_TOOLS", "account_in_world", "order_row"]
@@ -189,6 +190,7 @@ async def get_performance(ctx: ToolContext, args: GetPerformanceArgs) -> dict[st
         "sharpe": rounded(metrics.sharpe),
         "sortino": rounded(metrics.sortino),
         "max_drawdown": rounded(metrics.max_drawdown),
+        "note": short_history_note(metrics.periods),
         "trades": {
             "closed": trades.closed,
             "open": trades.open,
@@ -241,7 +243,7 @@ PORTFOLIO_TOOLS: Final[tuple[ToolDef, ...]] = (
     ToolDef(
         "get_performance",
         "Time-weighted performance of an account: return, volatility, Sharpe, drawdown, trade statistics and the "
-        "comparison with the benchmark.",
+        "comparison with the benchmark. Ratios are null for a history too short to support them; note says why.",
         GetPerformanceArgs,
         get_performance,
         "account",

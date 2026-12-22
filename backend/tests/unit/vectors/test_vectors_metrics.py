@@ -1,4 +1,8 @@
-"""Test vectors for the performance measures (docs/research/03, section 6.3), computed outside the platform."""
+"""Test vectors for the performance measures (docs/research/03, section 6.3), computed outside the platform.
+
+The vectors have four returns, fewer than the platform turns into a ratio, so the ratios are computed over seven
+repetitions. That changes nothing but the sample variance, which is 3/4 * 28/27 = 7/9 of that of the vector.
+"""
 
 from __future__ import annotations
 
@@ -15,18 +19,21 @@ DAY = 86_400
 EQUITY = [100.0, 110.0, 99.0, 108.9, 130.68]
 RETURNS = [0.1, -0.1, 0.1, 0.2]
 BENCHMARK = [0.05, -0.05, 0.1, 0.1]
+REPEATED, REPEATED_BENCHMARK = RETURNS * 7, BENCHMARK * 7
+#: Sample deviation of the repeated vector relative to that of the vector.
+SPREAD = (7 / 9) ** 0.5
 
 
 def test_return_and_risk() -> None:
     assert m.simple_returns(EQUITY) == pytest.approx(RETURNS)
     # Mean 3/40, sample variance 19/1200.
-    assert m.volatility(RETURNS, 252) == pytest.approx(1.9974984355)
-    assert m.sharpe_ratio(RETURNS, 252) == pytest.approx(9.4618346947)
+    assert m.volatility(REPEATED, 252) == pytest.approx(1.9974984355 * SPREAD)
+    assert m.sharpe_ratio(REPEATED, 252) == pytest.approx(9.4618346947 / SPREAD)
     # One loss of 10 % among four returns: downside deviation 0.05 (divided by all four, not by the one loss).
-    assert m.sortino_ratio(RETURNS, 252) == pytest.approx(23.8117617996)
-    report = compute_metrics(np.asarray(RETURNS), years=2.0, periods_per_year=252)
+    assert m.sortino_ratio(REPEATED, 252) == pytest.approx(23.8117617996)
+    report = compute_metrics(np.asarray(REPEATED), years=2.0, periods_per_year=252)
     assert (report.volatility, report.sharpe, report.sortino) == pytest.approx(
-        (1.9974984355, 9.4618346947, 23.8117617996)
+        (1.9974984355 * SPREAD, 9.4618346947 / SPREAD, 23.8117617996)
     )
 
 
@@ -41,12 +48,12 @@ def test_growth_and_drawdown() -> None:
 
 
 def test_benchmark_figures() -> None:
-    stats = m.benchmark_statistics(RETURNS, BENCHMARK, 252)
+    stats = m.benchmark_statistics(REPEATED, REPEATED_BENCHMARK, 252)
     assert stats.beta == pytest.approx(5 / 3)
     assert stats.alpha == pytest.approx(-2.1)  # (3/40 - 5/3 * 1/20) * 252
     assert stats.correlation == pytest.approx(0.9365858116)
-    assert stats.tracking_error == pytest.approx(1.0246950766)
-    assert stats.information_ratio == pytest.approx(6.1481704596)
+    assert stats.tracking_error == pytest.approx(1.0246950766 * SPREAD)
+    assert stats.information_ratio == pytest.approx(6.1481704596 / SPREAD)
 
 
 def test_trades_and_turnover() -> None:

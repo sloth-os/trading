@@ -4,6 +4,11 @@ Conventions: ``equity`` is one value per bar including the starting bar; returns
 returns ``E[t] / E[t-1] - 1``; ``periods`` is the number of bars per year (252 for exchange sessions, 365
 for 24x7 instruments); standard deviations are sample deviations. A metric that is undefined for the data
 (too few bars, zero variance, no losing trade) is ``None``, never ``NaN`` or infinity.
+
+Statistics of the *distribution* of returns (volatility, Sharpe, Sortino, Calmar, the comparison with a
+benchmark, the confidence figures) need at least :data:`MIN_RATIO_RETURNS` returns: a handful of days
+produces large figures that mean nothing. The rule is applied in the functions below, so it holds for
+backtests, optimizations, windows of a walk-forward analysis, accounts, the leaderboard and AI tools alike.
 """
 
 from __future__ import annotations
@@ -12,7 +17,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from statistics import NormalDist
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -21,6 +26,8 @@ FloatArray = NDArray[np.float64]
 
 SECONDS_PER_DAY = 86_400
 DAYS_PER_YEAR = 365.25
+#: Fewer daily returns than this give no volatility, no ratio and no comparison with a benchmark.
+MIN_RATIO_RETURNS: Final = 20
 _EULER_GAMMA = 0.5772156649015329
 _NORMAL = NormalDist()
 
@@ -34,6 +41,16 @@ def _finite(value: float | None) -> float | None:
         return None
     number = float(value)
     return number if math.isfinite(number) else None
+
+
+def short_history_note(returns: int) -> str | None:
+    """Why the ratios of a history of ``returns`` daily returns are missing; ``None`` when it is long enough."""
+    if returns >= MIN_RATIO_RETURNS:
+        return None
+    return (
+        f"Only {returns} daily returns: volatility, Sharpe, Sortino and the other ratios of daily returns are given "
+        f"from {MIN_RATIO_RETURNS} on, because over fewer days they are chance."
+    )
 
 
 # --------------------------------------------------------------------------------------------------
@@ -84,7 +101,7 @@ def cagr(equity: ArrayLike, ts: ArrayLike) -> float | None:
 
 def volatility(returns: ArrayLike, periods: int) -> float | None:
     values = _floats(returns)
-    if len(values) < 2:
+    if len(values) < MIN_RATIO_RETURNS:
         return None
     return _finite(float(np.std(values, ddof=1)) * math.sqrt(periods))
 
@@ -92,7 +109,7 @@ def volatility(returns: ArrayLike, periods: int) -> float | None:
 def sharpe_ratio(returns: ArrayLike, periods: int, risk_free: float = 0.0) -> float | None:
     """``(mean(r) - rf / A) / std(r) * sqrt(A)`` with the annual risk-free rate ``risk_free``."""
     values = _floats(returns)
-    if len(values) < 2:
+    if len(values) < MIN_RATIO_RETURNS:
         return None
     deviation = float(np.std(values, ddof=1))
     if deviation <= 1e-12:
@@ -103,7 +120,7 @@ def sharpe_ratio(returns: ArrayLike, periods: int, risk_free: float = 0.0) -> fl
 def sortino_ratio(returns: ArrayLike, periods: int, risk_free: float = 0.0) -> float | None:
     """Mean excess return over the downside deviation ``sqrt(mean(min(r - rf / A, 0)^2))``, annualized."""
     values = _floats(returns)
-    if len(values) < 2:
+    if len(values) < MIN_RATIO_RETURNS:
         return None
     excess = values - risk_free / periods
     downside = math.sqrt(float(np.mean(np.minimum(excess, 0.0) ** 2)))
@@ -182,7 +199,7 @@ class SharpeMoments:
 def sharpe_moments(returns: ArrayLike) -> SharpeMoments | None:
     values = _floats(returns)
     count = len(values)
-    if count < 3:
+    if count < MIN_RATIO_RETURNS:
         return None
     deviation = float(np.std(values, ddof=1))
     if deviation <= 1e-12:
@@ -289,7 +306,7 @@ def benchmark_statistics(
         raise ValueError("returns and benchmark_returns must have the same length")
     usable = np.isfinite(strategy) & np.isfinite(bench)
     strategy, bench = strategy[usable], bench[usable]
-    if len(strategy) < 3:
+    if len(strategy) < MIN_RATIO_RETURNS:
         return BenchmarkStats()
     bench_variance = float(np.var(bench, ddof=1))
     strategy_deviation = float(np.std(strategy, ddof=1))
@@ -455,7 +472,7 @@ def compute_metrics(
         sortino=sortino_ratio(returns, per_year, risk_free),
         max_drawdown=deepest,
         max_drawdown_days=under_water,
-        calmar=calmar_ratio(annual, deepest),
+        calmar=calmar_ratio(annual, deepest) if len(returns) >= MIN_RATIO_RETURNS else None,
         trades=stats.count,
         open_trades=open_trades,
         win_rate=stats.win_rate,
