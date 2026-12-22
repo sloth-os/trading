@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 __all__ = [
     "JSONExtractError",
@@ -24,11 +24,12 @@ __all__ = [
 
 _TAGS = ("think", "thinking", "thought", "reasoning")
 _TAG_ALTERNATION = "|".join(_TAGS)
-_LEADING_BLOCK = re.compile(rf"^\s*<({_TAG_ALTERNATION})>(.*?)</\1>\s*", re.S | re.I)
-_LEADING_OPEN = re.compile(rf"^\s*<({_TAG_ALTERNATION})>", re.I)
+_LEADING_BLOCK = re.compile(rf"\s*<({_TAG_ALTERNATION})>(.*?)</\1>\s*", re.S | re.I)
+_LEADING_OPEN = re.compile(rf"\s*<({_TAG_ALTERNATION})>", re.I)
 _ORPHAN_CLOSE = re.compile(rf"^(.*?)</({_TAG_ALTERNATION})>\s*", re.S | re.I)
 _FENCE = re.compile(r"```[a-zA-Z0-9_-]*[ \t]*\r?\n(.*?)```", re.S)
 _TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+_NOT_SPACE = re.compile(r"\S")
 _BYTE_ORDER_MARK = "\ufeff"
 
 SegmentKind = Literal["text", "reasoning"]
@@ -47,8 +48,12 @@ def _reject_constant(name: str) -> Any:
 
 
 def loads_strict(text: str) -> Any:
-    """``json.loads`` that rejects ``NaN`` and ``Infinity`` (Python accepts them by default)."""
-    return json.loads(text, parse_constant=_reject_constant)
+    """``json.loads`` that rejects ``NaN`` and ``Infinity`` (Python accepts them by default). Every failure
+    is a ``ValueError``, nesting beyond the interpreter's limit included."""
+    try:
+        return json.loads(text, parse_constant=_reject_constant)
+    except RecursionError:
+        raise ValueError("the JSON is nested too deeply") from None
 
 
 def split_think(text: str, *, implicit_open: bool = False) -> tuple[str, str]:
@@ -60,12 +65,11 @@ def split_think(text: str, *, implicit_open: bool = False) -> tuple[str, str]:
     that only carries the closing tag (chat templates that pre-open the block) is split at that tag.
     """
     reasoning: list[str] = []
-    while True:
-        match = _LEADING_BLOCK.match(text)
-        if match is None:
-            break
+    position = 0
+    while (match := _LEADING_BLOCK.match(text, position)) is not None:
         reasoning.append(match.group(2).strip())
-        text = text[match.end() :]
+        position = match.end()
+    text = text[position:]
     if _LEADING_OPEN.match(text):
         reasoning.append(_LEADING_OPEN.sub("", text, count=1).strip())
         text = ""
@@ -86,54 +90,59 @@ class ThinkTagFilter:
     """
 
     _OPEN = tuple(f"<{tag}>" for tag in _TAGS)
-    _CLOSE = tuple(f"</{tag}>" for tag in _TAGS)
+    _CLOSERS: ClassVar[dict[str, re.Pattern[str]]] = {
+        f"<{tag}>": re.compile(re.escape(f"</{tag}>"), re.I) for tag in _TAGS
+    }
+    _ANY_CLOSER = re.compile(rf"</(?:{_TAG_ALTERNATION})>", re.I)
+    _LONGEST = max(len(tag) for tag in _TAGS) + len("</>")
 
     def __init__(self, *, implicit_open: bool = False) -> None:
         self._state: Literal["start", "think", "text"] = "think" if implicit_open else "start"
         self._buffer = ""
-        self._close = "</think>"
-        self._implicit = implicit_open
+        self._closer = self._ANY_CLOSER
         self._closed_any = False
 
     def feed(self, delta: str) -> list[tuple[SegmentKind, str]]:
         out: list[tuple[SegmentKind, str]] = []
-        self._buffer += delta
+        buffer = self._buffer + delta
+        position = 0  # what lies before it has been handed out; the rest is cut off once, at the end
         while True:
             if self._state == "start":
-                probe = self._buffer.lstrip()
-                low = probe.lower()
+                start = _NOT_SPACE.search(buffer, position)
+                if start is None:
+                    break  # undecided: only whitespace so far
+                low = buffer[start.start() : start.start() + self._LONGEST].lower()
                 tag = next((t for t in self._OPEN if low.startswith(t)), None)
                 if tag is not None:
-                    self._close = "</" + tag[1:]
-                    self._buffer = probe[len(tag) :]
+                    self._closer = self._CLOSERS[tag]
+                    position = start.start() + len(tag)
                     self._state = "think"
                     continue
-                if probe == "" or any(t.startswith(low) for t in self._OPEN):
-                    return out  # undecided: a tag may still be arriving
+                if any(t.startswith(low) for t in self._OPEN):
+                    break  # undecided: a tag may still be arriving
                 if self._closed_any:
-                    self._buffer = probe  # whitespace that followed a reasoning block
+                    position = start.start()  # whitespace that followed a reasoning block
                 self._state = "text"
-                continue
-            if self._state == "think":
-                low = self._buffer.lower()
-                closers = self._CLOSE if self._implicit else (self._close,)
-                hits = [(low.find(closer), closer) for closer in closers if closer in low]
-                if hits:
-                    position, closer = min(hits)
-                    if self._buffer[:position]:
-                        out.append(("reasoning", self._buffer[:position]))
-                    self._buffer = self._buffer[position + len(closer) :]
-                    self._state, self._implicit, self._closed_any = "start", False, True
+            elif self._state == "think":
+                close = self._closer.search(buffer, position)
+                if close is not None:
+                    if close.start() > position:
+                        out.append(("reasoning", buffer[position : close.start()]))
+                    position = close.end()
+                    self._state, self._closed_any = "start", True
                     continue
-                keep = max(len(closer) for closer in closers) - 1  # a partial closing tag
-                if len(self._buffer) > keep:
-                    out.append(("reasoning", self._buffer[:-keep]))
-                    self._buffer = self._buffer[-keep:]
-                return out
-            if self._buffer:
-                out.append(("text", self._buffer))
-                self._buffer = ""
-            return out
+                ready = len(buffer) - (self._LONGEST - 1)  # the rest may be a partial closing tag
+                if ready > position:
+                    out.append(("reasoning", buffer[position:ready]))
+                    position = ready
+                break
+            else:
+                if position < len(buffer):
+                    out.append(("text", buffer[position:]))
+                    position = len(buffer)
+                break
+        self._buffer = buffer[position:]
+        return out
 
     def flush(self) -> list[tuple[SegmentKind, str]]:
         """Release what is still held back at the end of the stream."""

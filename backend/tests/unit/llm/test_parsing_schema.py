@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from app.llm.parsing import (
     JSONExtractError,
@@ -148,3 +151,34 @@ def test_portable_subset_check() -> None:
     assert not is_portable({"type": "object", "properties": {"x": {"oneOf": [{"type": "string"}]}}})
     assert not is_portable({"type": "array", "items": {"type": "string"}})
     assert is_valid_tool_name("get_quote-2") and not is_valid_tool_name("get quote") and not is_valid_tool_name("")
+
+
+@given(
+    pieces=st.lists(
+        st.sampled_from(
+            ["<think>", "</think>", "<Reasoning>", "</reasoning>", "</thi", "nk>", "<", "a", " ", "\n", "\u0130"]
+        ),
+        max_size=25,
+    ),
+    implicit_open=st.booleans(),
+)
+def test_think_filter_does_not_depend_on_how_the_text_was_cut(pieces: list[str], implicit_open: bool) -> None:
+    whole = _filtered(["".join(pieces)], implicit_open=implicit_open)
+    assert _filtered(pieces, implicit_open=implicit_open) == whole
+    assert _filtered(list("".join(pieces)), implicit_open=implicit_open) == whole
+
+
+def test_hostile_output_does_not_occupy_the_event_loop() -> None:
+    blocks = "<think>a</think>" * 200_000
+    started = time.perf_counter()
+    assert ThinkTagFilter().feed(blocks)[-1] == ("reasoning", "a")
+    assert split_think(blocks)[0] == ""
+    assert time.perf_counter() - started < 3.0
+
+
+@pytest.mark.parametrize("text", ["[" * 200_000, "[" * 200_000 + "]" * 200_000, '{"a":' * 100_000])
+def test_endless_nesting_is_malformed_json_not_a_crash(text: str) -> None:
+    with pytest.raises(JSONExtractError):
+        extract_json(text)
+    with pytest.raises(ToolArgsError):
+        normalize_tool_args(text)
