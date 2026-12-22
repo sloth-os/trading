@@ -90,8 +90,8 @@ function OrderRow({ accountId, orderId }: { accountId: number; orderId: number }
       </span>
       <span className="text-muted">
         {data.type.replace(/_/g, ' ')}
-        {data.limit_price ? `, limit ${formatPrice(data.limit_price)}` : ''}
-        {data.stop_price ? `, stop ${formatPrice(data.stop_price)}` : ''}
+        {data.limit_price ? `, limit ${formatPrice(data.limit_price, { exact: true })}` : ''}
+        {data.stop_price ? `, stop ${formatPrice(data.stop_price, { exact: true })}` : ''}
       </span>
       <Badge>{data.status.replace(/_/g, ' ')}</Badge>
       <span className="text-xs text-muted">Order #{data.id}</span>

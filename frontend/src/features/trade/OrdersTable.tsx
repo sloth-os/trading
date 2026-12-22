@@ -27,8 +27,8 @@ export function OrderStatusBadge({ status }: { status: OrderStatus }) {
 /** The prices of an order in words: `Limit $187.50`, `Stop $109.56`, `Trail 5.00%`. */
 export function describeOrderPrice(order: Pick<Order, 'type' | 'limit_price' | 'stop_price' | 'trail_amount' | 'trail_percent'>, currency: string): string {
   const parts: string[] = []
-  if (order.stop_price !== null) parts.push(`Stop ${formatPrice(order.stop_price, { currency })}`)
-  if (order.limit_price !== null) parts.push(`Limit ${formatPrice(order.limit_price, { currency })}`)
+  if (order.stop_price !== null) parts.push(`Stop ${formatPrice(order.stop_price, { currency, exact: true })}`)
+  if (order.limit_price !== null) parts.push(`Limit ${formatPrice(order.limit_price, { currency, exact: true })}`)
   if (order.trail_percent !== null) parts.push(`Trail ${formatPercent(order.trail_percent)}`)
   if (order.trail_amount !== null) parts.push(`Trail ${formatMoney(order.trail_amount, { currency })}`)
   if (parts.length === 0) return order.type === 'market' ? 'Market' : 'Set when the entry fills'

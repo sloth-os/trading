@@ -18,7 +18,7 @@ import {
 } from 'lightweight-charts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { formatChange, formatCompact, formatNumber } from '@/lib/format/number'
+import { formatChange, formatCompact, formatNumber, priceDecimals as decimalsForPrice } from '@/lib/format/number'
 import { usePreferences } from '@/lib/preferences'
 import { SegmentedControl } from '@/ui'
 
@@ -82,7 +82,7 @@ export interface PriceChartProps {
   defaultRange?: string
   /** Called when a range is picked; the parent may load more history and pass new candles. */
   onRangeChange?: (range: ChartRange) => void
-  /** Decimals for prices in the readout and the table. */
+  /** Decimals for prices on the axis, in the readout and the table; by default what the last price needs. */
   priceDecimals?: number
   showVolume?: boolean
   height?: number
@@ -154,7 +154,7 @@ export function PriceChart({
   range,
   defaultRange,
   onRangeChange,
-  priceDecimals = 2,
+  priceDecimals,
   showVolume = true,
   height = 380,
   loading = false,
@@ -174,6 +174,7 @@ export function PriceChart({
   const activeRange = range ?? localRange
 
   const data = useMemo(() => sortedUnique(candles), [candles])
+  const decimals = priceDecimals ?? decimalsForPrice(data[data.length - 1]?.close ?? 1)
   const daily = useMemo(() => isDailySeries(data.map((candle) => candle.time)), [data])
   const hasVolume = showVolume && data.some((candle) => typeof candle.volume === 'number')
   const hasData = data.length > 0
@@ -225,8 +226,8 @@ export function PriceChart({
     const current = handles.current
     if (!current) return
     current.chart.applyOptions(chartOptions(theme, daily, timeZone))
-    current.candle.applyOptions(candleOptions(theme))
-  }, [theme, daily, timeZone, hasData, hasVolume])
+    current.candle.applyOptions({ ...candleOptions(theme), priceFormat: { type: 'price', precision: decimals, minMove: 10 ** -decimals } })
+  }, [theme, daily, timeZone, hasData, hasVolume, decimals])
 
   // Candles and volume.
   useEffect(() => {
@@ -316,7 +317,7 @@ export function PriceChart({
     }
   }, [hover, indexByTime, data, daily, timeZone, overlays, overlayMaps, theme])
 
-  const price = (value: number | null | undefined) => formatNumber(value, { decimals: priceDecimals })
+  const price = (value: number | null | undefined) => formatNumber(value, { decimals })
 
   const table = useMemo(() => {
     const limited = limitRows(data)
@@ -345,9 +346,9 @@ export function PriceChart({
         ]
       }),
     }
-    // `price` depends only on priceDecimals.
+    // `price` depends only on decimals.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, daily, timeZone, hasVolume, overlays, overlayMaps, markers, title, priceDecimals])
+  }, [data, daily, timeZone, hasVolume, overlays, overlayMaps, markers, title, decimals])
 
   const legend: LegendItem[] = [
     { id: 'price', label: 'Price (rising / falling)', color: theme.up, color2: theme.down, mark: 'candle' },

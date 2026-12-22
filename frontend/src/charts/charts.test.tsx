@@ -46,6 +46,13 @@ describe('PriceChart', () => {
     expect(screen.getByRole('list', { name: 'Legend' })).toHaveTextContent('SMA(2)')
   })
 
+  it('shows the prices of instruments that trade below one', async () => {
+    render(<PriceChart title="SHIB-USD" candles={[{ time: '2026-03-02', open: 0.00001201, high: 0.0000126, low: 0.0000119, close: 0.00001234 }]} />)
+    const table = await openTable(/Price data for SHIB-USD/)
+    const row = within(table).getAllByRole('row')[1] as HTMLElement
+    expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['0.00001201', '0.00001260', '0.00001190', '0.00001234'])
+  })
+
   it('shows empty and error states instead of a blank plot', () => {
     const { rerender } = render(<PriceChart title="AAPL" candles={[]} />)
     expect(screen.getByText('No data to show yet')).toBeInTheDocument()

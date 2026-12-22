@@ -82,18 +82,26 @@ export function formatMoney(value: Nullable<DecimalInput>, options: MoneyFormatO
   const { currency = 'USD', decimals = 2, sign = 'auto', compact = false } = options
   const rounded = round(parsed, decimals)
   const body = compact ? compactMagnitude(abs(parsed), 2) : magnitude(rounded, decimals, decimals, true)
-  const direction = compact ? signOf(parsed) : signOf(rounded)
+  const direction = signOf(compact ? round(parsed, 2) : rounded)
   const symbol = SYMBOLS[currency.toUpperCase()]
   const prefix = signPrefix(direction, sign)
   return symbol ? `${prefix}${symbol}${body}` : `${prefix}${body} ${currency.toUpperCase()}`
 }
 
-/** A price: 2 decimals, up to 4 below 1.00 (or as many as `decimals` says). */
-export function formatPrice(value: Nullable<DecimalInput>, options: { currency?: string | null; decimals?: number } = {}): string {
+/** Decimals that tell prices of this size apart: 2 from 1.00 up, 4 down to a cent, 8 below (coins). */
+export function priceDecimals(price: DecimalInput): number {
+  const size = abs(tryDecimal(price) ?? { int: 0n, scale: 0 })
+  return cmp(size, '1') >= 0 || signOf(size) === 0 ? 2 : cmp(size, '0.01') >= 0 ? 4 : 8
+}
+
+/**
+ * A price: 2 decimals, more for small prices when they have them (or as many as `decimals` says). `exact`
+ * is for the price of an order: every decimal it was given with is shown.
+ */
+export function formatPrice(value: Nullable<DecimalInput>, options: { currency?: string | null; decimals?: number; exact?: boolean } = {}): string {
   const parsed = tryDecimal(value)
   if (!parsed) return EMPTY
-  const small = cmp(abs(parsed), '1') < 0
-  const decimals = options.decimals ?? (small ? Math.min(Math.max(stripZeros(parsed).scale, 2), 4) : 2)
+  const decimals = options.decimals ?? Math.min(Math.max(stripZeros(parsed).scale, 2), options.exact ? 8 : priceDecimals(parsed))
   if (options.currency) return formatMoney(parsed, { currency: options.currency, decimals })
   return formatDecimal(parsed, { minDecimals: decimals, maxDecimals: decimals })
 }
@@ -129,7 +137,9 @@ const COMPACT_UNITS: ReadonlyArray<[suffix: string, zeros: number]> = [
 
 function compactMagnitude(value: Decimal, decimals: number): string {
   for (const [suffix, zeros] of COMPACT_UNITS) {
-    if (cmp(value, { int: 10n ** BigInt(zeros), scale: 0 }) >= 0) {
+    // Measured as the smaller unit would show it: 999,999 is not "1000K".
+    const smaller = div(value, { int: 10n ** BigInt(zeros - 3), scale: 0 }, decimals)
+    if (smaller && cmp(smaller, '1000') >= 0) {
       const scaled = div(value, { int: 10n ** BigInt(zeros), scale: 0 }, decimals)
       if (scaled) return `${toPlainString(stripZeros(scaled))}${suffix}`
     }
@@ -142,7 +152,7 @@ export function formatCompact(value: Nullable<DecimalInput>, options: { decimals
   const parsed = tryDecimal(value)
   if (!parsed) return EMPTY
   const { decimals = 2, sign = 'auto' } = options
-  return signPrefix(signOf(parsed), sign) + compactMagnitude(abs(parsed), decimals)
+  return signPrefix(signOf(round(parsed, decimals)), sign) + compactMagnitude(abs(parsed), decimals)
 }
 
 /** A plain JS number (market data, analytics) with fixed decimals and grouping. */

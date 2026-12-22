@@ -74,8 +74,8 @@ export function entryHeadline(entry: ProposalEntry): string {
 export function entryTerms(entry: ProposalEntry): string[] {
   if (entry.action === 'cancel') return []
   const terms = [`${ORDER_TYPES[entry.type] ?? entry.type} order`]
-  if (entry.limitPrice !== null) terms.push(`limit ${formatPrice(entry.limitPrice)}`)
-  if (entry.stopPrice !== null) terms.push(`stop ${formatPrice(entry.stopPrice)}`)
+  if (entry.limitPrice !== null) terms.push(`limit ${formatPrice(entry.limitPrice, { exact: true })}`)
+  if (entry.stopPrice !== null) terms.push(`stop ${formatPrice(entry.stopPrice, { exact: true })}`)
   if (entry.trailPercent !== null) terms.push(`trail ${formatPercent(entry.trailPercent)}`)
   terms.push(TIFS[entry.tif] ?? entry.tif)
   if (entry.reduceOnly) terms.push('reduces a position only')

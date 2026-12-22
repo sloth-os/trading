@@ -39,12 +39,25 @@ describe('decimal strings', () => {
     expect(formatQty('1500')).toBe('1,500')
     expect(formatPrice('187.5')).toBe('187.50')
     expect(formatPrice('0.0425')).toBe('0.0425')
+    // Coins trade far below a cent: four decimals would show a price of zero.
+    expect(formatPrice('0.00001234')).toBe('0.00001234')
+    expect(formatPrice(0.0000095)).toBe('0.0000095')
+    // The price of an order is stated as it was given, not rounded to cents.
+    expect(formatPrice('187.1255', { exact: true })).toBe('187.1255')
+    expect(formatPrice('187.5000', { exact: true, currency: 'USD' })).toBe('$187.50')
   })
 
   it('formats compact numbers', () => {
     expect(formatCompact('1234567')).toBe('1.23M')
     expect(formatCompact('999')).toBe('999')
     expect(formatCompact('-2500000000')).toBe(`${MINUS}2.5B`)
+    // Rounding up to a thousand moves to the next unit.
+    expect(formatCompact('999999')).toBe('1M')
+    expect(formatCompact('999.999')).toBe('1K')
+    expect(formatCompact('-999999999')).toBe(`${MINUS}1B`)
+    // A value that shows as zero has no sign.
+    expect(formatCompact('-0.001')).toBe('0')
+    expect(formatMoney('-0.001', { compact: true })).toBe('$0')
   })
 
   it('shows a dash for missing or malformed values', () => {
