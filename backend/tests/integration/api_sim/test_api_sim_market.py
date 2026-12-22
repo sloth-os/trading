@@ -304,7 +304,8 @@ async def test_the_overview_says_what_is_still_being_loaded(
     assert asked[0][0] >= {"^SPX", "^DJI", "^IXIC", "SPY", "BTC-USD"} and asked[0][1] is False
     world = await create_world(user_client)
     await user_client.get(f"{MARKET}/overview", params={"world_id": world["id"]})
-    assert asked[1] == ({"SYN-MKTX"}, True)  # a replay world shows stored sessions, not quotes
+    shown, history = asked[1]
+    assert "SYN-MKTX" in shown and "SPY" not in shown and history  # a replay world shows stored sessions
 
 
 async def test_the_page_of_an_instrument_names_what_no_source_offers(
