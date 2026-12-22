@@ -185,6 +185,20 @@ async def test_concurrent_calls_of_one_user_are_capped(stack: AIStack, alice: in
     assert (alice, "canceled") in statuses and statuses.count((alice, "ok")) == 1
 
 
+@pytest.mark.settings(llm_max_concurrency_per_user=1, llm_default_daily_token_limit=500)
+async def test_requests_that_waited_for_a_slot_see_what_was_used_meanwhile(db: Database, settings: Settings) -> None:
+    """Many requests sent at once must not each spend the allowance that was left before the first one."""
+    alice = await make_user(db, "alice")
+    stack = make_stack(db, settings, slot_wait_seconds=10.0)
+    await stack.add_provider(None, name="Shared", shared=True)
+    calls = [await stack.llm.begin(alice, "chat") for _ in range(5)]
+    stack.factory.script(ScriptStep(text="ok", usage=Usage(input_tokens=600), delay_s=0.3))
+    answers = await asyncio.gather(*(stack.llm.complete(call, _request()) for call in calls), return_exceptions=True)
+    refused = [answer.code for answer in answers if isinstance(answer, RateLimited)]
+    assert refused == ["llm_quota_exceeded"] * 4
+    assert (await stack.meter.quota(alice)).used == 600
+
+
 @pytest.mark.settings(llm_default_daily_token_limit=500)
 async def test_tool_loop_is_metered_per_request_and_bounded_by_the_allowance(stack: AIStack, alice: int) -> None:
     await stack.add_provider(None, name="Shared", shared=True)

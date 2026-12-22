@@ -205,11 +205,12 @@ class LLMService:
 
     @contextlib.asynccontextmanager
     async def _session(self, call: ModelCall) -> AsyncIterator[tuple[LLMClient, _Ledger, QuotaStatus | None]]:
-        """Quota check, slot, client; usage rows and learned flags are written when the block ends."""
-        quota = await self.meter.check_quota(call.user_id) if call.provider.metered else None
+        """Slot, quota check, client; usage rows and learned flags are written when the block ends."""
         wait = self._background_slot_wait if call.background else self._slot_wait
         ledger = _Ledger()
         async with self.meter.slot(call.user_id, wait_seconds=wait):
+            # After the wait: calls that held the slots meanwhile have used up some of the allowance.
+            quota = await self.meter.check_quota(call.user_id) if call.provider.metered else None
             client: LLMClient = self._factory().client_for(
                 call.provider.endpoint, retry_policy=BACKGROUND if call.background else INTERACTIVE
             )
