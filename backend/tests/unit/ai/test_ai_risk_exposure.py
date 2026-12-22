@@ -149,6 +149,34 @@ async def test_an_existing_position_is_valued_at_the_market(h: Harness) -> None:
     assert await _limit(ctx, quantity=100, order_type="limit", limit_price=5.0) == "max_position_pct"
 
 
+async def _trading_day_later(h: Harness, account: int, price: float) -> None:
+    """The next trading day: yesterday's close is in the equity curve and AAA trades at ``price``."""
+    h.clock.now = datetime(2024, 11, 27, 21, 30, tzinfo=UTC)
+    await h.sim.live.tick()
+    h.clock.now = datetime(2024, 11, 29, 15, 0, tzinfo=UTC)
+    h.market.set_quote("AAA", price)
+
+
+async def test_the_daily_loss_limit_measures_losses_not_withdrawals(h: Harness) -> None:
+    account = await _account(h)
+    await _hold(h, account, "20")
+    await _trading_day_later(h, account, 100.0)
+    await h.sim.accounts.withdraw(h.alice, account, Decimal(2000))
+    ctx = await _context(h, account)
+    assert await _limit(ctx, symbol="BBB", quantity=1) is None
+
+
+async def test_a_deposit_does_not_hide_a_loss_from_the_daily_limit(h: Harness) -> None:
+    account = await _account(h)
+    await _hold(h, account, "50")
+    await _trading_day_later(h, account, 80.0)  # 1,000 of 10,000 lost
+    ctx = await _context(h, account)
+    assert await _limit(ctx, symbol="BBB", quantity=1) == "daily_loss_limit_pct"
+    await h.sim.accounts.deposit(h.alice, account, Decimal(2000))
+    ctx = await _context(h, account)
+    assert await _limit(ctx, symbol="BBB", quantity=1) == "daily_loss_limit_pct"
+
+
 async def test_an_order_whose_answer_was_lost_uses_the_order_budget(
     h: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:

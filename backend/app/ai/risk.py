@@ -86,13 +86,16 @@ async def _orders_today(ctx: ToolContext, account_id: int) -> int:
 
 
 async def _day_start_equity(ctx: ToolContext, account_id: int) -> float | None:
-    """Equity at the last end-of-day snapshot before the world's current day (else the first one)."""
+    """Equity at the last snapshot before the world's current day (else the first one), scaled by the
+    deposits and withdrawals since: money moved by the owner is neither a loss nor a gain."""
     snapshots = await ctx.simulator.accounts.equity(ctx.user_id, account_id, range_="1m")
     if not snapshots:
         return None
     today = ctx.as_of.date()
     earlier = [row for row in snapshots if row.ts.date() < today]
-    return float((earlier[-1] if earlier else snapshots[0]).equity)
+    base = earlier[-1] if earlier else snapshots[0]
+    flows = await ctx.simulator.accounts.flows_since(ctx.user_id, account_id, base.ts)
+    return None if flows is None else float(base.equity) * flows.scale
 
 
 @dataclass(slots=True)

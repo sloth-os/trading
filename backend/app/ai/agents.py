@@ -672,7 +672,7 @@ class AgentService:
         """Stop scheduling runs and give the automation slot back; a run in flight finishes."""
         row = await self.get(user_id, agent_id)
         await self._set(agent_id, status="paused", next_run_at=None)
-        await self._sim.automation.release(row.account_id, AUTOMATION_KIND, agent_id)
+        await self._return_slot(row)
         return await self.get(user_id, agent_id)
 
     async def stop(self, user_id: int, agent_id: int) -> Agent:
@@ -682,7 +682,7 @@ class AgentService:
         # First the status: a trigger that is just opening a run sees it and does not trade.
         await self._set(agent_id, status="stopped", next_run_at=None)
         await self._cancel_run(agent_id)
-        await self._sim.automation.release(row.account_id, AUTOMATION_KIND, agent_id)
+        await self._return_slot(row)
         await self._cancel_orders(row)
         return await self.get(user_id, agent_id)
 
@@ -708,7 +708,16 @@ class AgentService:
             row = await session.get(Agent, int(match.group(1)))
         if row is None or row.user_id != user_id:
             return None
-        return self.config_of(row).limits(), row.peak_equity
+        return self.config_of(row).limits(), (await self._peak(row))[0]
+
+    async def _peak(self, row: Agent) -> tuple[float | None, datetime | None]:
+        """The highest equity the agent has seen, scaled by the deposits and withdrawals since it was
+        recorded (``None`` when a reset of the account left nothing to compare with), and the time of the
+        last of them."""
+        if row.peak_equity is None or row.last_world_ts is None:
+            return row.peak_equity, row.last_world_ts
+        flows = await self._sim.accounts.flows_since(row.user_id, row.account_id, row.last_world_ts)
+        return (None, None) if flows is None else (row.peak_equity * flows.scale, flows.until)
 
     # ------------------------------------------------------------------ history
 
@@ -979,9 +988,11 @@ class AgentService:
         market = self._sim.market(detail.world)
         limits = config.limits()
         equity = float(detail.valuation.equity)
-        peak = max(row.peak_equity or equity, equity)
+        seen, moved_at = await self._peak(row)
+        peak = max(seen or equity, equity)
         record.peak_equity = peak
-        record.world_ts = detail.world.now
+        # A replay clock can stand still over several runs: a movement the peak contains is not applied twice.
+        record.world_ts = detail.world.now if moved_at is None else max(detail.world.now, moved_at)
         if peak > 0 and equity <= peak * (1.0 - limits.max_drawdown_pct):
             reason = (
                 f"{_DRAWDOWN_STOP}: equity {equity:,.2f} is {1.0 - equity / peak:.1%} below the agent's peak of "

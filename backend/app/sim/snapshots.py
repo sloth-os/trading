@@ -30,6 +30,7 @@ from app.marketdata.types import BarData, date_to_epoch
 
 __all__ = [
     "BenchmarkComparison",
+    "Flows",
     "PerformanceMetrics",
     "PerformanceReport",
     "RoundTrip",
@@ -38,6 +39,7 @@ __all__ = [
     "build_report",
     "compute_metrics",
     "delete_snapshots",
+    "flows_since",
     "load_snapshots",
     "record_flow",
     "round_trips",
@@ -59,6 +61,8 @@ _DAYS_PER_YEAR: Final = 365.25
 #: Annualizing a shorter history would only magnify noise.
 _MIN_CAGR_YEARS: Final = 30 / _DAYS_PER_YEAR
 _ZERO = Decimal("0")
+#: Flows are booked in cents; a smaller difference of two sums is rounding noise.
+_CENT: Final = 0.005
 
 
 # --------------------------------------------------------------------------------------------------
@@ -148,6 +152,41 @@ async def load_snapshots(
 
 async def delete_snapshots(session: AsyncSession, account_id: int) -> None:
     await session.execute(delete(EquitySnapshot).where(EquitySnapshot.account_id == account_id))
+
+
+@dataclass(frozen=True, slots=True)
+class Flows:
+    """What the deposits and withdrawals after some moment did to an account's equity."""
+
+    #: Equity right after them relative to right before them, multiplied over all of them (1.0: none).
+    scale: float
+    #: When the last of them was valued; the moment itself when there was none.
+    until: datetime
+
+
+async def flows_since(session: AsyncSession, account_id: int, since: datetime) -> Flows | None:
+    """The external cash flows after ``since``. A former equity times ``scale`` is comparable with the
+    present one. ``None`` when nothing is: the account was reset or had no equity in between."""
+    base = await session.scalar(
+        select(func.max(EquitySnapshot.ts)).where(
+            EquitySnapshot.account_id == account_id, EquitySnapshot.kind == KIND_EOD, EquitySnapshot.ts <= since
+        )
+    )
+    if base is None:
+        return None
+    scale, valued_flow, until = 1.0, 0.0, since
+    for point in await load_snapshots(session, account_id, kinds=PERFORMANCE_KINDS, start=base):
+        moved = point.kind == KIND_FLOW
+        flow = point.net_flow if moved else point.net_flow - valued_flow
+        valued_flow = valued_flow + flow if moved else 0.0
+        if point.ts <= since or abs(flow) < _CENT:
+            continue
+        before = point.equity - flow
+        if before <= 0 or point.equity <= 0:
+            return None
+        scale *= point.equity / before
+        until = point.ts
+    return Flows(scale, until)
 
 
 # --------------------------------------------------------------------------------------------------

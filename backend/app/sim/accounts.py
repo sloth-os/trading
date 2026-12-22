@@ -33,7 +33,7 @@ from app.sim.mapping import (
     load_state,
     persist,
 )
-from app.sim.snapshots import KIND_EOD, KIND_INTRADAY, PERFORMANCE_KINDS, PerformanceReport
+from app.sim.snapshots import KIND_EOD, KIND_INTRADAY, PERFORMANCE_KINDS, Flows, PerformanceReport
 from app.sim.worlds import WorldView
 
 __all__ = [
@@ -306,6 +306,12 @@ class AccountService:
             return await snapshots.load_snapshots(
                 session, account_id, kinds=kinds, start=start, limit=_MAX_CURVE_POINTS
             )
+
+    async def flows_since(self, user_id: int, account_id: int, since: datetime) -> Flows | None:
+        """What deposits and withdrawals after ``since`` did to the equity (see :func:`snapshots.flows_since`)."""
+        async with self._deps.db.read_session() as session:
+            await account_row(session, user_id, account_id)
+            return await snapshots.flows_since(session, account_id, since)
 
     async def performance(self, user_id: int, account_id: int) -> PerformanceReport:
         """Time-weighted performance with the world's benchmark over the same snapshots."""

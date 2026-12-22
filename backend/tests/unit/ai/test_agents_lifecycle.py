@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -92,6 +93,24 @@ async def test_starting_during_a_manual_run_keeps_the_automation_slot(env: Env) 
     assert holder is not None and holder.ref_id == str(agent.id)
 
 
+@pytest.mark.parametrize("ending", ["stop", "pause"])
+async def test_an_agent_is_active_exactly_when_it_holds_the_slot(env: Env, ending: str) -> None:
+    """Start and stop pressed together: whichever wins, no active agent trades an account it does not hold."""
+    agent, account_id = await _agent(env)
+    for delay in range(12):
+
+        async def end(after: int = delay) -> None:
+            for _ in range(after):
+                await asyncio.sleep(0.001)
+            await getattr(env.agents, ending)(env.h.alice, agent.id)
+
+        await asyncio.gather(env.agents.start(env.h.alice, agent.id), end())
+        status = (await env.agents.get(env.h.alice, agent.id)).status
+        holder = await env.h.sim.automation.holder(account_id)
+        assert (status == "active") == (holder is not None), delay
+        await env.agents.pause(env.h.alice, agent.id)
+
+
 async def test_stop_ends_a_replay_run_in_flight(env: Env) -> None:
     agent, account_id = await _agent(env)
     await env.agents.start(env.h.alice, agent.id)
@@ -169,6 +188,41 @@ async def test_an_agent_can_be_started_again_after_a_drawdown_stop(env: Env) -> 
     assert (await env.agents.run_to_completion(agent.id, "replay")).status == "done"
     after = await env.agents.get(env.h.alice, agent.id)
     assert (after.status, after.peak_equity) == ("active", 10000.0)
+
+
+async def test_a_withdrawal_is_not_a_drawdown_and_a_deposit_does_not_hide_one(env: Env) -> None:
+    agent, account_id = await _agent(env)
+    await env.agents.start(env.h.alice, agent.id)
+
+    async def run() -> AgentRun:
+        env.script(FINISH_STEP)
+        return await env.agents.run_to_completion(agent.id, "replay")
+
+    assert (await run()).status == "done"
+    await env.h.sim.accounts.withdraw(env.h.alice, account_id, Decimal(4000))
+    for _ in range(2):  # the clock of the world stands still: the withdrawal counts once
+        assert (await run()).status == "done"
+        assert (await env.agents.get(env.h.alice, agent.id)).peak_equity == pytest.approx(6000)
+    async with env.h.db.write_session() as session:
+        stored = await session.get(Agent, agent.id)
+        assert stored is not None
+        stored.peak_equity = 9000.0  # the account now holds 6,000: a third below that peak
+    await env.h.sim.accounts.deposit(env.h.alice, account_id, Decimal(6000))
+    assert "Drawdown stop" in (await run()).summary
+
+
+async def test_a_reset_account_starts_a_new_equity_peak(env: Env) -> None:
+    agent, account_id = await _agent(env)
+    env.script(FINISH_STEP)
+    await env.agents.run_now(env.h.alice, agent.id)
+    await env.agents.wait_idle()
+    await env.h.sim.replay.step(env.h.alice, (await env.h.sim.accounts.get(env.h.alice, account_id)).world_id)
+    await env.h.sim.accounts.reset(env.h.alice, account_id, starting_cash=Decimal(5000))
+    env.script(FINISH_STEP)
+    await env.agents.run_now(env.h.alice, agent.id)
+    await env.agents.wait_idle()
+    assert [run.status for run in await _runs(env)] == ["done", "done"]
+    assert (await env.agents.get(env.h.alice, agent.id)).peak_equity == 5000
 
 
 async def test_an_order_of_an_interrupted_tool_call_belongs_to_the_run(
