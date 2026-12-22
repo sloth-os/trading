@@ -59,7 +59,7 @@ usually touch:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SQ_DATA_DIR` | `./data` | database file, generated secret key |
+| `SQ_DATA_DIR` | `./data` | database file, generated secret key; a new directory and the files in it are readable by the server's user only |
 | `SQ_DATABASE_URL` | SQLite in the data directory | SQLAlchemy async URL |
 | `SQ_ENV` | `dev` | `dev`, `production`, `test`; production enables the start-up checks |
 | `SQ_SECRET_KEY` | generated on first start (required in production) | Fernet key(s) for stored LLM keys; comma-separated for rotation, first one encrypts |
@@ -74,6 +74,7 @@ usually touch:
 | `SQ_SYSTEM_LLM_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_MODEL` | empty | optional shared provider for all users |
 | `SQ_LLM_DEFAULT_DAILY_TOKEN_LIMIT` | `300000` | per-user allowance on shared providers |
 | `SQ_LLM_ALLOWED_PRIVATE_HOSTS` | empty | `host:port` pairs users may reach although private (local model servers) |
+| `SQ_DOCS_ENABLED` | outside production only | interactive API page under `/api/v1/docs`; its viewer is loaded from a public CDN and runs on the application's origin |
 | `SQ_SCHEDULER_ENABLED` | `true` | background ticks (live simulator, bots, agents, data refresh) |
 | `SQ_WORKER_PROCESSES` | CPUs − 1 | concurrent CPU jobs |
 | `SQ_WALK_FORWARD_MAX_RUNS` | `5000` | most backtests (windows × parameter sets) of one walk-forward analysis |
@@ -139,7 +140,8 @@ Jobs that were running when the process stopped are marked failed (or re-queued 
 
 ## 5. Observability
 
-* Logs to stdout, optionally JSON (`SQ_LOG_JSON`), with request ids and redaction of key-like values.
+* Logs to stdout, optionally JSON (`SQ_LOG_JSON`), with request ids and redaction of key-like values. A record is one line:
+  control characters in it are escaped, and a traceback follows on indented lines, so text from outside cannot forge a record.
 * `GET /api/v1/health` checks the database; the admin pages show market-data source health (per-source circuit
   state, last success and last error), job queue state and the total model usage; a user sees their own usage under Settings → Model providers.
 * The usage ledger records every model request (tokens, duration, status) without prompt or completion text.

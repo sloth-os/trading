@@ -1,8 +1,9 @@
 # HTTP API
 
 Everything the web client does goes through one JSON API under `/api/v1`, and your scripts can use the same API
-with a personal token. The complete reference is generated from the code: open `/api/v1/docs` on your server for
-an interactive page (its assets come from a public CDN) or fetch `/api/v1/openapi.json`. The conventions behind it are in
+with a personal token. The complete reference is generated from the code: fetch `/api/v1/openapi.json`, or
+open `/api/v1/docs` for an interactive page. A production server serves that page only with `SQ_DOCS_ENABLED=true`, because its
+viewer is a script from a public CDN that runs on the address of your server. The conventions behind it are in
 [`docs/design/07-api.md`](../design/07-api.md).
 
 The examples use `curl` and [`jq`](https://jqlang.org/). They were run in this order against a server started with

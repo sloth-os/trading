@@ -136,3 +136,20 @@ async def test_production_application_serves_with_secure_cookies(data_dir: Path)
             assert login.status_code == 200, login.text
             cookie = login.headers["set-cookie"].lower()
             assert "secure" in cookie and "httponly" in cookie
+
+
+@pytest.mark.parametrize(
+    ("env", "configured", "served"),
+    [("prod", None, False), ("prod", True, True), ("dev", None, True), ("dev", False, False)],
+)
+async def test_the_documentation_page_is_served_in_production_only_on_request(
+    data_dir: Path, env: str, configured: bool | None, served: bool
+) -> None:
+    """The page runs a script from a public CDN on the application's origin, with the visitor's session."""
+    settings = Settings(_env_file=None, env=env, data_dir=data_dir, docs_enabled=configured)
+    transport = httpx2.ASGITransport(app=create_app(settings))
+    async with httpx2.AsyncClient(transport=transport, base_url="https://quant.example.test") as http:
+        page = await http.get("/api/v1/docs")
+        assert (page.status_code == 200) is served
+        assert ("cdn.jsdelivr.net" in page.headers["content-security-policy"]) is served
+        assert (await http.get("/api/v1/openapi.json")).status_code == 200

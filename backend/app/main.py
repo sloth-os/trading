@@ -107,7 +107,8 @@ def _periodic(ctx: AppContext, task: PeriodicRegistration) -> Callable[[], Await
 
 
 def _prepare_data_dir(settings: Settings) -> None:
-    Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
+    """A new data directory is private to the server's user; the mode of an existing one is the operator's."""
+    Path(settings.data_dir).mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
 def _check_production_config(settings: Settings) -> None:
@@ -306,7 +307,7 @@ def create_app(settings: Settings | None = None, *, context_overrides: dict[str,
             finally:
                 application.state.context = None
 
-    docs_url = f"{API_V1_PREFIX}/docs" if settings.docs_enabled else None
+    docs_url = f"{API_V1_PREFIX}/docs" if settings.docs_served else None
     app = FastAPI(
         title=settings.app_name,
         version=product_version(),

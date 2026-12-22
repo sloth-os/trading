@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import event
@@ -120,12 +122,18 @@ class Database:
             await self.read_engine.dispose()
 
 
+def _create_private_file(path: Path) -> None:
+    """An empty file only its owner can read, which SQLite takes for a new database; its journal files copy the
+    mode. SQLite alone would let the umask decide, usually "readable by everyone on the machine"."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+
+
 def make_database(settings: Settings) -> Database:
     url = settings.resolved_database_url
     if settings.is_sqlite:
         path = make_url(url).database
-        if path:
-            import pathlib
-
-            pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+        if path and path != ":memory:" and not path.startswith("file:"):
+            _create_private_file(Path(path))
     return Database(url)

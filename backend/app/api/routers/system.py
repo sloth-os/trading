@@ -47,7 +47,7 @@ async def get_meta(ctx: Context) -> MetaOut:
     settings = ctx.effective_settings
     features = {
         "demo_llm": settings.demo_llm_enabled,
-        "api_docs": settings.docs_enabled,
+        "api_docs": settings.docs_served,
         **ctx.features,
     }
     return MetaOut(

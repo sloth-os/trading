@@ -69,7 +69,11 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
             Entry("database_url", "SQLAlchemy async URL; empty = SQLite file inside SQ_DATA_DIR."),
             Entry("static_dir", "Directory with the built web client; empty = API only (set by the image)."),
             Entry("trusted_proxies", "Comma-separated reverse-proxy addresses whose X-Forwarded-For is trusted."),
-            Entry("docs_enabled", "Serve the interactive API documentation under /api/v1/docs."),
+            Entry(
+                "docs_enabled",
+                "Serve the interactive API documentation under /api/v1/docs (its viewer is loaded from a public CDN); "
+                "empty = outside production only.",
+            ),
             Entry("app_name", "Product name shown in the API description."),
             Entry("log_level", "DEBUG, INFO, WARNING or ERROR."),
             Entry("log_json", "One JSON object per log line."),

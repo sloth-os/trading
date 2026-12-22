@@ -49,7 +49,9 @@ class Settings(BaseSettings):
     static_dir: str = ""
     #: Comma-separated proxy addresses whose ``X-Forwarded-For`` header is trusted.
     trusted_proxies: CsvList = Field(default_factory=list)
-    docs_enabled: bool = True
+    #: The interactive API documentation. Its page runs a viewer loaded from a public CDN on the origin of the
+    #: application. ``None`` = served outside production only.
+    docs_enabled: bool | None = None
 
     # --- identity ------------------------------------------------------------------------------
     registration_mode: Literal["open", "invite", "closed"] = "open"
@@ -166,6 +168,10 @@ class Settings(BaseSettings):
         if self.cookie_secure is not None:
             return self.cookie_secure
         return self.public_url.lower().startswith("https://")
+
+    @property
+    def docs_served(self) -> bool:
+        return self.env != "prod" if self.docs_enabled is None else self.docs_enabled
 
     @property
     def resolved_worker_processes(self) -> int:
