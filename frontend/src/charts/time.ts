@@ -28,12 +28,15 @@ export function formatChartTime(time: ChartTime | Time, daily: boolean, timeZone
   return formatDateTime(seconds * 1000, { timeZone, zone: !isSameClock(timeZone) })
 }
 
-/** Axis tick labels in the user's zone (the library's own labels are always UTC). */
+/**
+ * Axis tick labels; null leaves the label to the library (years and months). A day is named with its month: the
+ * library fills gaps between months with single days, and a lone "19" beside "Oct" and "2024" says nothing.
+ * Dates of daily data are UTC, everything else is in the user's zone (the library's own labels are always UTC).
+ */
 export function tickLabel(time: Time, tickType: number, daily: boolean, timeZone: string): string | null {
-  if (daily) return null
   const ms = timeToSeconds(time) * 1000
-  if (tickType >= 3) return formatTime(ms, { timeZone, seconds: tickType === 4 })
-  if (tickType === 2) return formatDate(ms, { timeZone }).replace(/,? \d{4}$/, '')
+  if (tickType === 2) return formatDate(daily ? toIsoDate(ms, 'UTC') : ms, { timeZone }).replace(/,? \d{4}$/, '')
+  if (tickType >= 3 && !daily) return formatTime(ms, { timeZone, seconds: tickType === 4 })
   return null
 }
 

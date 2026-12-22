@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { wholeLabelCentre, wholeTimeLabels } from './axisLabels'
 import { PriceChart, type Candle } from './PriceChart'
+import { tickLabel } from './time'
 
 /** The part of the chart library the view depends on: a window of bars that a new data set leaves at its position. */
 const library = vi.hoisted(() => {
@@ -98,6 +99,12 @@ describe('a view the user picked while the history was incomplete', () => {
 })
 
 describe('the labels of the time axis', () => {
+  it('names a day with its month, because one between months and years stands alone', () => {
+    expect(tickLabel('2024-01-19' as Time, 2, true, 'Pacific/Honolulu')).toBe('Jan 19')
+    expect(tickLabel((Date.UTC(2024, 0, 19, 3) / 1000) as Time, 2, false, 'America/New_York')).toBe('Jan 18')
+    expect(tickLabel('2024-02-01' as Time, 1, true, 'UTC')).toBeNull()
+  })
+
   afterEach(() => vi.restoreAllMocks())
 
   it('are moved inwards only when they would be cut off', () => {

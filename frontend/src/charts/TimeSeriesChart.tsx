@@ -112,6 +112,8 @@ function chartOptions(theme: ChartTheme, daily: boolean, timeZone: string, forma
       // Keep the first and last tick labels inside the plot instead of clipping them at the edges.
       fixLeftEdge: true,
       fixRightEdge: true,
+      // A narrower window (a phone that is turned) shows the same period, not only its oldest part.
+      lockVisibleTimeRangeOnResize: true,
       timeVisible: !daily,
       secondsVisible: false,
       tickMarkFormatter: (time: Time, tickType: number) => tickLabel(time, tickType, daily, timeZone),
