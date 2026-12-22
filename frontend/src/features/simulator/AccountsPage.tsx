@@ -271,8 +271,9 @@ export function AccountsPage() {
 
       {dialog?.kind === 'create' ? (
         <CreateAccountDialog
-          worlds={worlds.data ?? []}
-          defaultWorldId={selection.worldId}
+          // The accounts of a competition are opened by joining it.
+          worlds={(worlds.data ?? []).filter((world) => world.competition_id === null)}
+          defaultWorldId={selection.world?.competition_id == null ? selection.worldId : null}
           onClose={() => setDialog(null)}
           onCreated={(account) => {
             setDialog(null)

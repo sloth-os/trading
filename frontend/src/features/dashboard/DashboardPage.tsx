@@ -6,7 +6,7 @@ import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
 import { TimeSeriesChart, type SeriesPoint } from '@/charts'
 import { DEFAULT_EXCHANGE_ZONE, formatMoney, toIsoDate } from '@/lib/format'
-import { Button, Card, EmptyState, PageHeader, RefreshFailed, SegmentedControl, WalletIcon } from '@/ui'
+import { Button, Card, EmptyState, PageHeader, RefreshFailed, SegmentedControl } from '@/ui'
 
 import { MarketClockCard } from '../markets/MarketClockCard'
 import { WatchlistPanel } from '../markets/WatchlistPanel'
@@ -14,6 +14,7 @@ import { WorldClockControls } from '../simulator/WorldClockControls'
 import { AccountSummary } from '../trade/AccountSummary'
 import { FillsTable } from '../trade/ActivityTables'
 import { useAccountDetail, useEquityCurve } from '../trade/api'
+import { NoAccount } from '../trade/NoAccount'
 import { OrdersTable } from '../trade/OrdersTable'
 import { PositionsTable } from '../trade/PositionsTable'
 import { humanizeCode, type AccountDetail, type EquityPoint, type EquityRange } from '../trade/types'
@@ -83,18 +84,7 @@ export function DashboardPage() {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-4">
           {noAccount ? (
-            <Card>
-              <EmptyState
-                icon={<WalletIcon size={28} />}
-                title={world ? `No account in ${world.name} yet` : 'Welcome to SlothQuant'}
-                description="Create a paper account to start trading with simulated money. Its equity, positions and orders appear here."
-                action={
-                  <Button asChild variant="primary">
-                    <Link to="/simulator/accounts">Create an account</Link>
-                  </Button>
-                }
-              />
-            </Card>
+            <NoAccount world={world} title="Welcome to SlothQuant" description="Create a paper account to start trading with simulated money. Its equity, positions and orders appear here." />
           ) : (
             <>
               <AccountSummary accountId={accountId} dayChange={change} narrow />

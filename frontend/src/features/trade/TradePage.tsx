@@ -1,14 +1,15 @@
 /** Trade: the order ticket beside the account's positions, orders, fills, cash ledger and round trips. */
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
-import { Button, Card, EmptyState, PageHeader, Tabs, WalletIcon } from '@/ui'
+import { Card, PageHeader, Tabs } from '@/ui'
 
 import { WorldClockControls } from '../simulator/WorldClockControls'
 import { AccountSummary } from './AccountSummary'
 import { FillsTable, LedgerTable, RoundTripsTable } from './ActivityTables'
 import { usePositions } from './api'
+import { NoAccount } from './NoAccount'
 import { OrdersTable } from './OrdersTable'
 import { OrderTicket } from './OrderTicket'
 import { PositionsTable } from './PositionsTable'
@@ -41,18 +42,7 @@ export function TradePage() {
       />
       {isReplay ? <WorldClockControls worldId={worldId} compact className="mb-4" /> : null}
       {noAccount ? (
-        <Card>
-          <EmptyState
-            icon={<WalletIcon size={28} />}
-            title={world ? `No account in ${world.name} yet` : 'No account yet'}
-            description="A paper account holds the simulated cash you trade with. Create one to place orders."
-            action={
-              <Button asChild variant="primary">
-                <Link to="/simulator/accounts">Create an account</Link>
-              </Button>
-            }
-          />
-        </Card>
+        <NoAccount world={world} title="No account yet" description="A paper account holds the simulated cash you trade with. Create one to place orders." />
       ) : (
         <div className="flex flex-col gap-4">
           <AccountSummary accountId={accountId} />

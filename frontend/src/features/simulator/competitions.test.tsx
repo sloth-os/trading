@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderRoutes } from '@/test/render'
 
+import { NoAccount } from '../trade/NoAccount'
 import { apiError, makeCompetition, makeWorld, mockApi, type MockCall, type MockReply } from '../trade/testing'
 import type { Competition, CompetitionStandings } from '../trade/types'
 import { parseSymbols } from './CompetitionForms'
@@ -209,6 +210,16 @@ describe('the equity lines', () => {
     const points = [{ ts: '2026-03-02T15:00:00Z', equity: 100000 }, { ts: '2026-03-02T16:00:00Z', equity: 100100 }]
     expect(standingsSeries({ ...STANDINGS, lines: [{ entry: 0, points }] })[0]?.data[0]?.time).toBe(Date.parse('2026-03-02T15:00:00Z') / 1000)
   })
+})
+
+it('sends whoever has no account in a competition to the competition, not to the accounts', () => {
+  const props = { title: 'No account yet', description: 'Create one.' }
+  const page = renderRoutes([{ path: '/', element: <NoAccount world={makeWorld({ name: 'Spring cup', competition_id: 5 })} {...props} /> }])
+  expect(screen.getByText('No open account in Spring cup')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Open the competition' })).toHaveAttribute('href', '/simulator/competitions/5')
+  page.unmount()
+  renderRoutes([{ path: '/', element: <NoAccount world={makeWorld()} {...props} /> }])
+  expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute('href', '/simulator/accounts')
 })
 
 it('reads a list of symbols', () => {
