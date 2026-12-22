@@ -24,7 +24,7 @@ The weakest part is **the password**. It is the only factor, and the platform ac
 | The lock can be turned against its owner | After eight wrong guesses the right password was refused for 15 minutes too. The counter then starts at zero, which leaves about 768 guesses per account and day [I] | Anybody who knows a user name can keep that user out, and a patient guesser is never stopped for good |
 | A stolen session can become permanent | Creating an API token and changing the e-mail address do not ask for the password; a token has no end date unless the user sets one | Somebody at an unlocked screen can create an access that outlives the session |
 
-These are in files that this piece of work was not allowed to change. Section 9 proposes what to do, in order of value.
+These are in files that this piece of work was not allowed to change. Section 11 proposes what to do, in order of value.
 
 ### What was repaired
 
@@ -167,4 +167,44 @@ memory as well. It becomes worthwhile when several servers or administrators sha
 | L4 | Text in a log cannot forge entries | [ASVS 16.4.1][V16], [Logging][CSL] | Control characters are escaped in both log formats (`app/core/logging.py:18-58`) | Met since this review |
 | L5 | No secrets in logs | [ASVS 16.2.5][V16] | Known patterns of keys are masked (`app/core/logging.py:11-31`), and the exact key in use is removed from messages of providers (`app/llm/errors.py:140-159`) | Met |
 | L6 | Send logs to a separate system | [ASVS 16.4.3][V16] | Written to standard output, optionally as JSON | Not applicable: the choice of a log system is the operator's |
+
+## 9. Language models and agents
+
+Every source agrees on the starting point: a language model cannot reliably tell an instruction from a piece of text it reads. OWASP
+says in its 2026 edition that "no reliable prevention mechanism exists today" ([LLM01:2026][L1]) [V]. So the question is not whether
+a planted headline can fool the model. The question is what a fooled model can do.
+
+The answer for this platform: it can write a wrong text, save a private strategy, and propose or place orders with simulated
+money inside limits the user has set. It cannot read other users' data, open an address, publish, see a key, or change its own limits.
+
+| # | The guidance asks for | Source | What the code does | Verdict |
+|---|---|---|---|---|
+| M1 | Foreign text comes in through tool results, never in the instructions | [Anthropic][AN], [LLM01][L1] | So in the chat and for agents. The analyst puts its data, with headlines, into the user's message (`app/ai/analyst.py:415,470`) | Met differently: the analyst has no tools, and its answer is checked by code |
+| M2 | Say what is foreign, and state the rule in the system prompt | [Anthropic][AN], [LLM01][L1] | News, descriptions and names are marked "untrusted" (`app/ai/tools/base.py:122`); the rule is in every system prompt (`app/ai/prompts/common.py`) | Met since this review; the names in a screener's result table are not marked one by one |
+| M3 | Pass foreign text as JSON, so that it cannot close its own quotation marks | [Anthropic][AN] | Results and data are written as JSON (`app/ai/tools/base.py:142-172`) | Met |
+| M4 | Remove invisible characters | [LLM01][L1] | Removed wherever text is marked as untrusted (`app/ai/tools/base.py:47-50,124`) | Met since this review |
+| M5 | Let a second, small model screen foreign text | [Anthropic][AN] | No | Not met on purpose: it costs a call for each text, needs a second model from the user, and can be fooled as well |
+| M6 | After reading foreign text an agent must not be able to trigger consequential actions | [Design patterns][DP], [Agents][CSG] | In the chat an order is only a proposal that a person approves (`app/ai/copilot.py:359-360`, `app/ai/tools/trading.py:192-243`). The strategy builder and the analyst have no tools at all (`app/ai/tools/registry.py:30-35`) | Met for chat, builder and analyst |
+| M7 | Never combine foreign text, private data and the power to act without approval ("Rule of Two") | [Meta][ME], [LLM01][L1] | An agent set to `execute` combines all three. The user has to confirm this level (`frontend/src/features/agents/AgentForm.tsx:195,264`) | Not met on purpose, see below |
+| M8 | Few, narrow tools; no "open this address" or "run this command" | [LLM03:2026][L3], [ASI02][A2] | Typed tools for each purpose; trade tools are missing without permission (`app/ai/tools/registry.py:28-55`). There is no tool that opens an address | Met |
+| M9 | Tools act with the rights of the user | [LLM03][L3], [ASI03][A3] | The user comes from the server, never from the model (`app/ai/tools/trading.py:182`); a conversation can be tied to one account (`app/ai/tools/base.py:128-137`) | Met |
+| M10 | Code, not the model, decides whether an action is allowed | [LLM03][L3], [LLM08:2026][L8] | Allowed symbols, order size, orders per run and day, daily loss, drawdown and short sales are checked before each order (`app/ai/risk.py:182-298`). No tool changes the limits | Met |
+| M11 | Approval is tied to the exact action, expires, and is checked again when carried out | [Agents][CSG], [OpenAI][OA] | The order itself is stored and shown, not a summary; it expires; price and limits are checked again after the approval (`app/ai/proposals.py:204-273,308-358`) | Met |
+| M12 | Memory of an agent is separate, limited, and protected against planted instructions | [ASI06][A6], [LLM01][L1] | Each agent has its own journal: 3 notes per run, 200 kept, 1,000 characters each, deletable by the user (`app/ai/agents.py:80-84,253-273,767`). The prompt calls it "memory, not instructions" (`:98`). Notes are not screened | Partly |
+| M13 | The answer of a model is untrusted input | [LLM10:2026][L10] | Shown without HTML; structured answers must fit a schema (`app/llm/structured.py`), implausible trade plans are dropped (`app/ai/analyst.py`) | Met |
+| M14 | Data must not leave through pictures or links | [LLM10][L10], [OpenAI][OB] | Pictures are never loaded (`frontend/src/ui/Markdown.tsx:69`); the content policy forbids foreign ones; links show their host and need a click | Met since this review |
+| M15 | Limits for steps, tokens, time and cost | [LLM06:2026][L6] | Limits for each run (`app/ai/agents.py:138-145`, `app/llm/toolloop.py:111-128`), two calls at a time, a daily allowance on shared providers (`app/ai/usage.py:150-208`), a pause after three failures in a row (`app/ai/agents.py:1164`) | Met; with their own key users have no daily limit, so they should set one at the provider |
+| M16 | No secrets in prompts; nothing depends on a prompt staying secret | [LLM08][L8] | The prompts contain rules only (`app/ai/prompts/`) | Met |
+| M17 | Numbers come from checked sources | [LLM07:2026][L7] | Figures are computed by code and carry their time; the prompt forbids figures from memory (`app/ai/prompts/common.py`) | Partly: a wrong number in running text is not detected |
+| M18 | Keep a record of what an agent did and why | [Agents][CSG], [ASI09][A9] | Each run stores its transcript, decision and orders (`app/db/models/ai.py:104-119`) | Met |
+| M19 | Attack the system on purpose before release, also with attackers who know the defences | [LLM01][L1], [Agents][CSG] | Automatic tests with planted instructions check that the limits hold (`tests/unit/ai/test_ai_tools.py`), with a scripted model. No attack on a real model was tried, because this environment may not call one | Partly |
+
+Entries of the OWASP lists that do not apply: foreign tool servers and plug-ins, training or fine-tuning, search in stored embeddings, agents
+that talk to each other, and agents that run code. The platform has none of them.
+
+**M7, agents that trade on their own.** This is the one deliberate departure. Meta's rule asks for human approval when an agent reads
+foreign text, sees private data and changes something [V]. An agent on `execute` does all three. The reasons to accept it: the money is
+simulated; the agent can only place orders in one account; it cannot send anything to the outside; the limits of M10 hold whatever the
+model believes. What remains is that a planted headline can spoil a simulated track record. **With real money this mode would have to go, or
+every order would need an approval.**
 
