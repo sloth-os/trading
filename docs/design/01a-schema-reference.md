@@ -375,6 +375,7 @@ A paper trading account.
 | `net_deposits` | DecimalText(40) | no |  |
 | `settings` | JSON | no |  |
 | `status` | String(16) | no |  |
+| `price_kind` | String(16) | yes |  |
 | `is_public` | Boolean | no |  |
 | `margin_call_since_ts` | UTCDateTime | yes |  |
 | `competition_id` | BigInteger | yes | → `competitions.id`, on delete set null |
@@ -542,6 +543,7 @@ Signed quantity plus the total opening cost of that quantity. Deleted when flat.
 | `qty` | DecimalText(40) | no |  |
 | `cost_basis` | DecimalText(40) | no |  |
 | `realized_pnl` | DecimalText(40) | no |  |
+| `last_price` | DecimalText(40) | yes |  |
 | `opened_ts` | UTCDateTime | no |  |
 | `updated_at` | UTCDateTime | no |  |
 

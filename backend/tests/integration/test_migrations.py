@@ -299,6 +299,136 @@ async def test_stored_reports_are_counted_as_tries_in_the_order_they_were_finish
         await database.dispose()
 
 
+async def test_accounts_learn_the_kind_of_their_prices_from_their_first_order(settings: Settings) -> None:
+    """The stored prices are those of the latest mode. The price of the first order tells whether the account was
+    opened at the same kind."""
+
+    def undo(connection: Connection) -> None:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        config = alembic_config()
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0007")
+
+    day = "2026-12-{:02d} 00:00:00.000000"
+    #: account id: (symbol id, price of the first order, its status, day), expected kind, expected last price
+    cases = {
+        1: ((1, "270.50", "filled", 8), "real", None),  # generated bars around 80 are stored now
+        2: ((1, "79.10", "filled", 8), "generated", "81.5"),
+        3: ((2, "100.00", "filled", 8), "real", "26"),  # before a split of four for one
+        4: ((2, "61.00", "filled", 8), "generated", None),
+        5: ((3, "5.00", "new", 8), "generated", "5.1"),  # no bars: the source of the quote
+        6: ((4, "5.00", "new", 8), "real", None),  # nothing known: the setting of the first start
+        7: ((1, "270.50", "rejected", 8), None, None),
+        8: ((5, "50.00", "filled", 8), None, "51"),  # generated instruments cost the same in every mode
+    }
+    instruments = {1: "AAPL", 2: "NVDA", 3: "HOOD", 4: "XYZ", 5: "SYN-ALFA"}
+    database = make_database(settings)
+    try:
+        await upgrade_database(database, "0007")
+        async with database.write_session() as session:
+            await session.execute(_INSERT_USER_AT_0001, {"username": "first"})
+            await session.execute(
+                text(
+                    "INSERT INTO worlds (id, kind, name, data_mode, calendar, timeframe, status, phase, speed, seed,"
+                    " settings, updated_at, created_at) VALUES (1, 'live', 'Live market', 'market', 'XNYS', '1d',"
+                    " 'running', 'idle', 1, 0, '{}', :ts, :ts)"
+                ),
+                {"ts": day.format(1)},
+            )
+            for key, symbol in instruments.items():
+                await session.execute(
+                    text(
+                        "INSERT INTO instruments (id, symbol, name, exchange, asset_class, currency, timezone, calendar,"
+                        " tradable, shortable, fractionable, provider_symbols, meta, updated_at, created_at) VALUES"
+                        " (:id, :symbol, '', '', :kind, 'USD', 'America/New_York', 'XNYS', 1, 1, 1, '{}', '{}', :ts, :ts)"
+                    ),
+                    {
+                        "id": key,
+                        "symbol": symbol,
+                        "kind": "synthetic" if symbol.startswith("SYN-") else "equity",
+                        "ts": day.format(1),
+                    },
+                )
+            for key, source, low, high in ((1, "synthetic", 78, 82), (2, "nasdaq", 24, 27)):
+                await session.execute(
+                    text("INSERT INTO bar_series (instrument_id, timeframe, source) VALUES (:id, '1d', :source)"),
+                    {"id": key, "source": source},
+                )
+                await session.execute(
+                    text(
+                        "INSERT INTO bars (instrument_id, timeframe, ts, open, high, low, close, volume)"
+                        " VALUES (:id, '1d', :ts, :low, :high, :low, :high, 1)"
+                    ),
+                    {"id": key, "ts": day.format(7), "low": low, "high": high},
+                )
+            await session.execute(
+                text(
+                    "INSERT INTO corporate_actions (instrument_id, ex_date, kind, value, source)"
+                    " VALUES (2, '2026-12-10', 'split', 4.0, 'nasdaq')"
+                )
+            )
+            quotes = ((1, "synthetic", 81.5), (2, "nasdaq", 26.0), (3, "synthetic", 5.1), (5, "synthetic", 51.0))
+            for key, source, price in quotes:
+                await session.execute(
+                    text(
+                        "INSERT INTO quote_snapshots (instrument_id, ts, price, market_state, source, fetched_at)"
+                        " VALUES (:id, :ts, :price, 'closed', :source, :ts)"
+                    ),
+                    {"id": key, "ts": day.format(11), "price": price, "source": source},
+                )
+            for account_id, ((instrument_id, price, status, submitted), _, _) in cases.items():
+                values = {"account": account_id, "instrument": instrument_id, "symbol": instruments[instrument_id]}
+                await session.execute(
+                    text(
+                        "INSERT INTO accounts (id, user_id, world_id, name, kind, currency, starting_cash, cash,"
+                        " realized_pnl, fees_paid, dividends, financing, net_deposits, settings, status, is_public,"
+                        " reset_count, blown_up_count, version, updated_at, created_at) VALUES (:account, 1, 1, 'a',"
+                        " 'cash', 'USD', '1000', '1000', '0', '0', '0', '0', '1000', '{}', 'active', 0, 0, 0, 0, :ts, :ts)"
+                    ),
+                    {"account": account_id, "ts": day.format(1)},
+                )
+                # The next order went out at a price of the other kind, after a restart in the other mode.
+                for order_price, order_status, order_day in ((price, status, submitted), ("9999.00", status, 9)):
+                    await session.execute(
+                        text(
+                            "INSERT INTO orders (account_id, user_id, instrument_id, symbol, side, type, qty, tif, status,"
+                            " filled_qty, filled_notional, ref_price, triggered, reduce_only, reject_reason, source,"
+                            " source_ref, note, meta, submitted_ts, created_at, updated_at) VALUES (:account, 1,"
+                            " :instrument, :symbol, 'buy', 'market', '1', 'day', :status, '0', '0', :price, 0, 0, '',"
+                            " 'user', '', '', '{}', :ts, :ts, :ts)"
+                        ),
+                        {**values, "status": order_status, "price": order_price, "ts": day.format(order_day)},
+                    )
+                await session.execute(
+                    text(
+                        "INSERT INTO positions (account_id, instrument_id, symbol, qty, cost_basis, realized_pnl,"
+                        " opened_ts, updated_at) VALUES (:account, :instrument, :symbol, '1', '10', '0', :ts, :ts)"
+                    ),
+                    {**values, "ts": day.format(8)},
+                )
+        await upgrade_database(database)
+        async with database.read_session() as session:
+            kinds = await session.execute(select(models.Account.id, models.Account.price_kind))
+            assert dict(kinds.all()) == {key: kind for key, (_, kind, _) in cases.items()}
+            prices = await session.execute(select(models.Position.account_id, models.Position.last_price))
+            assert dict(prices.all()) == {
+                key: None if price is None else Decimal(price) for key, (_, _, price) in cases.items()
+            }
+
+        engine = create_async_engine(database.url, poolclass=NullPool)
+        async with engine.connect() as connection:
+            await connection.run_sync(undo)
+            await connection.commit()
+        await engine.dispose()
+        async with database.read_engine.connect() as connection:
+            for table, count in (("accounts", 8), ("positions", 8), ("orders", 16)):
+                assert (await connection.execute(text(f"SELECT count(*) FROM {table}"))).scalar_one() == count, table
+            assert (await connection.execute(text("PRAGMA foreign_key_check"))).all() == []
+        assert await upgrade_database(database) is True
+    finally:
+        await database.dispose()
+
+
 async def test_upgrade_is_idempotent(settings: Settings) -> None:
     database = make_database(settings)
     try:

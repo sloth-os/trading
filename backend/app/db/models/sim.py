@@ -71,6 +71,10 @@ class Account(Base, TimestampMixin):
     #: Trading rules: commission, slippage, fractional, shorting, margin rates, liquidity guard …
     settings: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)  # active | closed
+    #: Kind of the prices of real symbols the account trades at, set by its first order for one: ``real``,
+    #: ``generated`` or ``mixed`` (hybrid mode). ``NULL``: it has only ever traded generated instruments, whose
+    #: prices are the same in every mode, or nothing. See :mod:`app.sim.price_kind`.
+    price_kind: Mapped[str | None] = mapped_column(String(16))
     #: Listed on the public leaderboard (live world only).
     is_public: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     margin_call_since_ts: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -174,6 +178,8 @@ class Position(Base):
     qty: Mapped[Decimal] = mapped_column(DecimalText, nullable=False)
     cost_basis: Mapped[Decimal] = mapped_column(DecimalText, nullable=False)
     realized_pnl: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal("0.00"), nullable=False)
+    #: The price of the latest equity snapshot. It values the account while that stands still.
+    last_price: Mapped[Decimal | None] = mapped_column(DecimalText)
     opened_ts: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
