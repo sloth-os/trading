@@ -939,15 +939,29 @@ def adjust_cash(
         state.net_deposits += amount
 
 
-def apply_dividend(state: AccountState, symbol: str, per_share: Decimal, ts: datetime, effects: Effects) -> Decimal:
-    """Credit (long) or debit (short) a cash dividend. Returns the signed amount."""
-    pos = state.positions.get(symbol)
-    if pos is None or pos.qty == 0:
-        return _CENT0
-    amount = money(mul(pos.qty, per_share))
+def apply_dividend(
+    state: AccountState,
+    symbol: str,
+    per_share: Decimal,
+    ts: datetime,
+    effects: Effects,
+    *,
+    qty: Decimal | None = None,
+    ref: tuple[str, str] | None = None,
+) -> Decimal:
+    """Credit (long) or debit (short) a cash dividend. Returns the signed amount.
+
+    ``qty`` is the signed quantity entitled to it when that is not the present position, ``ref`` the
+    reference of the ledger row (type and id; the instrument by default).
+    """
+    if qty is None:
+        pos = state.positions.get(symbol)
+        qty = ZERO if pos is None else pos.qty
+    amount = money(mul(qty, per_share))
     if amount == 0:
         return _CENT0
-    _post_cash(state, effects, ts, "dividend", amount, "instrument", symbol, f"{per_share} per share on {pos.qty}")
+    ref_type, ref_id = ref or ("instrument", symbol)
+    _post_cash(state, effects, ts, "dividend", amount, ref_type, ref_id, f"{per_share} per share on {qty}")
     state.dividends += amount
     return amount
 

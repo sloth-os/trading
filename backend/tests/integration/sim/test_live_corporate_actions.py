@@ -1,0 +1,188 @@
+"""Splits and dividends in the live world: when they apply, to what, and exactly once."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.sim import EquitySnapshot
+from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
+from app.marketdata.types import ActionData
+from app.sim import live as live_module
+from tests.integration.sim.support import open_account
+from tests.integration.sim.test_live_cycle import LIVE, bought, listed, market_buy
+from tests.unit.sim.fakes import Harness
+
+D = Decimal
+EX_DATE = date(2024, 12, 3)  # the session after the one in progress
+CLOSED = datetime(2024, 12, 2, 21, 5, tzinfo=UTC)
+EVENING = datetime(2024, 12, 3, 1, 0, tzinfo=UTC)
+PRE_MARKET = datetime(2024, 12, 3, 9, 1, tzinfo=UTC)
+NEXT_OPEN = datetime(2024, 12, 3, 14, 31, tzinfo=UTC)
+NEXT_CLOSED = datetime(2024, 12, 3, 21, 5, tzinfo=UTC)
+
+
+async def holding(h: Harness, account_id: int, symbol: str = "AAA") -> Decimal:
+    detail = await h.sim.accounts.detail(h.alice, account_id)
+    return next((item.qty for item in detail.positions if item.symbol == symbol), D(0))
+
+
+async def closes(h: Harness, account_id: int) -> list[float]:
+    async with h.db.read_session() as session:
+        rows = await session.scalars(
+            select(EquitySnapshot.equity)
+            .where(EquitySnapshot.account_id == account_id, EquitySnapshot.kind == "eod")
+            .order_by(EquitySnapshot.ts)
+        )
+        return list(rows)
+
+
+@pytest.mark.parametrize(("ratio", "price"), [(2.0, 50.0), (0.1, 1000.0)])
+async def test_a_split_waits_for_its_ex_date(h: Harness, ratio: float, price: float) -> None:
+    """The close before the ex-date is still on the old basis: neither the end-of-day value nor the margin
+    test may see the new quantity at the old price."""
+    await listed(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    h.market.add_action("AAA", EX_DATE, "split", ratio)
+    account_id = (await open_account(h, h.alice, LIVE, kind="margin")).account.id
+    await h.sim.live.tick()
+    await bought(h, account_id, 150)
+
+    h.clock.set(CLOSED)
+    assert (await h.sim.live.tick()).session_closed is not None
+    assert (await closes(h, account_id))[-1] == 9_998.89  # one day of interest on the loan of 5,000
+    assert await holding(h, account_id) == D(150)
+    assert not (await h.sim.accounts.detail(h.alice, account_id)).in_margin_call
+
+    h.clock.set(PRE_MARKET)
+    assert (await h.sim.live.tick()).splits == 1
+    assert await holding(h, account_id) == D(150) * D(str(ratio))
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", price, open=price)
+    assert (await h.sim.live.tick()).splits == 0
+    detail = await h.sim.accounts.detail(h.alice, account_id)
+    assert not detail.in_margin_call
+    assert detail.valuation.equity == D("9998.89")
+    h.clock.set(NEXT_CLOSED)
+    assert (await h.sim.live.tick()).splits == 0
+    assert (await closes(h, account_id))[-1] == pytest.approx(9_998.89 - 1.11)
+
+
+async def test_an_order_placed_the_evening_before_a_split_is_adjusted(h: Harness) -> None:
+    await listed(h)
+    h.market.add_action("AAA", EX_DATE, "split", 2.0)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await h.sim.live.tick()
+    await bought(h, account_id, 10)
+    h.clock.set(CLOSED)
+    await h.sim.live.tick()
+
+    h.clock.set(EVENING)
+    stop = OrderRequest("AAA", Side.SELL, OrderType.STOP, qty=D(10), stop_price=D(90), tif=TimeInForce.GTC)
+    order_id = (await h.sim.orders.submit(h.alice, account_id, stop)).order.id
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    assert (await h.sim.live.tick()).fills == 0  # on the old basis the stop would have been hit
+    order = (await h.sim.orders.detail(h.alice, account_id, order_id)).order
+    assert (order.status, order.qty, order.stop_price) == ("new", D(20), D(45))
+
+
+async def test_a_split_noticed_late_leaves_the_trades_of_its_ex_date_alone(h: Harness) -> None:
+    """A source may report a split only after its ex-date. Whoever traded that day keeps the split on the
+    shares held before; the shares bought that day are on the new basis already."""
+    await listed(h)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await h.sim.live.tick()
+    await bought(h, account_id, 10)
+    h.clock.set(CLOSED)
+    await h.sim.live.tick()
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    await bought(h, account_id, 4)
+    resting = OrderRequest("AAA", Side.BUY, OrderType.LIMIT, qty=D(1), limit_price=D(40), tif=TimeInForce.GTC)
+    order_id = (await h.sim.orders.submit(h.alice, account_id, resting)).order.id
+
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).splits == 1
+    assert await holding(h, account_id) == D(24)
+    order = (await h.sim.orders.detail(h.alice, account_id, order_id)).order
+    assert (order.qty, order.limit_price) == (D(1), D(40))
+
+
+async def test_a_split_survives_a_failing_write(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    await listed(h)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await h.sim.live.tick()
+    await bought(h, account_id, 10)
+    h.clock.set(PRE_MARKET)
+
+    async def failing(session: AsyncSession, account_id: int, **kwargs: Any) -> Any:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(live_module, "load_state", failing)
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    try:
+        await h.sim.live.tick()
+    except RuntimeError:
+        pass
+    monkeypatch.undo()
+    h.clock.advance(20)
+    await h.sim.live.tick()
+    assert await holding(h, account_id) == D(20)
+
+
+async def test_a_dividend_published_late_is_paid_once_to_the_holders_of_the_ex_date(h: Harness) -> None:
+    """The generated market and the sources for NYSE listings report a dividend on its ex-date at the
+    earliest, long after the close at which the position was entitled to it."""
+    await listed(h)
+    keeps = (await open_account(h, h.alice, LIVE, name="keeps")).account.id
+    sells = (await open_account(h, h.alice, LIVE, name="sells")).account.id
+    late = (await open_account(h, h.alice, LIVE, name="buys on the ex-date")).account.id
+    await h.sim.live.tick()
+    await bought(h, keeps, 10)
+    await bought(h, sells, 10)
+    h.clock.set(CLOSED)
+    await h.sim.live.tick()
+
+    h.clock.set(NEXT_OPEN)
+    h.market.add_action("AAA", EX_DATE, "dividend", 0.5)
+    await h.sim.orders.close_position(h.alice, sells, "AAA")
+    await h.sim.orders.submit(h.alice, keeps, market_buy(5))
+    await h.sim.orders.submit(h.alice, late, market_buy(10))
+    h.clock.advance(1)
+    assert (await h.sim.live.tick()).fills == 3
+    for close in (NEXT_CLOSED, datetime(2024, 12, 4, 21, 5, tzinfo=UTC)):
+        h.clock.set(close)
+        await h.sim.live.tick()
+    paid = {}
+    for account_id in (keeps, sells, late):
+        rows, _ = await h.sim.orders.ledger(h.alice, account_id, kind="dividend")
+        paid[account_id] = [row.amount for row in rows]
+    assert paid == {keeps: [D("5.00")], sells: [D("5.00")], late: []}
+
+
+async def test_a_holding_without_a_quote_is_valued_at_its_last_close(h: Harness) -> None:
+    """Valued at cost instead, a position that has gained would look like a margin call."""
+    await listed(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    account_id = (await open_account(h, h.alice, LIVE, kind="margin", settings={"allow_short": True})).account.id
+    await h.sim.live.tick()
+    await h.sim.orders.submit(h.alice, account_id, OrderRequest("AAA", Side.SELL, qty=D(100)))
+    h.clock.advance(1)
+    assert (await h.sim.live.tick()).fills == 1
+    h.market.set_bar("AAA", date(2024, 12, 2), 60.0)
+    h.clock.set(NEXT_OPEN)
+    h.market._quotes.clear()
+    h.market._upstream.clear()  # a restart while the source is unreachable: only stored closes are known
+    assert (await h.sim.live.tick()).snapshots == 1
+    async with h.db.read_session() as session:
+        equity = await session.scalar(
+            select(EquitySnapshot.equity).where(EquitySnapshot.kind == "intraday").order_by(EquitySnapshot.ts.desc())
+        )
+    assert equity == pytest.approx(14_000, abs=5)

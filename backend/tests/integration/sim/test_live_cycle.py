@@ -241,6 +241,8 @@ async def test_splits_adjust_positions_and_orders_once(h: Harness) -> None:
 
     ahead = ActionData("AAA", date(2024, 12, 3), "split", 2.0)  # announced before its ex-date
     h.market.announce_split(ahead)
+    assert (await h.sim.live.tick()).splits == 0  # today's prices are still on the old basis
+    h.clock.set(datetime(2024, 12, 3, 9, 1, tzinfo=UTC))  # pre-market trading on the ex-date has begun
     assert (await h.sim.live.tick()).splits == 1
     detail = await h.sim.accounts.detail(h.alice, account_id)
     position = next(item for item in detail.positions if item.symbol == "AAA")

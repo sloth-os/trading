@@ -19,14 +19,14 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import AppError
 from app.core.events import Event
 from app.db.models.market import Instrument
-from app.db.models.sim import LIVE_WORLD_ID, Account, Position, World
+from app.db.models.sim import LIVE_WORLD_ID, Account, Fill, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.engine import book
 from app.engine.costs import to_price
@@ -50,8 +50,10 @@ MARGIN_CALL_GRACE: Final = timedelta(minutes=60)
 _WORKING_VALUES: Final = tuple(status.value for status in WORKING_STATUSES)
 _MAINTAINED_KEY: Final = "maintained_session"
 _SPLITS_DONE_KEY: Final = "splits_done"
+#: Splits that wait for their ex-date, or for a repetition after a failure.
+_SPLITS_DUE_KEY: Final = "splits_due"
 _SPLITS_REMEMBERED: Final = 500
-#: Corporate actions are looked up this many days back at a session close (covers downtime).
+#: Corporate actions are looked up this many days back at a session close: some sources publish them late.
 _ACTION_LOOKBACK_DAYS: Final = 10
 _KICK_DELAY_SECONDS: Final = 0.5
 _WATCH_TTL_SECONDS: Final = 180.0
@@ -129,6 +131,8 @@ class LiveCycle:
         self._retry: set[int] = set()
         self._last_snapshot: datetime | None = None
         self._pending_splits: list[ActionData] = []
+        #: Splits applied by this process: from when on the symbol's quotes are on the new basis, and the ratio.
+        self._rebased: dict[str, tuple[datetime, float]] = {}
         self._holders: dict[str, frozenset[int]] = {}
         self._subscribers: dict[str, dict[int | None, datetime]] = {}
         self._listening = False
@@ -229,10 +233,10 @@ class LiveCycle:
             quotes = await self._fetch_quotes(hot, symbols)
             # Everything booked by this tick is stamped after the quotes were fetched.
             now = self._deps.clock()
+            splits = await self._due_splits(now)  # before anything trades on the new basis
             changed = self._publish_quotes(quotes)
-            marks = {symbol: price for symbol, quote in quotes.items() if (price := to_price(quote.price))}
+            marks = await self._marks(hot, quotes)
             matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, now)
-            splits = await self._drain_splits()
             closed, more_splits = await self._maintain_sessions(now, marks)
             taken = await self._intraday(hot, marks, now)
             return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
@@ -322,6 +326,27 @@ class LiveCycle:
             except AppError as exc:
                 log.warning("live quotes unavailable for %d symbols: %s", len(batch), exc.code)
         return quotes
+
+    def _mark(self, quote: QuoteData) -> Decimal | None:
+        """The quote as a valuation price on the basis of the books: a price made before a split that the
+        books already carry is restated."""
+        since, ratio = self._rebased.get(quote.symbol, (quote.ts, 1.0))
+        return to_price(quote.price if quote.ts >= since else quote.price / ratio)
+
+    async def _marks(self, hot: _Hot, quotes: Mapping[str, QuoteData]) -> dict[str, Decimal]:
+        """Valuation prices of the quoted symbols and of every holding. A holding without a new quote keeps
+        its latest known price: at cost, a position that has gained or lost would falsify the margin test."""
+        md = self._deps.market_data
+        marks = {symbol: price for symbol, quote in quotes.items() if (price := self._mark(quote)) is not None}
+        for symbol in sorted(hot.position_symbols() - marks.keys()):
+            cached = md.cached_quote(symbol)
+            price = None if cached is None else self._mark(cached)
+            if price is None:
+                bars = await md.bars(symbol, limit=1, allow_fetch=False)
+                price = None if bars.is_empty else to_price(float(bars.close[-1]))
+            if price is not None:
+                marks[symbol] = price
+        return marks
 
     def _publish_quotes(self, quotes: Mapping[str, QuoteData]) -> set[str]:
         changed = {symbol for symbol, quote in quotes.items() if self._seen.get(symbol) != quote.observed_at}
@@ -463,12 +488,24 @@ class LiveCycle:
                 )
             )
             held: set[str] = set()
+            ordered: set[str] = set()
+            traded: set[str] = set()
+            lookback = day - timedelta(days=_ACTION_LOOKBACK_DAYS)
             if account_ids:
-                held = set(
-                    await session.scalars(
-                        select(Position.symbol).where(Position.account_id.in_(account_ids)).distinct()
+                since = await session.scalar(select(func.min(Account.last_bar_ts)).where(Account.id.in_(account_ids)))
+                if since is not None:
+                    lookback = min(lookback, ensure_utc(since).date())
+                held, ordered, traded = [
+                    set(await session.scalars(query.distinct()))
+                    for query in (
+                        select(Position.symbol).where(Position.account_id.in_(account_ids)),
+                        select(OrderRow.symbol).where(
+                            OrderRow.account_id.in_(account_ids), OrderRow.status.in_(("held", *_WORKING_VALUES))
+                        ),
+                        # Shares sold since they went ex are still entitled to a dividend published late.
+                        select(Fill.symbol).where(Fill.account_id.in_(account_ids), Fill.ts >= day_start(lookback)),
                     )
-                )
+                ]
             world = await session.get(World, LIVE_WORLD_ID)
         if world is None or not account_ids:
             return 0
@@ -479,32 +516,37 @@ class LiveCycle:
         if missing:
             marks.update(await market.marks(missing))
         actions: dict[str, list[ActionData]] = {}
-        for symbol in sorted(held):
+        ex_from: dict[str, datetime] = {}
+        for symbol in sorted(held | ordered | traded):
             try:
-                actions[symbol] = await deps.market_data.actions(
-                    symbol, start=day - timedelta(days=_ACTION_LOOKBACK_DAYS), end=next_day
-                )
+                actions[symbol] = await deps.market_data.actions(symbol, start=lookback, end=next_day)
+                own = deps.market_data.calendar_for(await deps.market_data.resolve(symbol))
             except AppError as exc:
                 log.warning("corporate actions of %s unavailable at the session close: %s", symbol, exc.code)
+                continue
+            for action in actions[symbol]:
+                ex_from[corporate.action_key(symbol, action.ex_date)] = corporate.new_basis_from(own, action.ex_date)
         splits = 0
         for symbol in sorted(actions):
             for action in actions[symbol]:
                 if action.kind == "split":
-                    splits += await self.apply_split(action, marks.get(symbol))
+                    splits += await self.apply_split(action)
 
         async def close(session: AsyncSession, account_id: int) -> Persisted | None:
             loaded = await load_state(session, account_id)
             account = loaded.account
             if not loaded.active or (account.last_bar_ts is not None and account.last_bar_ts >= key):
                 return None
-            # Ex-dates up to ``settled`` were handled by earlier closes (or precede the account).
+            # Financing up to ``settled`` was booked by earlier closes (or precedes the account).
             settled = day
             if account.last_bar_ts is not None:
                 settled = calendar.next_session(ensure_utc(account.last_bar_ts).date())
             state = loaded.state
             effects = Effects()
             book.expire_orders(state, now, effects)
-            corporate.apply_dividends(loaded, actions, after=settled, upto=next_day, ts=now, effects=effects)
+            await corporate.pay_dividends(
+                session, loaded, actions, ex_from=ex_from, upto=next_day, ts=now, effects=effects
+            )
             book.accrue_financing(state, marks, (next_day - settled).days, now, effects)
             due = self._liquidation_due(state.margin_call_since_ts, now, calendar)
             book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
@@ -559,37 +601,56 @@ class LiveCycle:
         self._pending_splits.append(action)
         self._wake.set()
 
-    async def _drain_splits(self) -> int:
+    async def _due_splits(self, now: datetime) -> int:
+        """Apply the announced splits and those whose ex-date has come. A split stays queued until it is
+        applied, so an error only delays it to the next tick."""
         applied = 0
+        for item in (await self._world_settings()).get(_SPLITS_DUE_KEY, []):
+            if datetime.fromisoformat(item["from"]) <= now:
+                action = ActionData(item["symbol"], date.fromisoformat(item["ex_date"]), "split", item["ratio"])
+                applied += await self.apply_split(action)
         while self._pending_splits:
-            action = self._pending_splits.pop(0)
+            action = self._pending_splits[0]
             try:
                 applied += await self.apply_split(action)
             except AppError as exc:
                 log.warning("split of %s on %s could not be applied: %s", action.symbol, action.ex_date, exc.code)
+            self._pending_splits.pop(0)
         return applied
 
-    async def apply_split(self, action: ActionData, post_split_price: Decimal | None = None) -> int:
+    async def apply_split(self, action: ActionData) -> int:
         """Apply a split to every live account with a position or open order in the instrument.
 
-        Idempotent: each account carries a ledger marker for the split, and the world remembers the
+        A split whose ex-date is still ahead is remembered and applied when trading on the new basis
+        starts. Idempotent: each account carries a ledger marker for the split, and the world remembers the
         splits it has completed. Returns the number of accounts adjusted.
         """
         deps = self._deps
-        key = corporate.split_key(action.symbol, action.ex_date)
-        done = list((await self._world_settings()).get(_SPLITS_DONE_KEY, []))
+        key = corporate.action_key(action.symbol, action.ex_date)
+        world = await self._world_settings()
+        done = list(world.get(_SPLITS_DONE_KEY, []))
         if action.kind != "split" or action.value <= 0 or action.value == 1 or key in done:
             return 0
         instrument = await deps.market_data.resolve(action.symbol)
-        calendar = deps.market_data.calendar_for(instrument)
-        ex_session = calendar.session(calendar.session_on_or_after(action.ex_date))
-        ex_open = day_start(action.ex_date) if ex_session is None else ex_session.open
+        new_basis = corporate.new_basis_from(deps.market_data.calendar_for(instrument), action.ex_date)
         now = deps.clock()
-        if post_split_price is None:
-            cached = deps.market_data.cached_quote(action.symbol)
-            # Before the ex-date the latest price is still on the old basis.
-            if cached is not None and (price := to_price(cached.price)) is not None:
-                post_split_price = price if cached.ts >= ex_open else to_price(cached.price / action.value)
+        waiting = [
+            item
+            for item in world.get(_SPLITS_DUE_KEY, [])
+            if corporate.action_key(item["symbol"], date.fromisoformat(item["ex_date"])) != key
+        ]
+        due = {
+            "symbol": action.symbol,
+            "ex_date": action.ex_date.isoformat(),
+            "ratio": action.value,
+            "from": new_basis.isoformat(),
+        }
+        if now < new_basis:
+            await self._update_world_settings(**{_SPLITS_DUE_KEY: [*waiting, due]})
+            return 0
+        self._rebased[action.symbol] = (new_basis, action.value)
+        cached = deps.market_data.cached_quote(action.symbol)
+        post_split_price = None if cached is None else self._mark(cached)
         async with deps.db.read_session() as session:
             live = (Account.world_id == LIVE_WORLD_ID, Account.status == "active")
             holders = await session.scalars(
@@ -603,19 +664,32 @@ class LiveCycle:
                 .where(*live, OrderRow.symbol == action.symbol, OrderRow.status.in_(("held", *_WORKING_VALUES)))
             )
             account_ids = sorted(set(holders) | set(with_orders))
+
+        async def adjust(session: AsyncSession, account_id: int) -> Persisted | None:
+            if await corporate.already_applied(session, account_id, corporate.SPLIT_REF_TYPE, [key]):
+                return None
+            loaded = await load_state(session, account_id)
+            effects = Effects()
+            changed = await corporate.apply_split(
+                session,
+                loaded,
+                action,
+                new_basis=new_basis,
+                ts=now,
+                effects=effects,
+                cash_in_lieu_price=post_split_price,
+            )
+            return await persist(session, loaded, effects) if changed else None
+
         adjusted = 0
+        failed: set[int] = set()
         for account_id in account_ids:
-            async with deps.guard.account(account_id), deps.db.write_session() as session:
-                if await corporate.split_already_applied(session, account_id, key):
-                    continue
-                loaded = await load_state(session, account_id)
-                effects = Effects()
-                if not corporate.apply_split(
-                    loaded, action, ex_open=ex_open, ts=now, effects=effects, cash_in_lieu_price=post_split_price
-                ):
-                    continue
-                persisted = await persist(session, loaded, effects)
-            adjusted += 1
-            await announce(deps, persisted)
-        await self._update_world_settings(**{_SPLITS_DONE_KEY: [*done, key][-_SPLITS_REMEMBERED:]})
+            work = functools.partial(adjust, account_id=account_id)
+            if await self._in_account(account_id, work, "split", retry=failed) is not None:
+                adjusted += 1
+        if failed:
+            await self._update_world_settings(**{_SPLITS_DUE_KEY: [*waiting, due]})
+        else:
+            changes = {_SPLITS_DONE_KEY: [*done, key][-_SPLITS_REMEMBERED:], _SPLITS_DUE_KEY: waiting}
+            await self._update_world_settings(**changes)
         return adjusted
