@@ -140,6 +140,13 @@ async def test_fork_and_gallery_isolation(user_client: ApiClient, other_client: 
     assert entry["author"] == "alice" and entry["spec"]["universe"] == CROSSOVER["universe"]
     assert set(entry) == {"id", "name", "description", "author", "tags", "version", "spec", "updated_at"}
 
+    # Archiving takes a strategy out of the gallery, also for those who know its id.
+    withdrawn = await create_strategy(user_client, name="Withdrawn idea", visibility="public")
+    await user_client.patch(f"{API}/strategies/{withdrawn['id']}", json={"archived": True})
+    assert len((await other_client.get(f"{API}/strategies/public")).json()["items"]) == 1
+    assert (await other_client.post(f"{API}/strategies/{withdrawn['id']}/fork", json={})).status_code == 404
+    assert (await user_client.post(f"{API}/strategies/{withdrawn['id']}/fork", json={})).status_code == 201
+
     # Another user's strategies are invisible outside the gallery, shared or not.
     for strategy in (private, shared):
         assert (await other_client.get(f"{API}/strategies/{strategy['id']}")).status_code == 404

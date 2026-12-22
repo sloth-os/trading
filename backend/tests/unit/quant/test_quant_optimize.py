@@ -16,6 +16,7 @@ from app.quant.backtest import BacktestCancelled, BacktestError, run_backtest
 from app.quant.compiler import SpecError
 from app.quant.optimize import (
     OptimizationError,
+    OptimizationResult,
     SegmentStats,
     TrialBatch,
     _parameter_sets,
@@ -340,3 +341,18 @@ def test_a_step_that_is_lost_in_the_range_is_refused():
     parsed = StrategySpec.model_validate(spec(p={"value": 1}) | {"signals": {"long_entry": "close > p"}})
     with pytest.raises(OptimizationError, match="use a larger step"):
         parameter_grid(parsed, {"p": ParamRange(min=0, max=1e300, step=1e-300)})
+
+
+def test_the_deflated_sharpe_ratio_judges_the_reported_sharpe_ratio():
+    # The Sharpe ratio is a return in excess of the risk-free rate; so is what its significance is computed from.
+    def search(rate: float) -> OptimizationResult:
+        backtest = CONFIG.model_copy(update={"risk_free_rate": rate})
+        return run_optimization(spec(), None, OptimizationConfig(backtest=backtest, min_trades=2), bars())
+
+    with_rate, without = search(0.2), search(0.0)
+    for trial in with_rate.top:
+        stats = trial.in_sample
+        assert stats is not None and stats.moments is not None and stats.sharpe is not None
+        assert stats.moments.sharpe * math.sqrt(365) == pytest.approx(stats.sharpe)
+    assert with_rate.deflated_sharpe is not None and without.deflated_sharpe is not None
+    assert with_rate.deflated_sharpe < without.deflated_sharpe

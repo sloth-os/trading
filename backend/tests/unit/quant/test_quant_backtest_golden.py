@@ -388,8 +388,7 @@ def test_financing_is_charged_for_the_nights_a_position_is_held():
 @pytest.mark.parametrize("kind", ["cash", "margin"])
 @pytest.mark.parametrize("weighting", ["equal", "score"])
 def test_a_holding_without_a_bar_on_the_rebalance_date_is_left_alone(kind, weighting):
-    # BBB is halted on day 4 (the exchange is open: AAA trades), which is a rebalance date. AAA does not get
-    # the weight of BBB either: on a margin account that would leave the account invested by 150 %.
+    # BBB is halted on day 4 (the exchange is open: AAA trades), which is a rebalance date.
     bars = {"AAA": flat("AAA", [100.0] * 13), "BBB": flat("BBB", [50.0] * 12, skip=[4])}
     spec = {
         "name": "pair",
@@ -404,3 +403,18 @@ def test_a_holding_without_a_bar_on_the_rebalance_date_is_left_alone(kind, weigh
     }
     result = run_backtest(spec, config(account_kind=kind), bars)
     assert [(o.symbol, o.side) for o in result.orders] == [("AAA", "buy"), ("BBB", "buy")]
+
+
+def test_a_halted_holding_and_its_successor_do_not_add_up_to_more_than_the_target():
+    # BBB leads and holds the whole account when it is halted on the rebalance date of day 4. AAA leads now, but
+    # BBB cannot be sold: a margin account must not borrow to hold both.
+    bars = {"AAA": flat("AAA", [100.0] * 13), "BBB": flat("BBB", [200.0] * 12, skip=[4])}
+    spec = {
+        "name": "leader",
+        "mode": "rebalance",
+        "universe": ["AAA", "BBB"],
+        "rebalance": {"schedule": "every_n_bars", "every_n_bars": 4, "rank_by": "close", "top_n": 1},
+    }
+    result = run_backtest(spec, config(account_kind="margin", end=day(7)), bars)
+    assert [(o.symbol, o.side) for o in result.orders] == [("BBB", "buy")]
+    assert max(result.equity.exposure) <= 1.0 and min(result.equity.cash) >= 0

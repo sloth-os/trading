@@ -63,11 +63,12 @@ class SegmentStats:
     max_drawdown: float = 0.0
     trades: int = 0
     win_rate: float | None = None
-    #: Moments of the per-bar returns, kept for the Deflated Sharpe Ratio.
+    #: Moments of the per-bar returns in excess of the risk-free rate, kept for the Deflated Sharpe Ratio.
     moments: SharpeMoments | None = None
 
     @staticmethod
-    def of(result: BacktestResult) -> SegmentStats:
+    def of(result: BacktestResult, risk_free: float = 0.0) -> SegmentStats:
+        """The figures of ``result``; ``risk_free`` is the annual rate its Sharpe ratio was computed with."""
         m = result.metrics
         return SegmentStats(
             total_return=m.total_return,
@@ -80,7 +81,7 @@ class SegmentStats:
             max_drawdown=m.max_drawdown,
             trades=m.trades,
             win_rate=m.win_rate,
-            moments=sharpe_moments(simple_returns(result.equity.equity)),
+            moments=sharpe_moments(simple_returns(result.equity.equity) - risk_free / m.periods_per_year),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -203,7 +204,7 @@ def run_trial_batch(batch: TrialBatch) -> list[Trial]:
         except SpecError as exc:
             trials.append(Trial(params=dict(params), error=str(exc)))
             continue
-        stats = SegmentStats.of(result)
+        stats = SegmentStats.of(result, config.risk_free_rate)
         value = getattr(stats, batch.objective)
         objective = float(value) if value is not None and math.isfinite(value) else None
         trials.append(

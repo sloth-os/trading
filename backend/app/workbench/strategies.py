@@ -380,7 +380,7 @@ class StrategyService:
         """Copy an own strategy, or one from the public gallery, into the user's library."""
         async with self._db.read_session() as session:
             source = await session.get(Strategy, strategy_id)
-            if source is None or (source.user_id != user_id and source.visibility != "public"):
+            if source is None or (source.user_id != user_id and (source.visibility != "public" or source.archived)):
                 raise NotFound("Strategy not found.", code="strategy_not_found")
         row = await self._insert(
             user_id,
