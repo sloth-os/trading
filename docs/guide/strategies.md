@@ -321,7 +321,39 @@ Each time you look at the held-out result and change something, it becomes a lit
 you test before you test it, prefer few parameters and broad plateaus, and let a bot run in a world the strategy has not
 seen. Applying a parameter set creates a new version of the strategy; nothing is changed automatically.
 
-Walk-forward analysis is not available in this version.
+### Walk-forward analysis
+
+One held-out period is one test, and one test can be luck. A walk-forward analysis repeats it. It searches the best
+parameters on a **training part**, trades the sessions that follow (the **test part**) with them, moves on and searches
+again, up to the end of the period. The test parts are joined to one account that never used a parameter chosen with
+knowledge of its own future. That is how you would have traded had you optimized again every few months.
+
+Choose **Walk-forward analysis** under *Check on unseen data* in the optimization form:
+
+- **Training part**: how many sessions each search may see. 252 is a year of stock trading. It must be long enough for
+  the minimum number of trades.
+- **Test part**: how long the chosen parameters trade before the next search. A quarter to a third of the training part
+  is common.
+- **Rolling** training always uses the most recent sessions; **anchored** training always starts at the beginning of the
+  period and grows.
+
+The form shows the number of windows and backtests while you type. Aim for five windows or more.
+
+Read the report in this order:
+
+1. **Unseen data only**: the joined account against the benchmark. This is the result that counts.
+2. **Walk-forward efficiency**: the yearly return on unseen data divided by the yearly return in training. Some loss is
+   normal, because the training figures belong to the best of many tries. Above 50 % much of it carried over; below, the
+   search was probably fitting noise. A negative value means the account lost money on unseen data.
+3. **Windows**: whether the return comes from many windows or from a single lucky one. *Kept* marks a window in which
+   no combination made enough trades, so the parameters before it stayed; *In cash* means that none had been found yet.
+4. **Path of each parameter**: a steady line suggests that the best value belongs to the strategy, a line that jumps
+   from one end of the range to the other that it follows chance.
+
+Open positions are carried from one test part to the next; the new parameters decide when to close them. The analysis
+judges the *method* of searching again, not one combination. The button at the end applies the parameters of the last
+window; to continue in the same way, search again after each test part. An analysis that you repeat with other settings until it
+looks good has the same problem as any other search.
 
 ## Bots
 

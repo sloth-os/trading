@@ -100,7 +100,7 @@ competition service, route or page.
 | `strategy_versions` | `id`, `strategy_id`, `version`, `spec` JSON, `note`, `source` (`user`\|`ai`\|`template`\|`fork`\|`optimizer`), `created_at`; unique (`strategy_id`, `version`) | immutable history |
 | `backtests` | `id`, `user_id`, `strategy_id` (nullable, `SET NULL`), `strategy_version`, `name`, `spec` JSON (snapshot), `config` JSON, `status` (`queued`\|`running`\|`done`\|`failed`\|`canceled`), `progress`, `metrics` JSON, `error`, `job_id`, `created_at`, `started_at`, `finished_at` | |
 | `backtest_artifacts` | PK `backtest_id`; `equity` JSON, `trades` JSON, `orders` JSON, `series` JSON, `logs` JSON | large payloads, loaded on demand |
-| `optimizations` | `id`, `user_id`, `strategy_id`, `spec` JSON, `config` JSON, `status`, `progress`, `summary` JSON, `trials` JSON, `error`, `job_id`, `created_at`, `started_at`, `finished_at` | |
+| `optimizations` | `id`, `user_id`, `strategy_id`, `spec` JSON, `config` JSON, `status`, `progress`, `summary` JSON, `trials` JSON, `error`, `job_id`, `created_at`, `started_at`, `finished_at` | the report of a walk-forward analysis is stored in `summary` as `walk_forward_report` and left out of lists; `trials` then holds the last window |
 | `deployments` | `id`, `user_id`, `strategy_id`, `strategy_version`, `spec` JSON (snapshot), `account_id`, `name`, `symbols` JSON, `status` (`active`\|`paused`\|`stopped`\|`error`), `state` JSON, `last_run_ts` (world), `error`, `created_at`, `updated_at` | a rule-based bot bound to one account |
 | `deployment_runs` | `id`, `deployment_id`, `world_ts`, `status`, `signals` JSON, `order_ids` JSON, `log`, `started_at`, `finished_at` | |
 

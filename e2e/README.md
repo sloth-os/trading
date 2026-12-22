@@ -39,7 +39,7 @@ Settings of the calling shell (`SQ_*` and keys of model providers) are not passe
 | `trading` | replay world, account, charts, every order type, play and pause, fills and the cash ledger to the cent |
 | `isolation` | two users: pages, every route with an id, event stream; the opt-in leaderboard |
 | `markets` | the screener checked against bars, a watchlist from its result, market data sources in the administration |
-| `quant` | a strategy from a template, form and JSON view, versions, gallery, backtest and optimization pages against the API, bots |
+| `quant` | a strategy from a template, form and JSON view, versions, gallery, backtest, optimization and walk-forward pages against the API, bots |
 | `consistency` | a backtest and a bot in a replay world make the same trades and end with the same equity (API only, several minutes) |
 | `ai` | the AI features on the demo model: copilot, trade proposals, stopping an answer, analyst, strategy builder, trading agents in a replay world, usage |
 | `providers` | model providers on both wire protocols against mock servers: keys, connection test, capabilities, request shapes, retries, degradation, refusals, cut streams, egress guard |

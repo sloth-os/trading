@@ -120,7 +120,8 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /strategies/{id}/versions` · `POST /strategies/{id}/fork` · `GET /strategies/public` | history; copy; gallery |
 | `POST /backtests` · `GET /backtests` · `GET/DELETE /backtests/{id}` · `POST /backtests/{id}/cancel` | run and manage backtests |
 | `GET /backtests/{id}/artifacts?parts=` | equity, trades, orders, series, logs |
-| `POST /optimizations` · `GET /optimizations` · `GET/DELETE /optimizations/{id}` · `POST /optimizations/{id}/cancel` | parameter search with an out-of-sample check |
+| `POST /optimizations` · `GET /optimizations` · `GET/DELETE /optimizations/{id}` · `POST /optimizations/{id}/cancel` | parameter search with an out-of-sample check, or a walk-forward analysis (`config.walk_forward`: `train_bars`, `test_bars`, `anchored`). The detail route adds the windows, parameter paths and joined curve as `walk_forward`; lists carry the key figures only. 422 `walk_forward_too_short`, `walk_forward_too_large` (`details`: `windows`, `runs`, `max_runs`) |
+| `POST /optimizations/plan` | windows and backtests of a walk-forward request, counted without starting it (scope `read`); a request that would be refused answers 200 with `problem` and `message` |
 | `POST /optimizations/{id}/apply` | save a parameter set as a new strategy version |
 | `GET /deployments` · `POST /deployments` · `GET/PATCH/DELETE /deployments/{id}` · `GET /deployments/{id}/runs` · `POST /deployments/{id}/run` | bots |
 

@@ -265,6 +265,7 @@ class ParamRange(_Model):
 
 
 class WalkForward(_Model):
+    #: Sessions of a training part and of the test part after it.
     train_bars: int = Field(ge=60, le=5000)
     test_bars: int = Field(ge=20, le=2500)
     #: Anchored: the training window always starts at the beginning; otherwise it rolls.
@@ -279,7 +280,8 @@ class OptimizationConfig(_Model):
     min_trades: int = Field(default=10, ge=0, le=10000)
     #: Search ranges per parameter; defaults to the ranges declared in the spec.
     params: dict[str, ParamRange] | None = None
-    #: Share of the window held out for out-of-sample evaluation (0 = none).
+    #: Share of the window held out for out-of-sample evaluation (0 = none); no effect with ``walk_forward``.
     oos_fraction: float = Field(default=0.3, ge=0, le=0.5)
+    #: Search again in every window of a walk-forward analysis instead of once.
     walk_forward: WalkForward | None = None
     seed: int = 0

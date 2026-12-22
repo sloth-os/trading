@@ -266,12 +266,57 @@ Computed from daily equity returns `r` with `A` periods per year (252 for exchan
   minimum-trades constraint. Trials run in parallel in the process pool.
 * **In-sample / out-of-sample**: the last *x* % of the window (default 30 %) is held out. Parameters are chosen
   on the in-sample part only; the report shows both parts side by side for the top candidates.
-* **Walk-forward** (rolling or anchored train/test windows, stitched into one out-of-sample curve) is
-  **deferred**: the configuration has the field, and a request that uses it answers `422 walk_forward_unavailable`.
+* **Walk-forward analysis** (`walk_forward`: `train_bars`, `test_bars`, `anchored`) repeats the search in every
+  window instead of once; see below. `oos_fraction` has no effect then.
 * **Diagnostics and warnings**: fewer than 30 trades; out-of-sample Sharpe below half the in-sample value;
   best parameters on the edge of the search range; a sharp peak in the parameter surface (neighbours much
   worse than the optimum); Deflated Sharpe below 0.95; more than three optimized parameters on short data.
   A two-parameter heat map shows the objective surface.
+
+### Walk-forward analysis
+
+The question it answers: would searching the parameters again and again, each time on the past only, have paid off?
+
+* **Windows** are counted in sessions of the run, that is dates on which at least one traded symbol has a bar. The
+  first test part starts after `train_bars` sessions, and every test part starts where the one before ends. The
+  training part of a window is the `train_bars` sessions before its test part (*rolling*) or everything from the
+  start of the period (*anchored*). An incomplete last test part is used when it has at least half of `test_bars`;
+  otherwise its sessions are left out and the result says so.
+* **Search**: every window evaluates the same parameter sets (the grid, or the sample drawn with `seed`) with the
+  same objective and `min_trades`, as independent backtests of its training part. Each starts with the initial capital
+  and no positions.
+* **No look-ahead**: indicators warm up on all bars before a part, also those of earlier windows. Bars after the end
+  of a training part are removed before its trials run. Changing any bar after a window changes neither that window
+  nor an earlier one (property test).
+* **The out-of-sample account** is one continuous backtest over all test parts, not a chain of separate ones. It
+  starts in cash at the close before the first test part. New parameters decide for the first time at the close of the
+  last training session, so that their first orders fill on the first bar of the test part. **At a border** positions
+  and working orders are carried over and the new rules take charge of them, as when a bot is moved to a new strategy
+  version; nothing is sold only because a window ends. Different parameters restart the strategy’s own memory
+  (drawdown stop, rebalance schedule); if the choice stays the same, nothing happens at the border.
+  The figures of a window are measured from the close before its first test session, so the window returns multiply to
+  the return of the whole curve. A trade counts in the window in which it is closed.
+* **A window without a valid trial** (no parameter set with a defined objective and enough trades) keeps the
+  parameters of the window before; until a first choice exists the account stays in cash.
+* **Walk-forward efficiency** = CAGR of the out-of-sample account ÷ yearly growth in training. The latter chains the
+  training returns of the winners: `(∏(1 + r_k))^(1 / Σ years_k) − 1`. It is undefined when the winners did not
+  gain in training.
+* **Stability** of a parameter = 1 − mean distance between consecutive choices, in steps of its range ÷ the
+  number of steps of the range: 1 means the same value every time, 0 a jump across the whole range every time. The
+  figure of the analysis is the mean over its parameters.
+* **Warnings**: fewer than five windows; fewer than 30 closed trades; windows without a valid trial; winners that lost
+  money in training; efficiency below one half; a parameter that jumps from one end of its range to the other, or lies
+  on an end in most windows; a shortened last window or unused sessions.
+* **Result**: the key figures (`summary.walk_forward`), and per window the dates, parameters, in-sample and
+  out-of-sample objective and statistics; the path of each parameter; metrics and daily curve with the benchmark.
+  `best_params`, `trials` and the objective surface are those of the last window. No Deflated Sharpe Ratio is given:
+  the out-of-sample account is not the best of many tries.
+* **Limits**: windows × parameter sets may not exceed `SQ_WALK_FORWARD_MAX_RUNS` (default 5,000). The number is
+  computed from the trading calendar before the job starts (`422 walk_forward_too_large`, `walk_forward_too_short`).
+  Instruments listed later than the start have fewer sessions, never more. All windows share one worker pool and the
+  time budget of the run; progress names the window, and a cancellation ends the worker processes. Ten years of one symbol
+  with 100 parameter sets and 8 rolling windows (three years of training) took 11 seconds with two workers and
+  about 260 MB for all processes together; anchored windows took 18 seconds. The stored report was 67 kB.
 
 The optimizer never writes back to the strategy automatically: the user (or the copilot, as a proposal) applies
 a parameter set, which creates a new strategy version.

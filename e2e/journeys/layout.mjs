@@ -71,19 +71,20 @@ export async function run(h) {
     const strategy = await user.call('POST', '/strategies', { template: 'rsi_mean_reversion' })
     const backtest = await user.call('POST', '/backtests', { strategy_id: strategy.id, config: BACKTEST })
     const search = await user.call('POST', '/optimizations', { strategy_id: strategy.id, config: { backtest: BACKTEST, max_trials: 12, min_trades: 1 } })
+    const windows = await user.call('POST', '/optimizations', { strategy_id: strategy.id, config: { backtest: BACKTEST, max_trials: 4, min_trades: 1, walk_forward: { train_bars: 120, test_bars: 40 } } })
     const bot = await user.call('POST', '/deployments', { name: 'Reversion bot', strategy_id: strategy.id, account_id: account.id, symbols: [SYMBOL] })
     const analysis = await user.call('POST', '/ai/analyses', { symbol: SYMBOL, world_id: world.id })
     const agent = await user.call('POST', '/agents', { name: 'Momentum agent', account_id: agents.id, instructions: 'Follow the momentum.', config: { universe: { symbols: [SYMBOL, OTHER_SYMBOL] } } })
     const started = await user.call('POST', `/agents/${agent.id}/run`)
     const thread = await user.call('POST', '/chat/threads', { title: 'A conversation about nothing in particular' })
-    for (const path of [`/backtests/${backtest.id}`, `/optimizations/${search.id}`]) checkEqual((await finished(path)).status, 'done', `status of ${path}`)
+    for (const path of [`/backtests/${backtest.id}`, `/optimizations/${search.id}`, `/optimizations/${windows.id}`]) checkEqual((await finished(path)).status, 'done', `status of ${path}`)
     await finished(`/ai/analyses/${analysis.id}`)
     const [run] = await until(async () => {
       const runs = await user.list(`/agents/${agent.id}/runs`)
       return runs.length > 0 && runs[0].status !== 'running' ? runs : null
     }, `the agent run ${JSON.stringify(started)} to finish`)
     await user.stepWorld(world.id, 1)
-    Object.assign(ids, { strategy: strategy.id, backtest: backtest.id, search: search.id, bot: bot.id, analysis: analysis.id, agent: agent.id, run: run.id, thread: thread.id })
+    Object.assign(ids, { strategy: strategy.id, backtest: backtest.id, search: search.id, windows: windows.id, bot: bot.id, analysis: analysis.id, agent: agent.id, run: run.id, thread: thread.id })
 
     await user.goto('/')
     for (const [kind, name] of [['World', WORLD], ['Account', ACCOUNT]]) {
@@ -107,6 +108,7 @@ export async function run(h) {
       '/backtests/optimizations',
       `/backtests/optimizations/new?strategy=${ids.strategy}`,
       `/backtests/optimizations/${ids.search}`,
+      `/backtests/optimizations/${ids.windows}`,
       '/bots',
       `/bots/${ids.bot}`,
     ]),

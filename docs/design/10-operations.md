@@ -76,6 +76,7 @@ usually touch:
 | `SQ_LLM_ALLOWED_PRIVATE_HOSTS` | empty | `host:port` pairs users may reach although private (local model servers) |
 | `SQ_SCHEDULER_ENABLED` | `true` | background ticks (live simulator, bots, agents, data refresh) |
 | `SQ_WORKER_PROCESSES` | CPUs − 1 | concurrent CPU jobs |
+| `SQ_WALK_FORWARD_MAX_RUNS` | `5000` | most backtests (windows × parameter sets) of one walk-forward analysis |
 
 ## 3. Data, migrations, backups
 

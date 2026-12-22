@@ -145,7 +145,7 @@ and accounting code; only the market-data clock differs.
 | Simulator | cash and margin paper accounts; market/limit/stop/stop-limit/trailing-stop orders; DAY/GTC/IOC/FOK; fractional and notional orders; long and short; commissions, slippage, margin interest, borrow fees; dividends and splits; positions, P&L, cash ledger, equity curve, performance analytics; account reset |
 | Worlds | live world; replay worlds over history or synthetic data with step / play / pause / speed; point-in-time data |
 | Social | global opt-in leaderboard; public strategy gallery with forking |
-| Quant | strategy editor (form + spec), templates, validation, backtests with benchmark comparison, optimization (grid/random) with out-of-sample check and overfitting diagnostics, bots (deployments) |
+| Quant | strategy editor (form + spec), templates, validation, backtests with benchmark comparison, optimization (grid/random) with out-of-sample check, walk-forward analysis and overfitting diagnostics, bots (deployments) |
 | AI | LLM provider profiles (both protocols, model discovery, connection test); strategy builder; AI analyst (structured signal + report); copilot chat with tools and trade proposals; autonomous agents with schedules, budgets, risk limits, journals and run transcripts; usage metering |
 | Admin | users, invites, registration mode, system-wide LLM providers and quotas, data-provider health, jobs |
 
@@ -171,7 +171,6 @@ and accounting code; only the market-data clock differs.
 | Market-data adapters for Sina, Kraken, FRED, SEC EDGAR and Nasdaq Trader; optional keyed vendors (Alpha Vantage, Finnhub, Tiingo, Twelve Data) | not built. Their settings (`SQ_ALPHAVANTAGE_API_KEY`, `SQ_FINNHUB_API_KEY`, `SQ_TIINGO_API_KEY`, `SQ_TWELVEDATA_API_KEY`, `SQ_FRED_API_KEY`, `SQ_HTTP_CONTACT`) are accepted and have no effect. Shipped are Nasdaq, Tencent, Coinbase, US Treasury and the synthetic market |
 | Intraday bar recorder | not built: intraday bars come from the source's chart of the day and are held in memory only |
 | Competitions | tables exist (`competitions`, `competition_members`); no service, route or page |
-| Walk-forward analysis | the request field exists; a request that uses it answers `422 walk_forward_unavailable`. The Probabilistic and the Deflated Sharpe Ratio **are** computed |
 | `POST /ai/explain`, stored conversations of the strategy builder, the agent tools `get_market_overview` and `rebalance_to_weights` | not built |
 | Internationalization | the interface is English only |
 | Administrator action to retire an instrument; staleness mark | not built |
