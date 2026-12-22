@@ -48,3 +48,32 @@ async def submit(client: ApiClient, account_id: int, **order: Any) -> dict[str, 
     assert response.status_code == 201, response.text
     created: dict[str, Any] = response.json()
     return created
+
+
+async def create_competition(client: ApiClient, **fields: Any) -> dict[str, Any]:
+    """A private competition on a generated market of its own: ten sessions from 6 to 17 March 2023."""
+    body = {
+        "name": "Spring cup",
+        "market": "generated",
+        "visibility": "private",
+        "start": "2023-03-06",
+        "end": "2023-03-17",
+        "starting_cash": "100000",
+        "settings": NO_COSTS,
+        **fields,
+    }
+    response = await client.post(f"{API}/competitions", json=body)
+    assert response.status_code == 201, response.text
+    competition: dict[str, Any] = response.json()
+    return competition
+
+
+async def join(client: ApiClient, competition_id: int, code: str | None = None) -> dict[str, Any]:
+    """Join, with ``code`` if given; the competition as the member sees it."""
+    if code is None:
+        response = await client.post(f"{API}/competitions/{competition_id}/join")
+    else:
+        response = await client.post(f"{API}/competitions/join", json={"code": code})
+    assert response.status_code == 200, response.text
+    joined: dict[str, Any] = response.json()
+    return joined

@@ -1,0 +1,370 @@
+"""Competitions at the edges of their window, and settlements that are late or interrupted."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Literal
+
+import pytest
+
+from app.core.errors import AppError, Conflict, Forbidden
+from app.db.models.sim import EquitySnapshot
+from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
+from app.sim import competition_clock
+from app.sim.automation import AutomationContext
+from app.sim.competitions import CompetitionCreate, CompetitionUpdate, CompetitionView, Standings
+from app.sim.orders import ORDER_SOURCES, OrderRejected, OrderReplace
+from app.sim.service import Simulator
+from tests.integration.sim.support import D0, NO_COSTS, WALL_NOW, assert_books_reconcile
+from tests.integration.sim.test_live_cycle import listed
+from tests.unit.sim.fakes import Harness
+
+D = Decimal
+#: Monday, during the session, which lasts from 14:30 to 21:00 UTC.
+START = datetime(2024, 12, 2, 16, 0, tzinfo=UTC)
+END = datetime(2024, 12, 2, 18, 0, tzinfo=UTC)
+MOMENT = timedelta(milliseconds=1)
+MONDAY, WEDNESDAY, THURSDAY = date(2024, 12, 2), date(2024, 12, 4), date(2024, 12, 5)
+FRIDAY_SESSION = datetime(2024, 12, 6, 16, 0, tzinfo=UTC)
+REPLAY = {"market": "history", "start": D0, "end": date(2024, 6, 7)}
+
+
+async def compete(h: Harness, **fields: Any) -> int:
+    data = CompetitionCreate(
+        **{
+            "name": "Cup",
+            "market": "live",
+            "start_at": None if fields.get("market", "live") != "live" else START,
+            "end_at": None if fields.get("market", "live") != "live" else END,
+            "starting_cash": D(10_000),
+            "settings": NO_COSTS,
+            **fields,
+        }
+    )
+    view, code = await h.sim.competitions.create(h.alice, data)
+    assert code is None
+    return view.competition.id
+
+
+async def enter(h: Harness, competition_id: int, user_id: int) -> int:
+    view = await h.sim.competitions.join(user_id, competition_id)
+    assert view.account_id is not None
+    return view.account_id
+
+
+async def live_tick(h: Harness) -> None:
+    """What the loop of the live cycle does."""
+    await h.sim.live.tick()
+    await h.sim.competitions.clock.sweep()
+
+
+async def restart(h: Harness, at: datetime) -> None:
+    await h.sim.stop()
+    h.clock.set(at)
+    h.market._quotes.clear()
+    h.sim = Simulator(h.settings, h.db, h.market, h.bus, clock=h.clock)  # type: ignore[arg-type]
+    await h.sim.start(live_loop=False)
+
+
+def buy(qty: int = 10, **fields: Any) -> OrderRequest:
+    return OrderRequest("AAA", Side.BUY, fields.pop("type", OrderType.MARKET), qty=D(qty), **fields)
+
+
+async def refused(call: Awaitable[Any]) -> str:
+    with pytest.raises(OrderRejected) as failure:
+        await call
+    return failure.value.code
+
+
+async def results(h: Harness, competition_id: int) -> dict[int, tuple[int | None, Decimal]]:
+    standings: Standings = await h.sim.competitions.standings(h.alice, competition_id)
+    return {item.user_id: (item.rank, item.equity) for item in standings.entries}
+
+
+async def seen(h: Harness, competition_id: int) -> CompetitionView:
+    return await h.sim.competitions.get(h.alice, competition_id)
+
+
+@pytest.fixture(autouse=True)
+async def market(h: Harness) -> None:
+    await listed(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    await h.sim.live.tick()
+
+
+# --- the window -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("source", ORDER_SOURCES)
+async def test_orders_of_every_source_are_accepted_from_the_start_until_before_the_end(h: Harness, source: str) -> None:
+    """The clock alone decides, not the background work: nothing here runs a tick or a sweep in between."""
+    competition = await compete(h)
+    account = await enter(h, competition, h.bob)
+    request = dataclasses.replace(buy(1, type=OrderType.LIMIT, limit_price=D(50)), source=source)
+
+    async def submit() -> Any:
+        return await h.sim.orders.submit(h.bob, account, request)
+
+    for moment, reason in (
+        (START - MOMENT, "competition_not_started"),
+        (START, None),
+        (END - MOMENT, None),
+        (END, "competition_ended"),
+        (END + timedelta(days=3), "competition_ended"),
+    ):
+        h.clock.set(moment)
+        if reason is None:
+            await submit()
+        else:
+            assert await refused(submit()) == reason, moment
+            preview = await h.sim.orders.preview(h.bob, account, request)
+            assert (preview.accepted, preview.reject_reason) == (False, reason)
+
+
+async def test_nothing_that_happens_after_the_end_touches_an_account(h: Harness) -> None:
+    competition = await compete(h)
+    account, idle = await enter(h, competition, h.bob), await enter(h, competition, h.alice)
+    h.clock.set(START)
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "running"
+    await h.sim.orders.submit(h.bob, account, buy(50))
+    h.clock.advance(20)
+    await live_tick(h)
+    resting = await h.sim.orders.submit(
+        h.bob, account, buy(10, type=OrderType.LIMIT, limit_price=D(95), tif=TimeInForce.GTC)
+    )
+    h.clock.set(END)
+    h.market.set_quote("AAA", 90.0, open=100.0)  # would fill the limit order
+    changed = h.sim.orders.replace(h.bob, account, resting.order.id, OrderReplace(limit_price=D(96)))
+    assert await refused(changed) == "competition_ended"
+    assert (await h.sim.live.tick()).fills == 0
+    assert (await seen(h, competition)).state == "settling"
+    await h.sim.competitions.clock.sweep()
+
+    order = await h.sim.orders.detail(h.bob, account, resting.order.id)
+    assert (order.order.status, order.events[-1].data["reason"]) == ("canceled", "competition_ended")
+    final = {h.alice: (1, D("10000.00")), h.bob: (2, D("9500.00"))}
+    assert (await seen(h, competition)).state == "finished"
+    assert await results(h, competition) == final
+    h.market.set_quote("AAA", 200.0, open=100.0)
+    h.clock.set(datetime(2024, 12, 3, 16, 0, tzinfo=UTC))
+    await live_tick(h)
+    assert await results(h, competition) == final
+    # The books stay at the closing prices of the competition.
+    assert (await h.sim.accounts.detail(h.bob, account)).valuation.equity == D("9500.00")
+    for account_id in (account, idle):
+        await assert_books_reconcile(h, account_id)
+    assert [notice[1] for notice in h.notices] == []  # members are told through the notifier of competitions
+
+
+async def test_a_competition_that_ends_at_a_close_includes_that_session(h: Harness) -> None:
+    close = datetime(2024, 12, 2, 21, 0, tzinfo=UTC)
+    competition = await compete(h, end_at=close)
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(10))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 110.0, open=100.0)
+    h.clock.set(close + timedelta(seconds=5))
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10100.00"))}
+    async with h.db.read_session() as session:
+        snapshot = await session.get(EquitySnapshot, (account, close))
+    assert snapshot is not None and (snapshot.kind, snapshot.equity) == ("eod", 10_100.0)
+
+
+async def test_the_window_of_a_live_competition_moves_until_it_starts(h: Harness) -> None:
+    competition = await compete(h)
+    later = START + timedelta(hours=1)
+    moved = await h.sim.competitions.update(h.alice, competition, CompetitionUpdate(start_at=later))
+    assert moved.competition.start_at == later
+    for change in (CompetitionUpdate(start_at=WALL_NOW), CompetitionUpdate(end_at=later + timedelta(minutes=5))):
+        with pytest.raises(AppError) as failure:
+            await h.sim.competitions.update(h.alice, competition, change)
+        assert failure.value.code in {"invalid_start", "invalid_end"}
+    h.clock.set(later)
+    with pytest.raises(Conflict) as late:
+        await h.sim.competitions.update(h.alice, competition, CompetitionUpdate(end_at=END + timedelta(days=1)))
+    assert late.value.code == "window_fixed"
+    with pytest.raises(Conflict) as closed:
+        await h.sim.competitions.join(h.bob, competition)
+    assert closed.value.code == "competition_started"
+
+
+# --- rules ------------------------------------------------------------------------------------------
+
+
+class Idle:
+    mode: Literal["sync", "async"] = "sync"
+
+    async def on_bar(self, ctx: AutomationContext) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    ("allowed", "kind", "barred"),
+    [("allow_agents", "bot", {"bot", "api"}), ("allow_bots", "agent", {"agent"})],
+)
+async def test_bots_and_agents_trade_only_where_the_rules_allow_them(
+    h: Harness, allowed: str, kind: str, barred: set[str]
+) -> None:
+    competition = await compete(h, **{"allow_bots": False, "allow_agents": False, allowed: True})
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    for source in ORDER_SOURCES:
+        call = h.sim.orders.submit(h.bob, account, dataclasses.replace(buy(1), source=source))
+        if source in barred:
+            assert await refused(call) == "competition_automation_not_allowed", source
+        else:
+            await call
+    with pytest.raises(Forbidden) as failure:
+        await h.sim.automation.claim(account, kind, 1)
+    assert failure.value.code == "competition_automation_not_allowed"
+
+
+async def test_the_live_world_has_the_guard_and_keeps_generated_instruments_out(h: Harness) -> None:
+    """The prices of generated instruments follow from the configuration of the server, so somebody may know the
+    coming ones: only the organizer's list lets them in."""
+    await listed(h, "SYN-AAA")
+    h.market.set_quote("SYN-AAA", 100.0, open=100.0)
+    anything = await compete(h)
+    account = await enter(h, anything, h.bob)
+    assert (await h.sim.accounts.detail(h.bob, account)).account.settings["liquidity_guard"] is True
+    chosen = await compete(h, symbols=["syn-aaa"])
+    other = await enter(h, chosen, h.bob)
+    h.clock.set(START)
+    generated = dataclasses.replace(buy(1), symbol="SYN-AAA")
+    assert await refused(h.sim.orders.submit(h.bob, account, generated)) == "competition_symbol_not_allowed"
+    assert await refused(h.sim.orders.submit(h.bob, other, buy(1))) == "competition_symbol_not_allowed"
+    await h.sim.orders.submit(h.bob, other, generated)
+
+
+async def test_the_end_stops_the_automation_of_an_account(h: Harness) -> None:
+    stopped: list[tuple[int, str]] = []
+
+    async def stop(user_id: int, ref_id: str) -> None:
+        stopped.append((user_id, ref_id))
+
+    h.sim.automation.register("bot", Idle(), stop=stop)
+    competition = await compete(h, **REPLAY)
+    account = await enter(h, competition, h.bob)
+    await h.sim.automation.claim(account, "bot", 7)
+    world_id = (await seen(h, competition)).world.id
+    await h.sim.replay.step(h.alice, world_id, 4)
+    assert stopped == []
+    await h.sim.replay.step(h.alice, world_id)
+    assert stopped == [(h.bob, "7")]
+    assert await h.sim.automation.holder(account) is None
+
+
+# --- the end: late and interrupted ------------------------------------------------------------------
+
+
+async def held(h: Harness, **fields: Any) -> tuple[int, int, int]:
+    """A live competition in which bob holds 50 shares bought at 100 and alice 20."""
+    competition = await compete(h, **fields)
+    bob, alice = await enter(h, competition, h.bob), await enter(h, competition, h.alice)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, bob, buy(50))
+    await h.sim.orders.submit(h.alice, alice, buy(20))
+    h.clock.advance(20)
+    await live_tick(h)
+    return competition, bob, alice
+
+
+async def test_a_server_that_was_off_settles_at_the_close_of_the_last_session(h: Harness) -> None:
+    """Back on Friday: Monday's stored close counts, although the instrument has split since and trades higher."""
+    competition, bob, _ = await held(h)
+    h.market.set_bar("AAA", MONDAY, 55.0)  # 110 before the split
+    for day in (date(2024, 12, 3), WEDNESDAY, THURSDAY):
+        h.market.set_bar("AAA", day, 70.0)
+    h.market.add_action("AAA", WEDNESDAY, "split", 2.0)
+    h.market.set_quote("AAA", 80.0, open=70.0)
+    await restart(h, FRIDAY_SESSION)
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "finished"
+    assert await results(h, competition) == {h.bob: (1, D("10500.00")), h.alice: (2, D("10200.00"))}
+    [position] = (await h.sim.accounts.detail(h.bob, bob)).positions
+    assert position.qty == D(50), "the split came after the end"
+
+
+async def test_missing_closing_prices_are_waited_for(h: Harness) -> None:
+    competition, _, _ = await held(h)
+    h.market.set_quote("AAA", 80.0, open=70.0)
+    await restart(h, FRIDAY_SESSION)
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "settling"
+    h.market.set_bar("AAA", MONDAY, 110.0)
+    h.clock.advance(60)
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10500.00")), h.alice: (2, D("10200.00"))}
+
+
+@pytest.mark.parametrize(("fails", "successes"), [("_freeze", 0), ("_freeze", 1), ("rank", 0)])
+async def test_an_interrupted_settlement_is_completed_at_the_same_prices(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, fails: str, successes: int
+) -> None:
+    """The process dies after the prices were stored, before or after the first account, or before the standings."""
+    competition, bob, alice = await held(h)
+    h.clock.set(END + timedelta(seconds=5))
+    h.market.set_quote("AAA", 110.0, open=100.0)
+    await h.sim.live.tick()
+    done = 0
+
+    def interrupted(original: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            nonlocal done
+            if done == successes:
+                raise RuntimeError("power failure")
+            done += 1
+            return original(*args, **kwargs)
+
+        return call
+
+    with monkeypatch.context() as patch:
+        owner = competition_clock.CompetitionClock if fails == "_freeze" else competition_clock
+        patch.setattr(owner, fails, interrupted(getattr(owner, fails)))
+        await h.sim.competitions.clock.sweep()
+    assert (await seen(h, competition)).state == "settling"
+
+    h.market.set_quote("AAA", 300.0, open=100.0)
+    await restart(h, END + timedelta(minutes=20))
+    await live_tick(h)
+    final = {h.bob: (1, D("10500.00")), h.alice: (2, D("10200.00"))}
+    assert await results(h, competition) == final
+    await live_tick(h)
+    assert await results(h, competition) == final
+    for account_id in (bob, alice):
+        assert (await h.sim.accounts.detail(None, account_id)).account.status == "closed"  # type: ignore[arg-type]
+
+
+async def test_a_replay_that_ended_without_its_settlement_is_settled_after_the_next_start(h: Harness) -> None:
+    h.market.set_bars("AAA", date(2024, 5, 31), [100, 100, 100, 110, 120, 130])
+    competition = await compete(h, **REPLAY)
+    account = await enter(h, competition, h.bob)
+    world_id = (await seen(h, competition)).world.id
+    assert await refused(h.sim.orders.submit(h.bob, account, buy())) == "competition_not_started"
+    await h.sim.replay.step(h.alice, world_id)
+    await h.sim.orders.submit(h.bob, account, buy(10))
+    h.sim.replay.on_competition_step = None  # the process ends between the last step and the settlement
+    assert (await h.sim.replay.step(h.alice, world_id, 10)).finished
+    assert (await seen(h, competition)).state == "settling"
+    assert await refused(h.sim.orders.submit(h.bob, account, buy())) == "competition_ended"
+    await restart(h, h.clock())
+    await live_tick(h)
+    view = await seen(h, competition)
+    assert (view.state, view.members) == ("finished", 1)
+    assert await results(h, competition) == {h.bob: (1, D("10300.00"))}
+
+
+async def test_equal_results_share_a_rank(h: Harness) -> None:
+    competition, _, _ = await held(h, late_join=True)
+    h.clock.set(END)
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10000.00")), h.alice: (1, D("10000.00"))}

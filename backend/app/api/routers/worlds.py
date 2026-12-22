@@ -34,7 +34,9 @@ def get_simulator(ctx: Annotated[AppContext, Depends(get_context)]) -> Simulator
 Sim = Annotated[Simulator, Depends(get_simulator)]
 
 
-def world_out(view: WorldView, user_id: int) -> WorldOut:
+def world_out(view: WorldView, user: User) -> WorldOut:
+    owned = view.is_replay and view.owner_user_id == user.id
+    competition = view.competition
     return WorldOut(
         id=view.id,
         kind="live" if view.is_live else "replay",
@@ -48,15 +50,18 @@ def world_out(view: WorldView, user_id: int) -> WorldOut:
         start=view.start,
         end=view.end,
         speed=view.speed,
-        owned=view.is_replay and view.owner_user_id == user_id,
+        owned=owned,
+        can_control=owned
+        or (competition is not None and (competition.organizer_id == user.id or user.role == "admin")),
+        competition_id=None if competition is None else competition.id,
         created_at=view.created_at,
     )
 
 
 @router.get("", response_model=Page[WorldOut])
 async def list_worlds(user: Annotated[User, require_scope("read")], sim: Sim) -> Page[WorldOut]:
-    """The live world first, then the caller's replay worlds (owned or joined)."""
-    return Page[WorldOut](items=[world_out(view, user.id) for view in await sim.worlds.list(user.id)])
+    """The live world first, then the caller's replay worlds (owned, organized or joined)."""
+    return Page[WorldOut](items=[world_out(view, user) for view in await sim.worlds.list(user.id)])
 
 
 @router.post("", response_model=WorldOut, status_code=status.HTTP_201_CREATED)
@@ -74,7 +79,7 @@ async def create_world(body: WorldCreateIn, user: Annotated[User, require_scope(
             scenario=body.scenario,
         ),
     )
-    return world_out(view, user.id)
+    return world_out(view, user)
 
 
 @router.get("/scenarios", response_model=list[ScenarioOut])
@@ -85,19 +90,22 @@ async def list_world_scenarios(_user: Annotated[User, require_scope("read")], si
 
 @router.get("/{world_id}", response_model=WorldOut)
 async def get_world(world_id: int, user: Annotated[User, require_scope("read")], sim: Sim) -> WorldOut:
-    return world_out(await sim.worlds.get(user.id, world_id), user.id)
+    return world_out(await sim.worlds.get(user.id, world_id), user)
 
 
 @router.patch("/{world_id}", response_model=WorldOut)
 async def update_world(
     world_id: int, body: WorldUpdateIn, user: Annotated[User, require_scope("trade")], sim: Sim
 ) -> WorldOut:
-    """Rename a replay world, change its play speed or move its end date (`"end": null` removes it)."""
+    """Rename a replay world, change its play speed or move its end date (`"end": null` removes it).
+
+    Of the world of a competition only the speed can change.
+    """
     clear_end = "end" in body.model_fields_set and body.end is None
     view = await sim.worlds.update(
         user.id, world_id, WorldUpdate(name=body.name, speed=body.speed, end=body.end, clear_end=clear_end)
     )
-    return world_out(view, user.id)
+    return world_out(view, user)
 
 
 @router.delete("/{world_id}", response_model=Message)
@@ -117,7 +125,7 @@ async def step_world(
     """Advance a paused replay world by up to `steps` sessions and wait until its automations settled."""
     result = await sim.replay.step(user.id, world_id, 1 if body is None else body.steps)
     return StepOut(
-        world=world_out(result.world, user.id),
+        world=world_out(result.world, user),
         steps=result.steps,
         finished=result.finished,
         at_present=result.at_present,
@@ -133,13 +141,13 @@ async def play_world(
 ) -> WorldOut:
     """Start auto-play at the world's speed (or the given one) until paused, finished or at present."""
     view = await sim.replay.play(user.id, world_id, speed=None if body is None else body.speed)
-    return world_out(view, user.id)
+    return world_out(view, user)
 
 
 @router.post("/{world_id}/pause", response_model=WorldOut)
 async def pause_world(world_id: int, user: Annotated[User, require_scope("trade")], sim: Sim) -> WorldOut:
     """Stop auto-play; answers after the step in flight has completed."""
-    return world_out(await sim.replay.pause(user.id, world_id), user.id)
+    return world_out(await sim.replay.pause(user.id, world_id), user)
 
 
 @router.post("/{world_id}/run-to", response_model=WorldOut, dependencies=[Depends(rate_limit_user("write"))])
@@ -147,4 +155,4 @@ async def run_world_to(
     world_id: int, body: RunToIn, user: Annotated[User, require_scope("trade")], sim: Sim
 ) -> WorldOut:
     """Advance in the background until the world's date reaches `date`; progress arrives as `world` events."""
-    return world_out(await sim.replay.run_to(user.id, world_id, body.date), user.id)
+    return world_out(await sim.replay.run_to(user.id, world_id, body.date), user)

@@ -1,0 +1,306 @@
+"""Start and end of competitions.
+
+Orders are accepted by the clock alone (:mod:`app.sim.competition_rules`); what happens here is the housekeeping
+that follows: telling the members, and at the end freezing the accounts and storing the final standings. The
+live cycle asks after every tick (:meth:`CompetitionClock.sweep`), the stepper after every step of a
+competition's world, so an end that passed while the server was off is settled soon after the next start.
+
+A settlement can be interrupted at any point. It proceeds in steps that are each one transaction: first the
+closing prices of the competition are stored, then every account is frozen and valued at them, last come the
+standings together with the status ``finished``. What was done is found done when it is repeated.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Iterable
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Final
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.clock import day_start, ensure_utc
+from app.core.errors import AppError
+from app.db.models.sim import Account, Competition, CompetitionMember, Position, World
+from app.engine import book
+from app.engine.types import Effects
+from app.marketdata.api import TradingCalendar
+from app.sim import snapshots
+from app.sim.access import announce, market_for
+from app.sim.automation import AutomationService
+from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, stored_close
+from app.sim.competition_rules import has_ended, has_started
+from app.sim.corporate import new_basis_from
+from app.sim.deps import Notifier, SimDeps
+from app.sim.events import publish_world
+from app.sim.guard import KeyedLocks
+from app.sim.mapping import load_state, persist
+from app.sim.standings import member_books, rank
+from app.sim.worlds import WorldView, build_view
+
+__all__ = ["CompetitionClock"]
+
+log = logging.getLogger(__name__)
+
+#: How long the last sessions and closing prices of a live competition are waited for.
+_PATIENCE: Final = timedelta(minutes=30)
+
+
+class _NotReady(Exception):
+    """Something the settlement needs is missing for the moment."""
+
+
+class CompetitionClock:
+    def __init__(self, deps: SimDeps, automation: AutomationService) -> None:
+        self._deps = deps
+        self._automation = automation
+        #: One lock per competition: its members, its start and its end change under it. It is taken after the
+        #: step lock of a world and before the locks of an automation, a world's clock and an account.
+        self.locks = KeyedLocks()
+        #: ``await notify(user_id, kind, title, body, competition_id)``.
+        self.notify: Notifier | None = None
+        self._waiting_since: dict[int, datetime] = {}
+        #: Counts the changes of standings that no clock shows (see :class:`CompetitionService`).
+        self.changes: dict[int, int] = {}
+
+    def changed(self, competition_id: int) -> None:
+        self.changes[competition_id] = self.changes.get(competition_id, 0) + 1
+
+    # ------------------------------------------------------------------ following the clocks
+
+    async def sweep(self) -> None:
+        """Start and settle every competition whose time has come. One that fails is tried again by the next
+        call and does not hold up the others."""
+        async with self._deps.db.read_session() as session:
+            pending = list(
+                await session.scalars(
+                    select(Competition.id).where(Competition.status != "finished").order_by(Competition.id)
+                )
+            )
+        for competition_id in pending:
+            await self._follow_safely(competition_id)
+
+    async def follow_world(self, world_id: int) -> None:
+        """The stepper has completed a session in the world of a competition."""
+        async with self._deps.db.read_session() as session:
+            competition_id = await session.scalar(select(Competition.id).where(Competition.world_id == world_id))
+        if competition_id is not None:
+            self.changed(competition_id)
+            await self._follow_safely(competition_id)
+
+    async def _follow_safely(self, competition_id: int) -> None:
+        try:
+            await self.follow(competition_id)
+        except Exception:
+            log.exception("competition %s could not follow its clock", competition_id)
+
+    async def follow(self, competition_id: int) -> None:
+        async with self.locks.hold(competition_id):
+            async with self._deps.db.read_session() as session:
+                found = await self._read(session, competition_id)
+            if found is None or found[0].status == "finished":
+                return
+            competition, view = found
+            if competition.status == "scheduled" and has_started(competition, view):
+                await self._start(competition_id)
+            if has_ended(competition, view):
+                await self._settle(competition, view)
+
+    async def _read(self, session: AsyncSession, competition_id: int) -> tuple[Competition, WorldView] | None:
+        competition = await session.get(Competition, competition_id)
+        world = None if competition is None else await session.get(World, competition.world_id)
+        if competition is None or world is None:
+            return None
+        return competition, build_view(world, self._deps.market_data, self._deps.clock())
+
+    async def tell(self, competition: Competition, user_ids: Iterable[int], kind: str, title: str, body: str) -> None:
+        """Best effort, after the commit: a notice that cannot be stored changes nothing in the game."""
+        if self.notify is None:
+            return
+        for user_id in sorted(set(user_ids)):
+            try:
+                await self.notify(user_id, kind, title, body, competition.id)
+            except Exception:
+                log.exception("could not deliver the %s notice of competition %s", kind, competition.id)
+
+    async def _audience(self, session: AsyncSession, competition: Competition) -> set[int]:
+        """The members who are still in, and the organizer."""
+        users = set(
+            await session.scalars(
+                select(CompetitionMember.user_id).where(
+                    CompetitionMember.competition_id == competition.id, CompetitionMember.withdrawn_at.is_(None)
+                )
+            )
+        )
+        return users if competition.created_by is None else users | {competition.created_by}
+
+    async def _start(self, competition_id: int) -> None:
+        async with self._deps.db.write_session() as session:
+            competition = await session.get(Competition, competition_id)
+            if competition is None or competition.status != "scheduled":
+                return
+            competition.status = "running"
+            users = await self._audience(session, competition)
+        await self.tell(
+            competition, users, "competition_started", f"Competition started: {competition.name}", "Orders are open."
+        )
+
+    # ------------------------------------------------------------------ the end
+
+    async def _settle(self, competition: Competition, view: WorldView) -> None:
+        deps = self._deps
+        # The rules refuse orders from the end on, and the live cycle leaves these accounts alone: from here on
+        # nothing but this settlement changes them.
+        ends_at = view.now if competition.end_at is None else competition.end_at
+        try:
+            closing = await self._closing_prices(competition, view, ends_at)
+        except _NotReady as exc:
+            log.info("competition %s waits for its settlement: %s", competition.id, exc)
+            return
+        async with deps.db.read_session() as session:
+            account_ids = list(
+                await session.scalars(
+                    select(Account.id)
+                    .join(CompetitionMember, CompetitionMember.account_id == Account.id)
+                    .where(CompetitionMember.competition_id == competition.id, Account.status == "active")
+                    .order_by(Account.id)
+                )
+            )
+        for account_id in account_ids:
+            await self._automation.stop_on(account_id)
+            await self._freeze(account_id, view, closing, ends_at)
+
+        async with deps.db.write_session() as session:
+            row = await session.get(Competition, competition.id)
+            world = await session.get(World, competition.world_id)
+            if row is None or world is None:
+                return
+            standings = rank(row, await member_books(session, row.id), closing)
+            row.final_standings = [item.to_dict() for item in standings]
+            row.status = "finished"
+            row.finished_at = deps.clock()
+            users = await self._audience(session, row)
+        self._waiting_since.pop(competition.id, None)
+        self.changed(competition.id)
+        if view.is_replay:
+            publish_world(deps.bus, world, users)
+        results = {item.user_id: item for item in standings if item.rank is not None}
+        for user_id in sorted(users):
+            own = results.get(user_id)
+            body = "The final standings are in."
+            if own is not None:
+                body = f"You finished in place {own.rank} of {len(results)} with a return of {own.return_pct:+.2%}."
+            await self.tell(row, [user_id], "competition_finished", f"Competition ended: {row.name}", body)
+
+    async def _freeze(self, account_id: int, view: WorldView, closing: dict[str, Decimal], ends_at: datetime) -> None:
+        """Cancel the working orders, record the final value and close the books of one account."""
+        deps = self._deps
+        async with contextlib.AsyncExitStack() as stack:
+            if view.is_replay:
+                await stack.enter_async_context(deps.guard.clock(view.id))
+            await stack.enter_async_context(deps.guard.account(account_id))
+            async with deps.db.write_session() as session:
+                loaded = await load_state(session, account_id)
+                if not loaded.active:
+                    return
+                effects = Effects()
+                book.cancel_all(loaded.state, ends_at, effects, reason="competition_ended")
+                effects.account_changed = True
+                loaded.account.status = "closed"
+                persisted = await persist(session, loaded, effects)
+                await snapshots.write_snapshot(session, loaded.account, book.valuation(loaded.state, closing), ends_at)
+        await announce(deps, persisted)
+
+    async def _closing_prices(self, competition: Competition, view: WorldView, ends_at: datetime) -> dict[str, Decimal]:
+        """The prices every account is valued at. They are determined once and stored."""
+        deps = self._deps
+        if competition.closing_prices is None:
+            async with deps.db.read_session() as session:
+                of_competition = (
+                    select(Account.id, Account.last_bar_ts)
+                    .join(CompetitionMember, CompetitionMember.account_id == Account.id)
+                    .where(CompetitionMember.competition_id == competition.id, Account.status == "active")
+                )
+                accounts = (await session.execute(of_competition)).all()
+                symbols = sorted(
+                    await session.scalars(
+                        select(Position.symbol)
+                        .where(Position.account_id.in_([account_id for account_id, _ in accounts]))
+                        .distinct()
+                    )
+                )
+            if view.is_live:
+                calendar = deps.market_data.calendar(view.calendar)
+                last = calendar.last_completed_session(ends_at)
+                behind = [
+                    account_id
+                    for account_id, bar_ts in accounts
+                    if last is not None and bar_ts is not None and ensure_utc(bar_ts) < day_start(last)
+                ]
+                if behind and self._patient(competition.id):
+                    raise _NotReady(f"{len(behind)} accounts lack the close of a session")
+                prices = await self._live_prices(competition.id, view, symbols, ends_at)
+            else:
+                prices = await market_for(deps, view).marks(symbols)
+            async with deps.db.write_session() as session:
+                row = await session.get(Competition, competition.id)
+                if row is None:
+                    raise _NotReady("it was deleted")
+                row.closing_prices = {symbol: str(price) for symbol, price in prices.items()}
+            return prices
+        return {symbol: Decimal(price) for symbol, price in competition.closing_prices.items()}
+
+    def _patient(self, competition_id: int) -> bool:
+        now = self._deps.clock()
+        return now - self._waiting_since.setdefault(competition_id, now) < _PATIENCE
+
+    async def _live_prices(
+        self, competition_id: int, view: WorldView, symbols: list[str], ends_at: datetime
+    ) -> dict[str, Decimal]:
+        """The latest prices while the market has not moved on from the session of the end. After that the
+        closing price of that session, on the basis that the positions had then."""
+        deps = self._deps
+        market = market_for(deps, view)
+
+        async def price_of(symbol: str) -> tuple[Decimal | None, bool]:
+            try:
+                calendar = deps.market_data.calendar_for(await market.resolve(symbol))
+                day = _session_of(calendar, ends_at)
+                if quote_is_of_session(calendar, day, view.now):
+                    return (await market.marks([symbol])).get(symbol), True
+                close = stored_close(await market.bars(symbol, start=day - CLOSE_HISTORY), calendar, day)
+                if close.price is None:
+                    return None, False
+                price = close.price
+                for split in await market.actions(symbol, start=day + timedelta(days=1), kinds=("split",)):
+                    if new_basis_from(calendar, split.ex_date) <= view.now:
+                        price *= Decimal(str(split.value))
+                return price, close.certain
+            except AppError as exc:
+                log.warning("no closing price of %s for competition %s: %s", symbol, competition_id, exc.code)
+                return None, False
+
+        found = await asyncio.gather(*(price_of(symbol) for symbol in symbols))
+        uncertain = [
+            symbol for symbol, (price, certain) in zip(symbols, found, strict=True) if price is None or not certain
+        ]
+        if uncertain and self._patient(competition_id):
+            raise _NotReady(f"the closing prices of {', '.join(uncertain)} are missing")
+        if uncertain:
+            log.warning("competition %s ends without certain prices of %s", competition_id, uncertain)
+        return {symbol: price for symbol, (price, _) in zip(symbols, found, strict=True) if price is not None}
+
+
+def _session_of(calendar: TradingCalendar, at: datetime) -> date:
+    """The session in progress at ``at``, else the last one before it."""
+    current = calendar.session_at(at)
+    if current is not None:
+        return current.day
+    last = calendar.last_completed_session(at)
+    if last is None:
+        raise RuntimeError(f"calendar {calendar.name} has no session before {at}")
+    return last

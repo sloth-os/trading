@@ -6,6 +6,8 @@ is still working and was accepted before the quote was observed. Session-close m
 the matching and records its progress per account (``accounts.last_bar_ts``) and for the world
 (``worlds.settings``), so a tick that dies half-way is simply completed by the next one. Sessions that
 ended while the server was off are closed the same way, one after the other, from the stored daily bars.
+
+The accounts of a competition stand still from its end on: no quote, session or split after it touches them.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from app.sim import corporate, snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
 from app.sim.closes import CLOSE_HISTORY, SessionClose, quote_is_of_session, stored_close
+from app.sim.competition_rules import ended_live_accounts
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
 from app.sim.mapping import Persisted, effects_empty, load_state, persist
@@ -159,6 +162,10 @@ class LiveCycle:
         self._holders: dict[str, frozenset[int]] = {}
         self._subscribers: dict[str, dict[int | None, datetime]] = {}
         self._listening = False
+        #: Accounts of competitions that have ended, with the end, as of the current tick.
+        self._ended: dict[int, datetime] = {}
+        #: Called by the loop after every tick: competitions start and end by the wall clock.
+        self.after_tick: Callable[[], Awaitable[None]] | None = None
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -190,6 +197,8 @@ class LiveCycle:
         while True:
             try:
                 await self.tick()
+                if self.after_tick is not None:
+                    await self.after_tick()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -259,6 +268,8 @@ class LiveCycle:
             if self._last_tick is None or now - self._last_tick > _ABSENCE:
                 self._watching_since = now
             self._last_tick = now
+            async with self._deps.db.read_session() as session:
+                self._ended = await ended_live_accounts(session, now)
             splits = await self._due_splits(now)  # before anything trades on the new basis
             changed = self._publish_quotes(quotes)
             closed, more_splits = await self._maintain_sessions(hot, quotes, now)
@@ -410,7 +421,7 @@ class LiveCycle:
             return None if effects_empty(effects) else await persist(session, loaded, effects)
 
         matched = fills = 0
-        for account_id in sorted(hot.working.keys() - self._behind):
+        for account_id in sorted(hot.working.keys() - self._behind - self._ended.keys()):
             # An account whose last matching failed is matched on everything it has working.
             wanted = usable.keys() if account_id in self._retry else symbols & usable.keys()
             relevant = sorted((hot.working[account_id] & wanted) - self._unsplit(account_id))
@@ -544,9 +555,13 @@ class LiveCycle:
             missing: dict[int, list[date]] = {}
             for account_id, last_bar_ts in rows:
                 closed = None if last_bar_ts is None else ensure_utc(last_bar_ts).date()
-                missing[account_id] = (
-                    [last] if closed is None else calendar.sessions_between(closed + timedelta(days=1), last)
-                )
+                sessions = [last] if closed is None else calendar.sessions_between(closed + timedelta(days=1), last)
+                if account_id in self._ended:
+                    final = calendar.last_completed_session(self._ended[account_id])
+                    sessions = [day for day in sessions if final is not None and day <= final]
+                if not sessions:
+                    continue
+                missing[account_id] = sessions
                 lookback = lookback if closed is None else min(lookback, closed)
             if missing:
                 held, ordered, traded = [
@@ -616,7 +631,7 @@ class LiveCycle:
                     actions=actions,
                     ex_from=ex_from,
                     closes={symbol: item.price for symbol, item in prices[day].items() if item.price is not None},
-                    marks=marks if day == last else None,
+                    marks=marks if day == last and account_id not in self._ended else None,
                     now=now,
                     certain=not uncertain,
                 )
@@ -753,7 +768,7 @@ class LiveCycle:
             taken += 1
             return persisted
 
-        for account_id in sorted(hot.holdings.keys() - self._behind):
+        for account_id in sorted(hot.holdings.keys() - self._behind - self._ended.keys()):
             if any(self._calendar(hot, symbol).is_open(now) for symbol in hot.holdings[account_id]):
                 await self._in_account(account_id, functools.partial(snapshot, account_id=account_id), "valuation")
         return taken
@@ -828,6 +843,11 @@ class LiveCycle:
         post_split_price = None if cached is None else book_price(cached, {action.symbol: basis})
         async with deps.db.read_session() as session:
             live = (Account.world_id == LIVE_WORLD_ID, Account.status == "active")
+            frozen = {
+                account_id
+                for account_id, end_at in (await ended_live_accounts(session, now)).items()
+                if end_at <= new_basis
+            }
             holders = await session.scalars(
                 select(Position.account_id)
                 .join(Account, Account.id == Position.account_id)
@@ -844,7 +864,7 @@ class LiveCycle:
                 .join(Account, Account.id == Fill.account_id)
                 .where(*live, Fill.symbol == action.symbol, Fill.ts >= new_basis)
             )
-            account_ids = sorted({*holders, *with_orders, *traders})
+            account_ids = sorted({*holders, *with_orders, *traders} - frozen)
 
         async def adjust(session: AsyncSession, account_id: int) -> Persisted | None:
             if await corporate.already_applied(session, account_id, corporate.SPLIT_REF_TYPE, [key]):

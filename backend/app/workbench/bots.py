@@ -219,7 +219,10 @@ class BotService:
 
     def attach(self) -> None:
         """Register with the simulator, which calls :meth:`on_bar` from then on."""
-        self._sim.automation.register(AUTOMATION_KIND, self, timeout_seconds=_HOOK_SECONDS)
+        self._sim.automation.register(AUTOMATION_KIND, self, timeout_seconds=_HOOK_SECONDS, stop=self._stop_bot)
+
+    async def _stop_bot(self, user_id: int, ref_id: str) -> None:
+        await self.update(user_id, int(ref_id), DeploymentUpdate(status="stopped", cancel_orders=True))
 
     async def stop(self) -> None:
         """Cancel the live-world evaluations and their pending retries."""

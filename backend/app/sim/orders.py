@@ -42,6 +42,7 @@ from app.engine.types import Order as EngineOrder
 from app.marketdata.types import InstrumentRef
 from app.sim import corporate
 from app.sim.access import AccountContext, account_row, announce, mutation, open_account
+from app.sim.competition_rules import refusal
 from app.sim.deps import SimDeps
 from app.sim.mapping import LoadedAccount, load_state, persist
 from app.sim.snapshots import RoundTrip, round_trips
@@ -92,6 +93,10 @@ _REJECT_MESSAGES: Final[dict[str, str]] = {
     RejectReason.NOTHING_TO_REDUCE: "There is no position this order could reduce.",
     RejectReason.MARGIN_CALL: "The account is in a margin call: only orders that reduce positions are accepted.",
     RejectReason.NOTIONAL_TOO_SMALL: "The amount is too small to buy any quantity.",
+    RejectReason.COMPETITION_NOT_STARTED: "The competition has not started yet; orders are accepted from its start on.",
+    RejectReason.COMPETITION_ENDED: "The competition has ended; no further orders are accepted.",
+    RejectReason.COMPETITION_SYMBOL: "This instrument is not on the list of the competition.",
+    RejectReason.COMPETITION_AUTOMATION: "The rules of the competition do not allow bots or AI agents to trade.",
 }
 
 
@@ -255,6 +260,13 @@ class OrderService:
         return _Prepared(normalized, instrument, ref_price, volume)
 
     @staticmethod
+    def _barred(context: AccountContext, symbol: str, source: str) -> RejectReason | None:
+        """Why the world or the competition of the account takes no such order at present."""
+        if context.competition is not None:
+            return refusal(context.competition, context.world, symbol=symbol, source=source)
+        return RejectReason.WORLD_FINISHED if context.world.finished else None
+
+    @staticmethod
     def _engine_submit(
         loaded: LoadedAccount,
         prepared: _Prepared,
@@ -262,8 +274,10 @@ class OrderService:
         effects: Effects,
         expected_proceeds: Decimal = ZERO,
     ) -> EngineOrder:
-        """Run the engine's acceptance on ``loaded``; a finished world rejects like a closed account."""
+        """Run the engine's acceptance on ``loaded``. A finished world rejects like a closed account, and so does
+        a competition whose rules or window do not allow the order, each with its own reason."""
         view = context.world
+        barred = OrderService._barred(context, prepared.request.symbol, prepared.request.source)
         info = loaded.add_instrument(prepared.instrument, prepared.avg_daily_volume)
         order = book.submit_order(
             loaded.state,
@@ -273,11 +287,13 @@ class OrderService:
             context.marks,
             view.now,
             effects,
-            account_active=loaded.active and not view.finished,
+            account_active=loaded.active and barred is None,
             extra_buying_power=expected_proceeds,
         )
-        if order.status is OrderStatus.REJECTED and loaded.active and view.finished:
-            order.reject_reason = RejectReason.WORLD_FINISHED.value
+        # The end of a competition closes its accounts, but the end is what the member wants to know.
+        explains = loaded.active or barred is RejectReason.COMPETITION_ENDED
+        if order.status is OrderStatus.REJECTED and barred is not None and explains:
+            order.reject_reason = barred.value
             effects.events[:] = [
                 OrderEvent(event.order_id, event.ts, event.kind, {"reason": order.reject_reason})
                 if event.order_id == order.id and event.kind == "rejected"
@@ -500,6 +516,9 @@ class OrderService:
             self._check_owner_may_change(order)
             request = self._replacement_request(order, changes)
             view = context.world
+            barred = self._barred(context, order.symbol, order.source)
+            if barred is not None:
+                raise OrderRejected(barred.value, order_id=order_id)
             if order.status is OrderStatus.HELD:
                 self._check_held_leg(order_id, request)
             else:
@@ -562,7 +581,7 @@ class OrderService:
             context.marks,
             view.now,
             effects,
-            account_active=loaded.active and not view.finished,
+            account_active=loaded.active,
         )
         if attempt.status is OrderStatus.REJECTED:
             raise OrderRejected(attempt.reject_reason, order_id=order.id, data=self._reject_data(effects, attempt))

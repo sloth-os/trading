@@ -32,7 +32,9 @@ class RateLimits:
     """Named token buckets. Packages add their own with :meth:`define`.
 
     Predefined: ``auth`` (per client address, sign-in and registration), ``write`` (per user, ordinary
-    writes), ``expensive`` (per user, heavy reads and job creation), ``model`` (per user, model calls).
+    writes), ``expensive`` (per user, heavy reads and job creation), ``model`` (per user, model calls), ``join`` (per user,
+    attempts with the join code of a competition: far too few to find one by guessing), ``standings`` (per user,
+    standings of competitions, which clients ask for again whenever a clock moves).
     """
 
     def __init__(self) -> None:
@@ -41,6 +43,8 @@ class RateLimits:
         self.define("write", capacity=120, period_seconds=60)
         self.define("expensive", capacity=30, period_seconds=60)
         self.define("model", capacity=20, period_seconds=60)
+        self.define("join", capacity=10, period_seconds=600)
+        self.define("standings", capacity=60, period_seconds=60)
 
     def define(self, name: str, *, capacity: int, period_seconds: float) -> RateLimiter:
         """Create or replace the bucket ``name`` (``capacity`` requests per ``period_seconds``)."""

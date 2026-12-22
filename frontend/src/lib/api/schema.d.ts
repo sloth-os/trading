@@ -1260,6 +1260,167 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/competitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Competitions
+         * @description Public competitions and the caller's own, newest first. Administrators see all of them.
+         */
+        get: operations["list_competitions"];
+        put?: never;
+        /**
+         * Create Competition
+         * @description Create a competition. The answer to a private one holds its join code, which is not shown again.
+         *
+         *     The organizer does not take part automatically. `history` and `generated` create a replay world for the
+         *     competition; its clock (`/worlds/{world_id}/...`) is moved by the organizer only.
+         */
+        post: operations["create_competition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/competitions/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join Competition With Code
+         * @description Join a private competition. A code that fits none answers 404 `invalid_join_code`, whatever exists.
+         *
+         *     Few attempts are allowed: 10 in a burst, then one a minute.
+         */
+        post: operations["join_competition_with_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/competitions/{competition_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Competition */
+        get: operations["get_competition"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Competition
+         * @description Delete a competition with its accounts.
+         *
+         *     The organizer can do that before the start and while nobody else has taken part (409
+         *     `competition_has_members` otherwise), an administrator always.
+         */
+        delete: operations["delete_competition"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Competition
+         * @description Rename or describe a competition until it ends; move the window of a live one until it starts.
+         *
+         *     Organizer and administrators only. The rules of the game cannot be changed.
+         */
+        patch: operations["update_competition"];
+        trace?: never;
+    };
+    "/api/v1/competitions/{competition_id}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join Competition
+         * @description Join a public competition, or one that the caller organizes. The account is opened with it.
+         */
+        post: operations["join_competition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/competitions/{competition_id}/join-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew Competition Join Code
+         * @description Make a new join code; the previous one stops working at once.
+         */
+        post: operations["renew_competition_join_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/competitions/{competition_id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave Competition
+         * @description Leave. Before the start the account is removed; later it is closed and the member is listed as withdrawn.
+         */
+        post: operations["leave_competition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/competitions/{competition_id}/standings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Competition Standings
+         * @description The ranking by return on the starting cash, for members, the organizer and administrators.
+         *
+         *     Positions and orders of others are never part of it.
+         */
+        get: operations["get_competition_standings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deployments": {
         parameters: {
             query?: never;
@@ -2377,7 +2538,7 @@ export interface paths {
         };
         /**
          * List Worlds
-         * @description The live world first, then the caller's replay worlds (owned or joined).
+         * @description The live world first, then the caller's replay worlds (owned, organized or joined).
          */
         get: operations["list_worlds"];
         put?: never;
@@ -2433,6 +2594,8 @@ export interface paths {
         /**
          * Update World
          * @description Rename a replay world, change its play speed or move its end date (`"end": null` removes it).
+         *
+         *     Of the world of a competition only the speed can change.
          */
         patch: operations["update_world"];
         trace?: never;
@@ -3666,6 +3829,304 @@ export interface components {
             /** Qty */
             qty?: string | null;
         };
+        /** CompetitionCreateIn */
+        CompetitionCreateIn: {
+            /**
+             * Account Kind
+             * @default cash
+             * @enum {string}
+             */
+            account_kind: "cash" | "margin";
+            /**
+             * Allow Agents
+             * @default true
+             */
+            allow_agents: boolean;
+            /**
+             * Allow Bots
+             * @default true
+             */
+            allow_bots: boolean;
+            /**
+             * Calendar
+             * @default XNYS
+             * @enum {string}
+             */
+            calendar: "XNYS" | "24x7";
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** End */
+            end?: string | null;
+            /** End At */
+            end_at?: string | null;
+            /**
+             * Late Join
+             * @default false
+             */
+            late_join: boolean;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "live" | "history" | "generated";
+            /** Name */
+            name: string;
+            /** Settings */
+            settings?: {
+                [key: string]: unknown;
+            } | null;
+            /** Start */
+            start?: string | null;
+            /** Start At */
+            start_at?: string | null;
+            /** Starting Cash */
+            starting_cash?: string | null;
+            /** Symbols */
+            symbols?: string[] | null;
+            /**
+             * Visibility
+             * @default public
+             * @enum {string}
+             */
+            visibility: "public" | "private";
+        };
+        /** CompetitionCreatedOut */
+        CompetitionCreatedOut: {
+            /** Account Id */
+            account_id: number | null;
+            /** Can Manage */
+            can_manage: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** End At */
+            end_at: string | null;
+            /** Final Session */
+            final_session: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** First Session */
+            first_session: string | null;
+            /** Id */
+            id: number;
+            /** Is Member */
+            is_member: boolean;
+            /** Is Organizer */
+            is_organizer: boolean;
+            /** Join Code */
+            join_code: string | null;
+            /** Last Session */
+            last_session: string | null;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "live" | "history" | "generated";
+            /** Max Members */
+            max_members: number;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+            /**
+             * Now Ts
+             * Format: date-time
+             */
+            now_ts: string;
+            /** Organizer */
+            organizer: string | null;
+            rules: components["schemas"]["CompetitionRulesOut"];
+            /** Start At */
+            start_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "scheduled" | "running" | "settling" | "finished";
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "public" | "private";
+            /** Withdrawn */
+            withdrawn: boolean;
+            /** World Id */
+            world_id: number;
+        };
+        /** CompetitionJoinIn */
+        CompetitionJoinIn: {
+            /** Code */
+            code: string;
+        };
+        /** CompetitionLineOut */
+        CompetitionLineOut: {
+            /** Entry */
+            entry: number;
+            /** Points */
+            points: components["schemas"]["CompetitionPointOut"][];
+        };
+        /** CompetitionOut */
+        CompetitionOut: {
+            /** Account Id */
+            account_id: number | null;
+            /** Can Manage */
+            can_manage: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** End At */
+            end_at: string | null;
+            /** Final Session */
+            final_session: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** First Session */
+            first_session: string | null;
+            /** Id */
+            id: number;
+            /** Is Member */
+            is_member: boolean;
+            /** Is Organizer */
+            is_organizer: boolean;
+            /** Last Session */
+            last_session: string | null;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "live" | "history" | "generated";
+            /** Max Members */
+            max_members: number;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+            /**
+             * Now Ts
+             * Format: date-time
+             */
+            now_ts: string;
+            /** Organizer */
+            organizer: string | null;
+            rules: components["schemas"]["CompetitionRulesOut"];
+            /** Start At */
+            start_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "scheduled" | "running" | "settling" | "finished";
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "public" | "private";
+            /** Withdrawn */
+            withdrawn: boolean;
+            /** World Id */
+            world_id: number;
+        };
+        /** CompetitionPointOut */
+        CompetitionPointOut: {
+            /** Equity */
+            equity: number;
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+        };
+        /** CompetitionRulesOut */
+        CompetitionRulesOut: {
+            /**
+             * Account Kind
+             * @enum {string}
+             */
+            account_kind: "cash" | "margin";
+            /** Allow Agents */
+            allow_agents: boolean;
+            /** Allow Bots */
+            allow_bots: boolean;
+            /** Late Join */
+            late_join: boolean;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /**
+             * Starting Cash
+             * @example 1250.00
+             */
+            starting_cash: string;
+            /** Symbols */
+            symbols: string[] | null;
+        };
+        /** CompetitionStandingOut */
+        CompetitionStandingOut: {
+            /**
+             * Equity
+             * @example 1250.00
+             */
+            equity: string;
+            /** Is Me */
+            is_me: boolean;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Name */
+            name: string;
+            /** Rank */
+            rank: number | null;
+            /** Return Pct */
+            return_pct: number;
+            /** Trades */
+            trades: number;
+            /** Withdrawn */
+            withdrawn: boolean;
+        };
+        /** CompetitionStandingsOut */
+        CompetitionStandingsOut: {
+            /**
+             * As Of Ts
+             * Format: date-time
+             */
+            as_of_ts: string;
+            /** Entries */
+            entries: components["schemas"]["CompetitionStandingOut"][];
+            /** Final */
+            final: boolean;
+            /** Lines */
+            lines: components["schemas"]["CompetitionLineOut"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "scheduled" | "running" | "settling" | "finished";
+        };
+        /**
+         * CompetitionUpdateIn
+         * @description Everything else is fixed when the competition is created.
+         */
+        CompetitionUpdateIn: {
+            /** Description */
+            description?: string | null;
+            /** End At */
+            end_at?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Start At */
+            start_at?: string | null;
+        };
         /** ConnectionOut */
         ConnectionOut: {
             /** Base Url */
@@ -4203,6 +4664,11 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "running" | "done" | "failed" | "canceled";
+        };
+        /** JoinCodeOut */
+        JoinCodeOut: {
+            /** Join Code */
+            join_code: string;
         };
         /** LeaderboardEntryOut */
         LeaderboardEntryOut: {
@@ -5076,6 +5542,13 @@ export interface components {
         Page_BacktestOut_: {
             /** Items */
             items: components["schemas"]["BacktestOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[CompetitionOut] */
+        Page_CompetitionOut_: {
+            /** Items */
+            items: components["schemas"]["CompetitionOut"][];
             /** Next Cursor */
             next_cursor?: string | null;
         };
@@ -6844,6 +7317,10 @@ export interface components {
         WorldOut: {
             /** Calendar */
             calendar: string;
+            /** Can Control */
+            can_control: boolean;
+            /** Competition Id */
+            competition_id: number | null;
             /** Created At */
             created_at: string | null;
             /**
@@ -10294,6 +10771,415 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_competitions: {
+        parameters: {
+            query?: {
+                /** @description Only competitions the caller organizes or has joined. */
+                mine?: boolean;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_CompetitionOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_competition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompetitionCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionCreatedOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    join_competition_with_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompetitionJoinIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_competition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competition_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_competition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competition_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_competition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competition_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompetitionUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    join_competition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competition_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    renew_competition_join_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competition_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinCodeOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    leave_competition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competition_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_competition_standings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                competition_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionStandingsOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

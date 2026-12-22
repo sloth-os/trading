@@ -110,6 +110,7 @@ async def test_another_users_resources_answer_404_on_every_route(
         ("POST", "/accounts/{account_id}/orders"): ORDER,
         ("PATCH", "/accounts/{account_id}/orders/{order_id}"): {"qty": "2"},
         ("PATCH", "/watchlists/{watchlist_id}"): {"name": "Taken"},
+        ("POST", "/watchlists/{watchlist_id}/items"): {"symbols": [SYMBOL]},
     }
 
     checked = 0

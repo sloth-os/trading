@@ -4,6 +4,7 @@
 world it passes requests on to the market data facade. In a replay world it clips everything to the world
 clock: bars end at the last completed session, quotes are synthesized from the cursor bar, news and
 corporate actions stop at the world's present, and figures that are not stored point in time are withheld.
+A world with a generated market of its own gets its prices from there (:func:`price_source`).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from zoneinfo import ZoneInfo
 from app.core.errors import NotFound
 from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
+from app.marketdata.private import PriceSource, PrivateMarket
 from app.marketdata.returns import total_return_closes
 from app.marketdata.symbols import is_synthetic_symbol
 from app.marketdata.types import (
@@ -33,7 +35,7 @@ from app.marketdata.types import (
 )
 from app.sim.worlds import WorldView, book_price, session_close
 
-__all__ = ["SYNTHETIC_BENCHMARK", "WorldClock", "WorldMarket"]
+__all__ = ["SYNTHETIC_BENCHMARK", "WorldClock", "WorldMarket", "price_source"]
 
 #: Benchmark of synthetic worlds: the generated broad-market fund.
 SYNTHETIC_BENCHMARK: Final = "SYN-MKTX"
@@ -85,11 +87,17 @@ class WorldClock:
     phase: str
 
 
+def price_source(market_data: MarketData, view: WorldView) -> PriceSource:
+    """Where the bars, volumes and corporate actions of a world come from."""
+    return market_data if view.market_seed is None else PrivateMarket(market_data, view.market_seed)
+
+
 class WorldMarket:
     """Market data clipped to a world's clock."""
 
     def __init__(self, market_data: MarketData, view: WorldView, *, benchmark_symbol: str = "SPY") -> None:
         self._md = market_data
+        self._prices = price_source(market_data, view)
         self.view = view
         self._benchmark = benchmark_symbol
 
@@ -186,7 +194,7 @@ class WorldMarket:
         upper = self._clip(end)
         if upper is not None and start is not None and start > upper:
             return BarData(symbol=instrument.symbol, timeframe=timeframe)
-        return await self._md.bars(
+        return await self._prices.bars(
             instrument.symbol, start=start, end=upper, timeframe=timeframe, limit=limit, allow_fetch=allow_fetch
         )
 
@@ -203,11 +211,11 @@ class WorldMarket:
         upper = self._clip(end)
         if not visible or (upper is not None and start is not None and start > upper):
             return {}
-        return await self._md.bars_many(visible, start=start, end=upper, allow_fetch=allow_fetch)
+        return await self._prices.bars_many(visible, start=start, end=upper, allow_fetch=allow_fetch)
 
     async def avg_daily_volume(self, symbol: str, *, window: int = 20) -> float | None:
         instrument = await self.resolve(symbol)
-        return await self._md.avg_daily_volume(instrument.symbol, end=self._clip(None), window=window)
+        return await self._prices.avg_daily_volume(instrument.symbol, end=self._clip(None), window=window)
 
     # ------------------------------------------------------------------ quotes and prices
 
@@ -249,7 +257,7 @@ class WorldMarket:
             return await self._md.quotes(sorted(instruments), max_age=max_age)
         ordered = sorted(instruments)
         series = await asyncio.gather(
-            *(self._md.bars(symbol, end=self.view.last_session, limit=2) for symbol in ordered)
+            *(self._prices.bars(symbol, end=self.view.last_session, limit=2) for symbol in ordered)
         )
         quotes: dict[str, QuoteData] = {}
         for symbol, bars in zip(ordered, series, strict=True):
@@ -264,7 +272,7 @@ class WorldMarket:
 
     async def _last_closes(self, symbols: Iterable[str]) -> dict[str, Decimal]:
         ordered = sorted(set(symbols))
-        series = await asyncio.gather(*(self._md.bars(symbol, end=self._clip(None), limit=1) for symbol in ordered))
+        series = await asyncio.gather(*(self._prices.bars(symbol, end=self._clip(None), limit=1) for symbol in ordered))
         closes: dict[str, Decimal] = {}
         for symbol, bars in zip(ordered, series, strict=True):
             price = None if bars.is_empty else to_price(float(bars.close[-1]))
@@ -310,7 +318,7 @@ class WorldMarket:
         upper = self._clip(end)
         if upper is not None and start is not None and start > upper:
             return []
-        return await self._md.actions(instrument.symbol, start=start, end=upper, kinds=kinds)
+        return await self._prices.actions(instrument.symbol, start=start, end=upper, kinds=kinds)
 
     async def news(self, symbol: str | None = None, *, limit: int = 20) -> list[NewsData]:
         """Headlines published before the world's present. A synthetic world has no news."""

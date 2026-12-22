@@ -363,7 +363,7 @@ class Screener:
         self._db = db
         self._load_seconds = load_seconds
         self._evaluation_seconds = evaluation_seconds
-        self._loads: dict[tuple[str, bool, date | None], asyncio.Task[None]] = {}
+        self._loads: dict[tuple[str, bool, int | None, date | None], asyncio.Task[None]] = {}
         self._load_gate = asyncio.Semaphore(_LOAD_CONCURRENCY)
         self._read_gate = asyncio.Semaphore(_READ_CONCURRENCY)
         self._evaluation_gate = asyncio.Semaphore(_CONCURRENT_EVALUATIONS)
@@ -470,7 +470,9 @@ class Screener:
 
     def _request_load(self, market: WorldMarket, symbol: str, start: date | None) -> asyncio.Task[None] | None:
         """The shared task that brings the symbol's stored history up to date; ``None`` when the queue is full."""
-        key = (symbol, market.view.synthetic_only, start)
+        # A world with a market of its own has a history of its own.
+        view = market.view
+        key = (symbol, view.synthetic_only, None if view.market_seed is None else view.id, start)
         task = self._loads.get(key)
         if task is not None:
             return task

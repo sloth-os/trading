@@ -83,8 +83,12 @@ class WorldOut(ApiModel):
     end: date | None
     #: Sessions per second while auto-playing.
     speed: float
-    #: True when the caller may move the clock, change or delete the world.
+    #: The caller's own replay world: they open accounts in it, change and delete it.
     owned: bool
+    #: Whether the caller moves the clock: the owner, in the world of a competition its organizer and administrators.
+    can_control: bool
+    #: The competition the world exists for.
+    competition_id: int | None
     created_at: UtcDateTime | None
 
 

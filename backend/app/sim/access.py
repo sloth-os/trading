@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFound
-from app.db.models.sim import LIVE_WORLD_ID, Account, Position, World
+from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.engine.types import OPEN_STATUSES
 from app.sim.deps import SimDeps
@@ -56,6 +56,8 @@ class AccountContext:
     symbols: set[str] = field(default_factory=set)
     #: Valuation prices of those symbols (and of any extra symbols asked for).
     marks: dict[str, Decimal] = field(default_factory=dict)
+    #: The competition the account takes part in; its rules decide which orders are accepted.
+    competition: Competition | None = None
 
 
 def market_for(deps: SimDeps, view: WorldView) -> WorldMarket:
@@ -100,12 +102,18 @@ async def open_account(
         account = await account_row(session, user_id, account_id)
         view = await world_view(deps, session, account.world_id)
         symbols = await account_symbols(session, account_id)
+        competition = None if account.competition_id is None else await session.get(Competition, account.competition_id)
     market = market_for(deps, view)
     marks: dict[str, Decimal] = {}
     wanted = symbols | set(extra_symbols)
     if with_marks and wanted:
         marks = await market.marks(wanted)
-    return AccountContext(account=account, world=view, market=market, symbols=symbols, marks=marks)
+    if with_marks and competition is not None and competition.closing_prices is not None:
+        # The books of the competition are closed at these prices; the market goes on without them.
+        marks |= {symbol: Decimal(price) for symbol, price in competition.closing_prices.items() if symbol in wanted}
+    return AccountContext(
+        account=account, world=view, market=market, symbols=symbols, marks=marks, competition=competition
+    )
 
 
 @contextlib.asynccontextmanager

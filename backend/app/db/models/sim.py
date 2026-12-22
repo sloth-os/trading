@@ -41,6 +41,8 @@ class World(Base, TimestampMixin):
     phase: Mapped[str] = mapped_column(String(16), default="idle", nullable=False)  # idle|stepping|settling
     speed: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)  # bars per second while playing
     seed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    #: Secret seed of a generated market that exists in this world only (competitions). Never shown to anybody.
+    market_seed: Mapped[str | None] = mapped_column(String(64))
     settings: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     last_advanced_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
@@ -209,21 +211,32 @@ class EquitySnapshot(Base):
 
 
 class Competition(Base, CreatedMixin):
+    """A game on equal terms: every member trades one account with the same cash, rules and market."""
+
     __tablename__ = "competitions"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    #: The live world, or the replay world that exists for this competition (it has no owner).
     world_id: Mapped[int] = mapped_column(ForeignKey("worlds.id", ondelete="CASCADE"), nullable=False)
+    #: The organizer. The competition goes on without one.
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     starting_cash: Mapped[Decimal] = mapped_column(DecimalText, nullable=False)
     account_kind: Mapped[str] = mapped_column(String(16), default="cash", nullable=False)
+    #: Fixed at creation (see :class:`app.sim.competition_rules.CompetitionRules`).
     rules: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    #: The window in the live world (wall time). In a replay world the world's clock decides.
     start_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     end_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     visibility: Mapped[str] = mapped_column(String(16), default="public", nullable=False)  # public | private
     join_code_hash: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="running", nullable=False)  # scheduled|running|finished
+    #: The prices every account is valued at in the end, by symbol; stored before the first account is.
+    closing_prices: Mapped[dict[str, str] | None] = mapped_column(JSONType)
+    #: The final standings. Written once.
+    final_standings: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class CompetitionMember(Base):
@@ -233,3 +246,6 @@ class CompetitionMember(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
     joined_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, nullable=False)
+    #: When the member left a running competition, and what the account was worth then.
+    withdrawn_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    withdrawn_equity: Mapped[Decimal | None] = mapped_column(DecimalText)

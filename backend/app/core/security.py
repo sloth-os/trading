@@ -65,6 +65,16 @@ def new_temporary_password() -> str:
     return "-".join("".join(secrets.choice(_READABLE_ALPHABET) for _ in range(5)) for _ in range(4))
 
 
+def new_join_code() -> str:
+    """A code to pass on to a group: four groups of four characters, 79 bits of entropy."""
+    return "-".join("".join(secrets.choice(_READABLE_ALPHABET) for _ in range(4)) for _ in range(4))
+
+
+def hash_join_code(code: str) -> str:
+    """The storage hash of a join code. Case, spaces and dashes do not matter when it is typed in."""
+    return hash_token("".join(char for char in code.lower() if char.isascii() and char.isalnum()))
+
+
 def hash_token(token: str) -> str:
     """Tokens are high-entropy, so a plain SHA-256 is the right storage hash."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()

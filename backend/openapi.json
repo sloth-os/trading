@@ -2897,6 +2897,877 @@
         "title": "ClosePositionIn",
         "type": "object"
       },
+      "CompetitionCreateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "account_kind": {
+            "default": "cash",
+            "enum": [
+              "cash",
+              "margin"
+            ],
+            "title": "Account Kind",
+            "type": "string"
+          },
+          "allow_agents": {
+            "default": true,
+            "title": "Allow Agents",
+            "type": "boolean"
+          },
+          "allow_bots": {
+            "default": true,
+            "title": "Allow Bots",
+            "type": "boolean"
+          },
+          "calendar": {
+            "default": "XNYS",
+            "enum": [
+              "XNYS",
+              "24x7"
+            ],
+            "title": "Calendar",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "end_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End At"
+          },
+          "late_join": {
+            "default": false,
+            "title": "Late Join",
+            "type": "boolean"
+          },
+          "market": {
+            "enum": [
+              "live",
+              "history",
+              "generated"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          },
+          "starting_cash": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starting Cash"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "visibility": {
+            "default": "public",
+            "enum": [
+              "public",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "market"
+        ],
+        "title": "CompetitionCreateIn",
+        "type": "object"
+      },
+      "CompetitionCreatedOut": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "end_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End At"
+          },
+          "final_session": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Session"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "first_session": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Session"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_member": {
+            "title": "Is Member",
+            "type": "boolean"
+          },
+          "is_organizer": {
+            "title": "Is Organizer",
+            "type": "boolean"
+          },
+          "join_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Join Code"
+          },
+          "last_session": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Session"
+          },
+          "market": {
+            "enum": [
+              "live",
+              "history",
+              "generated"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "max_members": {
+            "title": "Max Members",
+            "type": "integer"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "now_ts": {
+            "format": "date-time",
+            "title": "Now Ts",
+            "type": "string"
+          },
+          "organizer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CompetitionRulesOut"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          },
+          "state": {
+            "enum": [
+              "scheduled",
+              "running",
+              "settling",
+              "finished"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "boolean"
+          },
+          "world_id": {
+            "title": "World Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "market",
+          "visibility",
+          "state",
+          "rules",
+          "world_id",
+          "now_ts",
+          "start_at",
+          "end_at",
+          "first_session",
+          "final_session",
+          "last_session",
+          "members",
+          "max_members",
+          "organizer",
+          "is_organizer",
+          "can_manage",
+          "is_member",
+          "withdrawn",
+          "account_id",
+          "finished_at",
+          "created_at",
+          "join_code"
+        ],
+        "title": "CompetitionCreatedOut",
+        "type": "object"
+      },
+      "CompetitionJoinIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "CompetitionJoinIn",
+        "type": "object"
+      },
+      "CompetitionLineOut": {
+        "properties": {
+          "entry": {
+            "title": "Entry",
+            "type": "integer"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/CompetitionPointOut"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entry",
+          "points"
+        ],
+        "title": "CompetitionLineOut",
+        "type": "object"
+      },
+      "CompetitionOut": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "end_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End At"
+          },
+          "final_session": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Session"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "first_session": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Session"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_member": {
+            "title": "Is Member",
+            "type": "boolean"
+          },
+          "is_organizer": {
+            "title": "Is Organizer",
+            "type": "boolean"
+          },
+          "last_session": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Session"
+          },
+          "market": {
+            "enum": [
+              "live",
+              "history",
+              "generated"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "max_members": {
+            "title": "Max Members",
+            "type": "integer"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "now_ts": {
+            "format": "date-time",
+            "title": "Now Ts",
+            "type": "string"
+          },
+          "organizer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CompetitionRulesOut"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          },
+          "state": {
+            "enum": [
+              "scheduled",
+              "running",
+              "settling",
+              "finished"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "public",
+              "private"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "boolean"
+          },
+          "world_id": {
+            "title": "World Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "market",
+          "visibility",
+          "state",
+          "rules",
+          "world_id",
+          "now_ts",
+          "start_at",
+          "end_at",
+          "first_session",
+          "final_session",
+          "last_session",
+          "members",
+          "max_members",
+          "organizer",
+          "is_organizer",
+          "can_manage",
+          "is_member",
+          "withdrawn",
+          "account_id",
+          "finished_at",
+          "created_at"
+        ],
+        "title": "CompetitionOut",
+        "type": "object"
+      },
+      "CompetitionPointOut": {
+        "properties": {
+          "equity": {
+            "title": "Equity",
+            "type": "number"
+          },
+          "ts": {
+            "format": "date-time",
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ts",
+          "equity"
+        ],
+        "title": "CompetitionPointOut",
+        "type": "object"
+      },
+      "CompetitionRulesOut": {
+        "properties": {
+          "account_kind": {
+            "enum": [
+              "cash",
+              "margin"
+            ],
+            "title": "Account Kind",
+            "type": "string"
+          },
+          "allow_agents": {
+            "title": "Allow Agents",
+            "type": "boolean"
+          },
+          "allow_bots": {
+            "title": "Allow Bots",
+            "type": "boolean"
+          },
+          "late_join": {
+            "title": "Late Join",
+            "type": "boolean"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          },
+          "starting_cash": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Starting Cash",
+            "type": "string"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          }
+        },
+        "required": [
+          "account_kind",
+          "starting_cash",
+          "settings",
+          "symbols",
+          "allow_bots",
+          "allow_agents",
+          "late_join"
+        ],
+        "title": "CompetitionRulesOut",
+        "type": "object"
+      },
+      "CompetitionStandingOut": {
+        "properties": {
+          "equity": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Equity",
+            "type": "string"
+          },
+          "is_me": {
+            "title": "Is Me",
+            "type": "boolean"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "return_pct": {
+            "title": "Return Pct",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rank",
+          "name",
+          "is_me",
+          "withdrawn",
+          "equity",
+          "return_pct",
+          "max_drawdown",
+          "trades"
+        ],
+        "title": "CompetitionStandingOut",
+        "type": "object"
+      },
+      "CompetitionStandingsOut": {
+        "properties": {
+          "as_of_ts": {
+            "format": "date-time",
+            "title": "As Of Ts",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/CompetitionStandingOut"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "final": {
+            "title": "Final",
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/CompetitionLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "scheduled",
+              "running",
+              "settling",
+              "finished"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "final",
+          "as_of_ts",
+          "entries",
+          "lines"
+        ],
+        "title": "CompetitionStandingsOut",
+        "type": "object"
+      },
+      "CompetitionUpdateIn": {
+        "additionalProperties": false,
+        "description": "Everything else is fixed when the competition is created.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "end_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          }
+        },
+        "title": "CompetitionUpdateIn",
+        "type": "object"
+      },
       "ConnectionOut": {
         "properties": {
           "base_url": {
@@ -4356,6 +5227,19 @@
           "finished_at"
         ],
         "title": "JobOut",
+        "type": "object"
+      },
+      "JoinCodeOut": {
+        "properties": {
+          "join_code": {
+            "title": "Join Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "join_code"
+        ],
+        "title": "JoinCodeOut",
         "type": "object"
       },
       "LeaderboardEntryOut": {
@@ -7187,6 +8071,33 @@
           "items"
         ],
         "title": "Page[BacktestOut]",
+        "type": "object"
+      },
+      "Page_CompetitionOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompetitionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[CompetitionOut]",
         "type": "object"
       },
       "Page_DeploymentOut_": {
@@ -12229,6 +13140,21 @@
             "title": "Calendar",
             "type": "string"
           },
+          "can_control": {
+            "title": "Can Control",
+            "type": "boolean"
+          },
+          "competition_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Competition Id"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -12342,6 +13268,8 @@
           "end",
           "speed",
           "owned",
+          "can_control",
+          "competition_id",
           "created_at"
         ],
         "title": "WorldOut",
@@ -17447,6 +18375,559 @@
         ]
       }
     },
+    "/api/v1/competitions": {
+      "get": {
+        "description": "Public competitions and the caller's own, newest first. Administrators see all of them.",
+        "operationId": "list_competitions",
+        "parameters": [
+          {
+            "description": "Only competitions the caller organizes or has joined.",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only competitions the caller organizes or has joined.",
+              "title": "Mine",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CompetitionOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "List Competitions",
+        "tags": [
+          "competitions"
+        ]
+      },
+      "post": {
+        "description": "Create a competition. The answer to a private one holds its join code, which is not shown again.\n\nThe organizer does not take part automatically. `history` and `generated` create a replay world for the\ncompetition; its clock (`/worlds/{world_id}/...`) is moved by the organizer only.",
+        "operationId": "create_competition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompetitionCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Create Competition",
+        "tags": [
+          "competitions"
+        ]
+      }
+    },
+    "/api/v1/competitions/join": {
+      "post": {
+        "description": "Join a private competition. A code that fits none answers 404 `invalid_join_code`, whatever exists.\n\nFew attempts are allowed: 10 in a burst, then one a minute.",
+        "operationId": "join_competition_with_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompetitionJoinIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Join Competition With Code",
+        "tags": [
+          "competitions"
+        ]
+      }
+    },
+    "/api/v1/competitions/{competition_id}": {
+      "delete": {
+        "description": "Delete a competition with its accounts.\n\nThe organizer can do that before the start and while nobody else has taken part (409\n`competition_has_members` otherwise), an administrator always.",
+        "operationId": "delete_competition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "competition_id",
+            "required": true,
+            "schema": {
+              "title": "Competition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Delete Competition",
+        "tags": [
+          "competitions"
+        ]
+      },
+      "get": {
+        "operationId": "get_competition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "competition_id",
+            "required": true,
+            "schema": {
+              "title": "Competition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Get Competition",
+        "tags": [
+          "competitions"
+        ]
+      },
+      "patch": {
+        "description": "Rename or describe a competition until it ends; move the window of a live one until it starts.\n\nOrganizer and administrators only. The rules of the game cannot be changed.",
+        "operationId": "update_competition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "competition_id",
+            "required": true,
+            "schema": {
+              "title": "Competition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompetitionUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Update Competition",
+        "tags": [
+          "competitions"
+        ]
+      }
+    },
+    "/api/v1/competitions/{competition_id}/join": {
+      "post": {
+        "description": "Join a public competition, or one that the caller organizes. The account is opened with it.",
+        "operationId": "join_competition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "competition_id",
+            "required": true,
+            "schema": {
+              "title": "Competition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Join Competition",
+        "tags": [
+          "competitions"
+        ]
+      }
+    },
+    "/api/v1/competitions/{competition_id}/join-code": {
+      "post": {
+        "description": "Make a new join code; the previous one stops working at once.",
+        "operationId": "renew_competition_join_code",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "competition_id",
+            "required": true,
+            "schema": {
+              "title": "Competition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinCodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Renew Competition Join Code",
+        "tags": [
+          "competitions"
+        ]
+      }
+    },
+    "/api/v1/competitions/{competition_id}/leave": {
+      "post": {
+        "description": "Leave. Before the start the account is removed; later it is closed and the member is listed as withdrawn.",
+        "operationId": "leave_competition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "competition_id",
+            "required": true,
+            "schema": {
+              "title": "Competition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Leave Competition",
+        "tags": [
+          "competitions"
+        ]
+      }
+    },
+    "/api/v1/competitions/{competition_id}/standings": {
+      "get": {
+        "description": "The ranking by return on the starting cash, for members, the organizer and administrators.\n\nPositions and orders of others are never part of it.",
+        "operationId": "get_competition_standings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "competition_id",
+            "required": true,
+            "schema": {
+              "title": "Competition Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionStandingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Get Competition Standings",
+        "tags": [
+          "competitions"
+        ]
+      }
+    },
     "/api/v1/deployments": {
       "get": {
         "description": "The caller's bots, newest first.",
@@ -21566,7 +23047,7 @@
     },
     "/api/v1/worlds": {
       "get": {
-        "description": "The live world first, then the caller's replay worlds (owned or joined).",
+        "description": "The live world first, then the caller's replay worlds (owned, organized or joined).",
         "operationId": "list_worlds",
         "responses": {
           "200": {
@@ -21805,7 +23286,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a replay world, change its play speed or move its end date (`\"end\": null` removes it).",
+        "description": "Rename a replay world, change its play speed or move its end date (`\"end\": null` removes it).\n\nOf the world of a competition only the speed can change.",
         "operationId": "update_world",
         "parameters": [
           {

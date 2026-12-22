@@ -1,0 +1,174 @@
+"""The standings of a competition: every member's return on the same starting cash.
+
+Members see each other's display name, result, drawdown and number of trades, never a position or an order. The
+equity of a member is the equity of the account, valued like everywhere else. The final standings are computed the
+same way from the closing prices of the competition and then stored.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Final
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.clock import ensure_utc
+from app.db.models.identity import User
+from app.db.models.sim import Account, Competition, CompetitionMember, EquitySnapshot, Fill, Position
+from app.engine import book
+from app.engine.types import AccountState
+from app.engine.types import Position as EnginePosition
+from app.sim.mapping import account_settings
+from app.sim.snapshots import KIND_EOD, KIND_INTRADAY
+
+__all__ = ["MemberBooks", "Standing", "equity_line", "member_books", "rank"]
+
+#: Points of one equity line.
+_LINE_POINTS: Final = 250
+
+
+@dataclass(frozen=True, slots=True)
+class Standing:
+    user_id: int
+    account_id: int
+    #: The display name (in final standings: at the end of the competition).
+    name: str
+    #: Equal returns share a rank; a member who withdrew has none.
+    rank: int | None
+    equity: Decimal
+    return_pct: float
+    #: Largest fall from a peak between session closes, a non-positive fraction.
+    max_drawdown: float
+    #: Orders that were executed at least in part.
+    trades: int
+    withdrawn: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "user_id": self.user_id,
+            "account_id": self.account_id,
+            "name": self.name,
+            "rank": self.rank,
+            "equity": str(self.equity),
+            "return_pct": self.return_pct,
+            "max_drawdown": self.max_drawdown,
+            "trades": self.trades,
+            "withdrawn": self.withdrawn,
+        }
+
+    @staticmethod
+    def from_dict(raw: Mapping[str, Any]) -> Standing:
+        return Standing(**{**raw, "equity": Decimal(raw["equity"])})
+
+
+@dataclass(slots=True)
+class MemberBooks:
+    """What the standings need of one member, read in one go for all of them."""
+
+    member: CompetitionMember
+    name: str
+    state: AccountState
+    trades: int = 0
+    #: The deepest fall from a peak and the highest value among the end-of-day snapshots.
+    low: float = 0.0
+    peak: float = 0.0
+
+
+async def member_books(session: AsyncSession, competition_id: int) -> list[MemberBooks]:
+    """The members in the order in which they joined."""
+    rows = await session.execute(
+        select(CompetitionMember, Account, User.display_name, User.username)
+        .join(Account, Account.id == CompetitionMember.account_id)
+        .join(User, User.id == CompetitionMember.user_id)
+        .where(CompetitionMember.competition_id == competition_id)
+        .order_by(CompetitionMember.joined_at, CompetitionMember.account_id)
+    )
+    books = {
+        account.id: MemberBooks(
+            member=member,
+            name=display_name.strip() or username,
+            state=AccountState(kind=account.kind, cash=account.cash, settings=account_settings(account.settings)),
+        )
+        for member, account, display_name, username in rows
+    }
+    of_competition = select(CompetitionMember.account_id).where(CompetitionMember.competition_id == competition_id)
+    for row in await session.scalars(select(Position).where(Position.account_id.in_(of_competition))):
+        books[row.account_id].state.positions[row.symbol] = EnginePosition(
+            row.symbol, row.qty, row.cost_basis, row.realized_pnl, row.opened_ts
+        )
+    trades = await session.execute(
+        select(Fill.account_id, func.count(Fill.order_id.distinct()))
+        .where(Fill.account_id.in_(of_competition))
+        .group_by(Fill.account_id)
+    )
+    for account_id, count in trades:
+        books[account_id].trades = count
+    running = (
+        select(
+            EquitySnapshot.account_id,
+            EquitySnapshot.equity,
+            func.max(EquitySnapshot.equity)
+            .over(partition_by=EquitySnapshot.account_id, order_by=EquitySnapshot.ts)
+            .label("peak"),
+        )
+        .where(EquitySnapshot.account_id.in_(of_competition), EquitySnapshot.kind == KIND_EOD)
+        .subquery()
+    )
+    falls = await session.execute(
+        select(running.c.account_id, func.min(running.c.equity / running.c.peak), func.max(running.c.peak)).group_by(
+            running.c.account_id
+        )
+    )
+    for account_id, lowest, peak in falls:
+        books[account_id].low, books[account_id].peak = float(lowest) - 1.0, float(peak)
+    return list(books.values())
+
+
+def rank(competition: Competition, books: Sequence[MemberBooks], marks: Mapping[str, Decimal]) -> list[Standing]:
+    """The standings at ``marks``, best return first, then the members who withdrew."""
+    starting_cash = float(competition.starting_cash)
+    rows: list[tuple[MemberBooks, Decimal]] = []
+    for item in books:
+        left_with = item.member.withdrawn_equity
+        rows.append((item, book.valuation(item.state, marks).equity if left_with is None else left_with))
+    rows.sort(key=lambda row: (row[0].member.withdrawn_at is not None, -row[1], row[0].name, row[0].member.account_id))
+    standings: list[Standing] = []
+    previous: Standing | None = None
+    for index, (item, equity) in enumerate(rows, start=1):
+        withdrawn = item.member.withdrawn_at is not None
+        place = previous.rank if previous is not None and previous.equity == equity else index
+        value = float(equity)
+        previous = Standing(
+            user_id=item.member.user_id,
+            account_id=item.member.account_id,
+            name=item.name,
+            rank=None if withdrawn else place,
+            equity=equity,
+            return_pct=value / starting_cash - 1.0,
+            max_drawdown=min(item.low, value / max(item.peak, value, starting_cash) - 1.0),
+            trades=item.trades,
+            withdrawn=withdrawn,
+        )
+        standings.append(previous)
+    return standings
+
+
+async def equity_line(
+    session: AsyncSession, account_id: int, *, intraday: bool, until: datetime
+) -> list[tuple[datetime, float]]:
+    """The account's equity over time, thinned to a size that a chart can show."""
+    kinds = (KIND_EOD, KIND_INTRADAY) if intraday else (KIND_EOD,)
+    rows = await session.execute(
+        select(EquitySnapshot.ts, EquitySnapshot.equity)
+        .where(EquitySnapshot.account_id == account_id, EquitySnapshot.kind.in_(kinds), EquitySnapshot.ts <= until)
+        .order_by(EquitySnapshot.ts)
+    )
+    points = [(ensure_utc(ts), float(equity)) for ts, equity in rows]
+    if len(points) <= _LINE_POINTS:
+        return points
+    step = (len(points) - 1) / (_LINE_POINTS - 1)
+    return [points[round(index * step)] for index in range(_LINE_POINTS)]

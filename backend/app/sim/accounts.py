@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start
 from app.core.config import Settings
-from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from app.core.errors import Conflict, Forbidden, ValidationFailed
 from app.core.money import ZERO, D, money
 from app.db.models.sim import LIVE_WORLD_ID, Account, CashTransaction, EquitySnapshot, Fill, Position
 from app.db.models.sim import Order as OrderRow
@@ -34,7 +34,7 @@ from app.sim.mapping import (
     persist,
 )
 from app.sim.snapshots import KIND_EOD, KIND_INTRADAY, PERFORMANCE_KINDS, Flows, PerformanceReport
-from app.sim.worlds import WorldView
+from app.sim.worlds import WorldView, authorize_world
 
 __all__ = [
     "EQUITY_RANGES",
@@ -44,6 +44,8 @@ __all__ = [
     "AccountService",
     "AccountUpdate",
     "PositionView",
+    "checked_cash",
+    "open_books",
     "validate_settings",
 ]
 
@@ -202,7 +204,7 @@ def _clean_name(name: str) -> str:
     return cleaned
 
 
-def _checked_cash(value: Decimal | None, default: str) -> Decimal:
+def checked_cash(value: Decimal | None, default: str) -> Decimal:
     try:
         amount = D(default) if value is None else D(value)
     except (ValueError, TypeError) as exc:
@@ -254,6 +256,42 @@ def withdrawable(state: AccountState, valuation: Valuation) -> Decimal:
         valuation.equity - valuation.initial_requirement - money(state.settings.initial_margin * valuation.reserved)
     )
     return max(ZERO, min(state.cash, excess))
+
+
+async def open_books(session: AsyncSession, account: Account, view: WorldView) -> None:
+    """Store a new account at the present of its world, holding nothing but its starting cash."""
+    account.world_id = view.id
+    account.currency = "USD"
+    account.cash = account.net_deposits = account.starting_cash
+    account.status = "active"
+    account.last_bar_ts = None if view.last_session is None else day_start(view.last_session)
+    session.add(account)
+    await session.flush()
+    await _base_entries(session, account, view.now, "deposit", "starting cash")
+
+
+async def _base_entries(session: AsyncSession, account: Account, ts: datetime, kind: str, memo: str) -> None:
+    """The first ledger row and the base snapshot against which the first return is measured."""
+    session.add(
+        CashTransaction(
+            account_id=account.id,
+            ts=ts,
+            kind=kind,
+            amount=account.starting_cash,
+            balance_after=account.starting_cash,
+            memo=memo,
+        )
+    )
+    session.add(
+        EquitySnapshot(
+            account_id=account.id,
+            ts=ts,
+            kind=KIND_EOD,
+            equity=float(account.starting_cash),
+            cash=float(account.starting_cash),
+        )
+    )
+    await session.flush()
 
 
 class AccountService:
@@ -348,7 +386,7 @@ class AccountService:
         name = _clean_name(data.name)
         if data.kind not in ("cash", "margin"):
             raise _invalid("kind", "The account kind must be 'cash' or 'margin'.", "invalid_kind")
-        starting_cash = _checked_cash(data.starting_cash, limits.default_starting_cash)
+        starting_cash = checked_cash(data.starting_cash, limits.default_starting_cash)
         settings = validate_settings(data.settings, kind=data.kind, limits=limits)
 
         async with contextlib.AsyncExitStack() as stack:
@@ -358,7 +396,8 @@ class AccountService:
             session = await stack.enter_async_context(deps.db.write_session())
             view = await world_view(deps, session, data.world_id)
             if view.is_replay and view.owner_user_id != user_id:
-                await self._require_membership(session, user_id, view)
+                await authorize_world(session, user_id, view.id)  # a world of somebody else does not exist
+                raise Forbidden("Only the owner of a replay world opens accounts in it.", code="not_world_owner")
             if view.finished:
                 raise Conflict("This world has finished.", code="world_finished")
             if data.is_public and not view.is_live:
@@ -378,57 +417,15 @@ class AccountService:
                 rules["liquidity_guard"] = True
             account = Account(
                 user_id=user_id,
-                world_id=view.id,
                 name=name,
                 kind=data.kind,
-                currency="USD",
                 starting_cash=starting_cash,
-                cash=starting_cash,
-                net_deposits=starting_cash,
                 settings=rules,
-                status="active",
                 is_public=data.is_public,
-                last_bar_ts=None if view.last_session is None else day_start(view.last_session),
             )
-            session.add(account)
-            await session.flush()
-            await self._open_books(session, account, view.now, "deposit", "starting cash")
+            await open_books(session, account, view)
         deps.bus.publish(account_event(user_id, account.id))
         return await self.detail(user_id, account.id)
-
-    @staticmethod
-    async def _require_membership(session: AsyncSession, user_id: int, view: WorldView) -> None:
-        """Another user's replay world is invisible; a joined one does not take further accounts."""
-        joined = await session.scalar(
-            select(func.count()).select_from(Account).where(Account.world_id == view.id, Account.user_id == user_id)
-        )
-        if not joined:
-            raise NotFound("World not found.", code="world_not_found")
-        raise Forbidden("Only the owner of a replay world opens accounts in it.", code="not_world_owner")
-
-    @staticmethod
-    async def _open_books(session: AsyncSession, account: Account, ts: datetime, kind: str, memo: str) -> None:
-        """The first ledger row and the base snapshot against which the first return is measured."""
-        session.add(
-            CashTransaction(
-                account_id=account.id,
-                ts=ts,
-                kind=kind,
-                amount=account.starting_cash,
-                balance_after=account.starting_cash,
-                memo=memo,
-            )
-        )
-        session.add(
-            EquitySnapshot(
-                account_id=account.id,
-                ts=ts,
-                kind=KIND_EOD,
-                equity=float(account.starting_cash),
-                cash=float(account.starting_cash),
-            )
-        )
-        await session.flush()
 
     async def update(self, user_id: int, account_id: int, data: AccountUpdate) -> AccountDetail:
         deps = self._deps
@@ -515,7 +512,7 @@ class AccountService:
             if account.competition_id is not None:
                 raise Forbidden("A competition account cannot be reset.", code="competition_account")
             if starting_cash is not None:
-                account.starting_cash = _checked_cash(starting_cash, deps.settings().default_starting_cash)
+                account.starting_cash = checked_cash(starting_cash, deps.settings().default_starting_cash)
             await session.execute(delete(OrderRow).where(OrderRow.account_id == account_id))
             await session.execute(delete(Position).where(Position.account_id == account_id))
             await session.execute(delete(CashTransaction).where(CashTransaction.account_id == account_id))
@@ -528,7 +525,7 @@ class AccountService:
             account.version += 1
             view = context.world
             account.last_bar_ts = None if view.last_session is None else day_start(view.last_session)
-            await self._open_books(session, account, view.now, "reset", "account reset")
+            await _base_entries(session, account, view.now, "reset", "account reset")
         deps.bus.publish(account_event(user_id, account_id))
         return await self.detail(user_id, account_id)
 

@@ -14,7 +14,9 @@ called for.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final, Literal, Protocol
@@ -22,12 +24,13 @@ from typing import Final, Literal, Protocol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import Conflict
+from app.core.errors import Conflict, Forbidden, NotFound
 from app.db.models.identity import User
-from app.db.models.sim import Account
+from app.db.models.sim import Account, Competition
 from app.engine import book
 from app.engine.types import Effects
 from app.sim.access import account_row, announce, mutation
+from app.sim.competition_rules import automation_allowed
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.mapping import AUTOMATION_KEY, AutomationClaim, automation_claim, load_state, persist
@@ -67,6 +70,8 @@ class _Registration:
     kind: str
     runner: AutomationRunner
     timeout_seconds: float
+    #: ``await stop(user_id, ref_id)`` ends the automation for good and releases its account.
+    stop: Callable[[int, str], Awaitable[object]] | None
 
 
 class AutomationService:
@@ -80,10 +85,18 @@ class AutomationService:
 
     # ------------------------------------------------------------------ registry
 
-    def register(self, kind: str, runner: AutomationRunner, *, timeout_seconds: float | None = None) -> None:
+    def register(
+        self,
+        kind: str,
+        runner: AutomationRunner,
+        *,
+        timeout_seconds: float | None = None,
+        stop: Callable[[int, str], Awaitable[object]] | None = None,
+    ) -> None:
         """Register the runner of an automation kind (for example ``bot`` or ``agent``).
 
-        ``timeout_seconds`` bounds one ``on_bar`` call; the default depends on the runner's mode.
+        ``timeout_seconds`` bounds one ``on_bar`` call; the default depends on the runner's mode. ``stop`` is
+        called with the owner and the reference of a claim when the account stops trading (see :meth:`stop_on`).
         """
         if not kind or len(kind) > _MAX_KIND:
             raise ValueError("an automation kind needs 1 to 32 characters")
@@ -92,7 +105,7 @@ class AutomationService:
         if runner.mode not in ("sync", "async"):
             raise ValueError("an automation runner's mode is 'sync' or 'async'")
         default = self._sync_timeout if runner.mode == "sync" else self._async_timeout
-        self._runners[kind] = _Registration(kind, runner, timeout_seconds or default)
+        self._runners[kind] = _Registration(kind, runner, timeout_seconds or default, stop)
 
     def kinds(self) -> tuple[str, ...]:
         return tuple(self._runners)
@@ -118,6 +131,13 @@ class AutomationService:
             current = automation_claim(account.settings)
             if current == wanted:
                 return wanted
+            if account.competition_id is not None:
+                competition = await session.get(Competition, account.competition_id)
+                if competition is not None and not automation_allowed(competition, kind):
+                    raise Forbidden(
+                        "The rules of the competition do not allow this automation to trade.",
+                        code="competition_automation_not_allowed",
+                    )
             if current is not None:
                 raise Conflict(
                     "Another automation is active on this account.",
@@ -142,6 +162,22 @@ class AutomationService:
             owner = account.user_id
         deps.bus.publish(account_event(owner, account_id))
         return True
+
+    async def stop_on(self, account_id: int) -> None:
+        """End the automation that holds the account, if any: the account is about to stop trading for good.
+
+        Takes the locks of the automation, so the caller must not hold those of the account or its world's clock.
+        """
+        async with self._deps.db.read_session() as session:
+            account = await session.get(Account, account_id)
+        claim = None if account is None else automation_claim(account.settings)
+        if account is None or claim is None:
+            return
+        registration = self._runners.get(claim.kind)
+        if registration is not None and registration.stop is not None:
+            with contextlib.suppress(NotFound):  # deleted meanwhile
+                await registration.stop(account.user_id, claim.ref_id)
+        await self.release(account_id, claim.kind, claim.ref_id)
 
     async def holder(self, account_id: int, *, user_id: int | None = None) -> AutomationClaim | None:
         async with self._deps.db.read_session() as session:

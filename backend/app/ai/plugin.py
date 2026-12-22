@@ -72,7 +72,13 @@ async def _start(ctx: AppContext) -> None:
     agents = AgentService(ctx.db, llm, simulator, proposals, ctx.bus, settings, notify_owner, screener=screener)
     proposals.set_agent_risk(agents.agent_risk)
     automation = AgentAutomation(agents, ctx.db, proposals=proposals)
-    simulator.automation.register(AUTOMATION_KIND, automation, timeout_seconds=_AGENT_BAR_TIMEOUT_SECONDS)
+
+    async def stop_agent(user_id: int, ref_id: str) -> None:
+        await agents.stop(user_id, int(ref_id))
+
+    simulator.automation.register(
+        AUTOMATION_KIND, automation, timeout_seconds=_AGENT_BAR_TIMEOUT_SECONDS, stop=stop_agent
+    )
     await agents.recover()
     await proposals.recover()
     ctx.services["proposals"] = proposals

@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -33,6 +33,7 @@ from app.engine import book
 from app.engine.costs import to_price
 from app.engine.types import OPEN_STATUSES, Bar, Effects
 from app.marketdata.api import TradingCalendar
+from app.marketdata.private import PriceSource
 from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_datetime
 from app.sim import snapshots
 from app.sim.access import announce
@@ -41,7 +42,17 @@ from app.sim.corporate import apply_dividends
 from app.sim.deps import SimDeps
 from app.sim.events import publish_world
 from app.sim.mapping import Persisted, load_state, persist
-from app.sim.worlds import MAX_SPEED, MIN_SPEED, WorldService, WorldView, build_view, session_close, world_user_ids
+from app.sim.market_view import price_source
+from app.sim.worlds import (
+    MAX_SPEED,
+    MIN_SPEED,
+    WorldService,
+    WorldView,
+    build_view,
+    session_close,
+    world_competition,
+    world_user_ids,
+)
 
 __all__ = ["MAX_STEPS_PER_CALL", "ReplayService", "StepResult"]
 
@@ -78,6 +89,9 @@ class _Plan:
     close_ts: datetime
     #: Calendar days of financing booked at this close (up to the following session).
     carry_days: int
+    prices: PriceSource
+    #: The world exists for a competition (it has no owner).
+    competition: bool = False
     account_ids: list[int] = field(default_factory=list)
     symbols: set[str] = field(default_factory=set)
     held_symbols: set[str] = field(default_factory=set)
@@ -133,6 +147,8 @@ class ReplayService:
         self._tasks: dict[int, asyncio.Task[None]] = {}
         self._wake: dict[int, asyncio.Event] = {}
         self._respawn: set[int] = set()
+        #: Called with the world of a competition after each of its steps, automations included.
+        self.on_competition_step: Callable[[int], Awaitable[None]] | None = None
 
     # ------------------------------------------------------------------ public controls
 
@@ -254,9 +270,10 @@ class ReplayService:
                 world.speed = speed
             world.status = "running"
             users = await world_user_ids(session, world)
+            competition = await world_competition(session, world)
         publish_world(deps.bus, world, users)
         self._spawn(world_id)
-        return build_view(world, deps.market_data, deps.clock())
+        return build_view(world, deps.market_data, deps.clock(), competition=competition)
 
     def _spawn(self, world_id: int) -> None:
         """Make sure an auto-play task serves the world."""
@@ -358,6 +375,8 @@ class ReplayService:
                     await self._set_phase(world_id, "idle")
                     raise
             await self._complete_automations(world_id)
+            if plan.competition and self.on_competition_step is not None:
+                await self.on_competition_step(world_id)
             return _Outcome(advanced=True, finished=plan.last_step)
 
     async def _complete_automations(self, world_id: int) -> None:
@@ -414,7 +433,10 @@ class ReplayService:
             if end_day is None or next_day <= end_day:
                 if last is None or next_day > last:
                     return None, _Outcome(advanced=False, at_present=True)
-                plan = await self._build_plan(session, world_id, calendar, cursor_day, next_day, end_day)
+                view = build_view(world, deps.market_data, deps.clock())
+                prices = price_source(deps.market_data, view)
+                plan = await self._build_plan(session, world_id, calendar, cursor_day, next_day, end_day, prices)
+                plan.competition = world.owner_user_id is None
                 return plan, _Outcome(advanced=True)
         await self._finish(world_id)
         return None, _Outcome(advanced=False, finished=True)
@@ -427,6 +449,7 @@ class ReplayService:
         cursor_day: date,
         next_day: date,
         end_day: date | None,
+        prices: PriceSource,
     ) -> _Plan:
         session_info = calendar.session(next_day)
         if session_info is None:
@@ -440,6 +463,7 @@ class ReplayService:
             open_ts=session_info.open,
             close_ts=session_close(calendar, next_day),
             carry_days=(following - next_day).days,
+            prices=prices,
             last_step=end_day is not None and following > end_day,
         )
         plan.account_ids = list(
@@ -473,7 +497,7 @@ class ReplayService:
         if not plan.symbols:
             return market
         md = self._deps.market_data
-        series = await md.bars_many(
+        series = await plan.prices.bars_many(
             sorted(plan.symbols), start=plan.next_day - timedelta(days=_LOOKBACK_DAYS), end=plan.next_day
         )
         key = date_to_epoch(plan.next_day)
@@ -490,7 +514,7 @@ class ReplayService:
         held = sorted(plan.held_symbols)
         for symbol in held:
             if symbol not in market.previous_closes:  # it stopped trading long ago: valued at its last close
-                older = await md.bars(symbol, end=plan.cursor_day, limit=1)
+                older = await plan.prices.bars(symbol, end=plan.cursor_day, limit=1)
                 last_price = None if older.is_empty else to_price(float(older.close[-1]))
                 if last_price is not None:
                     market.previous_closes[symbol] = last_price
@@ -501,7 +525,7 @@ class ReplayService:
         }
         first_ex = plan.cursor_day + timedelta(days=1)
         actions = await asyncio.gather(
-            *(md.actions(symbol, start=first_ex, end=plan.next_day, kinds=("dividend",)) for symbol in held)
+            *(plan.prices.actions(symbol, start=first_ex, end=plan.next_day, kinds=("dividend",)) for symbol in held)
         )
         market.dividends = {symbol: found for symbol, found in zip(held, actions, strict=True) if found}
         return market
@@ -539,7 +563,9 @@ class ReplayService:
             claims = await self._automation.claims_in(session, plan.world_id)
             world.cursor_ts = plan.bar_key
             world.last_advanced_at = deps.clock()
-            if self._automation.has_work(claims):
+            # The last session of a competition leaves nothing to decide: no order is accepted after it.
+            over = plan.last_step and plan.competition
+            if self._automation.has_work(claims) and not over:
                 world.phase = "settling"
                 world.settings = {**world.settings, _UNSETTLED_KEY: claims}
             else:

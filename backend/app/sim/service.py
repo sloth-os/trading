@@ -5,6 +5,7 @@ Application code reaches everything through ``AppContext.simulator``:
 * ``simulator.worlds`` / ``.accounts`` / ``.orders`` — the user-facing services (every method takes the
   acting user's id first; another user's resource answers 404);
 * ``simulator.replay`` — the clock of replay worlds; ``simulator.live`` — the live cycle;
+* ``simulator.competitions`` — games on equal terms among the users;
 * ``simulator.automation`` — hooks and claims for bots and agents;
 * ``simulator.market(view)`` — market data as a world sees it.
 """
@@ -25,6 +26,7 @@ from app.marketdata.api import MarketData
 from app.sim.access import market_for
 from app.sim.accounts import AccountService
 from app.sim.automation import AutomationService
+from app.sim.competitions import CompetitionService
 from app.sim.deps import Notifier, SimDeps
 from app.sim.guard import Guard
 from app.sim.live import LiveCycle
@@ -73,6 +75,7 @@ class Simulator:
         self.automation = AutomationService(self._deps)
         self.replay = ReplayService(self._deps, self.worlds, self.automation)
         self.live = LiveCycle(self._deps, self.automation)
+        self.competitions = CompetitionService(self._deps, self.replay, self.automation)
         self.orders.on_live_order = self.live.kick
         self._started = False
 
@@ -90,6 +93,12 @@ class Simulator:
     async def market_for(self, user_id: int | None, world_id: int = LIVE_WORLD_ID) -> WorldMarket:
         """The market of a world the user may read (404 for another user's replay world)."""
         return self.market(await self.worlds.view(user_id, world_id))
+
+    def follow_competitions(self) -> None:
+        """From now on competitions start and end by their clocks. Follows the registration of the automation
+        runners: at the end of a competition the bots and agents of its accounts are stopped."""
+        self.live.after_tick = self.competitions.clock.sweep
+        self.live.kick()
 
     async def start(self, *, live_loop: bool = True, resume_worlds: bool = True) -> None:
         """Recover replay worlds and start the background tasks. ``live_loop=False`` leaves the live
@@ -136,6 +145,11 @@ async def _start(ctx: AppContext) -> None:
         notifier=notify,
     )
     await simulator.start(live_loop=ctx.settings.scheduler_enabled, resume_worlds=False)
+
+    async def notify_member(user_id: int, kind: str, title: str, body: str, competition_id: int) -> None:
+        await ctx.identity.notify(user_id, kind, title, body, ref_type="competition", ref_id=competition_id)
+
+    simulator.competitions.clock.notify = notify_member
     ctx.simulator = simulator
     ctx.features["simulator"] = True
     # Quote events are broadcast: deliver them only to users who hold or recently requested the symbol.

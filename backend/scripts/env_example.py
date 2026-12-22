@@ -109,6 +109,8 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
             Entry("max_agents_per_user", "Trading agents per user."),
             Entry("max_deployments_per_user", "Deployed bots per user."),
             Entry("max_strategies_per_user", "Saved strategies per user."),
+            Entry("max_competitions_per_user", "Unfinished competitions one user may organize."),
+            Entry("max_competition_members", "Members of one competition."),
             Entry("max_concurrent_jobs_per_user", "Backtests, optimizations and analyses running at once per user."),
             Entry("max_open_orders_per_account", "Working orders per account."),
             Entry("default_starting_cash", "Simulated cash of a new account."),

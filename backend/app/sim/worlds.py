@@ -1,8 +1,9 @@
 """Worlds and their clocks.
 
 World 1 is the live world: wall clock, visible to everyone, controlled by nobody. A replay world belongs
-to a user and has a virtual clock: its present is the close of the last completed session
-(``worlds.cursor_ts`` holds that session's bar key). :class:`WorldView` is the immutable "as of"
+to a user, or to a competition whose organizer moves its clock, and has a virtual clock: its present is the
+close of the last completed session (``worlds.cursor_ts`` holds that session's bar key).
+:func:`authorize_world` is the one place that decides who may read a world and who may move its clock. :class:`WorldView` is the immutable "as of"
 description every reader works with; :class:`~app.sim.market_view.WorldMarket` uses it to keep market
 data behind the world clock.
 """
@@ -20,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
-from app.db.models.sim import Account, World
+from app.db.models.identity import User
+from app.db.models.sim import Account, Competition, World
 from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.types import CALENDAR_24X7, CALENDAR_XNYS, QuoteData
@@ -33,15 +35,18 @@ __all__ = [
     "SCENARIOS",
     "Scenario",
     "SplitBasis",
+    "WorldCompetition",
     "WorldCreate",
     "WorldService",
     "WorldUpdate",
     "WorldView",
+    "authorize_world",
     "book_price",
     "build_view",
     "session_close",
     "split_bases",
     "split_bases_change",
+    "world_competition",
     "world_user_ids",
 ]
 
@@ -137,6 +142,15 @@ def book_price(quote: QuoteData, bases: Mapping[str, SplitBasis]) -> Decimal | N
 
 
 @dataclass(frozen=True, slots=True)
+class WorldCompetition:
+    """The competition a replay world exists for."""
+
+    id: int
+    #: Who moves the clock, besides the administrators.
+    organizer_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class WorldView:
     """A world as of one instant. Everything a reader may see lies at or before ``now``."""
 
@@ -160,6 +174,10 @@ class WorldView:
     created_at: datetime | None = None
     #: Live world: the latest split the books carry, by symbol.
     split_bases: Mapping[str, SplitBasis] = field(default_factory=dict)
+    #: Set on views made for a reader (:meth:`WorldService.view`, :meth:`WorldService.list`).
+    competition: WorldCompetition | None = None
+    #: Secret seed of a generated market that exists in this world only.
+    market_seed: str | None = field(default=None, repr=False)
 
     @property
     def is_live(self) -> bool:
@@ -222,7 +240,9 @@ def session_close(calendar: TradingCalendar, day: date) -> datetime:
     return close
 
 
-def build_view(world: World, market_data: MarketData, now: datetime) -> WorldView:
+def build_view(
+    world: World, market_data: MarketData, now: datetime, *, competition: WorldCompetition | None = None
+) -> WorldView:
     """The view of ``world`` at wall time ``now`` (which only matters for the live world)."""
     calendar = market_data.calendar(world.calendar)
     common: dict[str, Any] = {
@@ -234,6 +254,8 @@ def build_view(world: World, market_data: MarketData, now: datetime) -> WorldVie
         "owner_user_id": world.owner_user_id,
         "speed": world.speed,
         "created_at": world.created_at,
+        "competition": competition,
+        "market_seed": world.market_seed,
     }
     if world.kind == "live":
         return WorldView(
@@ -260,11 +282,57 @@ def build_view(world: World, market_data: MarketData, now: datetime) -> WorldVie
 
 
 async def world_user_ids(session: AsyncSession, world: World) -> set[int]:
-    """Users who are told about a world's clock: its owner and everyone with an account in it."""
+    """Users who are told about a world's clock: its owner or organizer and everyone with an account in it."""
     users = set(await session.scalars(select(Account.user_id).where(Account.world_id == world.id).distinct()))
-    if world.owner_user_id is not None:
-        users.add(world.owner_user_id)
+    competition = await world_competition(session, world)
+    controller = world.owner_user_id if competition is None else competition.organizer_id
+    if controller is not None:
+        users.add(controller)
     return users
+
+
+async def world_competition(session: AsyncSession, world: World) -> WorldCompetition | None:
+    """The competition a replay world belongs to. Such a world has no owner, so nobody can take it away."""
+    if world.kind == "live" or world.owner_user_id is not None:
+        return None
+    row = (
+        await session.execute(select(Competition.id, Competition.created_by).where(Competition.world_id == world.id))
+    ).first()
+    return None if row is None else WorldCompetition(id=row.id, organizer_id=row.created_by)
+
+
+async def _is_admin(session: AsyncSession, user_id: int) -> bool:
+    return bool(
+        await session.scalar(select(exists().where(User.id == user_id, User.role == "admin", User.status == "active")))
+    )
+
+
+async def authorize_world(session: AsyncSession, user_id: int | None, world_id: int, *, control: bool = False) -> World:
+    """The world row if ``user_id`` may read it (``control``: may move its clock or change it).
+
+    ``user_id=None`` is the system itself (the stepper, the live cycle). A replay world is read by its owner and
+    by whoever has an account in it, which in another person's world only a competition gives (a member who
+    withdrew keeps the account, and with it the view). The world of a competition is also read and controlled by
+    its organizer and by administrators. To everybody else it does not exist.
+    """
+    world = await session.get(World, world_id)
+    if world is None:
+        raise NotFound("World not found.", code="world_not_found")
+    if world.kind == "live":
+        if control:
+            raise Forbidden("The live world follows the wall clock and cannot be changed.", code="live_world")
+        return world
+    if user_id is None or world.owner_user_id == user_id:
+        return world
+    competition = await world_competition(session, world)
+    if competition is not None and (competition.organizer_id == user_id or await _is_admin(session, user_id)):
+        return world
+    is_member = await session.scalar(select(exists().where(Account.world_id == world_id, Account.user_id == user_id)))
+    if not is_member:
+        raise NotFound("World not found.", code="world_not_found")
+    if control:
+        raise Forbidden("Only the owner of a world controls its clock.", code="not_world_owner")
+    return world
 
 
 def _invalid(field: str, message: str, code: str) -> ValidationFailed:
@@ -301,52 +369,40 @@ class WorldService:
     async def authorize(
         self, session: AsyncSession, user_id: int | None, world_id: int, *, control: bool = False
     ) -> World:
-        """The world row if ``user_id`` may read it (``control``: may move its clock or change it).
+        """See :func:`authorize_world`."""
+        return await authorize_world(session, user_id, world_id, control=control)
 
-        ``user_id=None`` is the system itself (the stepper, the live cycle).
-        """
-        world = await session.get(World, world_id)
-        if world is None:
-            raise NotFound("World not found.", code="world_not_found")
-        if world.kind == "live":
-            if control:
-                raise Forbidden("The live world follows the wall clock and cannot be changed.", code="live_world")
-            return world
-        if user_id is None or world.owner_user_id == user_id:
-            return world
-        is_member = await session.scalar(
-            select(exists().where(Account.world_id == world_id, Account.user_id == user_id))
-        )
-        if not is_member:
-            raise NotFound("World not found.", code="world_not_found")
-        if control:
-            raise Forbidden("Only the owner of a world controls its clock.", code="not_world_owner")
-        return world
-
-    def _view(self, world: World) -> WorldView:
-        return build_view(world, self._deps.market_data, self._deps.clock())
+    def _view(self, world: World, competition: WorldCompetition | None = None) -> WorldView:
+        return build_view(world, self._deps.market_data, self._deps.clock(), competition=competition)
 
     async def view(self, user_id: int | None, world_id: int) -> WorldView:
         """The world as of now. Another user's replay world answers 404."""
         async with self._deps.db.read_session() as session:
             world = await self.authorize(session, user_id, world_id)
-        return self._view(world)
+            competition = await world_competition(session, world)
+        return self._view(world, competition)
 
     async def get(self, user_id: int, world_id: int) -> WorldView:
         return await self.view(user_id, world_id)
 
     async def list(self, user_id: int) -> list[WorldView]:
-        """The live world, then the user's replay worlds (owned or joined), newest first."""
+        """The live world, then the user's replay worlds (owned, organized or joined), newest first."""
         async with self._deps.db.read_session() as session:
             joined = select(Account.world_id).where(Account.user_id == user_id)
+            organized = select(Competition.world_id).where(Competition.created_by == user_id)
             rows = (
                 await session.scalars(
                     select(World)
-                    .where((World.kind == "live") | (World.owner_user_id == user_id) | World.id.in_(joined))
+                    .where(
+                        (World.kind == "live")
+                        | (World.owner_user_id == user_id)
+                        | World.id.in_(joined)
+                        | World.id.in_(organized)
+                    )
                     .order_by(World.id.desc())
                 )
             ).all()
-        views = [self._view(world) for world in rows]
+            views = [self._view(world, await world_competition(session, world)) for world in rows]
         return sorted(views, key=lambda view: 0 if view.is_live else 1)
 
     # ------------------------------------------------------------------ writing
@@ -419,6 +475,11 @@ class WorldService:
     async def update(self, user_id: int, world_id: int, data: WorldUpdate) -> WorldView:
         async with self._deps.guard.clock(world_id), self._deps.db.write_session() as session:
             world = await self.authorize(session, user_id, world_id, control=True)
+            competition = await world_competition(session, world)
+            if competition is not None and (data.name is not None or data.end is not None or data.clear_end):
+                raise Conflict(
+                    "The name and the end date of this world follow from its competition.", code="competition_world"
+                )
             if data.name is not None:
                 name = _clean_name(data.name)
                 if not name:
@@ -429,7 +490,7 @@ class WorldService:
             if data.clear_end or data.end is not None:
                 self._change_end(world, None if data.clear_end else data.end)
             await session.flush()
-        return self._view(world)
+        return self._view(world, competition)
 
     def _change_end(self, world: World, end: date | None) -> None:
         if world.cursor_ts is None:
@@ -450,6 +511,8 @@ class WorldService:
         guard = self._deps.guard
         async with guard.step(world_id), guard.clock(world_id), self._deps.db.write_session() as session:
             world = await self.authorize(session, user_id, world_id, control=True)
+            if await world_competition(session, world) is not None:
+                raise Conflict("This world belongs to a competition: delete the competition.", code="competition_world")
             if world.status == "running":
                 raise Conflict("Pause the world before deleting it.", code="world_running")
             await session.delete(world)

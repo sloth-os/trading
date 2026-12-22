@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     max_agents_per_user: int = 5
     max_deployments_per_user: int = 10
     max_strategies_per_user: int = 200
+    #: Competitions a user may organize at the same time (finished ones do not count).
+    max_competitions_per_user: int = 5
+    max_competition_members: int = 100
     max_concurrent_jobs_per_user: int = 2
     max_open_orders_per_account: int = 200
     default_starting_cash: str = "100000"

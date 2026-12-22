@@ -73,6 +73,10 @@ class RejectReason(StrEnum):
     MARGIN_CALL = "margin_call_reduce_only"
     NOTIONAL_TOO_SMALL = "notional_too_small"
     DUPLICATE_CLIENT_ORDER_ID = "duplicate_client_order_id"
+    COMPETITION_NOT_STARTED = "competition_not_started"
+    COMPETITION_ENDED = "competition_ended"
+    COMPETITION_SYMBOL = "competition_symbol_not_allowed"
+    COMPETITION_AUTOMATION = "competition_automation_not_allowed"
 
 
 @dataclass(frozen=True, slots=True)

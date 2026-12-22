@@ -41,7 +41,7 @@ from app.db.models import (
 )
 from tests.conftest import API, PASSWORD, ApiClient
 from tests.integration.api_quant.quant_support import ALWAYS_LONG, BACKTEST_CONFIG
-from tests.integration.api_sim.support import SYMBOL, replay_account, submit
+from tests.integration.api_sim.support import SYMBOL, create_competition, join, replay_account, submit
 
 ClientFactory = Callable[..., Awaitable[ApiClient]]
 Route = tuple[str, str]
@@ -66,6 +66,7 @@ BODIES: dict[Route, dict[str, Any]] = {
     ("POST", "/accounts/{account_id}/orders/preview"): ORDER,
     ("POST", "/accounts/{account_id}/orders"): ORDER,
     ("PATCH", "/accounts/{account_id}/orders/{order_id}"): {"qty": "2"},
+    ("PATCH", "/competitions/{competition_id}"): {"name": "Taken"},
     ("PATCH", "/watchlists/{watchlist_id}"): {"name": "Taken"},
     ("POST", "/watchlists/{watchlist_id}/items"): {"symbols": [SYMBOL]},
     ("PATCH", "/strategies/{strategy_id}"): {"name": "Taken", "visibility": "public"},
@@ -190,6 +191,7 @@ WRITE_SCOPE = {
     "watchlists": "trade",
     "worlds": "trade",
     "accounts": "trade",
+    "competitions": "trade",
     "strategies": "quant",
     "backtests": "quant",
     "optimizations": "quant",
@@ -281,6 +283,8 @@ async def build_estate(client: ApiClient, context: AppContext) -> Estate:
     secret = f"Secret of {client.user['username']}"
     world, account = await replay_account(client)
     order = await submit(client, account["id"], type="limit", limit_price="1.00", tif="gtc")
+    competition = await create_competition(client)
+    await join(client, competition["id"])
     watchlist = (await client.post(f"{API}/watchlists", json={"name": "Mine", "symbols": [SYMBOL]})).json()
     token = (await client.post(f"{API}/auth/tokens", json={"name": "script"})).json()
     await context.identity.notify(user_id, "test", "Private")
@@ -345,6 +349,7 @@ async def build_estate(client: ApiClient, context: AppContext) -> Estate:
             "world_id": world["id"],
             "account_id": account["id"],
             "order_id": order["id"],
+            "competition_id": competition["id"],
             "watchlist_id": watchlist["id"],
             "session_id": session_id,
             "token_id": token["id"],
@@ -371,7 +376,7 @@ async def owned_rows(context: AppContext, user_id: int) -> dict[str, list[tuple[
     volatile = {"last_seen_at", "last_used_at"}
     async with context.db.read_session() as session:
         for name, table in tables.items():
-            owner = next((table.c[key] for key in ("user_id", "owner_user_id") if key in table.c), None)
+            owner = next((table.c[key] for key in ("user_id", "owner_user_id", "created_by") if key in table.c), None)
             if name == "users":
                 condition = table.c.id == user_id
             elif owner is not None:
