@@ -15,6 +15,7 @@ import { TurnView } from '../copilot/TurnView'
 import { answeredByDemo } from '../providers/usage'
 import { useAccounts } from '../simulator/api'
 import { useOrderDetail } from '../trade/api'
+import { OrderStatusBadge } from '../trade/OrdersTable'
 import { useAgent, useAgentRun, type AgentRunDetail } from './api'
 import { RunStatusBadge, TRIGGERS } from './Status'
 
@@ -94,7 +95,7 @@ function OrderRow({ accountId, orderId }: { accountId: number; orderId: number }
         {data.limit_price ? `, limit ${formatPrice(data.limit_price, { exact: true })}` : ''}
         {data.stop_price ? `, stop ${formatPrice(data.stop_price, { exact: true })}` : ''}
       </span>
-      <Badge>{data.status.replace(/_/g, ' ')}</Badge>
+      <OrderStatusBadge status={data.status} />
       <span className="text-xs text-muted">Order #{data.id}</span>
     </li>
   )

@@ -1,9 +1,9 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { renderRoutes } from '@/test/render'
 
-import { mockApi } from '../trade/testing'
+import { makeOrderDetail, mockApi } from '../trade/testing'
 import { AgentRunPage } from './AgentRunPage'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -26,4 +26,19 @@ it.each([
   expect(await screen.findByText(summary)).toBeInTheDocument()
   expect(screen.queryByText('Demo output') !== null).toBe(labeled)
   expect(screen.getByText(labeled ? 'Demo model (not an LLM)' : 'some-model')).toBeInTheDocument()
+})
+
+it('shows the state of an order in the words of the trade page', async () => {
+  mockApi((call) => {
+    if (call.path === '/agents/5/runs/9') return { body: { ...run, summary: 'Bought.', order_ids: [345, 346], usage: {} } }
+    if (call.path === '/accounts/1/orders/345') return { body: makeOrderDetail({ id: 345, account_id: 1, status: 'new' }) }
+    if (call.path === '/accounts/1/orders/346') return { body: makeOrderDetail({ id: 346, account_id: 1, status: 'partially_filled' }) }
+    if (call.path === '/accounts' || call.path === '/proposals') return { body: { items: [], next_cursor: null } }
+    return undefined
+  })
+  renderRoutes([{ path: '/ai/agents/:agentId/runs/:runId', element: <AgentRunPage /> }], { path: '/ai/agents/5/runs/9' })
+  const orders = within(await screen.findByRole('list', { name: 'Orders placed by this run' }))
+  expect(await orders.findByText('Working')).toBeInTheDocument()
+  expect(await orders.findByText('Partially filled')).toBeInTheDocument()
+  expect(orders.queryByText('new')).not.toBeInTheDocument()
 })
