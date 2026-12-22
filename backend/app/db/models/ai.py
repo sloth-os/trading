@@ -203,6 +203,9 @@ class AgentTrial(Base, CreatedMixin):
     decide_every: Mapped[int] = mapped_column(Integer, nullable=False)
     #: Secret seed of a generated market. Never shown to anybody.
     market_seed: Mapped[str | None] = mapped_column(String(64))
+    #: Kind of the prices, ``real | generated | mixed``, for all repetitions and the alternatives; ``None``: started
+    #: before it was recorded.
+    price_kind: Mapped[str | None] = mapped_column(String(16))
     #: Equal for trials over the same market, dates, rhythm and cash.
     comparison_key: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     # --- the plan and what it is compared with

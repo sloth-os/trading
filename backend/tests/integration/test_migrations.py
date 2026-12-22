@@ -484,6 +484,47 @@ async def test_walk_forward_reports_move_into_their_own_column_and_back(settings
         await database.dispose()
 
 
+async def test_trials_learn_their_kind_of_prices_as_far_as_it_is_known(settings: Settings) -> None:
+    def undo(connection: Connection) -> None:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        config = alembic_config()
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0009")
+
+    ts = "2026-12-18 00:00:00.000000"
+    database = make_database(settings)
+    try:
+        await upgrade_database(database, "0009")
+        async with database.write_session() as session:
+            await session.execute(_INSERT_USER_AT_0001, {"username": "first"})
+            for market in ("history", "generated"):
+                await session.execute(
+                    text(
+                        "INSERT INTO agent_trials (user_id, status, error, current_repetition, current_session,"
+                        " agent_name, instructions, provider_name, protocol, model, config, account_kind,"
+                        " account_settings, starting_cash, market, calendar, start_ts, end_ts, sessions, decide_every,"
+                        " comparison_key, repetitions, usage, created_at) VALUES (1, 'done', '', 1, 2, 'a', '', '', '',"
+                        " '', '{}', 'cash', '{}', '1000', :market, 'XNYS', :ts, :ts, 2, 1, 'key', 2, '{}', :ts)"
+                    ),
+                    {"market": market, "ts": ts},
+                )
+        await upgrade_database(database)
+        async with database.read_session() as session:
+            rows = await session.execute(select(models.AgentTrial.market, models.AgentTrial.price_kind))
+            assert dict(rows.all()) == {"history": None, "generated": "generated"}
+
+        engine = create_async_engine(database.url, poolclass=NullPool)
+        async with engine.connect() as connection:
+            await connection.run_sync(undo)
+            await connection.commit()
+        await engine.dispose()
+        async with database.read_engine.connect() as connection:
+            assert (await connection.execute(text("SELECT count(*) FROM agent_trials"))).scalar_one() == 2
+        assert await upgrade_database(database) is True
+    finally:
+        await database.dispose()
+
+
 async def test_upgrade_is_idempotent(settings: Settings) -> None:
     database = make_database(settings)
     try:

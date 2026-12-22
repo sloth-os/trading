@@ -816,6 +816,7 @@ An agent repeated over the same market. What it was when the trial was started i
 | `sessions` | Integer | no |  |
 | `decide_every` | Integer | no |  |
 | `market_seed` | String(64) | yes |  |
+| `price_kind` | String(16) | yes |  |
 | `comparison_key` | String(64) | no | indexed |
 | `repetitions` | Integer | no |  |
 | `strategy` | JSON | yes |  |
