@@ -263,6 +263,31 @@ export class Actor {
     this.context = context
     this.page = page
     this.csrf = null
+    /** API requests of the page without an answer yet; the event stream never gets a complete one. */
+    this.pending = new Set()
+    page.on('request', (request) => {
+      // Loading a new page abandons what the old one asked, without an event for each request.
+      if (request.isNavigationRequest()) this.pending.clear()
+      const path = URL.parse(request.url())?.pathname ?? ''
+      if (path.startsWith(`${API}/`) && path !== `${API}/stream`) this.pending.add(request)
+    })
+    for (const event of ['requestfinished', 'requestfailed']) page.on(event, (request) => this.pending.delete(request))
+  }
+
+  /**
+   * Wait until the page has asked nothing for a moment. A step that ends or replaces the session starts here:
+   * a request still under way would rightly be refused, and be reported as a problem.
+   */
+  async quiet() {
+    let since = Date.now()
+    await until(
+      () => {
+        if (this.pending.size > 0) since = Date.now()
+        return Date.now() - since >= 300
+      },
+      `the page of ${this.name} to come to rest`,
+      { intervalMs: 50 },
+    )
   }
 
   get baseUrl() {
@@ -425,6 +450,7 @@ export class Actor {
   }
 
   async signOut() {
+    await this.quiet()
     await this.page.getByRole('button', { name: /^Account menu/ }).click()
     await this.page.getByRole('menuitem', { name: 'Sign out' }).click()
     await this.page.getByRole('form', { name: 'Sign in' }).waitFor()

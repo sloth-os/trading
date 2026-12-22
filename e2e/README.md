@@ -69,6 +69,8 @@ export async function run(h) {
 
 - A step fails on an exception and also on any console error, page error, failed request or 5xx answer during
   it. Wrap an action that is meant to be refused in `actor.expectingStatus(status, urlPart, action)`.
+  Pages also ask on their own: wait for `actor.quiet()` before ending or replacing a session, and leave a page that
+  shows a refusal before restarting the server, because an open page asks again once the server is back.
 - `actor.api` returns any answer; `actor.call`, `get` and `list` fail unless the request succeeded.
 - `until(condition, what)` waits; do not sleep. `SYN-COIN` trades around the clock, so live orders for it fill
   at any hour; shares fill only in replay worlds or during market hours.

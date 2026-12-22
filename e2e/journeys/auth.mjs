@@ -293,6 +293,7 @@ export async function run(h) {
     checkEqual(await page.getByText('since your last visit').count(), 0, 'notices about failed sign-ins at the next sign-in')
     ben.csrf = null
     // Signing in where somebody is signed in already ends that session.
+    await ben.quiet()
     const before = await ben.cookieHeader()
     const again = await page.evaluate(async (password) => {
       const headers = { 'content-type': 'application/json' }

@@ -272,6 +272,9 @@ export async function run(h) {
   await h.step('the leaderboard shows only accounts that opted in', async () => {
     publicAccount = await alice.call('POST', '/accounts', { name: 'Alice public', world_id: 1, is_public: true })
     bobAccount = await bob.call('POST', '/accounts', { name: 'Bob private', world_id: 1 })
+    // An open page asks again once the server is back. The foreign strategy of the step before would answer 404 once more.
+    await bob.goto('/simulator/leaderboard')
+    await bob.page.getByText('Nobody is ranked yet').waitFor()
     await h.restartServer({
       whileStopped: (path) => {
         const database = new DatabaseSync(path)
