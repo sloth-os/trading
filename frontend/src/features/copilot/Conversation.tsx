@@ -11,7 +11,7 @@ import { useSelection } from '@/app/selection'
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, CloseIcon, Dialog, ErrorState, IconButton, SettingsIcon, SkeletonText, SparklesIcon, Spinner, Switch, Textarea, useToast } from '@/ui'
+import { Badge, Button, Callout, CloseIcon, Dialog, ErrorState, IconButton, RefreshFailed, SettingsIcon, SkeletonText, SparklesIcon, Spinner, Switch, Textarea, useToast } from '@/ui'
 
 import { useProviders } from '../providers/api'
 import { DEMO_LABEL, ProviderPicker, providerLabel, resolveDefaultProvider, type ProviderChoice } from '../providers/ProviderPicker'
@@ -246,7 +246,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
       >
         {threadId !== null && thread.isPending && !showLive ? (
           <SkeletonText lines={4} />
-        ) : thread.error && !showLive ? (
+        ) : thread.error && (!detail || notFound) && !showLive ? (
           notFound ? (
             <Callout tone="warning" title="This conversation does not exist">
               It may have been deleted. Start a new one.
@@ -269,6 +269,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
           </div>
         ) : (
           <>
+            <RefreshFailed queries={[thread]} />
             {detail?.compacted ? <p className="text-center text-xs text-muted">Earlier messages were summarized for the model to stay within its context. They are still shown here.</p> : null}
             {entries.map((entry) =>
               entry.role === 'user' ? (

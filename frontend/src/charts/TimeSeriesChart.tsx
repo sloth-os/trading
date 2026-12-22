@@ -139,7 +139,8 @@ export function TimeSeriesChart({
   const daily = useMemo(() => prepared.every((item) => isDailySeries(item.data.map((point) => point.time))), [prepared])
   const valueMaps = useMemo(() => prepared.map((item) => new Map(item.data.map((point) => [timeToSeconds(point.time), point.value]))), [prepared])
   const hasData = allTimes.length > 0
-  const mounted = hasData && !error
+  /** A failed refresh leaves the chart as it is. */
+  const mounted = hasData
 
   // The chart is rebuilt when the set of series or the theme changes; new data of the same series is set in place.
   const structure = prepared.map((item) => `${item.id}:${item.style ?? 'line'}:${item.tone ?? 'series'}`).join('|')
@@ -259,7 +260,7 @@ export function TimeSeriesChart({
       forceTableReason="The chart could not be drawn in this browser, so the data is shown as a table."
       loading={loading}
       refreshing={refreshing}
-      error={error}
+      error={hasData ? undefined : error}
       onRetry={onRetry}
       empty={!hasData}
       emptyState={emptyState}

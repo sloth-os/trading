@@ -169,6 +169,6 @@ it('keeps the figures of the account on screen when refreshing them failed', asy
   expect(await screen.findByText('$123,456.78')).toBeInTheDocument()
   reachable = false
   await act(() => queryClient.refetchQueries())
-  expect(await screen.findByText('Could not refresh the account')).toBeInTheDocument()
+  expect(await screen.findByText(/Could not refresh\. Shown as of/)).toBeInTheDocument()
   expect(screen.getByText('$123,456.78')).toBeInTheDocument()
 })

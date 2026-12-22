@@ -1,5 +1,5 @@
 /** Session state of the selected world's market: open or closed, and when that changes. */
-import { Badge, Card, ErrorState, KeyValueList, SkeletonText, Time, type Tone } from '@/ui'
+import { Badge, Card, ErrorState, KeyValueList, RefreshFailed, SkeletonText, Time, type Tone } from '@/ui'
 
 import type { MarketClock } from '../trade/types'
 import { useMarketClock } from './api'
@@ -18,7 +18,8 @@ export function MarketClockCard({ worldId, className }: { worldId: number | null
   return (
     <Card title="Market clock" className={className} actions={data ? <Badge tone={STATES[data.state].tone}>{STATES[data.state].label}</Badge> : undefined}>
       {clock.isPending ? <SkeletonText lines={3} /> : null}
-      {clock.error ? <ErrorState error={clock.error} title="Could not load the market clock" onRetry={() => void clock.refetch()} compact /> : null}
+      {clock.error && !data ? <ErrorState error={clock.error} title="Could not load the market clock" onRetry={() => void clock.refetch()} compact /> : null}
+      <RefreshFailed queries={[clock]} />
       {data ? (
         <KeyValueList
           items={[

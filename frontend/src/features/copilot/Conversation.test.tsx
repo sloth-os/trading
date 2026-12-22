@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { StaticSelectionProvider } from '@/app/selection'
-import { renderRoutes } from '@/test/render'
+import { createTestQueryClient, renderRoutes } from '@/test/render'
 
 import { Conversation } from './Conversation'
 
@@ -114,4 +114,21 @@ it("does not send the thread's earlier account along with a world in which no ac
   await userEvent.setup().type(screen.getByLabelText('Message to the copilot'), 'How is my account doing?{Enter}')
   await waitFor(() => expect(bodies).toHaveLength(1))
   expect(JSON.parse(bodies[0] as string).context).toMatchObject({ world_id: 2, account_id: null })
+})
+
+it('keeps a conversation on screen when reading it again fails, and says so', async () => {
+  let failing = false
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.includes('/chat/threads/9')) return failing ? json({ error: { code: 'unavailable', message: 'The server is restarting.', details: {} } }, 503) : json({ ...thread, messages: [row(1, 'user', 'How is AAPL?'), row(2, 'assistant', 'It closed higher.')] })
+    if (url.includes('/llm/')) return json([])
+    return json({ items: [], next_cursor: null })
+  })
+  const queryClient = createTestQueryClient()
+  renderRoutes([{ path: '/', element: <StaticSelectionProvider value={{}}><Conversation threadId={9} onThreadCreated={() => undefined} /></StaticSelectionProvider> }], { queryClient })
+  expect(await screen.findByText('It closed higher.')).toBeInTheDocument()
+  failing = true
+  await act(() => queryClient.refetchQueries())
+  expect(await screen.findByText(/Could not refresh/)).toBeInTheDocument()
+  expect(screen.getByText('It closed higher.')).toBeInTheDocument()
 })

@@ -5,7 +5,7 @@ import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
 import { formatPercent } from '@/lib/format'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, DataTable, EmptyState, ErrorState, KeyValueList, PageHeader, Pagination, PauseIcon, PlayIcon, SkeletonText, Tabs, Time, TrashIcon, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
+import { Badge, Button, Callout, Card, DataTable, EmptyState, ErrorState, KeyValueList, PageHeader, Pagination, PauseIcon, PlayIcon, RefreshFailed, SkeletonText, Tabs, Time, TrashIcon, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
 import { useProposals } from '../copilot/api'
@@ -199,6 +199,7 @@ function AgentView({ id }: { id: number }) {
           </>
         }
       />
+      <RefreshFailed queries={[agent, accounts]} />
       {data.error ? (
         <Callout tone={data.status === 'error' ? 'danger' : 'warning'} title={data.status === 'error' ? 'The agent paused itself' : 'Last problem'}>
           {data.error}

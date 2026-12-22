@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router'
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
 import { formatPercent, formatPrice, formatQty } from '@/lib/format'
-import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, SkeletonText, Spinner, Time } from '@/ui'
+import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, RefreshFailed, SkeletonText, Spinner, Time } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
 import { useProposals, type ChatMessage, type Proposal } from '../copilot/api'
@@ -193,6 +193,7 @@ export function AgentRunPage() {
         }
         description={`${TRIGGERS[data.trigger] ?? data.trigger}. Everything below was produced by a model with the platform’s tools.`}
       />
+      <RefreshFailed queries={[run]} />
       {data.status === 'running' ? (
         <Callout tone="info">
           <span className="flex items-center gap-2" role="status">

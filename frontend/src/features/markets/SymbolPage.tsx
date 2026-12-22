@@ -12,7 +12,7 @@ import { isApiError } from '@/lib/api'
 import { formatCompact, formatNumber, formatPercent, formatPrice } from '@/lib/format'
 import { useLocalSetting, useSession } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, KeyValueList, PageHeader, PlusIcon, Skeleton, SkeletonText, Time, useToast, type KeyValueItem } from '@/ui'
+import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, KeyValueList, PageHeader, PlusIcon, RefreshFailed, Skeleton, SkeletonText, Time, useToast, type KeyValueItem } from '@/ui'
 
 import { humanizeCode, type IndicatorResult, type Quote } from '../trade/types'
 import { useBars, useFundamentals, useIndicators, useInstrument, useNews, useQuote, useWatchlistMutations, useWatchlists, type IndicatorExpression } from './api'
@@ -129,7 +129,7 @@ function QuotePanel({ quote, loading, error, currency, replay, onRetry }: { quot
   return (
     <Card title="Quote" actions={quote?.delayed ? <Badge tone="warning">Delayed</Badge> : undefined}>
       {loading ? <SkeletonText lines={6} /> : null}
-      {error ? <ErrorState error={error} title="Could not load the quote" onRetry={onRetry} compact /> : null}
+      {error && !quote ? <ErrorState error={error} title="Could not load the quote" onRetry={onRetry} compact /> : null}
       {!loading && !error && !quote ? <EmptyState compact title="No quote in this world" description="The instrument has no price at this world's clock." /> : null}
       {quote ? (
         <KeyValueList
@@ -184,7 +184,8 @@ function KeyFigures({ symbol, worldId }: { symbol: string; worldId: number | nul
   return (
     <Card title="Key figures">
       {fundamentals.isPending ? <SkeletonText lines={5} /> : null}
-      {fundamentals.error ? <ErrorState error={fundamentals.error} title="Could not load the key figures" onRetry={() => void fundamentals.refetch()} compact /> : null}
+      {fundamentals.error && !data ? <ErrorState error={fundamentals.error} title="Could not load the key figures" onRetry={() => void fundamentals.refetch()} compact /> : null}
+      <RefreshFailed queries={[fundamentals]} />
       {data ? (
         <div className="flex flex-col gap-3">
           {description ? <p className="text-sm break-words text-muted">{description}</p> : null}
@@ -215,7 +216,8 @@ function Headlines({ symbol, worldId, replay }: { symbol: string; worldId: numbe
   return (
     <Card title="Headlines" description="From external sources. Not verified, not advice.">
       {news.isPending ? <SkeletonText lines={5} /> : null}
-      {news.error ? <ErrorState error={news.error} title="Could not load the headlines" onRetry={() => void news.refetch()} compact /> : null}
+      {news.error && !news.data ? <ErrorState error={news.error} title="Could not load the headlines" onRetry={() => void news.refetch()} compact /> : null}
+      <RefreshFailed queries={[news]} />
       {news.data && news.data.length === 0 ? <EmptyState compact title="No headlines" description={replay ? 'No stored headlines up to this world’s clock.' : 'No recent headlines for this symbol.'} /> : null}
       {news.data && news.data.length > 0 ? (
         <ul className="flex flex-col divide-y divide-line">
@@ -388,6 +390,7 @@ export function SymbolPage() {
         )}
       </div>
 
+      <RefreshFailed queries={[instrument, quoteQuery, bars, indicators]} className="mb-4" />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-4">
           <PriceChart
@@ -415,7 +418,7 @@ export function SymbolPage() {
               formatValue={(value) => formatNumber(value, { decimals: 2 })}
             />
           ))}
-          <IndicatorEditor expressions={stored} results={indicators.data?.series} error={indicators.error} onChange={(next) => setStored(next)} />
+          <IndicatorEditor expressions={stored} results={indicators.data?.series} error={indicators.data ? null : indicators.error} onChange={(next) => setStored(next)} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <QuotePanel quote={quote} loading={quoteQuery.isPending} error={quoteQuery.error} currency={currency} replay={isReplay} onRetry={() => void quoteQuery.refetch()} />

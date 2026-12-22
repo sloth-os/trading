@@ -182,8 +182,8 @@ export function PriceChart({
   const daily = useMemo(() => isDailySeries(data.map((candle) => candle.time)), [data])
   const hasVolume = showVolume && data.some((candle) => typeof candle.volume === 'number')
   const hasData = data.length > 0
-  /** The plot element exists only while there is data and no error (see ChartFrame). */
-  const mounted = hasData && !error
+  /** The plot element exists only while there is data (see ChartFrame). A failed refresh leaves it as it is. */
+  const mounted = hasData
   const indexByTime = useMemo(() => new Map(data.map((candle, index) => [timeToSeconds(candle.time), index])), [data])
   const overlayMaps = useMemo(() => overlays.map((overlay) => new Map(overlay.data.map((point) => [timeToSeconds(point.time), point.value]))), [overlays])
 
@@ -395,7 +395,7 @@ export function PriceChart({
       forceTableReason="The chart could not be drawn in this browser, so the data is shown as a table."
       loading={loading}
       refreshing={refreshing}
-      error={error}
+      error={hasData ? undefined : error}
       onRetry={onRetry}
       empty={!hasData}
       emptyState={emptyState}

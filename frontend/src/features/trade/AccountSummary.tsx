@@ -1,7 +1,7 @@
 /** Headline figures of an account as stat tiles. */
 import { cn } from '@/lib/cn'
 import { dec, formatMoney } from '@/lib/format'
-import { Callout, Change, ErrorState, StatTile } from '@/ui'
+import { Callout, Change, ErrorState, RefreshFailed, StatTile } from '@/ui'
 
 import { useAccountDetail } from './api'
 
@@ -52,7 +52,7 @@ export function AccountSummary({ accountId, dayChange, narrow = false, className
           hint={account ? `Realized ${formatMoney(account.realized_pnl, { currency, sign: 'always' })}` : undefined}
         />
       </div>
-      {detail.error ? <ErrorState error={detail.error} title="Could not refresh the account" onRetry={() => void detail.refetch()} compact /> : null}
+      <RefreshFailed queries={[detail]} className="mt-3" />
       {account?.margin_call ? (
         <Callout tone="danger" title="Margin call" className="mt-3">
           Equity is below the maintenance requirement of {formatMoney(account.maintenance_requirement, { currency })}. Only orders that reduce risk are accepted, and positions are liquidated if the deficit

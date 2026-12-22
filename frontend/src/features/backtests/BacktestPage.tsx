@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { useProvidePageContext } from '@/app/pageContext'
 import { formatMoney, formatPercent } from '@/lib/format'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Card, DropdownMenu, ErrorState, KeyValueList, MoreIcon, PageHeader, Skeleton, Time, useConfirm, useToast, type MenuItem } from '@/ui'
+import { Badge, Button, Card, DropdownMenu, ErrorState, KeyValueList, MoreIcon, PageHeader, RefreshFailed, Skeleton, Time, useConfirm, useToast, type MenuItem } from '@/ui'
 
 import { useArtifacts, useBacktest, useBacktestMutations } from './api'
 import { periodOf } from './BacktestsPage'
@@ -158,6 +158,7 @@ export function BacktestPage() {
           </>
         }
       />
+      <RefreshFailed queries={[backtest]} className="mb-4" />
       {data.status === 'done' ? (
         <Result backtest={data} />
       ) : (

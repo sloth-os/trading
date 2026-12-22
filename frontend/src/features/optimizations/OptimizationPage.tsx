@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { HeatmapGrid } from '@/charts'
 import { formatNumber, formatPercent } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, PageHeader, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
+import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
 
 import { periodOf } from '../backtests/BacktestsPage'
 import { RunProgress, RunStatusBadge } from '../backtests/RunStatus'
@@ -289,6 +289,7 @@ export function OptimizationPage() {
           </>
         }
       />
+      <RefreshFailed queries={[optimization]} className="mb-4" />
       {data.status === 'done' ? <Result optimization={data} onApply={setTarget} /> : <RunProgress status={data.status} progress={data.progress} noun="Optimization" error={data.error} hint={`${jobMessage.data ? `${jobMessage.data} ` : ''}Trials run in parallel on the server. You can leave this page: the report stays at this address.`} />}
 
       <Dialog

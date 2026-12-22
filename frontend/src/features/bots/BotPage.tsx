@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { useProvidePageContext } from '@/app/pageContext'
 import { formatMoney, formatPrice, formatQty } from '@/lib/format'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, PageHeader, PauseIcon, PlayIcon, RefreshIcon, Skeleton, Time, useCursorPagination, useToast, type Column, type MenuItem, type Tone } from '@/ui'
+import { Badge, Button, Callout, Card, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, PageHeader, PauseIcon, PlayIcon, RefreshFailed, RefreshIcon, Skeleton, Time, useCursorPagination, useToast, type Column, type MenuItem, type Tone } from '@/ui'
 
 import { useAccounts } from '../simulator/api'
 import { useDeployment, useDeploymentMutations, useDeploymentRuns } from './api'
@@ -295,6 +295,7 @@ function BotView({ id }: { id: number }) {
         }
       />
       <div className="flex flex-col gap-4">
+        <RefreshFailed queries={[bot, runs]} />
         {data.error ? (
           <Callout tone={data.status === 'error' ? 'danger' : 'warning'} title={data.status === 'error' ? 'The bot stopped itself' : `Last run failed (${data.consecutive_failures} in a row)`}>
             {data.error}
@@ -303,7 +304,7 @@ function BotView({ id }: { id: number }) {
         <Card title="Last signals" description={latest ? <>Bar of <BarDay value={latest.world_ts} /></> : undefined} actions={latest ? <RunStatusLabel status={latest.status} /> : undefined}>
           {runs.isPending ? (
             <Skeleton className="h-16 w-full" />
-          ) : runs.error ? (
+          ) : runs.error && !runs.data ? (
             <ErrorState compact error={runs.error} title="Could not load the last run" onRetry={() => void runs.refetch()} />
           ) : latest ? (
             <SignalsView signals={signalsOf(latest)} />

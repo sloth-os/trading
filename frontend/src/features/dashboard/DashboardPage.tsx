@@ -6,7 +6,7 @@ import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
 import { TimeSeriesChart, type SeriesPoint } from '@/charts'
 import { DEFAULT_EXCHANGE_ZONE, formatMoney, toIsoDate } from '@/lib/format'
-import { Button, Card, EmptyState, PageHeader, SegmentedControl, WalletIcon } from '@/ui'
+import { Button, Card, EmptyState, PageHeader, RefreshFailed, SegmentedControl, WalletIcon } from '@/ui'
 
 import { MarketClockCard } from '../markets/MarketClockCard'
 import { WatchlistPanel } from '../markets/WatchlistPanel'
@@ -111,6 +111,7 @@ export function DashboardPage() {
                 toolbar={<SegmentedControl aria-label="Equity range" size="sm" value={range} onValueChange={setRange} options={RANGES} />}
                 emptyState={<EmptyState compact title="No equity history yet" description={isReplay ? 'Step the world: a snapshot is written at every close.' : 'The first snapshot is written at the next market close.'} />}
               />
+              <RefreshFailed queries={[curve]} />
               <Card flush title="Positions" actions={<Link to="/trade" className="text-xs font-medium text-accent-text hover:underline">Open trade</Link>}>
                 <PositionsTable accountId={accountId} currency={currency} compact />
               </Card>

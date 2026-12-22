@@ -6,7 +6,7 @@ import { useState } from 'react'
 
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { Badge, Button, Callout, ClockIcon, DateInput, ErrorState, Field, NumberInput, PauseIcon, PlayIcon, Select, Skeleton, Time, type Tone } from '@/ui'
+import { Badge, Button, Callout, ClockIcon, DateInput, ErrorState, Field, NumberInput, PauseIcon, PlayIcon, RefreshFailed, Select, Skeleton, Time, type Tone } from '@/ui'
 
 import type { World } from '../trade/types'
 import { useWorld, useWorldClock } from './api'
@@ -86,6 +86,7 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
 
   return (
     <section aria-label={`Clock of ${world.name}`} className={cn('rounded-lg border border-line bg-surface shadow-sm', compact ? 'p-3' : 'p-4', className)}>
+      <RefreshFailed queries={[query]} className="mb-2" />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <div className="flex min-w-0 items-center gap-2">
           <ClockIcon size={16} className="shrink-0 text-muted" />

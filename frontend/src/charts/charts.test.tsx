@@ -59,6 +59,12 @@ describe('PriceChart', () => {
     rerender(<PriceChart title="AAPL" candles={[]} error={new Error('The market data source is not answering.')} />)
     expect(screen.getByText('The market data source is not answering.')).toBeInTheDocument()
   })
+
+  it('keeps the chart when only a refresh failed', async () => {
+    render(<PriceChart title="AAPL" candles={[{ time: '2026-03-02', open: 1, high: 2, low: 1, close: 2 }]} error={new Error('The market data source is not answering.')} />)
+    expect(await openTable(/Price data for AAPL/)).toBeInTheDocument()
+    expect(screen.queryByText('The market data source is not answering.')).not.toBeInTheDocument()
+  })
 })
 
 describe('TimeSeriesChart', () => {

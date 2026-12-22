@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 import { errorMessage, isApiError } from '@/lib/api'
 import { dec, formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, SegmentedControl, SkeletonText, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
+import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, RefreshFailed, SegmentedControl, SkeletonText, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
 import { useCancelAllOrders, useCancelOrder, useOrderDetail, useOrders, useReplaceOrder } from './api'
 import { needsLimit, needsStop, percentToFraction, REJECT_HINTS } from './ticket'
@@ -152,9 +152,10 @@ function OrderDetailDrawer({ accountId, orderId, currency, worldTime, onClose, o
   return (
     <Drawer open onOpenChange={(open) => !open && onClose()} title={`Order #${orderId}`} description={order ? `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.symbol}, ${ORDER_TYPE_LABELS[order.type].toLowerCase()}` : undefined}>
       {detail.isPending ? <SkeletonText lines={8} /> : null}
-      {detail.error ? <ErrorState error={detail.error} title="Could not load the order" onRetry={() => void detail.refetch()} compact /> : null}
+      {detail.error && !order ? <ErrorState error={detail.error} title="Could not load the order" onRetry={() => void detail.refetch()} compact /> : null}
       {order ? (
         <div className="flex flex-col gap-5">
+          <RefreshFailed queries={[detail]} />
           <div className="flex flex-wrap items-center gap-2">
             <OrderStatusBadge status={order.status} />
             {isWorking(order) ? (

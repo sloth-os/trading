@@ -8,6 +8,7 @@ import { EmptyState, ErrorState, Skeleton } from './Display'
 import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, MoreIcon } from './icons'
 import { Select } from './Input'
 import { DropdownMenu, type MenuItem } from './Overlays'
+import { RefreshLine } from './RefreshFailed'
 
 export type Align = 'left' | 'right' | 'center'
 const ALIGN: Record<Align, string> = { left: 'text-left', right: 'text-right', center: 'text-center' }
@@ -273,6 +274,7 @@ export function DataTable<T>({
   }, [rows, columns, activeSort, controlled])
 
   const failed = Boolean(error) && !rows?.length
+  const what = caption.charAt(0).toLowerCase() + caption.slice(1)
   const showSkeleton = (loading || rows === undefined) && !error && (rows === undefined || rows.length === 0)
   const isEmpty = !showSkeleton && !error && sortedRows !== undefined && sortedRows.length === 0
   const cellPad = dense ? 'px-2.5 py-1' : 'px-3 py-2'
@@ -379,7 +381,12 @@ export function DataTable<T>({
           </tbody>
         </table>
       </div>
-      {error ? <ErrorState error={error} onRetry={onRetry} title={`Could not ${failed ? 'load' : 'refresh'} ${caption.toLowerCase()}`} compact /> : null}
+      {failed ? <ErrorState error={error} onRetry={onRetry} title={`Could not load ${what}`} compact /> : null}
+      {error && !failed ? (
+        <RefreshLine onRetry={onRetry} retrying={refreshing} className="border-t border-line px-3 py-1">
+          {`Could not refresh ${what}`}
+        </RefreshLine>
+      ) : null}
       {isEmpty ? (empty ?? <EmptyState title="Nothing here yet" compact />) : null}
       {pagination && !failed && (pagination.hasNext || pagination.hasPrevious || pagination.onPageSizeChange) ? (
         <Pagination {...pagination} className={cn('border-t border-line px-3 py-2', pagination.className)} />

@@ -3,13 +3,13 @@
  * it) the AI builder. The spec is validated by the server while it is edited; every issue is linked to the
  * form field its JSON path names.
  */
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
+import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, RefreshFailed, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
 
 import { AiBuilder, useAiBuilderRoute } from './AiBuilder'
 import { languageOf, useReference, useStrategy, useStrategyMutations, useValidation } from './api'
@@ -110,9 +110,11 @@ interface EditorProps {
   /** Null for a strategy that has not been saved yet. */
   strategy: Strategy | null
   initialSpec: StrategySpec
+  /** Shown under the header, for example that the strategy could not be read again. */
+  notice?: ReactNode
 }
 
-export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
+export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
   const navigate = useNavigate()
   const toast = useToast()
   const whenGone = useWhenGone()
@@ -358,6 +360,7 @@ export function StrategyEditor({ strategy, initialSpec }: EditorProps) {
             </>
           }
         />
+        {notice}
         {newer && newer.version !== ignored ? (
           <Callout tone="info" className="mb-4" title={`Version ${newer.version} was saved elsewhere`}>
             <p>
@@ -520,5 +523,5 @@ export function StrategyEditorPage() {
   // An editor that is open stays open when a background refresh fails: it holds the unsaved edits.
   if (!strategy.data) return <ErrorState error={strategy.error} title="Could not load the strategy" onRetry={() => void strategy.refetch()} />
   // Remount per strategy: the editor's state belongs to one document.
-  return <StrategyEditor key={strategy.data.id} strategy={strategy.data} initialSpec={strategy.data.spec as StrategySpec} />
+  return <StrategyEditor key={strategy.data.id} strategy={strategy.data} initialSpec={strategy.data.spec as StrategySpec} notice={<RefreshFailed queries={[strategy]} className="mb-4" />} />
 }

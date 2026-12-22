@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, SkeletonText, Spinner, Time, useConfirm, useToast } from '@/ui'
+import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, RefreshFailed, SkeletonText, Spinner, Time, useConfirm, useToast } from '@/ui'
 import { Markdown } from '@/ui/Markdown'
 
 import { AiPage } from '../copilot/AiNav'
@@ -88,6 +88,7 @@ export function AnalysisPage() {
           </>
         }
       />
+      <RefreshFailed queries={[analysis]} />
       {running ? (
         <Card title="The analysis is running">
           <div className="flex flex-col gap-3" role="status">

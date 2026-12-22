@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 import { useSelection } from '@/app/selection'
 import { TimeSeriesChart, type SeriesPoint, type TimeSeries } from '@/charts'
 import { formatMoney, formatNumber, formatPercent } from '@/lib/format'
-import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, StatTile, Time } from '@/ui'
+import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, RefreshFailed, StatTile, Time } from '@/ui'
 
 import { usePerformance } from '../trade/api'
 import type { Performance } from '../trade/types'
@@ -75,6 +75,7 @@ export function PerformancePage() {
           </>
         ) : null}
       </p>
+      <RefreshFailed queries={[report]} />
       {short ? (
         <Callout tone="info" title="Not enough history yet">
           The report needs at least two end-of-day snapshots. {isReplay ? 'Step the world forward to build a track record.' : 'Figures appear after the next market close.'}
