@@ -7,21 +7,21 @@ here through the market data facade and handed over as arrays.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Final
+from typing import Final, Protocol
 
 from app.core.errors import ValidationFailed
 from app.engine.types import InstrumentInfo
-from app.marketdata.api import MarketData
 from app.marketdata.symbols import is_synthetic_symbol
-from app.marketdata.types import ActionData, BarData
+from app.marketdata.types import ActionData, BarData, InstrumentRef
 from app.quant import BacktestConfig, StrategyRunner, StrategySpec
 from app.quant.spec import MAX_SYMBOLS
 from app.sim.mapping import instrument_info
 from app.sim.market_view import SYNTHETIC_BENCHMARK
 
-__all__ = ["MAX_YEARS", "RunData", "check_window", "history_start", "load_run_data"]
+__all__ = ["MAX_YEARS", "RunData", "RunMarket", "check_window", "history_start", "load_run_data"]
 
 #: Longest backtest window.
 MAX_YEARS: Final = 30
@@ -43,6 +43,21 @@ class RunData:
     notes: tuple[str, ...] = ()
 
 
+class RunMarket(Protocol):
+    """What a run needs of :class:`~app.marketdata.api.MarketData`; a generated market with a seed of its own has
+    another source of prices behind it."""
+
+    async def ready(self) -> str: ...
+
+    async def resolve_many(self, symbols: Sequence[str]) -> dict[str, InstrumentRef]: ...
+
+    async def bars(self, symbol: str, *, start: date | None = None, end: date | None = None) -> BarData: ...
+
+    async def actions(
+        self, symbol: str, *, start: date | None = None, end: date | None = None, kinds: Sequence[str] = ...
+    ) -> list[ActionData]: ...
+
+
 def check_window(config: BacktestConfig, today: date) -> None:
     """Reject windows in the future or longer than :data:`MAX_YEARS`."""
     if config.start >= today:
@@ -61,7 +76,7 @@ def history_start(start: date, bars: int) -> date:
     return start - timedelta(days=int(bars * _DAYS_PER_BAR) + _HISTORY_SLACK_DAYS)
 
 
-async def load_run_data(market_data: MarketData, spec: StrategySpec, config: BacktestConfig) -> RunData:
+async def load_run_data(market_data: RunMarket, spec: StrategySpec, config: BacktestConfig) -> RunData:
     """Resolve the symbols of a run and load bars (with warm-up history), dividends and the benchmark.
 
     Raises :class:`~app.quant.SpecError` when the spec does not compile with the run's parameters and

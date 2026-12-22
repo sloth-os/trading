@@ -90,8 +90,10 @@ class _Plan:
     #: Calendar days of financing booked at this close (up to the following session).
     carry_days: int
     prices: PriceSource
-    #: The world exists for a competition (it has no owner).
+    #: The world exists for a competition or, hidden, for a trial (it has no owner): once its last session is over
+    #: there is nothing left to decide.
     competition: bool = False
+    hidden: bool = False
     account_ids: list[int] = field(default_factory=list)
     symbols: set[str] = field(default_factory=set)
     held_symbols: set[str] = field(default_factory=set)
@@ -436,7 +438,8 @@ class ReplayService:
                 view = build_view(world, deps.market_data, deps.clock())
                 prices = price_source(deps.market_data, view)
                 plan = await self._build_plan(session, world_id, calendar, cursor_day, next_day, end_day, prices)
-                plan.competition = world.owner_user_id is None
+                plan.hidden = world.trial_id is not None
+                plan.competition = world.owner_user_id is None and not plan.hidden
                 return plan, _Outcome(advanced=True)
         await self._finish(world_id)
         return None, _Outcome(advanced=False, finished=True)
@@ -563,8 +566,8 @@ class ReplayService:
             claims = await self._automation.claims_in(session, plan.world_id)
             world.cursor_ts = plan.bar_key
             world.last_advanced_at = deps.clock()
-            # The last session of a competition leaves nothing to decide: no order is accepted after it.
-            over = plan.last_step and plan.competition
+            # No order is accepted, or can be filled, after the last session of a competition or a trial.
+            over = plan.last_step and (plan.competition or plan.hidden)
             if self._automation.has_work(claims) and not over:
                 world.phase = "settling"
                 world.settings = {**world.settings, _UNSETTLED_KEY: claims}

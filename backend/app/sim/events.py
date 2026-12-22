@@ -94,5 +94,7 @@ def publish_persisted(bus: EventBus, persisted: Persisted) -> None:
 
 
 def publish_world(bus: EventBus, world: World, user_ids: Iterable[int]) -> None:
+    if world.trial_id is not None:  # nobody is meant to know this world
+        return
     for user_id in sorted(set(user_ids)):
         bus.publish(world_event(user_id, world))

@@ -12,6 +12,7 @@ from pydantic import Field, SecretStr
 
 from app.ai.agents import MAX_INSTRUCTION_CHARS, AgentConfig
 from app.ai.copilot import MAX_MESSAGE_CHARS, ThreadContext
+from app.ai.training import TrainingState
 from app.api.schemas.common import ApiModel, Page, RequestModel, UtcDateTime
 
 __all__ = [
@@ -42,11 +43,22 @@ __all__ = [
     "ThreadIn",
     "ThreadOut",
     "ThreadPatch",
+    "TrainingOut",
     "UsageBucketOut",
     "UsageOut",
 ]
 
 Protocol = Literal["openai", "anthropic"]
+
+
+class TrainingOut(ApiModel):
+    """What the training of a model has to do with a period: `after` (the period begins after the training data
+    ends), `known`, `partly`, `unknown` (nobody entered the month), `generated` (prices that no model can know) or
+    `untrained` (the demo model follows fixed rules)."""
+
+    state: TrainingState
+    #: Last month of the training data (`YYYY-MM`) as entered by the owner of the provider.
+    until: str | None
 
 
 class PresetOut(ApiModel):
@@ -71,6 +83,8 @@ class ProviderOut(ApiModel):
     #: Where requests actually go (base URL plus the protocol's path).
     request_url: str
     default_model: str
+    #: Month (`YYYY-MM`) up to which the default model was trained, when somebody entered it.
+    training_until: str | None
     models: list[str]
     params: dict[str, Any]
     capabilities: dict[str, Any]
@@ -98,6 +112,8 @@ class ProviderIn(RequestModel):
     #: Write-only. Leave empty for endpoints that need no key (a local model server).
     api_key: SecretStr = SecretStr("")
     default_model: str = Field(default="", max_length=128)
+    #: Month (`YYYY-MM`) up to which the default model was trained. The protocols do not report it.
+    training_until: str = Field(default="", max_length=7)
     #: Request defaults: `max_output_tokens`, `effort`, `temperature`, `timeout_s`.
     params: dict[str, Any] = Field(default_factory=dict)
     #: Capability flag overrides.
@@ -117,6 +133,8 @@ class ProviderPatch(RequestModel):
     #: Write-only: a new key, or an empty string to remove the stored key. Omit to keep it.
     api_key: SecretStr | None = None
     default_model: str | None = Field(default=None, max_length=128)
+    #: `YYYY-MM`, or an empty string to remove it. Another default model removes it as well.
+    training_until: str | None = Field(default=None, max_length=7)
     params: dict[str, Any] | None = None
     capabilities: dict[str, Any] | None = None
     enabled: bool | None = None
@@ -407,6 +425,8 @@ class AgentOut(ApiModel):
     peak_equity: float | None
     consecutive_failures: int
     error: str
+    #: Whether the model can know the days of the agent's replay world; `null` in the live world.
+    training: TrainingOut | None
     created_at: UtcDateTime
     updated_at: UtcDateTime
 
@@ -426,6 +446,8 @@ class AgentRunOut(ApiModel):
     #: Tokens used; once a request was answered also ``provider`` (``id``, ``name``, ``protocol``, ``demo``)
     #: and ``model``.
     usage: dict[str, Any]
+    #: Whether the model can know this day; `null` in the live world and when no model was asked.
+    training: TrainingOut | None = None
     steps: int
     error: str
     started_at: UtcDateTime

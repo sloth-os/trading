@@ -7,6 +7,7 @@ need ``ai`` only.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
@@ -14,9 +15,17 @@ from fastapi import APIRouter, Depends, Response, status
 from app.ai.agents import AgentConfig, AgentCreate, AgentService, AgentUpdate
 from app.api.deps import Pagination, ensure_scope, id_page, principal_with_scope, rate_limit_user, require_scope
 from app.api.routers.llm import ai_service
-from app.api.schemas.ai import AgentIn, AgentMemoryOut, AgentOut, AgentPatch, AgentRunDetailOut, AgentRunOut
+from app.api.schemas.ai import (
+    AgentIn,
+    AgentMemoryOut,
+    AgentOut,
+    AgentPatch,
+    AgentRunDetailOut,
+    AgentRunOut,
+    TrainingOut,
+)
 from app.api.schemas.common import Page
-from app.db.models import Agent, User
+from app.db.models import Agent, AgentRun, User
 from app.identity.service import Principal
 
 __all__ = ["router"]
@@ -33,7 +42,8 @@ def _may_run(caller: Principal, config: AgentConfig) -> None:
         ensure_scope(caller, "trade")
 
 
-def _agent(row: Agent) -> AgentOut:
+async def _agent(agents: AgentService, row: Agent) -> AgentOut:
+    mark = await agents.training(row)
     return AgentOut(
         id=row.id,
         account_id=row.account_id,
@@ -49,16 +59,29 @@ def _agent(row: Agent) -> AgentOut:
         peak_equity=row.peak_equity,
         consecutive_failures=row.consecutive_failures,
         error=row.error,
+        training=None if mark is None else TrainingOut(state=mark.state, until=mark.until),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+async def _runs[T: AgentRunOut](
+    agents: AgentService, agent: Agent, rows: Sequence[AgentRun], model: type[T]
+) -> list[T]:
+    marks = await agents.run_training(agent, rows)
+    return [
+        model.model_validate(row).model_copy(
+            update={"training": None if mark is None else TrainingOut(state=mark.state, until=mark.until)}
+        )
+        for row, mark in zip(rows, marks, strict=True)
+    ]
 
 
 @router.get("", response_model=Page[AgentOut])
 async def list_agents(user: Annotated[User, require_scope("read")], agents: Agents, page: Pagination) -> Page[AgentOut]:
     """The caller's agents, newest first."""
     rows, next_id = await agents.list_agents(user.id, limit=page.limit, before_id=page.before_id)
-    return id_page([_agent(row) for row in rows], next_id)
+    return id_page([await _agent(agents, row) for row in rows], next_id)
 
 
 @router.post(
@@ -80,12 +103,12 @@ async def create_agent(body: AgentIn, caller: AICaller, agents: Agents) -> Agent
             config=body.config,
         ),
     )
-    return _agent(row)
+    return await _agent(agents, row)
 
 
 @router.get("/{agent_id}", response_model=AgentOut)
 async def get_agent(agent_id: int, user: Annotated[User, require_scope("read")], agents: Agents) -> AgentOut:
-    return _agent(await agents.get(user.id, agent_id))
+    return await _agent(agents, await agents.get(user.id, agent_id))
 
 
 @router.patch("/{agent_id}", response_model=AgentOut, dependencies=[Depends(rate_limit_user("write"))])
@@ -108,7 +131,7 @@ async def update_agent(agent_id: int, body: AgentPatch, caller: AICaller, agents
             default_provider=body.default_provider,
         ),
     )
-    return _agent(row)
+    return await _agent(agents, row)
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(rate_limit_user("write"))])
@@ -124,19 +147,19 @@ async def start_agent(agent_id: int, caller: AICaller, agents: Agents) -> AgentO
     or another agent already trades the account. An API token also needs the scope `trade` when the agent's
     autonomy is `execute`."""
     _may_run(caller, AgentService.config_of(await agents.get(caller.user.id, agent_id)))
-    return _agent(await agents.start(caller.user.id, agent_id))
+    return await _agent(agents, await agents.start(caller.user.id, agent_id))
 
 
 @router.post("/{agent_id}/pause", response_model=AgentOut, dependencies=[Depends(rate_limit_user("write"))])
 async def pause_agent(agent_id: int, user: Annotated[User, require_scope("ai")], agents: Agents) -> AgentOut:
     """Stop scheduling runs and free the account's automation slot. A run in flight finishes."""
-    return _agent(await agents.pause(user.id, agent_id))
+    return await _agent(agents, await agents.pause(user.id, agent_id))
 
 
 @router.post("/{agent_id}/stop", response_model=AgentOut, dependencies=[Depends(rate_limit_user("write"))])
 async def stop_agent(agent_id: int, user: Annotated[User, require_scope("ai")], agents: Agents) -> AgentOut:
     """Retire the agent: its run in flight and its working orders are cancelled."""
-    return _agent(await agents.stop(user.id, agent_id))
+    return await _agent(agents, await agents.stop(user.id, agent_id))
 
 
 @router.post(
@@ -160,7 +183,8 @@ async def list_agent_runs(
 ) -> Page[AgentRunOut]:
     """The agent's runs, newest first (without transcripts)."""
     rows, next_id = await agents.runs(user.id, agent_id, limit=page.limit, before_id=page.before_id)
-    return id_page([AgentRunOut.model_validate(row) for row in rows], next_id)
+    agent = await agents.get(user.id, agent_id)
+    return id_page(await _runs(agents, agent, rows, AgentRunOut), next_id)
 
 
 @router.get("/{agent_id}/runs/{run_id}", response_model=AgentRunDetailOut)
@@ -168,7 +192,9 @@ async def get_agent_run(
     agent_id: int, run_id: int, user: Annotated[User, require_scope("read")], agents: Agents
 ) -> AgentRunDetailOut:
     """One run with its decision record and transcript."""
-    return AgentRunDetailOut.model_validate(await agents.run(user.id, agent_id, run_id))
+    run = await agents.run(user.id, agent_id, run_id)
+    agent = await agents.get(user.id, agent_id)
+    return (await _runs(agents, agent, [run], AgentRunDetailOut))[0]
 
 
 @router.get("/{agent_id}/memories", response_model=Page[AgentMemoryOut])

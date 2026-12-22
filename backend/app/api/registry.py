@@ -42,6 +42,7 @@ class JobRegistration:
     kind: str
     handler: JobHandler
     timeout_seconds: float | None
+    lane_size: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,11 +73,13 @@ class Registry:
             raise ValueError(f"service {name!r} is already registered")
         self.services.append(ServiceRegistration(name, start, stop, begin))
 
-    def add_job_handler(self, kind: str, handler: JobHandler, *, timeout_seconds: float | None = None) -> None:
+    def add_job_handler(
+        self, kind: str, handler: JobHandler, *, timeout_seconds: float | None = None, lane_size: int | None = None
+    ) -> None:
         """Register the handler of a job kind (see :class:`app.jobs.runner.JobRunner`)."""
         if any(job.kind == kind for job in self.jobs):
             raise ValueError(f"job kind {kind!r} is already registered")
-        self.jobs.append(JobRegistration(kind, handler, timeout_seconds))
+        self.jobs.append(JobRegistration(kind, handler, timeout_seconds, lane_size))
 
     def add_periodic(
         self,

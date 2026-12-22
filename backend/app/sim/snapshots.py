@@ -41,6 +41,7 @@ __all__ = [
     "delete_snapshots",
     "flows_after",
     "flows_since",
+    "levels_on",
     "load_snapshots",
     "record_flow",
     "restate_flows",
@@ -533,8 +534,8 @@ def _session_day(ts: datetime) -> date:
     return ts.astimezone(UTC).date()
 
 
-def _benchmark_levels(bars: BarData, days: Sequence[date]) -> FloatArray | None:
-    """The benchmark's last close on or before each day; ``None`` unless every day has one."""
+def levels_on(bars: BarData, days: Sequence[date]) -> FloatArray | None:
+    """The last close on or before each day; ``None`` unless every day has one."""
     if bars.is_empty:
         return None
     keys = np.asarray([date_to_epoch(day) for day in days], dtype=np.int64)
@@ -556,7 +557,7 @@ def _compare(
     risk_free_rate: float,
     periods_per_year: int,
 ) -> BenchmarkComparison | None:
-    levels = _benchmark_levels(bars, days)
+    levels = levels_on(bars, days)
     if levels is None or len(levels) < 2:
         return None
     bench_returns: FloatArray = levels[1:] / levels[:-1] - 1.0

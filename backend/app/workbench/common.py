@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import utcnow
 from app.core.errors import AppError, ValidationFailed
 from app.db.models import Job
+from app.db.models.ai import AgentTrial
 from app.db.models.quant import Backtest, Optimization
 from app.marketdata.api import MarketData
 from app.quant import Issue, SpecError, StrategySpec, has_errors, validate_spec
@@ -101,7 +102,7 @@ def json_safe(value: Any) -> Any:
     return value
 
 
-async def reconcile_with_job(session: AsyncSession, row: Backtest | Optimization) -> bool:
+async def reconcile_with_job(session: AsyncSession, row: Backtest | Optimization | AgentTrial) -> bool:
     """Close a run whose job ended without its handler recording the outcome.
 
     That happens when a queued job is cancelled before it starts, or when the job runner stops a

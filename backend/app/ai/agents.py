@@ -46,6 +46,7 @@ from app.ai.settling import uninterrupted
 from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure, model_json
 from app.ai.tools.portfolio import order_row
 from app.ai.tools.registry import ToolExecutor, tools_for
+from app.ai.training import TrainingMark, training_mark
 from app.core.clock import iso_z, utcnow
 from app.core.config import Settings
 from app.core.errors import AccountDisabled, AppError, Conflict, NotFound, ValidationFailed
@@ -56,6 +57,7 @@ from app.llm.toolloop import LoopLimits, LoopResult, LoopStop, ToolCallRecord, T
 from app.llm.types import Message, ToolCallPart, ToolResultPart, part_to_dict
 from app.marketdata.api import TradingCalendar
 from app.sim.accounts import AccountDetail
+from app.sim.hidden import account_visible, hidden_accounts, is_hidden_agent
 from app.sim.market_view import WorldMarket
 from app.sim.service import Simulator
 from app.sim.worlds import WorldView
@@ -438,7 +440,14 @@ def _run_usage(call: ModelCall) -> dict[str, Any]:
     """The tokens a run used and, once a request was answered, the provider and model that answered."""
     usage = call.usage.to_dict()
     if call.served_model:
-        usage |= {"provider": call.provider.describe(), "model": call.model}
+        usage |= {
+            "provider": call.provider.describe(),
+            "model": call.model,
+            "requested_model": call.provider.model,
+            "substituted": call.substituted,
+            # Of the requested model: one that the provider put in its place has another date.
+            "training_until": None if call.substituted else call.provider.training_until,
+        }
     return usage
 
 
@@ -495,11 +504,13 @@ class AgentService:
     @staticmethod
     async def _owned(session: AsyncSession, user_id: int, agent_id: int) -> Agent:
         row = await session.get(Agent, agent_id)
-        if row is None or row.user_id != user_id:
+        if row is None or row.user_id != user_id or not await account_visible(session, row.account_id):
             raise NotFound("Agent not found.", code="agent_not_found")
         return row
 
     def _publish_run(self, user_id: int, agent_id: int, run_id: int, status: str, step: int) -> None:
+        if is_hidden_agent(agent_id):
+            return
         self._bus.publish(
             Event("agent_run", {"agent_id": agent_id, "run_id": run_id, "status": status, "step": step}, user_id)
         )
@@ -551,7 +562,11 @@ class AgentService:
     async def _check_limit(self, user_id: int, session: AsyncSession | None = None) -> None:
         """409 ``agent_limit_reached`` when the user's agents that are not stopped fill the allowance."""
         limit = self._settings().max_agents_per_user
-        statement = select(func.count()).select_from(Agent).where(Agent.user_id == user_id, Agent.status != "stopped")
+        statement = (
+            select(func.count())
+            .select_from(Agent)
+            .where(Agent.user_id == user_id, Agent.status != "stopped", Agent.account_id.not_in(hidden_accounts()))
+        )
         if session is not None:
             count = await session.scalar(statement)
         else:
@@ -595,7 +610,7 @@ class AgentService:
     async def list_agents(
         self, user_id: int, *, limit: int = 50, before_id: int | None = None
     ) -> tuple[list[Agent], int | None]:
-        statement = select(Agent).where(Agent.user_id == user_id)
+        statement = select(Agent).where(Agent.user_id == user_id, Agent.account_id.not_in(hidden_accounts()))
         if before_id is not None:
             statement = statement.where(Agent.id < before_id)
         limit = max(1, min(limit, 200))
@@ -746,7 +761,8 @@ class AgentService:
     async def run(self, user_id: int, agent_id: int, run_id: int) -> AgentRun:
         async with self._db.read_session() as session:
             row = await session.get(AgentRun, run_id)
-        if row is None or row.user_id != user_id or row.agent_id != agent_id:
+            visible = row is not None and await account_visible(session, row.account_id)
+        if row is None or not visible or row.user_id != user_id or row.agent_id != agent_id:
             raise NotFound("Run not found.", code="agent_run_not_found")
         return row
 
@@ -771,6 +787,43 @@ class AgentService:
             if row is None or row.agent_id != agent_id:
                 raise NotFound("Journal note not found.", code="agent_memory_not_found")
             await session.delete(row)
+
+    # ------------------------------------------------------------------ what the model can know
+
+    async def training(self, agent: Agent) -> TrainingMark | None:
+        """Whether the agent's model can know the days of its replay world, from the first one to the end date (or
+        the last completed session); ``None`` in the live world, whose days nobody knows yet."""
+        view = await self._world_of(agent.user_id, agent.account_id)
+        if view.is_live or view.start is None:
+            return None
+        last = view.end or self.calendar(view).last_completed_session(self._clock()) or view.start
+        until, demo = await self._llm.providers.training_of(agent.user_id, agent.provider_id, agent.model)
+        return training_mark(view.start, last, until=until, generated=self._is_generated(view), demo=demo)
+
+    async def run_training(self, agent: Agent, runs: Sequence[AgentRun]) -> list[TrainingMark | None]:
+        """The same for the day of each run in a replay world, with the model that served it; ``None`` when no model
+        was asked."""
+        view = await self._world_of(agent.user_id, agent.account_id)
+        marks: list[TrainingMark | None] = []
+        for run in runs:
+            provider = run.usage.get("provider")
+            if view.is_live or not isinstance(provider, dict):
+                marks.append(None)
+                continue
+            day = run.world_ts.astimezone(self.calendar(view).tz).date()
+            marks.append(
+                training_mark(
+                    day,
+                    day,
+                    until=run.usage.get("training_until"),
+                    generated=self._is_generated(view),
+                    demo=bool(provider.get("demo")),
+                )
+            )
+        return marks
+
+    def _is_generated(self, view: WorldView) -> bool:
+        return view.synthetic_only or self._sim.market_data.mode == "synthetic"
 
     # ------------------------------------------------------------------ triggering
 
@@ -1035,6 +1088,7 @@ class AgentService:
             AGENT_FEATURE,
             provider_id=row.provider_id,
             model=row.model or None,
+            strict=is_hidden_agent(row.id),  # a trial never goes on with another model
             ref_type="agent_run",
             ref_id=run.id,
             background=True,
@@ -1177,7 +1231,7 @@ class AgentService:
             self._running.discard(agent_id)
             await self._return_slot(row)
         self._publish_run(user_id, agent_id, run.id, outcome.status, result.steps if result is not None else 0)
-        if paused_reason:
+        if paused_reason and not is_hidden_agent(agent_id):
             try:
                 await self._notify(user_id, "agent_paused", f"Agent “{row.name}” was paused", paused_reason, agent_id)
             except Exception:

@@ -33,6 +33,7 @@ from app.sim.access import account_row, announce, mutation
 from app.sim.competition_rules import automation_allowed
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
+from app.sim.hidden import is_hidden_account
 from app.sim.mapping import AUTOMATION_KEY, AutomationClaim, automation_claim, load_state, persist
 from app.sim.worlds import WorldView
 
@@ -147,7 +148,8 @@ class AutomationService:
             account.settings = {**account.settings, AUTOMATION_KEY: {"kind": wanted.kind, "ref_id": wanted.ref_id}}
             account.version += 1
             owner = account.user_id
-        deps.bus.publish(account_event(owner, account_id))
+        if not is_hidden_account(account_id):
+            deps.bus.publish(account_event(owner, account_id))
         return wanted
 
     async def release(self, account_id: int, kind: str, ref_id: str | int) -> bool:
@@ -160,7 +162,8 @@ class AutomationService:
             account.settings = {key: value for key, value in account.settings.items() if key != AUTOMATION_KEY}
             account.version += 1
             owner = account.user_id
-        deps.bus.publish(account_event(owner, account_id))
+        if not is_hidden_account(account_id):
+            deps.bus.publish(account_event(owner, account_id))
         return True
 
     async def stop_on(self, account_id: int) -> None:

@@ -18,13 +18,14 @@ import json
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Final
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.errors import llm_app_error
+from app.ai.training import parse_month
 from app.ai.usage import UsageMeter, UsageRecord
 from app.core.clock import utcnow
 from app.core.config import Settings
@@ -174,6 +175,8 @@ class ProviderCreate:
     base_url: str = ""
     api_key: str = ""
     default_model: str = ""
+    #: Month (``YYYY-MM``) up to which the default model was trained; empty when it is not known.
+    training_until: str = ""
     params: Mapping[str, Any] = field(default_factory=dict)
     #: User overrides of capability flags (``app.llm.capabilities``).
     capabilities: Mapping[str, Any] = field(default_factory=dict)
@@ -195,12 +198,14 @@ def _endpoint_key(row: LLMProvider, model: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class ProviderUpdate:
-    """Changes to a provider; ``None`` leaves a field as it is. ``api_key=""`` removes the stored key."""
+    """Changes to a provider; ``None`` leaves a field as it is. ``api_key=""`` removes the stored key and
+    ``training_until=""`` the date, which another default model removes as well."""
 
     name: str | None = None
     base_url: str | None = None
     api_key: str | None = None
     default_model: str | None = None
+    training_until: str | None = None
     params: Mapping[str, Any] | None = None
     capabilities: Mapping[str, Any] | None = None
     enabled: bool | None = None
@@ -221,6 +226,8 @@ class ProviderView:
     base_url: str
     request_url: str
     default_model: str
+    #: Month (``YYYY-MM``) up to which the default model was trained, as far as somebody entered it.
+    training_until: str | None
     models: list[str]
     params: dict[str, Any]
     #: The user's capability overrides.
@@ -257,6 +264,8 @@ class ResolvedProvider:
     metered: bool
     system: bool
     demo: bool
+    #: Month up to which ``model`` was trained (entered for the default model of the provider only).
+    training_until: str | None = None
 
     def describe(self) -> dict[str, Any]:
         """What a client may know about the endpoint that serves it."""
@@ -290,6 +299,16 @@ def _clean_model(model: str) -> str:
     cleaned = model.strip()
     if len(cleaned) > 128 or any(char.isspace() or ord(char) < 0x20 for char in cleaned):
         raise _validation("default_model", "The model id must be at most 128 characters without spaces.")
+    return cleaned
+
+
+def _clean_training_month(text: str, today: date) -> str | None:
+    cleaned = text.strip()
+    if not cleaned:
+        return None
+    month = parse_month(cleaned)
+    if month is None or month > (today.year, today.month):
+        raise _validation("training_until", "Enter a month as YYYY-MM that has begun, or leave the field empty.")
     return cleaned
 
 
@@ -376,6 +395,7 @@ class ProviderService:
             base_url="" if redact else row.base_url,
             request_url="" if redact else effective_request_url(row.protocol, row.base_url),
             default_model=row.default_model,
+            training_until=row.training_until,
             models=[] if redact else [str(item) for item in row.models],
             params={} if redact else dict(row.params),
             capabilities={} if redact else caps.pack_layers(user=layers["user"]).get("user", {}),
@@ -453,6 +473,13 @@ class ProviderService:
             ) from None
         return normalized
 
+    @staticmethod
+    def _set_default_model(row: LLMProvider, model: str) -> None:
+        """The training date belongs to the model it was entered for."""
+        cleaned = _clean_model(model)
+        if cleaned != row.default_model:
+            row.default_model, row.training_until = cleaned, None
+
     async def _check_name(self, session: AsyncSession, owner_id: int | None, name: str, *, except_id: int = 0) -> None:
         clash = await session.scalar(
             select(LLMProvider.id).where(
@@ -477,6 +504,7 @@ class ProviderService:
         base_url = self._normalize(data.protocol, data.base_url)
         api_key = _clean_key(data.api_key)
         model = _clean_model(data.default_model)
+        training_until = _clean_training_month(data.training_until, self._clock().date())
         params = _clean_params(data.params)
         user_flags = _clean_user_flags(data.capabilities)
         if data.shared and owner_id is not None:
@@ -497,6 +525,7 @@ class ProviderService:
                 protocol=data.protocol,
                 base_url=base_url,
                 default_model=model,
+                training_until=training_until,
                 models=[],
                 params=params,
                 capabilities=caps.pack_layers(user=user_flags),
@@ -529,6 +558,7 @@ class ProviderService:
                         changes.base_url,
                         changes.api_key,
                         changes.default_model,
+                        changes.training_until,
                         changes.params,
                     )
                 ):
@@ -567,7 +597,9 @@ class ProviderService:
                 else:
                     row.api_key_enc, row.api_key_hint = "", ""
             if changes.default_model is not None:
-                row.default_model = _clean_model(changes.default_model)
+                self._set_default_model(row, changes.default_model)
+            if changes.training_until is not None:
+                row.training_until = _clean_training_month(changes.training_until, self._clock().date())
             if changes.params is not None:
                 row.params = _clean_params(changes.params)
             if changes.capabilities is not None:
@@ -652,7 +684,20 @@ class ProviderService:
             metered=row.user_id is None and not demo,
             system=row.user_id is None,
             demo=demo,
+            training_until=self._training_until(row, endpoint.model),
         )
+
+    @staticmethod
+    def _training_until(row: LLMProvider, model: str) -> str | None:
+        return row.training_until if not model or model == row.default_model else None
+
+    async def training_of(self, user_id: int, provider_id: int | None, model: str = "") -> tuple[str | None, bool]:
+        """The month up to which the model of a selection was trained, and whether it is the demo model (which
+        was not). ``(None, False)`` when no model is configured."""
+        row, chosen = await self._select(user_id, provider_id)
+        if row is None:
+            return None, False
+        return self._training_until(row, model if chosen else ""), row.protocol == PROTOCOL_DEMO
 
     async def resolve(
         self, user_id: int, provider_id: int | None = None, *, model: str | None = None, strict: bool = False
@@ -665,6 +710,17 @@ class ProviderService:
         404 instead of falling through (for ids that come straight from a request). ``model`` overrides
         the provider's default model only for the requested provider.
         """
+        row, chosen = await self._select(user_id, provider_id)
+        if strict and provider_id is not None and not chosen:
+            raise NotFound("This provider does not exist or is disabled.", code="provider_not_found")
+        if row is None:
+            raise Conflict(
+                "No model is configured. Add a provider in Settings → Model providers.", code="no_llm_provider"
+            )
+        return self._resolved(row, model if chosen else None)
+
+    async def _select(self, user_id: int, provider_id: int | None) -> tuple[LLMProvider | None, bool]:
+        """The row :meth:`resolve` uses, and whether it is the requested one."""
         demo_on = self._settings().demo_llm_enabled
         usable = LLMProvider.enabled.is_(True)
         system_shared = LLMProvider.user_id.is_(None) & LLMProvider.shared.is_(True)
@@ -676,9 +732,7 @@ class ProviderService:
                     )
                 )
                 if row is not None and (row.protocol != PROTOCOL_DEMO or demo_on):
-                    return self._resolved(row, model)
-                if strict:
-                    raise NotFound("This provider does not exist or is disabled.", code="provider_not_found")
+                    return row, True
             row = await session.scalar(
                 select(LLMProvider)
                 .where(LLMProvider.user_id == user_id, usable)
@@ -699,11 +753,7 @@ class ProviderService:
                     .order_by(LLMProvider.id)
                     .limit(1)
                 )
-        if row is None:
-            raise Conflict(
-                "No model is configured. Add a provider in Settings → Model providers.", code="no_llm_provider"
-            )
-        return self._resolved(row, None)
+        return row, False
 
     async def record_learned(self, provider_id: int | None, learned: Mapping[str, Any]) -> None:
         """Persist capability flags a client learned from provider errors (no-op when nothing is new)."""
@@ -771,7 +821,7 @@ class ProviderService:
                 row.base_url = base_url
                 row.capabilities = caps.pack_layers(user=caps.unpack_layers(row.capabilities)["user"])
                 row.models = []
-            row.default_model = _clean_model(settings.system_llm_model)
+            self._set_default_model(row, settings.system_llm_model)
             if api_key:
                 row.api_key_enc = seal_key(self._box, api_key, user_id=None, provider_id=row.id, base_url=base_url)
                 row.api_key_hint = key_hint(api_key)

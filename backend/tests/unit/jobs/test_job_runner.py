@@ -263,3 +263,61 @@ async def test_shutdown_leaves_running_jobs_for_the_next_start(
         assert resumed.status == "done" and resumed.result == {"resumed": True} and resumed.attempts == 2
     finally:
         await second.stop()
+
+
+async def test_a_lane_neither_takes_nor_needs_a_place_among_the_other_jobs(
+    db: Database, bus: EventBus, settings: Settings, owner: int
+) -> None:
+    runner = JobRunner(db, bus, settings, max_concurrent=1, per_user_limit=lambda: 1, poll_seconds=0.02)
+    release = asyncio.Event()
+    begun: list[str] = []
+
+    async def handler(ctx: JobContext) -> None:
+        begun.append(ctx.kind)
+        await release.wait()
+
+    runner.register("waiting", handler, lane_size=2)
+    runner.register("computing", handler)
+    await runner.start()
+    try:
+        jobs = [await runner.enqueue(kind, owner) for kind in ["waiting"] * 3 + ["computing"] * 2]
+        async with asyncio.timeout(5):
+            while len(begun) < 3:  # noqa: ASYNC110 (the dispatcher starts them on its own)
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        assert sorted(begun) == ["computing", "waiting", "waiting"]
+        release.set()
+        assert {(await runner.wait(job.id)).status for job in jobs} == {"done"}
+    finally:
+        await runner.stop()
+
+
+async def test_a_checkpoint_counts_the_attempts_anew(
+    db: Database, bus: EventBus, settings: Settings, owner: int
+) -> None:
+    """A job that stores its progress is only given up when it is interrupted twice at the same place."""
+    begun: list[int] = []
+
+    async def handler(ctx: JobContext) -> None:
+        begun.append(ctx.attempt)
+        if len(begun) == 2:
+            await ctx.checkpoint()
+        await asyncio.sleep(30)
+
+    job_id = 0
+    for expected in (1, 2, 3):
+        runner = JobRunner(db, bus, settings, poll_seconds=0.02)
+        runner.register("long", handler)
+        await runner.start()
+        job_id = job_id or (await runner.enqueue("long", owner)).id
+        async with asyncio.timeout(5):
+            while len(begun) < expected:  # noqa: ASYNC110 (the dispatcher starts it on its own)
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        await runner.stop()
+    assert begun == [1, 2, 2]
+    last = JobRunner(db, bus, settings, poll_seconds=0.02)
+    last.register("long", handler)
+    await last.start()
+    assert (await last.wait(job_id)).status == "failed"
+    await last.stop()

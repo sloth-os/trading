@@ -107,6 +107,9 @@ class ModelCall:
     #: The model that served the most recent request (differs from ``provider.model`` after a
     #: provider-side substitution).
     served_model: str = ""
+    #: The provider put another model in the place of the requested one, at least once. (``served_model`` alone
+    #: does not say so: many endpoints answer an alias with the name of a dated version.)
+    substituted: bool = False
 
     @property
     def model(self) -> str:
@@ -269,6 +272,7 @@ class LLMService:
                 for result in ledger.results:
                     call.usage = call.usage + result.usage
                     call.served_model = result.fallback_model or result.model or call.served_model
+                    call.substituted = call.substituted or bool(result.fallback_model)
                 call.usage = call.usage + client.unfinished_usage()
                 await asyncio.shield(self._settle(call, client, ledger))
 

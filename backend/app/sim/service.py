@@ -83,6 +83,11 @@ class Simulator:
     def market_data(self) -> MarketData:
         return self._deps.market_data
 
+    @property
+    def guard(self) -> Guard:
+        """The locks of the books and the clocks."""
+        return self._deps.guard
+
     def set_notifier(self, notifier: Notifier | None) -> None:
         self._deps.notify = notifier
 

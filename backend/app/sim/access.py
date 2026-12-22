@@ -29,6 +29,7 @@ from app.db.models.sim import Order as OrderRow
 from app.engine.types import OPEN_STATUSES
 from app.sim.deps import SimDeps
 from app.sim.events import publish_persisted
+from app.sim.hidden import account_visible, is_hidden_account
 from app.sim.mapping import Persisted
 from app.sim.market_view import WorldMarket
 from app.sim.worlds import WorldView, build_view
@@ -67,7 +68,11 @@ def market_for(deps: SimDeps, view: WorldView) -> WorldMarket:
 async def account_row(session: AsyncSession, user_id: int | None, account_id: int) -> Account:
     """The account if it belongs to ``user_id`` (``None`` = the system); 404 otherwise."""
     account = await session.get(Account, account_id)
-    if account is None or (user_id is not None and account.user_id != user_id):
+    if (
+        account is None
+        or (user_id is not None and account.user_id != user_id)
+        or not await account_visible(session, account_id, account.world_id)
+    ):
         raise NotFound("Account not found.", code="account_not_found")
     return account
 
@@ -151,7 +156,7 @@ async def mutation(
 
 async def announce(deps: SimDeps, persisted: Persisted) -> None:
     """After the commit: publish the events of a mutation and deliver the engine's notices."""
-    if persisted.empty:
+    if persisted.empty or is_hidden_account(persisted.account_id):
         return
     publish_persisted(deps.bus, persisted)
     if deps.notify is None:

@@ -27,6 +27,7 @@ from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.types import CALENDAR_24X7, CALENDAR_XNYS, QuoteData
 from app.sim.deps import SimDeps
+from app.sim.hidden import world_visible
 
 __all__ = [
     "DATA_MODES",
@@ -313,10 +314,11 @@ async def authorize_world(session: AsyncSession, user_id: int | None, world_id: 
     ``user_id=None`` is the system itself (the stepper, the live cycle). A replay world is read by its owner and
     by whoever has an account in it, which in another person's world only a competition gives (a member who
     withdrew keeps the account, and with it the view). The world of a competition is also read and controlled by
-    its organizer and by administrators. To everybody else it does not exist.
+    its organizer and by administrators. To everybody else it does not exist. A hidden world
+    (:mod:`app.sim.hidden`) exists for the task that works in it and for nobody else, the system included.
     """
     world = await session.get(World, world_id)
-    if world is None:
+    if world is None or not world_visible(world):
         raise NotFound("World not found.", code="world_not_found")
     if world.kind == "live":
         if control:
@@ -394,10 +396,11 @@ class WorldService:
                 await session.scalars(
                     select(World)
                     .where(
+                        World.trial_id.is_(None),
                         (World.kind == "live")
                         | (World.owner_user_id == user_id)
                         | World.id.in_(joined)
-                        | World.id.in_(organized)
+                        | World.id.in_(organized),
                     )
                     .order_by(World.id.desc())
                 )

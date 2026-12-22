@@ -32,6 +32,7 @@ from app.engine.types import (
 from app.engine.types import Order as EngineOrder
 from app.engine.types import Position as EnginePosition
 from app.marketdata.types import CALENDAR_24X7, InstrumentRef
+from app.sim.hidden import account_visible
 
 __all__ = [
     "AUTOMATION_KEY",
@@ -233,7 +234,11 @@ async def load_state(session: AsyncSession, account_id: int, *, user_id: int | N
     missing one.
     """
     account = await session.get(Account, account_id)
-    if account is None or (user_id is not None and account.user_id != user_id):
+    if (
+        account is None
+        or (user_id is not None and account.user_id != user_id)
+        or not await account_visible(session, account_id, account.world_id)
+    ):
         raise NotFound("Account not found.", code="account_not_found")
 
     position_rows = (await session.scalars(select(Position).where(Position.account_id == account_id))).all()

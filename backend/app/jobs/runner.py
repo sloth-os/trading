@@ -67,6 +67,8 @@ JobHandler = Callable[["JobContext"], Awaitable[dict[str, Any] | None]]
 class _Registration:
     handler: JobHandler
     timeout_seconds: float | None
+    #: Jobs of this kind that run at the same time, apart from all others; ``None``: they share the general limits.
+    lane_size: int | None
 
 
 class JobContext:
@@ -112,6 +114,10 @@ class JobContext:
         self._progress = fraction
         await self._runner._record_progress(self, fraction, message[:_MESSAGE_MAX])
 
+    async def checkpoint(self) -> None:
+        """What the handler has stored so far survives an interruption: the attempts are counted from here."""
+        await self._runner._restart_attempts(self.job_id)
+
 
 class JobRunner:
     def __init__(
@@ -141,11 +147,17 @@ class JobRunner:
 
     # --- registration and lifecycle -------------------------------------------------------------
 
-    def register(self, kind: str, handler: JobHandler, *, timeout_seconds: float | None = None) -> None:
-        """Register the handler for a job kind. ``timeout_seconds`` defaults to ``settings.job_timeout_seconds``."""
+    def register(
+        self, kind: str, handler: JobHandler, *, timeout_seconds: float | None = None, lane_size: int | None = None
+    ) -> None:
+        """Register the handler for a job kind. ``timeout_seconds`` defaults to ``settings.job_timeout_seconds``.
+
+        ``lane_size`` is for jobs that spend hours waiting for somebody else, such as a model: at most that many
+        run at the same time, and they neither take nor need a place among the computing jobs.
+        """
         if kind in self._handlers:
             raise ValueError(f"a handler for job kind {kind!r} is already registered")
-        self._handlers[kind] = _Registration(handler, timeout_seconds)
+        self._handlers[kind] = _Registration(handler, timeout_seconds, lane_size)
 
     @property
     def kinds(self) -> tuple[str, ...]:
@@ -347,9 +359,22 @@ class JobRunner:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), self._poll_seconds)
 
+    def _lane_size(self, kind: str) -> int | None:
+        registration = self._handlers.get(kind)
+        return None if registration is None else registration.lane_size
+
     async def _dispatch_ready(self) -> None:
-        free = self.max_concurrent - len(self._running)
-        if free <= 0:
+        in_flight: dict[int | None, int] = {}
+        in_lanes: dict[str, int] = {}
+        free = self.max_concurrent
+        for _task, running in self._running.values():
+            if self._lane_size(running.kind) is None:
+                free -= 1
+                in_flight[running.user_id] = in_flight.get(running.user_id, 0) + 1
+            else:
+                in_lanes[running.kind] = in_lanes.get(running.kind, 0) + 1
+        lanes = [kind for kind in self._handlers if (self._lane_size(kind) or 0) > in_lanes.get(kind, 0)]
+        if free <= 0 and not lanes:
             return
         per_user = max(1, self._per_user_limit())
         claimed: list[Job] = []
@@ -357,13 +382,12 @@ class JobRunner:
             queued = (
                 await session.scalars(select(Job).where(Job.status == "queued").order_by(Job.id).limit(200))
             ).all()
-            in_flight: dict[int | None, int] = {}
-            for _task, ctx in self._running.values():
-                in_flight[ctx.user_id] = in_flight.get(ctx.user_id, 0) + 1
             for job in queued:
-                if len(claimed) >= free:
-                    break
-                if job.user_id is not None and in_flight.get(job.user_id, 0) >= per_user:
+                lane_size = self._lane_size(job.kind)
+                if lane_size is not None:
+                    if in_lanes.get(job.kind, 0) >= lane_size:
+                        continue
+                elif free <= 0 or (job.user_id is not None and in_flight.get(job.user_id, 0) >= per_user):
                     continue
                 if job.kind not in self._handlers:
                     job.status = "failed"
@@ -376,7 +400,11 @@ class JobRunner:
                 job.started_at = now
                 job.heartbeat_at = now
                 job.progress = 0.0
-                in_flight[job.user_id] = in_flight.get(job.user_id, 0) + 1
+                if lane_size is not None:
+                    in_lanes[job.kind] = in_lanes.get(job.kind, 0) + 1
+                else:
+                    free -= 1
+                    in_flight[job.user_id] = in_flight.get(job.user_id, 0) + 1
                 claimed.append(job)
         for job in claimed:
             ctx = JobContext(self, job, self._app)
@@ -425,6 +453,10 @@ class JobRunner:
                 job.progress = 1.0
                 job.result = result or {}
         self._announce(job)
+
+    async def _restart_attempts(self, job_id: int) -> None:
+        async with self._db.write_session() as session:
+            await session.execute(update(Job).where(Job.id == job_id, Job.status == "running").values(attempts=1))
 
     async def _record_progress(self, ctx: JobContext, fraction: float, message: str) -> None:
         now: datetime = utcnow()
