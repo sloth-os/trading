@@ -61,6 +61,7 @@ async def _start(ctx: AppContext) -> None:
     ctx.services["llm_meter"] = meter
     ctx.services["llm_providers"] = providers
     ctx.services["ai_llm"] = llm
+    ctx.user_end_hooks.append(llm.cancel_user)
     ctx.services["strategy_builder"] = StrategyBuilder(llm, live_market)
     ctx.services["analyst"] = AnalystService(ctx.db, ctx.jobs, llm, simulator.market_for)
 

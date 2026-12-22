@@ -162,9 +162,9 @@ async def test_concurrent_calls_of_one_user_are_capped(stack: AIStack, alice: in
     stack.factory.script(ScriptStep(text="slow", delay_s=30.0))
     first_call = await stack.llm.begin(alice, "chat")
     first = asyncio.create_task(stack.llm.complete(first_call, _request()))
-    for _ in range(50):
-        await asyncio.sleep(0)
-        if stack.meter.active(alice) == 1:
+    for _ in range(200):
+        await asyncio.sleep(0.005)
+        if stack.factory.clients:  # the first call has its slot and its script
             break
     assert stack.meter.active(alice) == 1
 

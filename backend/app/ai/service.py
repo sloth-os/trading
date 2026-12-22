@@ -17,7 +17,7 @@ import dataclasses
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final
 
 from pydantic import BaseModel
 
@@ -50,6 +50,9 @@ from app.llm.types import (
 __all__ = ["LLMService", "ModelCall"]
 
 log = logging.getLogger(__name__)
+
+#: How long :meth:`LLMService.cancel_user` waits for the cancelled work to store how it ended.
+_CANCEL_WAIT_SECONDS: Final = 5.0
 
 #: What went wrong with a shared provider, for users who may use it but not read its connection.
 _SHARED_FAILURES: dict[LLMErrorKind, str] = {
@@ -135,6 +138,22 @@ class LLMService:
         self._factory = factory
         self._slot_wait = slot_wait_seconds
         self._background_slot_wait = background_slot_wait_seconds
+        #: The tasks that are waiting for a model or for a slot, by user.
+        self._tasks: dict[int, set[asyncio.Task[Any]]] = {}
+
+    async def cancel_user(self, user_id: int) -> None:
+        """Cancel the model work in progress of a user who was disabled or deleted, and wait until it is closed:
+        the agent run, copilot turn, strategy build or analysis around the request ends with it."""
+        tasks = set(self._tasks.get(user_id, ()))
+        for task in tasks:
+            if not task.cancelling():
+                task.cancel()
+        if tasks:
+            _done, slow = await asyncio.wait(tasks, timeout=_CANCEL_WAIT_SECONDS)
+            if slow:
+                log.warning(
+                    "%d model task(s) of user %s are still closing after their cancellation", len(slow), user_id
+                )
 
     async def begin(
         self,
@@ -204,11 +223,29 @@ class LLMService:
         return rows
 
     @contextlib.asynccontextmanager
+    async def _admitted(self, call: ModelCall) -> AsyncIterator[None]:
+        """Hold a concurrency slot in a task that :meth:`cancel_user` can reach."""
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("a model call needs a task")
+        tasks = self._tasks.setdefault(call.user_id, set())
+        tasks.add(task)
+        try:
+            wait = self._background_slot_wait if call.background else self._slot_wait
+            async with self.meter.slot(call.user_id, wait_seconds=wait):
+                # After the registration: a user who is disabled after this look is reached by cancel_user.
+                await self.meter.check_active(call.user_id)
+                yield
+        finally:
+            tasks.discard(task)
+            if not tasks and self._tasks.get(call.user_id) is tasks:
+                del self._tasks[call.user_id]
+
+    @contextlib.asynccontextmanager
     async def _session(self, call: ModelCall) -> AsyncIterator[tuple[LLMClient, _Ledger, QuotaStatus | None]]:
-        """Slot, quota check, client; usage rows and learned flags are written when the block ends."""
-        wait = self._background_slot_wait if call.background else self._slot_wait
+        """Account and quota check, slot, client; usage rows and learned flags are written when the block ends."""
         ledger = _Ledger()
-        async with self.meter.slot(call.user_id, wait_seconds=wait):
+        async with self._admitted(call):
             # After the wait: calls that held the slots meanwhile have used up some of the allowance.
             quota = await self.meter.check_quota(call.user_id) if call.provider.metered else None
             client: LLMClient = self._factory().client_for(

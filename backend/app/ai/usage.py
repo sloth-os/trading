@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 
 from app.core.clock import utcnow
 from app.core.config import Settings
-from app.core.errors import RateLimited
+from app.core.errors import AccountDisabled, RateLimited
 from app.db.models import LLMUsage, User
 from app.db.session import Database
 from app.llm.types import Usage
@@ -183,6 +183,12 @@ class UsageMeter:
 
     # ------------------------------------------------------------------ allowance
 
+    async def check_active(self, user_id: int) -> None:
+        """Raise 403 ``account_disabled`` when the user was disabled or deleted."""
+        async with self._db.read_session() as session:
+            if await session.scalar(select(User.status).where(User.id == user_id)) != "active":
+                raise AccountDisabled()
+
     async def quota(self, user_id: int) -> QuotaStatus:
         """Tokens used today (UTC) on shared system providers against the user's allowance."""
         now = self._clock()
@@ -214,12 +220,16 @@ class UsageMeter:
     # ------------------------------------------------------------------ ledger
 
     async def record(self, records: Sequence[UsageRecord]) -> None:
-        """Write ledger rows (one short transaction; call it after the model answered, never during)."""
+        """Write ledger rows (one short transaction; call it after the model answered, never during). The rows of
+        a user who was deleted meanwhile are dropped, like the user's earlier ones."""
         if not records:
             return
         now = self._clock()
         async with self._db.write_session() as session:
+            users = set(await session.scalars(select(User.id).where(User.id.in_({item.user_id for item in records}))))
             for item in records:
+                if item.user_id not in users:
+                    continue
                 session.add(
                     LLMUsage(
                         ts=now,

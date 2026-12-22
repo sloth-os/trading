@@ -23,9 +23,9 @@ from sqlalchemy import func, select, update
 from app.core.caller import caller_id_var
 from app.core.clock import utcnow
 from app.core.config import Settings
-from app.core.errors import AppError, NotFound, RateLimited, ValidationFailed
+from app.core.errors import AccountDisabled, AppError, NotFound, RateLimited, ValidationFailed
 from app.core.events import Event, EventBus
-from app.db.models import Job
+from app.db.models import Job, User
 from app.db.session import Database
 from app.jobs.procpool import ProcessCanceled, ProcessTimeout
 
@@ -220,11 +220,14 @@ class JobRunner:
         ref_type: str = "",
         ref_id: int | None = None,
     ) -> Job:
-        """Queue a job and return its row (status ``queued``)."""
+        """Queue a job and return its row (status ``queued``). 403 ``account_disabled`` when the user was disabled
+        while the request was under way."""
         if kind not in self._handlers:
             raise ValidationFailed(f"Unknown job kind {kind!r}.", code="unknown_job_kind")
         async with self._db.write_session() as session:
             if user_id is not None:
+                if await session.scalar(select(User.status).where(User.id == user_id)) != "active":
+                    raise AccountDisabled()
                 active = await session.scalar(
                     select(func.count()).select_from(Job).where(Job.user_id == user_id, Job.status.in_(ACTIVE_STATUSES))
                 )

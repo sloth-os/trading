@@ -126,7 +126,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
   }
   const setStatus = async (row: AdminUser, status: 'active' | 'disabled') => {
     if (status === 'disabled') {
-      const ok = await confirm({ title: `Disable ${row.username}?`, description: 'The user is signed out everywhere and cannot sign in. Their agents and bots stop running. Their data is kept.', confirmLabel: 'Disable user', tone: 'danger' })
+      const ok = await confirm({ title: `Disable ${row.username}?`, description: 'The user is signed out everywhere and cannot sign in. Their work in progress is cancelled, and their agents and bots stop running. Their data is kept.', confirmLabel: 'Disable user', tone: 'danger' })
       if (!ok) return
     }
     announce(update.mutateAsync({ id: row.id, changes: { status } }), { onSuccess: () => toast.success(status === 'disabled' ? `${row.username} disabled` : `${row.username} enabled`), onError: (error) => toast.error('Could not change the user', error) })

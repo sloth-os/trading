@@ -570,7 +570,8 @@ export interface paths {
         head?: never;
         /**
          * Update User
-         * @description Change a user's role, status or daily model quota. Disabling a user ends their sessions.
+         * @description Change a user's role, status or daily model quota. Disabling a user ends their sessions and event streams
+         *     and cancels their jobs, agent runs and model requests in progress.
          */
         patch: operations["update_user"];
         trace?: never;

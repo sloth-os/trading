@@ -15848,7 +15848,7 @@
     },
     "/api/v1/admin/users/{user_id}": {
       "patch": {
-        "description": "Change a user's role, status or daily model quota. Disabling a user ends their sessions.",
+        "description": "Change a user's role, status or daily model quota. Disabling a user ends their sessions and event streams\nand cancels their jobs, agent runs and model requests in progress.",
         "operationId": "update_user",
         "parameters": [
           {

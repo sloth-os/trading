@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from app.core.clock import utcnow
+from app.core.errors import NotFound
 from app.db.models import Agent, User
 from app.db.session import Database
 from app.marketdata.api import TradingCalendar
@@ -169,6 +170,8 @@ class AgentAutomation:
         for agent_id in due:
             try:
                 await self._agents.run_to_completion(agent_id, "replay")
+            except NotFound:  # deleted meanwhile, perhaps with its owner
+                continue
             except Exception:
                 log.exception("agent %s failed in world %s", agent_id, ctx.world.id)
 

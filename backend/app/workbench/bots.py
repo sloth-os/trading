@@ -603,12 +603,11 @@ class BotService:
         async with self._lock(deployment_id):
             async with self._db.read_session() as session:
                 row = await session.get(Deployment, deployment_id)
-                owner_status = await session.scalar(select(User.status).where(User.id == row.user_id)) if row else None
             if row is None or row.status != "active":
                 return None
             if not manual and row.last_run_ts is not None and row.last_run_ts >= bar_ts:
                 return None  # a restarted step: this bar was evaluated already
-            if not manual and owner_status != "active":
+            if not manual and not await self._owner_active(row):
                 return None  # disabled since the hook was called, the retry began or the process ended
             started = utcnow()
             failed = False
@@ -639,6 +638,10 @@ class BotService:
                 deployment_id,
             )
         return run
+
+    async def _owner_active(self, row: Deployment) -> bool:
+        async with self._db.read_session() as session:
+            return await session.scalar(select(User.status).where(User.id == row.user_id)) == "active"
 
     async def _record(
         self,
@@ -752,6 +755,8 @@ class BotService:
         portfolio = portfolio_view(loaded.state, book.valuation(loaded.state, marks))
         decision = runner.decide(prepared, index, portfolio, row.state or None)
 
+        if not await self._owner_active(row):
+            return _Outcome("skipped", {}, [], ["The account of the owner was disabled during the evaluation."])
         lines = [f"Bar {day.isoformat()}: equity {portfolio.equity:.2f}, {len(decision.intents)} order intent(s)."]
         lines.extend(decision.notes)
         order_ids: list[int] = []

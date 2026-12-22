@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import update
 
+import app.workbench.bots as bots_module
 from app.core.clock import day_start
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -289,6 +290,21 @@ async def test_nothing_runs_for_a_disabled_user_after_a_restart_or_a_retry(bench
     await asyncio.sleep(0.3)
     for bot in (waiting, missed):
         assert await bench.runs(bot) == [] and await bench.orders(bot) == []
+
+
+async def test_a_bot_whose_owner_is_disabled_during_the_evaluation_orders_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot, prepare = await bench.bot(BASKET, "Basket"), bots_module._prepare
+
+    async def disable_meanwhile(*args: Any) -> Any:
+        async with bench.h.db.write_session() as session:
+            await session.execute(update(User).where(User.id == bench.h.alice).values(status="disabled"))
+        return await prepare(*args)
+
+    monkeypatch.setattr(bots_module, "_prepare", disable_meanwhile)
+    await bench.bots.on_bar(await bench.context(LAST, bot))
+    assert [run.status for run in await bench.runs(bot)] == ["skipped"] and await bench.orders(bot) == []
 
 
 async def test_slow_bots_of_a_replay_world_leave_the_others_their_bar(

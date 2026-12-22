@@ -48,6 +48,15 @@ class Forbidden(AppError):
     code = "forbidden"
 
 
+class AccountDisabled(Forbidden):
+    """Work was about to begin for a user who is disabled, or deleted, by now."""
+
+    code = "account_disabled"
+
+    def __init__(self) -> None:
+        super().__init__("The account was disabled.")
+
+
 class NotFound(AppError):
     status_code = 404
     code = "not_found"

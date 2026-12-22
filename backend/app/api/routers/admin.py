@@ -111,10 +111,11 @@ async def list_users(
 async def update_user(
     user_id: int, body: AdminUserUpdate, admin: AdminUser, ctx: Context, ip: ClientAddress
 ) -> AdminUserOut:
-    """Change a user's role, status or daily model quota. Disabling a user ends their sessions."""
+    """Change a user's role, status or daily model quota. Disabling a user ends their sessions and event streams
+    and cancels their jobs, agent runs and model requests in progress."""
     user = await ctx.identity.admin_update_user(admin.id, user_id, body, ip=ip)
     if user.status == "disabled":
-        await ctx.jobs.cancel_user_jobs(user_id)
+        await ctx.end_user_work(user_id)
     return AdminUserOut.model_validate(user)
 
 

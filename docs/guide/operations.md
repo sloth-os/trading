@@ -20,6 +20,9 @@ Administrators see **Admin** in the navigation: users (role, status, token allow
 change while the server runs), shared model providers, the state of the market-data sources,
 the job queue and the audit log.
 
+Disabling a user signs them out and ends their work in progress at once: jobs, agent runs, copilot answers and
+strategy builds. Their data is kept, their bots and agents rest and go on when you enable the user again.
+
 ## When somebody forgets their password
 
 There is no reset by e-mail: users ask you. Make sure that the request really comes from that user, then:

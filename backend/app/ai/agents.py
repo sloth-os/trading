@@ -48,7 +48,7 @@ from app.ai.tools.portfolio import order_row
 from app.ai.tools.registry import ToolExecutor, tools_for
 from app.core.clock import iso_z, utcnow
 from app.core.config import Settings
-from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
+from app.core.errors import AccountDisabled, AppError, Conflict, NotFound, ValidationFailed
 from app.core.events import Event, EventBus
 from app.db.models import Agent, AgentMemory, AgentRun, Order
 from app.db.session import Database
@@ -934,8 +934,13 @@ class AgentService:
             async with asyncio.timeout(config.budgets.max_seconds + _RUN_GRACE_SECONDS):
                 outcome = await self._perform(row, run, config, record)
         except asyncio.CancelledError:
-            await uninterrupted(self._finish(row, run, _Outcome("canceled", error="The run was cancelled."), record))
+            with contextlib.suppress(NotFound):  # the run was deleted together with its owner
+                await uninterrupted(
+                    self._finish(row, run, _Outcome("canceled", error="The run was cancelled."), record)
+                )
             raise
+        except AccountDisabled as exc:
+            outcome = _Outcome("canceled", error=exc.message)
         except TimeoutError:
             outcome = _Outcome("failed", error=f"The run exceeded its time budget of {config.budgets.max_seconds} s.")
         except AppError as exc:

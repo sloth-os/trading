@@ -44,7 +44,7 @@ A token without `trade` must not cause orders on a detour. These operations answ
 |---|---|
 | 400 | malformed request that is not a field error |
 | 401 | not authenticated (`not_authenticated`, `invalid_credentials`, `session_expired`) |
-| 403 | authenticated but not allowed (`forbidden`, `insufficient_scope`, `token_not_allowed`, `csrf_failed`, `registration_closed`, `account_locked`, `temporary_password_expired`, `password_change_required`) |
+| 403 | authenticated but not allowed (`forbidden`, `insufficient_scope`, `token_not_allowed`, `csrf_failed`, `registration_closed`, `account_locked`, `account_disabled`, `temporary_password_expired`, `password_change_required`) |
 | 404 | not found or not yours |
 | 409 | state conflict or a per-user quota (`world_running`, `automation_active`, `account_limit_reached`, `no_llm_provider`, `already_exists`) |
 | 422 | validation: field errors in `details.fields`, order rejections with the simulator’s `reject_reason` as `code` |
@@ -191,7 +191,7 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | Method & path | Purpose |
 |---|---|
 | `GET /admin/stats` | users, accounts, orders, jobs, model usage |
-| `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas |
+| `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas; disabling a user also cancels what is in progress for them (jobs, agent runs, model requests, event streams) |
 | `POST /admin/users/{id}/reset-password` | replaces a forgotten password by a temporary one: `{temporary_password, expires_at, revoked_sessions, revoked_tokens, closed_streams}`. The password is part of this answer only. The administrator's own account answers `409 cannot_modify_self` |
 | `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations |
 | `GET/PATCH /admin/settings` | registration mode, defaults, limits |

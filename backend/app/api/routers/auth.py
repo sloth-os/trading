@@ -125,7 +125,7 @@ async def update_me(body: ProfileUpdate, principal: CurrentPrincipal, ctx: Conte
 async def delete_me(body: AccountDeletion, principal: CurrentPrincipal, response: Response, ctx: Context) -> None:
     """Delete the account and everything it owns. The current password is required."""
     await ctx.identity.delete_account(principal.user.id, body.password)
-    ctx.jobs.interrupt_user_jobs(principal.user.id)
+    await ctx.end_user_work(principal.user.id)
     _clear_session_cookie(response, ctx)
 
 

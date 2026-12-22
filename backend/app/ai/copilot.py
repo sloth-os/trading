@@ -639,7 +639,10 @@ class ChatTurn:
         return rows
 
     async def _write_closing(self, result: LoopResult | None, end_reason: str, error: str) -> int | None:
-        ids = await self._append(self._result_rows(result, end_reason, error))
+        try:
+            ids = await self._append(self._result_rows(result, end_reason, error))
+        except NotFound:  # deleted together with its owner
+            return None
         return ids[-1] if ids else None
 
     async def _close(self, result: LoopResult | None, end_reason: str, error: str = "") -> int | None:

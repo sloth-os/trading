@@ -10,7 +10,7 @@ dictionary from their start-up hooks. Tests replace any of them with fakes throu
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -80,6 +80,9 @@ class AppContext:
     #: Predicates ``(user_id, event) -> bool`` for broadcast events (those without a recipient) on the
     #: event stream: a broadcast reaches a user only when every filter accepts it.
     broadcast_filters: list[Callable[[int, Event], bool]] = field(default_factory=list)
+    #: Called with the id of a user who was just disabled or deleted (:meth:`end_user_work`); packages add a hook
+    #: that ends what they are doing for the user.
+    user_end_hooks: list[Callable[[int], Awaitable[None]]] = field(default_factory=list)
     #: Feature flags reported by ``GET /meta``; packages add their own.
     features: dict[str, bool] = field(default_factory=dict)
     #: The market data mode in effect (``live``, ``hybrid`` or ``synthetic``); ``auto`` until resolved.
@@ -108,6 +111,18 @@ class AppContext:
             return self.services[name]
         except KeyError:
             raise RuntimeError(f"service {name!r} is not available in this application") from None
+
+    async def end_user_work(self, user_id: int) -> None:
+        """End everything in progress for a user: event streams, jobs and what the packages registered.
+
+        Call it after the user was disabled or deleted in the database. Work that begins later looks at the
+        user's status itself, so nothing slips through in between.
+        """
+        self.bus.end_user(user_id)
+        await self.jobs.cancel_user_jobs(user_id)
+        self.jobs.interrupt_user_jobs(user_id)  # those whose rows went with the user
+        for hook in self.user_end_hooks:
+            await hook(user_id)
 
     def apply_overrides(self, overrides: dict[str, Any]) -> None:
         """Replace context attributes (by attribute name) or generic services (any other name)."""

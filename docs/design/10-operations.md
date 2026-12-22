@@ -141,6 +141,12 @@ is already open ends within a minute, when the server checks its session again.
 
 Jobs that were running when the process stopped are marked failed (or re-queued where safe) at the next start.
 
+When an administrator disables a user, or a user deletes their account, their work in progress ends at once
+(`AppContext.end_user_work`): event streams are closed, jobs, agent runs, copilot turns and strategy builds are
+cancelled and stored as such, and a bot that is just deciding places no order. A request that was still under way
+starts no job and no model call any more (`account_disabled`). Orders that were already working stay in the book. Bots
+and agents keep their settings and go on when the user is enabled again.
+
 ## 5. Observability
 
 * Logs to stdout, optionally JSON (`SQ_LOG_JSON`), with request ids and redaction of key-like values. A record is one line:
