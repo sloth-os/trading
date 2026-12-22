@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import pytest
@@ -23,6 +24,7 @@ from app.marketdata.pacing import (
     Pacer,
     QueueFullError,
     idle_work_var,
+    urgency_var,
 )
 from app.marketdata.providers.base import (
     PRIORITY_BACKFILL,
@@ -129,7 +131,7 @@ async def test_idle_work_lets_everybody_pass_until_somebody_wants_it() -> None:
     assert order == [f"user {number}" for number in range(5)]
     work.wanted = True  # it was there before the others
     await serve(4)
-    assert order[5:] == ["user 5", "ahead", "user 6", "user 7"]
+    assert order[5:] == ["ahead", "user 5", "user 6", "user 7"]
     await asyncio.gather(*tasks)
 
 
@@ -335,6 +337,35 @@ async def test_a_slow_answer_does_not_save_up_a_burst() -> None:
     # A full bucket allows two requests at once, then one every two seconds.
     assert waited[0] == waited[1] == 20.0
     assert all(later - earlier >= 2.0 - 1e-6 for earlier, later in itertools.pairwise(waited[1:]))
+
+
+async def test_a_waiting_request_takes_the_priority_that_its_work_has_by_now() -> None:
+    vt = VirtualTime(auto=False)
+    pacer = make_pacer(vt, GroupLimits(rate=1.0, burst=2))
+    order: list[str] = []
+    urgent = False
+
+    async def tagged(name: str, urgency: Callable[[], str] | None = None) -> None:
+        urgency_var.set(urgency)
+        async with pacer.slot(GROUP, PRIORITY_BACKFILL):
+            order.append(name)
+            pacer.record_success(GROUP)
+
+    tasks = [asyncio.create_task(tagged(f"history {number}")) for number in range(3)]
+    await settle()
+    page = tagged("page", lambda: PRIORITY_INTERACTIVE if urgent else PRIORITY_BACKFILL)
+    tasks.append(asyncio.create_task(page))
+    await settle()
+    served = len(order)
+    assert served < 3
+    vt.advance(0.5)  # the next one in the line sleeps until its token arrives
+    await settle()
+    urgent = True
+    for _ in range(4):
+        vt.advance(1.0)
+        await settle()
+    assert order[served] == "page" and sorted(order) == ["history 0", "history 1", "history 2", "page"]
+    await asyncio.gather(*tasks)
 
 
 async def test_priority_holds_while_the_connection_is_busy() -> None:

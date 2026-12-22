@@ -108,6 +108,11 @@ class MarketData(Protocol):
         this by itself; code that acts on :attr:`mode` calls it first."""
         ...
 
+    def answering(self, symbol: str | None = None) -> bool:
+        """Whether a source of prices for ``symbol`` (without one: for US stocks) answered when it was last asked,
+        or none has been asked yet. While it is false, prices keep their last value. Never performs I/O."""
+        ...
+
     async def start(self) -> None:
         """Starts background work (quote poller, refresh jobs, self-test) and does not wait for any source.
         Idempotent."""

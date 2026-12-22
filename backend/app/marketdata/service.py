@@ -13,10 +13,11 @@
 * the **quote cache** in memory with batched refreshes, a watch registry (hot and warm symbols with
   expiring interest), a poller task and snapshots flushed to the database in batches;
 * **mode resolution**: ``synthetic`` (the generator serves every symbol), ``live`` (never generated data
-  for real symbols), ``hybrid`` (generated data as the labelled last resort) and ``auto`` (a start-up
-  self-test picks ``live`` or ``synthetic``; the start does not wait for it, whoever needs data does).
-  Instruments of asset class ``synthetic`` are served by the
-  generator in every mode.
+  for real symbols), ``hybrid`` (generated data as the labelled last resort) and ``auto`` (``live`` or
+  ``synthetic``: see :mod:`app.marketdata.mode`; the start does not wait for the sources, whoever needs data
+  does). Instruments of asset class ``synthetic`` are served by the generator in every mode;
+* **asking again**: while the sources do not answer, or ``auto`` has settled for generated data, they are asked
+  again in the background with growing pauses.
 
 Network I/O always happens outside database transactions: data is fetched first and stored afterwards.
 """
@@ -48,6 +49,16 @@ from app.db.session import Database
 from app.marketdata import synthetic
 from app.marketdata.api import QuoteListener, TradingCalendar
 from app.marketdata.calendar import get_calendar
+from app.marketdata.mode import (
+    GENERATED,
+    MODE_AUTO,
+    MODE_HYBRID,
+    MODE_LIVE,
+    MODE_SYNTHETIC,
+    Decision,
+    KindsInUse,
+    decide,
+)
 from app.marketdata.pacing import (
     CircuitOpenError,
     FairQueue,
@@ -55,6 +66,7 @@ from app.marketdata.pacing import (
     Pacer,
     QueueFullError,
     idle_work_var,
+    urgency_var,
 )
 from app.marketdata.providers.base import (
     BASIS_RAW,
@@ -104,11 +116,6 @@ from app.marketdata.types import (
 logger = logging.getLogger(__name__)
 
 SYNTHETIC: Final = "synthetic"
-MODE_AUTO: Final = "auto"
-MODE_LIVE: Final = "live"
-MODE_HYBRID: Final = "hybrid"
-MODE_SYNTHETIC: Final = "synthetic"
-
 TIER_HOT: Final = "hot"
 TIER_WARM: Final = "warm"
 
@@ -131,6 +138,11 @@ MIN_SPLIT_CHANGE: Final = 0.03
 MAX_DISCOVERIES: Final = 200
 
 SplitListener = Callable[[ActionData], Awaitable[None] | None]
+#: ``await rule(answered, apply)`` calls ``apply`` with the decision of :func:`app.marketdata.mode.decide`, or not at
+#: all while there is none. Whoever knows the accounts supplies it and keeps them from changing meanwhile.
+ModeRule = Callable[[bool | None, Callable[[Decision], None]], Awaitable[None]]
+#: Called when the mode has changed at run time, or real prices have become available or unavailable.
+ModeListener = Callable[[], Awaitable[None]]
 
 _DAY: Final = timedelta(days=1)
 _UNKNOWN_SYMBOL_TTL: Final = 24 * 3600.0
@@ -185,6 +197,8 @@ _BATCH_BACKOFF_TTL: Final = 3600.0
 _MAX_SINGLE_QUOTES: Final = 3
 #: Without a quote and a history by then ``auto`` means generated data.
 _SELF_TEST_TIMEOUT: Final = 8.0
+#: Pause before the sources are asked again, and its upper limit; it doubles with every attempt.
+_ASK_AGAIN: Final = (30.0, 1800.0)
 _CALENDAR_WARNING_DAYS: Final = 60
 _BARS_MANY_CONCURRENCY: Final = 8
 _MAX_ERROR_TEXT: Final = 300
@@ -524,6 +538,7 @@ class MarketDataService:
         fetcher: _Closable | None = None,
         unavailable: Mapping[str, str] | None = None,
         self_test_timeout: float = _SELF_TEST_TIMEOUT,
+        ask_again: tuple[float, float] = _ASK_AGAIN,
     ) -> None:
         self._settings = settings
         self._store = MarketStore(db)
@@ -547,6 +562,14 @@ class MarketDataService:
         self._configured_mode: str = settings.market_data_mode
         self._mode: str | None = None if self._configured_mode == MODE_AUTO else self._configured_mode
         self._mode_reason = "self-test pending" if self._mode is None else "configured"
+        self._mode_rule: ModeRule = self._decide_alone
+        self._mode_listeners: list[ModeListener] = []
+        self._ask_again = ask_again
+        self._real_prices_available = False
+        #: What :meth:`preload` was asked for; loaded once more when the mode changes.
+        self._ahead: list[str] = []
+        #: Hybrid mode: the kind of the prices of the symbols that accounts hold (see :meth:`hold_kinds`).
+        self._held_kinds: dict[str, str] = {}
 
         self._instruments: dict[str, InstrumentRef] = {}
         self._by_id: dict[int, InstrumentRef] = {}
@@ -758,6 +781,52 @@ class MarketDataService:
         """Why the effective mode is what it is (for the status page banner)."""
         return self._mode_reason
 
+    @property
+    def real_prices_available(self) -> bool:
+        """``auto`` serves generated prices although the sources answered when they were last asked."""
+        return self._real_prices_available
+
+    def set_mode_rule(self, rule: ModeRule) -> None:
+        """Let the accounts take part in the decision of ``auto``. Call it before :meth:`start`."""
+        self._mode_rule = rule
+
+    def add_mode_listener(self, listener: ModeListener) -> None:
+        self._mode_listeners.append(listener)
+
+    async def _decide_alone(self, answered: bool | None, apply: Callable[[Decision], None]) -> None:
+        decision = decide(self._configured_mode, KindsInUse(), answered=answered)
+        if decision is not None:
+            apply(decision)
+
+    def _apply(self, decision: Decision) -> None:
+        self._set_mode(decision.mode)
+        self._mode_reason = decision.reason
+
+    async def use_real_prices(self) -> bool:
+        """Repeat the decision after an administrator has chosen real prices. Returns whether the mode changed."""
+        return await self._decide_again(None)
+
+    async def _decide_again(self, answered: bool | None) -> bool:
+        before = self._mode
+        await self._mode_rule(answered, self._apply)
+        if self._mode == before:
+            return False
+        logger.info("market data mode changed from %s to %s (%s)", before, self.mode, self._mode_reason)
+        self._real_prices_available = False
+        await self._warm_quotes()
+        if self._settings.market_poller_enabled:
+            self._spawn(self._seed_quietly(), "marketdata:universe")
+        self.preload(self._ahead)
+        await self._tell_mode()
+        return True
+
+    async def _tell_mode(self) -> None:
+        for listener in list(self._mode_listeners):
+            try:
+                await listener()
+            except Exception:
+                logger.exception("a listener to the market data mode failed")
+
     async def ready(self) -> str:
         if self._mode is None:
             await self._single(("self-test",), self._connect)
@@ -776,32 +845,62 @@ class MarketDataService:
             return
         self._mode = mode
         # Data of the wrong kind must not survive a mode change.
+        self._drop_unfit_quotes()
+        for cache in (
+            self._instruments,
+            self._by_id,
+            self._reference_checked,
+            self._unknown,
+            self._listings,
+            self._search_cache,
+            self._intraday_cache,
+            self._newest,
+            self._news_checked,
+            self._bar_retry,
+            self._unquoted,
+            self._prev_close,
+        ):
+            cache.clear()
+        self._rates_valid_until = None
+
+    def _drop_unfit_quotes(self) -> None:
         self._quotes = {
             symbol: quote for symbol, quote in self._quotes.items() if self._kind_fits(symbol, quote.source)
         }
-        self._unknown.clear()
-        self._search_cache.clear()
-        self._intraday_cache.clear()
-        self._newest.clear()
-        self._prev_close.clear()
+        self._dirty = {key: quote for key, quote in self._dirty.items() if self._kind_fits(quote.symbol, quote.source)}
+
+    def hold_kinds(self, kinds: Mapping[str, str]) -> None:
+        """Hybrid mode: from now on the prices of these symbols are of the given kind (``real`` or ``generated``),
+        because accounts hold them. Every other symbol is served by whatever source has it."""
+        self._held_kinds = dict(kinds)
+        self._drop_unfit_quotes()
+
+    def _mode_for(self, symbol: str) -> str:
+        """The mode that decides on the sources of ``symbol``."""
+        if is_synthetic_symbol(symbol):
+            return MODE_SYNTHETIC
+        if self.mode == MODE_HYBRID and symbol in self._held_kinds:
+            return MODE_SYNTHETIC if self._held_kinds[symbol] == GENERATED else MODE_LIVE
+        return self.mode
 
     def _kind_fits(self, symbol: str, source: str) -> bool:
         """Whether data from ``source`` may be served for ``symbol`` in the current mode."""
-        generated = source == SYNTHETIC
-        if is_synthetic_symbol(symbol) or self.mode == MODE_SYNTHETIC:
-            return generated
-        if self.mode == MODE_LIVE:
-            return not generated
-        return True
+        mode = self._mode_for(symbol)
+        return mode not in (MODE_SYNTHETIC, MODE_LIVE) or (source == SYNTHETIC) == (mode == MODE_SYNTHETIC)
 
     def _wants_synthetic(self, instrument: InstrumentRef) -> bool:
-        return instrument.is_synthetic or self.mode == MODE_SYNTHETIC
+        return instrument.is_synthetic or self._mode_for(instrument.symbol) == MODE_SYNTHETIC
+
+    def answering(self, symbol: str | None = None) -> bool:
+        instrument = _PROBES[0] if symbol is None else self._instruments.get(symbol)
+        chain = self._chain(Capability.QUOTES, instrument, symbol=symbol)
+        return not chain or any(self._is_answering(provider.name) for provider in chain)
 
     def _source_filter(self, instrument: InstrumentRef) -> bool | None:
         """``True``: only generated records, ``False``: only real ones, ``None``: both (hybrid)."""
         if self._wants_synthetic(instrument):
             return True
-        return False if self.mode == MODE_LIVE else None
+        return False if self._mode_for(instrument.symbol) == MODE_LIVE else None
 
     def _chain(
         self,
@@ -815,15 +914,18 @@ class MarketDataService:
         With ``instrument`` the chain is filtered by asset class and :meth:`provider_symbol`; with a
         bare canonical ``symbol`` (first-use lookup) by the asset class the symbol suggests.
         """
+        mode = self.mode
         if instrument is not None:
+            mode = self._mode_for(instrument.symbol)
             synthetic_only = self._wants_synthetic(instrument)
             classes = {instrument.asset_class}
         elif symbol is not None:
-            synthetic_only = is_synthetic_symbol(symbol) or self.mode == MODE_SYNTHETIC
+            mode = self._mode_for(symbol)
+            synthetic_only = mode == MODE_SYNTHETIC
             guessed = guess_asset_class(symbol)
             classes = {"equity", "etf"} if guessed in ("equity", "etf") else {guessed}
         else:
-            synthetic_only = self.mode == MODE_SYNTHETIC
+            synthetic_only = mode == MODE_SYNTHETIC
             classes = set()
         real: list[MarketDataProvider] = []
         generated: list[MarketDataProvider] = []
@@ -831,7 +933,7 @@ class MarketDataService:
             if capability not in provider.capabilities:
                 continue
             is_generator = provider.name == SYNTHETIC
-            if synthetic_only != is_generator and (synthetic_only or self.mode == MODE_LIVE):
+            if synthetic_only != is_generator and (synthetic_only or mode == MODE_LIVE):
                 continue
             if classes and not classes & provider.asset_classes:
                 continue
@@ -853,12 +955,24 @@ class MarketDataService:
         return self._stats_for(provider_name).silent_since is None and self._cooldown(provider_name)[0] is None
 
     async def self_test(self) -> str:
+        """Asks the real sources (:meth:`_ask_sources`) and, in ``auto`` mode, decides the effective mode with what
+        they said. Returns the effective mode."""
+        passed, found = await self._ask_sources()
+        if self._configured_mode == MODE_AUTO:
+            await self._mode_rule(passed, self._apply)
+            self._mode_reason = found if self._mode_reason.startswith("self-test") else self._mode_reason
+            logger.info("market data mode auto resolved to %s (%s)", self.mode, self._mode_reason)
+        else:
+            self._mode_reason = f"configured; {found}"
+        return self.mode
+
+    async def _ask_sources(self) -> tuple[bool, str]:
         """Probes the real sources once, all at the same time: a batch quote and a few daily bars of
         well-known symbols.
 
-        In ``auto`` mode the result decides the effective mode: ``live`` as soon as one source has answered
-        with quotes and one with a history, otherwise ``synthetic``, at the latest after the time limit. A
-        source that has not answered by then counts as silent. Returns the effective mode.
+        Passed as soon as one source has answered with quotes and one with a history, failed at the latest after
+        the time limit. A source that has not answered by then counts as silent. Returns the result and a sentence
+        about it.
         """
         real = [provider for provider in self._providers if provider.name != SYNTHETIC]
         quotes = {provider.name: self._spawn(self._probe_quotes(provider), "marketdata:probe") for provider in real}
@@ -885,19 +999,34 @@ class MarketDataService:
                 # Its late answer takes this back.
                 self._stats_for(provider.name).silent_since = self._now()
         if quote_source and history_source:
-            reason = f"self-test passed: quotes from {quote_source}, history from {history_source}"
-        else:
-            missing = " and ".join(
-                name for name, source in (("quote", quote_source), ("history", history_source)) if not source
-            )
-            reason = f"self-test failed: no {missing} source answered"
-        if self._configured_mode == MODE_AUTO:
-            self._set_mode(MODE_LIVE if quote_source and history_source else MODE_SYNTHETIC)
-            self._mode_reason = reason
-            logger.info("market data mode auto resolved to %s (%s)", self.mode, reason)
-        else:
-            self._mode_reason = f"configured; {reason}"
-        return self.mode
+            return True, f"self-test passed: quotes from {quote_source}, history from {history_source}"
+        missing = " and ".join(
+            name for name, source in (("quote", quote_source), ("history", history_source)) if not source
+        )
+        return False, f"self-test failed: no {missing} source answered"
+
+    async def _keep_asking(self) -> None:
+        """Asks the sources again while they do not answer, and while ``auto`` serves generated prices."""
+        first, longest = self._ask_again
+        pause = first
+        while True:
+            await asyncio.sleep(pause * random.uniform(0.9, 1.1))  # noqa: S311 - jitter, not a secret
+            settled_for_generated = self._configured_mode == MODE_AUTO and self._mode == MODE_SYNTHETIC
+            if self._mode is None or (self._mode == MODE_SYNTHETIC and not settled_for_generated):
+                continue
+            if not settled_for_generated and self.answering():
+                pause = first
+                continue
+            pause = min(pause * 2, longest)
+            try:
+                answered, _ = await self._ask_sources()
+                if settled_for_generated and not (answered and await self._decide_again(True)):
+                    changed = answered != self._real_prices_available
+                    self._real_prices_available = answered
+                    if changed:
+                        await self._tell_mode()
+            except Exception:
+                logger.exception("asking the market data sources again failed")
 
     async def _probe_quotes(self, provider: MarketDataProvider) -> str:
         """The name of the source when it has prices for the probes, otherwise empty."""
@@ -941,9 +1070,13 @@ class MarketDataService:
             stats.last_error = record.last_error
         self._warn_about_calendar_data()
         if self._mode is None:
+            await self._mode_rule(None, self._apply)
+        if self._mode is None:
             self._spawn(self.ready(), "marketdata:connect")
         else:
             await self._warm_quotes()
+        if self._configured_mode != MODE_SYNTHETIC:
+            self._spawn(self._keep_asking(), "marketdata:ask-again")
         if self._settings.market_poller_enabled:
             self._poller = asyncio.create_task(self._poll_loop(), name="marketdata:poller")
             self._spawn(self._seed_quietly(), "marketdata:universe")
@@ -984,7 +1117,7 @@ class MarketDataService:
         delayed = {provider.name: provider.delayed for provider in self._providers}
         for quote in await self._store.read_quote_snapshots():
             # A generated last resort (hybrid mode) is made anew when it is still needed.
-            stand_in = quote.source == SYNTHETIC and self.mode == MODE_HYBRID and not is_synthetic_symbol(quote.symbol)
+            stand_in = quote.source == SYNTHETIC and self._mode_for(quote.symbol) == MODE_HYBRID
             if quote.symbol not in self._quotes and self._kind_fits(quote.symbol, quote.source) and not stand_in:
                 self._quotes[quote.symbol] = replace(quote, delayed=delayed.get(quote.source, True))
 
@@ -1556,6 +1689,21 @@ class MarketDataService:
         def priority() -> str:
             return PRIORITY_INTERACTIVE if self._charted.has(instrument.id) else PRIORITY_BACKFILL
 
+        # A chart that joins while a request of these steps waits for its turn makes that one urgent, too.
+        token = urgency_var.set(priority)
+        try:
+            await self._newest_steps(instrument, provider, start, end, priority)
+        finally:
+            urgency_var.reset(token)
+
+    async def _newest_steps(
+        self,
+        instrument: InstrumentRef,
+        provider: MarketDataProvider,
+        start: date,
+        end: date,
+        priority: Callable[[], str],
+    ) -> None:
         raw = await provider.newest_bars(instrument, start, end, priority=priority())
         if raw is None:
             return
@@ -1892,7 +2040,9 @@ class MarketDataService:
             return cached
         if not allow_fetch:
             return BarData(symbol=instrument.symbol, timeframe="1m")
-        return await self._single(("intraday", *key), lambda: self._fetch_intraday(instrument, day))
+        bars = await self._single(("intraday", *key), lambda: self._fetch_intraday(instrument, day))
+        fits = bars.is_empty or self._kind_fits(instrument.symbol, bars.source)
+        return bars if fits else BarData(symbol=instrument.symbol, timeframe="1m")
 
     async def _fetch_intraday(self, instrument: InstrumentRef, day: date | None) -> BarData:
         now = self._now()
@@ -1911,6 +2061,8 @@ class MarketDataService:
         )
         bars = answer.value if answer.value is not None else BarData(symbol=instrument.symbol, timeframe="1m")
         past = day is not None and day < now.date() and not bars.is_empty
+        if not bars.is_empty and not self._kind_fits(instrument.symbol, bars.source):
+            return bars  # asked for before the mode changed
         self._intraday_cache.put((instrument.id, day), bars, _INTRADAY_PAST_TTL if past else _INTRADAY_TTL)
         return bars
 
@@ -1961,7 +2113,7 @@ class MarketDataService:
         """The chain for present prices. Next to real bars or after a real quote generated prices would be on
         a different level: the generator is left out then."""
         chain = self._chain(capability, instrument)
-        if self.mode != MODE_HYBRID or self._wants_synthetic(instrument):
+        if self._mode_for(instrument.symbol) != MODE_HYBRID:
             return chain
         series = await self._series_of(instrument)
         quote = self._quotes.get(instrument.symbol)
@@ -2206,6 +2358,8 @@ class MarketDataService:
         updated: list[QuoteData] = []
         for instrument, fresh in accepted:
             quote = fresh
+            if not self._kind_fits(instrument.symbol, quote.source):
+                continue  # asked for before the mode changed
             if self._is_misplaced(instrument, quote, await self._series_of(instrument)):
                 continue  # the real bars arrived while the sources of real quotes were being asked
             if quote.prev_close is None:
@@ -2304,6 +2458,7 @@ class MarketDataService:
             with contextlib.suppress(ValueError):
                 canonical.append(normalize_symbol(symbol))
         wanted = [symbol for symbol in dict.fromkeys(canonical) if not is_synthetic_symbol(symbol)]
+        self._ahead = list(dict.fromkeys([*self._ahead, *wanted]))
         if not wanted or self.mode == MODE_SYNTHETIC or not self._settings.market_poller_enabled:
             return  # while connecting the decision is waited for in the background
         self._preloading.update(wanted)

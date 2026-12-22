@@ -7,7 +7,8 @@ Every upstream host belongs to a *host group* (usually the host name). Per group
   takes a token while the bucket is at least half full, so bulk downloads never drain the budget of
   user-facing work. After three requests in a row that overtook one of a lower priority, the oldest of
   those goes first, so a flood of user requests cannot stop the poller. Work under an :class:`IdleWork`
-  nobody waits for (loading data ahead) goes after all of them and has no such right;
+  nobody waits for (loading data ahead) goes after all of them and has no such right. A request whose
+  work becomes more urgent while it waits (a chart joins a download) takes the better priority at once;
 * a concurrency limit (plus one global limit across all groups). A token is taken only when the request
   can go out: requests that queue behind a slow answer do not leave as a burst afterwards;
 * a circuit breaker: rate limiting opens it at once (``Retry-After`` wins, otherwise an exponential
@@ -70,6 +71,9 @@ class IdleWork:
 
 #: The idle work the current task belongs to; tasks inherit it from the task that starts them.
 idle_work_var: Final[ContextVar[IdleWork | None]] = ContextVar("idle_work", default=None)
+#: The priority that the requests of the current task have by now. A request that waits for its turn takes it when it
+#: is more urgent than the one it was sent with.
+urgency_var: Final[ContextVar[Callable[[], str] | None]] = ContextVar("urgency", default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,14 +166,30 @@ class GroupSnapshot:
     last_error: str
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _Waiter:
+    """A request that waits for its turn. Its rank may improve while it waits."""
+
+    number: int
+    priority: str
+    work: IdleWork | None
+    urgency: Callable[[], str] | None
+
+    @property
+    def rank(self) -> int:
+        if self.work is not None and not self.work.wanted:
+            return _IDLE_RANK
+        rank = _PRIORITY_RANK[self.priority]
+        return rank if self.urgency is None else min(rank, _PRIORITY_RANK[self.urgency()])
+
+
 @dataclass(slots=True)
 class _Group:
     name: str
     limits: GroupLimits
     tokens: float
     refilled_at: float
-    #: Tickets ``(priority rank, arrival number)`` of requests waiting for their turn.
-    waiters: list[tuple[int, int]] = field(default_factory=list)
+    waiters: list[_Waiter] = field(default_factory=list)
     #: Consecutive admissions that overtook a waiting request of a lower priority.
     overtaking: int = 0
     #: Set whenever a request leaves the queue or finishes, then replaced.
@@ -308,13 +328,14 @@ class Pacer:
         state.refilled_at = now
 
     @staticmethod
-    def _head(state: _Group) -> tuple[int, int]:
+    def _head(state: _Group) -> _Waiter:
         """The waiting request whose turn it is."""
-        first = min(state.waiters)
+        ranks = {waiter: waiter.rank for waiter in state.waiters}
+        first = min(state.waiters, key=lambda waiter: (ranks[waiter], waiter.number))
         if state.overtaking >= _MAX_OVERTAKING:
-            overtaken = [ticket for ticket in state.waiters if first[0] < ticket[0] < _IDLE_RANK]
+            overtaken = [waiter for waiter, rank in ranks.items() if ranks[first] < rank < _IDLE_RANK]
             if overtaken:
-                return min(overtaken, key=lambda ticket: ticket[1])
+                return min(overtaken, key=lambda waiter: waiter.number)
         return first
 
     @staticmethod
@@ -327,34 +348,33 @@ class Pacer:
 
         Raises :class:`CircuitOpenError` when the circuit opens in the meantime.
         """
-        work = idle_work_var.get()
-        idle = work is not None and not work.wanted
-        ticket = (_IDLE_RANK if idle else _PRIORITY_RANK[priority], next(self._tickets))
-        # A backfill request needs the bucket at least half full (and at least one whole token).
-        needed = max(1.0, state.limits.burst / 2) if idle or priority == PRIORITY_BACKFILL else 1.0
-        state.waiters.append(ticket)
+        waiter = _Waiter(next(self._tickets), priority, idle_work_var.get(), urgency_var.get())
+        state.waiters.append(waiter)
         try:
             while True:
                 self._check(state)
-                if work is not None and work.wanted and ticket[0] == _IDLE_RANK:
-                    state.waiters.remove(ticket)
-                    ticket = (_PRIORITY_RANK[PRIORITY_BACKFILL], ticket[1])
-                    state.waiters.append(ticket)
-                if self._head(state) != ticket or state.in_flight >= state.limits.concurrency:
+                if self._head(state) is not waiter or state.in_flight >= state.limits.concurrency:
                     await state.turn.wait()
                     continue
                 self._refill(state)
+                rank = waiter.rank
+                # A backfill request needs the bucket at least half full (and at least one whole token).
+                backfill = rank >= _PRIORITY_RANK[PRIORITY_BACKFILL]
+                needed = max(1.0, state.limits.burst / 2) if backfill else 1.0
                 if state.tokens + _TOKEN_EPSILON >= needed:
                     state.tokens = max(0.0, state.tokens - 1.0)
                     state.in_flight += 1
-                    overtook = ticket == min(state.waiters) and any(
-                        ticket[0] < other[0] < _IDLE_RANK for other in state.waiters
+                    others = [other.rank for other in state.waiters if other is not waiter]
+                    overtook = all(rank <= other for other in others) and any(
+                        rank < other < _IDLE_RANK for other in others
                     )
                     state.overtaking = state.overtaking + 1 if overtook else 0
                     return
                 await self._sleep(max(_MIN_WAIT_SECONDS, (needed - state.tokens) / state.limits.rate))
+                if self._head(state) is not waiter:
+                    self._wake(state)  # another request has become more urgent meanwhile and waits for a sign
         finally:
-            state.waiters.remove(ticket)
+            state.waiters.remove(waiter)
             self._wake(state)
 
     # ------------------------------------------------------------------ outcomes

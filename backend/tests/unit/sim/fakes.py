@@ -70,12 +70,15 @@ class FakeMarketData:
         self._upstream: dict[str, dict[str, Any]] = {}
         self._quotes: dict[str, QuoteData] = {}
         self._split_listeners: list[Callable[[ActionData], Any]] = []
+        self.mode = "synthetic"
         self.profiles: dict[str, dict[str, Any]] = {}
         self.news_source = True
         self.statements: dict[str, dict[str, Any]] = {}
         self.watched: dict[str, str] = {}
         #: While True the upstream is unreachable: ``quotes`` only returns what is cached.
         self.frozen = False
+        #: What the facade says about its sources (``frozen`` alone is a source nobody has noticed to be silent).
+        self.sources_answer = True
         self.quote_calls: list[tuple[tuple[str, ...], float | None]] = []
 
     # ------------------------------------------------------------------ scripting
@@ -150,12 +153,11 @@ class FakeMarketData:
 
     # ------------------------------------------------------------------ MarketData protocol
 
-    @property
-    def mode(self) -> str:
-        return "synthetic"
-
     async def ready(self) -> str:
         return self.mode
+
+    def answering(self, symbol: str | None = None) -> bool:
+        return self.sources_answer
 
     async def start(self) -> None:
         return None

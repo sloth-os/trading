@@ -15,6 +15,7 @@ from app.core.caller import caller_id_var
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import Database
+from app.marketdata.pacing import urgency_var
 from app.marketdata.providers.base import (
     BASIS_RAW,
     PRIORITY_BACKFILL,
@@ -140,7 +141,8 @@ async def test_without_any_answer_the_limit_decides(clock: FakeClock, build: Bui
         assert await service.ready() == "synthetic"
     assert "no quote and history source answered" in service.mode_reason
     assert (await service.quotes(["AAPL"]))["AAPL"].source == "synthetic"
-    # A late answer does not turn generated accounts into real ones: the decision stands until the next start.
+    # A late answer does not change the mode by itself; the sources are asked again after a pause (see
+    # test_marketdata_mode.py).
     assert silent.gate is not None
     silent.gate.set()
     await settle(50)
@@ -279,6 +281,29 @@ async def test_a_chart_shows_the_newest_page_then_the_checked_one_then_everythin
     assert dict(paged.log)["newest splits"] == PRIORITY_INTERACTIVE
     assert dict(paged.log)["older"] == PRIORITY_BACKFILL
     assert not service._newest.has((await service.resolve("AAPL")).id)
+
+
+async def test_a_chart_that_joins_a_queued_download_makes_its_request_urgent(clock: FakeClock, build: Build) -> None:
+    """The first request of a download asks for its priority again while it waits for its turn."""
+    seen: list[str] = []
+
+    class Queued(Paged):
+        async def _step(self, name: str, priority: str) -> None:
+            await super()._step(name, priority)
+            urgency = urgency_var.get()
+            seen.append("none" if urgency is None else urgency())
+
+    paged = Queued(clock)
+    service = build([paged], mode="live")
+    valuation = asyncio.create_task(service.bars("AAPL"))
+    await wait_until(lambda: len(paged.log) == 1)
+    assert paged.log[0] == ("newest", PRIORITY_BACKFILL)  # it waits in the queue as background work ...
+    chart = asyncio.create_task(service.chart_bars("AAPL", limit=60))
+    await wait_until(lambda: len(service._newest_arrivals) == 1)
+    paged.let(*paged.steps)
+    await asyncio.gather(valuation, chart)
+    assert seen[:2] == [PRIORITY_INTERACTIVE, PRIORITY_INTERACTIVE]  # ... until somebody looks at the chart
+    assert seen[2:] == ["none", "none"]  # the older history can wait
 
 
 async def test_without_a_chart_the_newest_page_is_not_urgent(clock: FakeClock, build: Build) -> None:
