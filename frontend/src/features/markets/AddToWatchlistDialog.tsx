@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from 'react'
 
 import { errorMessage } from '@/lib/api'
+import { announce } from '@/lib/mutations'
 import { Button, Callout, Dialog, Field, Input, Select, useToast } from '@/ui'
 
 import { useWatchlistMutations, useWatchlists } from './api'
@@ -20,15 +21,8 @@ export function AddToWatchlistDialog({ symbols, onClose }: { symbols: readonly s
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    addSymbols.mutate(
-      { target: target === NEW_LIST ? { name: name.trim() } : { id: Number(target) }, symbols },
-      {
-        onSuccess: (list) => {
-          toast.success(`${what} added to ${list.name}`)
-          onClose()
-        },
-      },
-    )
+    const addition = { target: target === NEW_LIST ? { name: name.trim() } : { id: Number(target) }, symbols }
+    announce(addSymbols.mutateAsync(addition, { onSuccess: onClose }), { onSuccess: (list) => toast.success(`${what} added to ${list.name}`) })
   }
 
   return (

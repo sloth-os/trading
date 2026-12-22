@@ -12020,6 +12020,28 @@
         "title": "WatchlistItemOut",
         "type": "object"
       },
+      "WatchlistItemsIn": {
+        "additionalProperties": false,
+        "description": "Symbols to add to a watchlist.",
+        "properties": {
+          "symbols": {
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Symbols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "symbols"
+        ],
+        "title": "WatchlistItemsIn",
+        "type": "object"
+      },
       "WatchlistOut": {
         "properties": {
           "created_at": {
@@ -21352,6 +21374,69 @@
           }
         },
         "summary": "Update Watchlist",
+        "tags": [
+          "watchlists"
+        ]
+      }
+    },
+    "/api/v1/watchlists/{watchlist_id}/items": {
+      "post": {
+        "description": "Add symbols at the end of the list, keeping whatever it holds by then. Symbols already listed stay where\nthey are. When the list would get too long, nothing is added (409 `watchlist_full`).",
+        "operationId": "add_watchlist_items",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "watchlist_id",
+            "required": true,
+            "schema": {
+              "title": "Watchlist Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchlistItemsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Add Watchlist Items",
         "tags": [
           "watchlists"
         ]

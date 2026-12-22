@@ -15,7 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Context, rate_limit_user, require_scope
 from app.api.schemas.common import Message, Page
-from app.api.schemas.market import WatchlistCreateIn, WatchlistItemOut, WatchlistOut, WatchlistUpdateIn
+from app.api.schemas.market import (
+    WatchlistCreateIn,
+    WatchlistItemOut,
+    WatchlistItemsIn,
+    WatchlistOut,
+    WatchlistUpdateIn,
+)
 from app.api.state import AppContext
 from app.core.errors import Conflict, NotFound, ServiceUnavailable, ValidationFailed
 from app.db.models import Instrument, User, Watchlist, WatchlistItem
@@ -121,6 +127,23 @@ async def _read(session: AsyncSession, user_id: int, watchlist_id: int | None = 
     ]
 
 
+async def _append(session: AsyncSession, watchlist_id: int, instruments: Sequence[InstrumentRef]) -> None:
+    """Put the instruments the list does not hold yet at its end; all of them or, when it gets full, none."""
+    await session.get(Watchlist, watchlist_id, with_for_update=True)  # one addition at a time (PostgreSQL)
+    held = {
+        item.instrument_id: item.position
+        for item in await session.scalars(select(WatchlistItem).where(WatchlistItem.watchlist_id == watchlist_id))
+    }
+    added = [ref for ref in instruments if ref.id not in held]
+    if len(held) + len(added) > MAX_ITEMS:
+        raise Conflict(f"A watchlist holds at most {MAX_ITEMS} symbols.", code="watchlist_full")
+    start = max(held.values(), default=-1) + 1
+    session.add_all(
+        WatchlistItem(watchlist_id=watchlist_id, instrument_id=ref.id, position=start + offset)
+        for offset, ref in enumerate(added)
+    )
+
+
 async def _one(ctx: AppContext, user_id: int, watchlist_id: int) -> WatchlistOut:
     async with ctx.db.read_session() as session:
         found = await _read(session, user_id, watchlist_id)
@@ -221,6 +244,21 @@ async def delete_watchlist(watchlist_id: int, user: Annotated[User, require_scop
     return Message()
 
 
+@router.post("/{watchlist_id}/items", response_model=WatchlistOut, dependencies=[Depends(rate_limit_user("write"))])
+async def add_watchlist_items(
+    watchlist_id: int, body: WatchlistItemsIn, user: Annotated[User, require_scope("trade")], ctx: Context
+) -> WatchlistOut:
+    """Add symbols at the end of the list, keeping whatever it holds by then. Symbols already listed stay where
+    they are. When the list would get too long, nothing is added (409 `watchlist_full`)."""
+    async with ctx.db.read_session() as session:
+        await _owned(session, user.id, watchlist_id)
+    instruments = await _resolve_all(ctx, body.symbols)
+    async with ctx.db.write_session() as session:
+        await _owned(session, user.id, watchlist_id)
+        await _append(session, watchlist_id, instruments)
+    return await _one(ctx, user.id, watchlist_id)
+
+
 @router.put("/{watchlist_id}/items/{symbol}", response_model=WatchlistOut)
 async def add_watchlist_item(
     watchlist_id: int, symbol: str, user: Annotated[User, require_scope("trade")], ctx: Context
@@ -231,21 +269,7 @@ async def add_watchlist_item(
     instrument = (await _resolve_all(ctx, [symbol[:64]]))[0]
     async with ctx.db.write_session() as session:
         await _owned(session, user.id, watchlist_id)
-        if await session.get(WatchlistItem, (watchlist_id, instrument.id)) is None:
-            count, last = (
-                await session.execute(
-                    select(func.count(), func.max(WatchlistItem.position)).where(
-                        WatchlistItem.watchlist_id == watchlist_id
-                    )
-                )
-            ).one()
-            if count >= MAX_ITEMS:
-                raise Conflict(f"A watchlist holds at most {MAX_ITEMS} symbols.", code="watchlist_full")
-            session.add(
-                WatchlistItem(
-                    watchlist_id=watchlist_id, instrument_id=instrument.id, position=0 if last is None else last + 1
-                )
-            )
+        await _append(session, watchlist_id, [instrument])
     return await _one(ctx, user.id, watchlist_id)
 
 

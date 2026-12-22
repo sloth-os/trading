@@ -67,6 +67,7 @@ BODIES: dict[Route, dict[str, Any]] = {
     ("POST", "/accounts/{account_id}/orders"): ORDER,
     ("PATCH", "/accounts/{account_id}/orders/{order_id}"): {"qty": "2"},
     ("PATCH", "/watchlists/{watchlist_id}"): {"name": "Taken"},
+    ("POST", "/watchlists/{watchlist_id}/items"): {"symbols": [SYMBOL]},
     ("PATCH", "/strategies/{strategy_id}"): {"name": "Taken", "visibility": "public"},
     ("PATCH", "/deployments/{deployment_id}"): {"status": "stopped"},
     ("PATCH", "/llm/providers/{provider_id}"): {"name": "Taken"},

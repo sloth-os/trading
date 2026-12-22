@@ -85,7 +85,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /market/news?symbol=` · `GET /market/fundamentals/{symbol}` | headlines; key figures |
 | `GET /market/overview` · `GET /market/clock` | broad index funds and the symbols of the caller’s watchlists with their change; session state and next open/close |
 | `POST /market/screen` | filter and rank up to 200 symbols with expressions, with up to six extra columns |
-| `GET /watchlists` · `POST /watchlists` · `PATCH/DELETE /watchlists/{id}` · `PUT/DELETE /watchlists/{id}/items/{symbol}` | watchlists |
+| `GET /watchlists` · `POST /watchlists` · `PATCH/DELETE /watchlists/{id}` · `POST /watchlists/{id}/items` · `PUT/DELETE /watchlists/{id}/items/{symbol}` | watchlists; `POST …/items` appends up to 200 symbols to whatever the list holds by then |
 
 ### Worlds
 

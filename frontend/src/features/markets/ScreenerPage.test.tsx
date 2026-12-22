@@ -150,17 +150,19 @@ describe('screener page', () => {
     expect(rank).toHaveValue('roc(')
   })
 
-  it('adds the result to an existing watchlist and keeps what the list holds', async () => {
+  it('adds the result to an existing watchlist and leaves what the list holds to the server', async () => {
     const { calls } = renderScreener('?rank=roc(close,+126)', (call) => {
       if (call.path === '/market/screen') return { body: makeResult() }
-      if (call.method === 'PATCH' && call.path === '/watchlists/5') return { body: WATCHLIST }
+      if (call.method === 'POST' && call.path === '/watchlists/5/items') return { body: WATCHLIST }
       return undefined
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Add all to a watchlist' }))
     const dialog = await screen.findByRole('dialog')
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Add to watchlist' })).toBeEnabled())
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add to watchlist' }))
-    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ symbols: ['SPY', 'QQQ'] }))
+    await waitFor(() => expect(calls.find((call) => call.path === '/watchlists/5/items')?.body).toEqual({ symbols: makeResult().rows.map((row) => row.symbol) }))
+    // Sending the whole list would drop what another tab added since this page loaded it.
+    expect(calls.some((call) => call.method === 'PATCH')).toBe(false)
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 

@@ -2323,6 +2323,27 @@ export interface paths {
         patch: operations["update_watchlist"];
         trace?: never;
     };
+    "/api/v1/watchlists/{watchlist_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Watchlist Items
+         * @description Add symbols at the end of the list, keeping whatever it holds by then. Symbols already listed stay where
+         *     they are. When the list would get too long, nothing is added (409 `watchlist_full`).
+         */
+        post: operations["add_watchlist_items"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/watchlists/{watchlist_id}/items/{symbol}": {
         parameters: {
             query?: never;
@@ -6741,6 +6762,14 @@ export interface components {
             position: number;
             /** Symbol */
             symbol: string;
+        };
+        /**
+         * WatchlistItemsIn
+         * @description Symbols to add to a watchlist.
+         */
+        WatchlistItemsIn: {
+            /** Symbols */
+            symbols: string[];
         };
         /** WatchlistOut */
         WatchlistOut: {
@@ -12800,6 +12829,50 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["WatchlistUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchlistOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_watchlist_items: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                watchlist_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchlistItemsIn"];
             };
         };
         responses: {

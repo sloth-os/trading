@@ -216,6 +216,30 @@ async def test_indicators_report_errors_per_expression(user_client: ApiClient) -
     assert (await user_client.post(f"{MARKET}/indicators", json={**request, "expressions": []})).status_code == 422
 
 
+async def test_symbols_are_appended_to_what_the_watchlist_holds_by_then(
+    user_client: ApiClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lists = f"{API}/watchlists"
+    tech = (await user_client.post(lists, json={"name": "Tech", "symbols": [SYMBOL]})).json()
+    items = f"{lists}/{tech['id']}/items"
+    # Added by another tab after this one loaded the list.
+    assert (await user_client.put(f"{items}/SYN-MKTX")).status_code == 200
+
+    added = await user_client.post(items, json={"symbols": ["syn-byte", SYMBOL, "SYN-COIN", "SYN-BYTE"]})
+    assert added.status_code == 200, added.text
+    assert [item["symbol"] for item in added.json()["items"]] == [SYMBOL, "SYN-MKTX", "SYN-BYTE", "SYN-COIN"]
+    assert [item["position"] for item in added.json()["items"]] == [0, 1, 2, 3]
+
+    monkeypatch.setattr("app.api.routers.watchlists.MAX_ITEMS", 5)
+    full = await user_client.post(items, json={"symbols": ["SYN-GRID", "SYN-HALO"]})
+    assert full.status_code == 409 and full.json()["error"]["code"] == "watchlist_full"
+    unknown = await user_client.post(items, json={"symbols": ["SYN-GRID", "??"]})
+    assert unknown.status_code == 404 and unknown.json()["error"]["code"] == "unknown_symbol"
+    [listed] = (await user_client.get(lists)).json()["items"]
+    assert len(listed["items"]) == 4
+    assert (await user_client.post(items, json={"symbols": []})).status_code == 422
+
+
 async def test_watchlists_crud_and_overview_movers(user_client: ApiClient) -> None:
     lists = f"{API}/watchlists"
     created = await user_client.post(lists, json={"name": " Tech ", "symbols": ["syn-alfa", "SYN-MKTX"]})

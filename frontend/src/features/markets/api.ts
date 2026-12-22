@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { api, unwrap } from '@/lib/api/client'
-import { ApiError } from '@/lib/api/errors'
 import { useEventStream } from '@/lib/hooks'
 import { createKeys, keepPreviousWithin, marketKeys } from '@/lib/query'
 
@@ -182,17 +181,16 @@ async function fetchWatchlists(): Promise<Watchlist[]> {
   return ((await unwrap(api.GET('/api/v1/watchlists'))) as Page<Watchlist>).items
 }
 
-/** Add symbols to a list, or to a new one, keeping what it already holds. */
+function appendToWatchlist(id: number, symbols: readonly string[]): Promise<Watchlist> {
+  return unwrap(api.POST('/api/v1/watchlists/{watchlist_id}/items', { params: { path: { watchlist_id: id } }, body: { symbols: [...symbols] } }))
+}
+
+/** Add symbols to a list, or to a new one. The server appends: what the list holds by then stays. */
 async function addToWatchlist({ target, symbols }: { target: WatchlistTarget; symbols: readonly string[] }): Promise<Watchlist> {
-  const list =
-    'id' in target
-      ? (await fetchWatchlists()).find((candidate) => candidate.id === target.id)
-      : await unwrap(api.POST('/api/v1/watchlists', { body: { name: target.name, symbols: symbols.slice(0, MAX_CREATE_SYMBOLS) } }))
-  if (!list) throw new ApiError({ status: 404, code: 'watchlist_not_found', message: 'This watchlist no longer exists.' })
-  const held = list.items.map((item) => item.symbol)
-  const missing = symbols.filter((symbol) => !held.includes(symbol))
-  if (missing.length === 0) return list
-  return unwrap(api.PATCH('/api/v1/watchlists/{watchlist_id}', { params: { path: { watchlist_id: list.id } }, body: { symbols: [...held, ...missing] } }))
+  if ('id' in target) return appendToWatchlist(target.id, symbols)
+  const created = await unwrap(api.POST('/api/v1/watchlists', { body: { name: target.name, symbols: symbols.slice(0, MAX_CREATE_SYMBOLS) } }))
+  const rest = symbols.slice(MAX_CREATE_SYMBOLS)
+  return rest.length > 0 ? appendToWatchlist(created.id, rest) : created
 }
 
 export function useWatchlists() {
