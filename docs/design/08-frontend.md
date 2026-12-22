@@ -67,8 +67,8 @@ account) and a form library. Internationalization is **deferred**: all interface
 | Backtests | run form (symbols, period, capital, account kind, costs, benchmark); result page with metric tiles, equity versus benchmark, drawdown, monthly-returns heat map, trade list with markers on the price chart, per-symbol contribution, warnings; optimization runs with in-sample / out-of-sample table, parameter heat map and overfitting warnings; walk-forward analyses with the number of windows and runs shown while the form is filled in, a verdict in words, the joined out-of-sample curve, the table of windows and the path of each parameter |
 | Bots | deployments of a strategy version on an account: status, last signals, run log, pause/resume |
 | AI | copilot conversations (streaming text, visible tool calls, trade proposals to approve or reject), with an inbox for proposals; analyst reports (signal card with confidence and horizon, evidence, risks, the data pack used); trading agents (instructions, universe, schedule, autonomy level, risk limits, journal, run transcripts, pause) |
-| Settings | profile and password; **model providers** (presets, protocol, base URL with the effective request URL, key, model, connection test, capability check, default); API tokens; sessions; appearance, with the switch for remarks in the order ticket |
-| Admin | users (role, status, token allowance, sessions, password reset) and invites, registration mode, shared model providers, their use per user and quotas, market-data source status, jobs, audit log |
+| Settings | profile and password; **model providers** (presets, protocol, base URL with the effective request URL, key, model, connection test, capability check, default); API tokens with their end; sessions; the password again for a token, a new e-mail address and the password itself, with the reason; appearance, with the switch for remarks in the order ticket |
+| Admin | users (role, status, token allowance, sessions, password reset) and invites, registration mode, shared model providers, their use per user and quotas, market-data source status, jobs, audit log with failed sign-ins. Resetting a password and giving the administrator role ask for the administrator's own |
 
 Every long operation (backtest, optimization, analysis, agent run) is a job: the page shows progress from the
 event stream and stays usable; results are addressable by URL.
@@ -85,6 +85,9 @@ event stream and stays usable; results are addressable by URL.
   visually distinguished from wall-clock times. When the clocks of the two zones differ, the zone is named: behind a
   single time (`22:00 GMT+1`), and once in the header of a table column (`Time (Berlin time)`, column flag `times`)
   instead of in every row. The notice of a replay world gives both clocks. A user in the exchange's zone sees no zone.
+* Fields for expressions (`ExpressionInput`, on `Textarea` with `grow`) wrap and grow with their text, so a rule is never cut
+  off. For the keyboard they are one-line fields: Enter inserts the suggestion or submits the form, and a pasted line
+  break becomes one space, so the character position in an error message stays right.
 * When a refresh in the background fails, a page keeps its data and says so in one quiet line with the time of the data
   and a retry (`RefreshFailed` in `ui/`). Only a page without data shows the error in its place.
 * The outcome of an action is announced wherever the user is by then: notices go through `announce`

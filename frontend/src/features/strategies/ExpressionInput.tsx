@@ -1,12 +1,15 @@
 /**
- * A one-line editor for the strategy expression language with completion from the function catalogue,
- * the price fields and the names the spec defines (parameters, indicators). An ARIA combobox: arrow keys
- * move through the suggestions, Enter or Tab inserts, Escape closes.
+ * An editor for the strategy expression language with completion from the function catalogue, the price fields
+ * and the names the spec defines (parameters, indicators). An ARIA combobox: arrow keys move through the
+ * suggestions, Enter or Tab inserts, Escape closes.
+ *
+ * An expression is one line of text. The field wraps it and grows with it, so all of it can be read; the keyboard
+ * behaves as in a one-line field.
  */
 import { createContext, useContext, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import { cn } from '@/lib/cn'
-import { Input, type InputProps } from '@/ui'
+import { Textarea, type TextareaProps } from '@/ui'
 
 import { applySuggestion, matchSuggestions, wordAt, type Suggestion } from './spec'
 
@@ -16,15 +19,23 @@ export const SuggestionsProvider = SuggestionsContext.Provider
 
 const KIND_LABEL: Record<Suggestion['kind'], string> = { function: 'Function', field: 'Price field', parameter: 'Parameter', indicator: 'Indicator', keyword: 'Keyword' }
 
-export interface ExpressionInputProps extends Omit<InputProps, 'value' | 'onChange'> {
+export interface ExpressionInputProps extends Omit<TextareaProps, 'value' | 'onChange' | 'rows' | 'mono' | 'grow'> {
   value: string
   onValueChange: (value: string) => void
+}
+
+/** One space for one line break: the position in an error message still counts the same characters. */
+const onOneLine = (text: string): string => text.replace(/\n/g, ' ')
+
+/** What Enter does in a one-line field: press the form's submit button, unless it is disabled. */
+function submitForm(form: HTMLFormElement | null) {
+  form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click()
 }
 
 export function ExpressionInput({ value, onValueChange, className, onBlur, ...rest }: ExpressionInputProps) {
   const all = useContext(SuggestionsContext)
   const listId = useId()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const [caret, setCaret] = useState<number | null>(null)
   const [active, setActive] = useState(0)
   const matches = useMemo(() => (caret === null ? [] : matchSuggestions(all, wordAt(value, caret).prefix)), [all, value, caret])
@@ -43,8 +54,14 @@ export function ExpressionInput({ value, onValueChange, className, onBlur, ...re
     })
   }
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!open) return
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!open) {
+      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        submitForm(event.currentTarget.form)
+      }
+      return
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setActive((index) => (index + 1) % matches.length)
@@ -62,9 +79,10 @@ export function ExpressionInput({ value, onValueChange, className, onBlur, ...re
 
   return (
     <div className="relative min-w-0">
-      <Input
+      <Textarea
         {...rest}
         ref={inputRef}
+        grow
         value={value}
         role="combobox"
         aria-expanded={open}
@@ -76,8 +94,16 @@ export function ExpressionInput({ value, onValueChange, className, onBlur, ...re
         spellCheck={false}
         className={cn('font-mono', className)}
         onChange={(event) => {
-          onValueChange(event.target.value)
-          setCaret(event.target.selectionStart ?? event.target.value.length)
+          const field = event.target
+          const caretNow = field.selectionStart
+          const text = onOneLine(field.value)
+          if (text !== field.value) {
+            // Put into the field here, or the caret would jump to the end with the next render.
+            field.value = text
+            field.setSelectionRange(caretNow, caretNow)
+          }
+          onValueChange(text)
+          setCaret(caretNow)
           setActive(0)
         }}
         onKeyDown={handleKeyDown}

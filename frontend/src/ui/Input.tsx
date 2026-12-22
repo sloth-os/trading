@@ -55,12 +55,24 @@ export function Input({ controlSize = 'md', prefix, suffix, numeric = false, cla
 export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   /** Use the monospace face (JSON, expressions). */
   mono?: boolean
+  /** Start with the height of a one-line field and grow with the text, so that nothing is ever cut off. */
+  grow?: boolean
   ref?: Ref<HTMLTextAreaElement>
 }
 
-export function Textarea({ className, mono = false, rows = 4, ref, ...rest }: TextareaProps) {
+/** What decides where the lines of a growing field break: the same for the field and for the copy that measures it. */
+const GROW_TEXT = 'col-start-1 row-start-1 border px-2.5 py-[5px] text-sm leading-5'
+
+export function Textarea({ className, mono = false, grow = false, rows = 4, ref, ...rest }: TextareaProps) {
   const props = useFieldControl(rest)
-  return <textarea ref={ref} rows={rows} className={cn(controlClasses, 'resize-y px-2.5 py-1.5 leading-5', mono && 'font-mono text-xs', className)} {...props} />
+  if (!grow) return <textarea ref={ref} rows={rows} className={cn(controlClasses, 'resize-y px-2.5 py-1.5 leading-5', mono && 'font-mono text-xs', className)} {...props} />
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)]">
+      {/* An invisible copy of the text gives the cell its height. As generated content it is not part of the page's text. */}
+      <div aria-hidden="true" data-text={`${String(props.value ?? '') || (props.placeholder ?? '')} `} className={cn('invisible break-words whitespace-pre-wrap before:content-[attr(data-text)]', GROW_TEXT, className)} />
+      <textarea ref={ref} rows={1} className={cn(controlClasses, GROW_TEXT, 'resize-none overflow-hidden', className)} {...props} />
+    </div>
+  )
 }
 
 export interface SelectOption<V extends string = string> {
