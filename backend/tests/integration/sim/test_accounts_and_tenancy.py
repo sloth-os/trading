@@ -91,7 +91,8 @@ async def test_deposits_and_withdrawals_are_ledger_rows_and_neutral_for_performa
     assert report.metrics.periods == 4 and report.net_flow == pytest.approx(4000.0)
     assert report.curve == pytest.approx([1.0, 1.0, 1.05, 1.05, 1.05 * 15050 / 14500])
     assert report.metrics.total_return == pytest.approx(1.05 * 15050 / 14500 - 1)
-    assert report.metrics.max_drawdown == 0.0 and report.metrics.volatility is not None
+    assert report.metrics.max_drawdown == 0.0
+    assert report.metrics.volatility is None, "four returns are too few for a ratio"
     assert report.benchmark is not None and report.benchmark.symbol == "SPY"
     assert report.benchmark.metrics.total_return == pytest.approx(0.0201)
     assert report.benchmark.curve[0] == 1.0 and len(report.benchmark.curve) == 5
