@@ -16,14 +16,14 @@ function Row({ band, minimum }: { band: Band; minimum: number }) {
   const theme = useChartTheme()
   const label = bandLabel(band)
   const known = band.actual !== null && band.stated !== null
-  const text = known ? `${share(band.actual as number)} right, ${share(band.stated as number)} stated` : `${band.right} of ${band.count} right`
+  const parts = known ? [`${share(band.actual as number)} right, `, `${share(band.stated as number)} stated`] : [`${band.right} of ${band.count} right`]
   return (
     <div className="group contents" data-testid="confidence-band">
       <div className="py-1.5 pr-3 text-xs">
         <div className="whitespace-nowrap text-fg">{label}</div>
         <div className="whitespace-nowrap text-muted">{band.count === 1 ? '1 case' : `${band.count} cases`}</div>
       </div>
-      <div className="relative self-stretch" title={`Confidence ${label}: ${text}${known ? '' : `. ${tooFew(band.count, minimum)}`}`}>
+      <div className="relative self-stretch" title={`Confidence ${label}: ${parts.join('')}${known ? '' : `. ${tooFew(band.count, minimum)}`}`}>
         {TICKS.map((tick) => (
           <div key={tick} className="absolute inset-y-0 w-px" style={{ left: `${tick * 100}%`, background: tick === 0 || tick === 0.5 ? theme.axis : theme.grid }} />
         ))}
@@ -34,7 +34,13 @@ function Row({ band, minimum }: { band: Band; minimum: number }) {
           </>
         ) : null}
       </div>
-      <div className="tnum py-1.5 pl-3 text-xs whitespace-nowrap text-fg">{text}</div>
+      <div className="tnum py-1.5 pl-3 text-xs whitespace-nowrap text-fg">
+        {parts.map((part) => (
+          <span key={part} className="block sm:inline">
+            {part}
+          </span>
+        ))}
+      </div>
     </div>
   )
 }

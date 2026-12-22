@@ -86,7 +86,7 @@ function Reading({ sessions }: { sessions: number }) {
       <ul className="list-disc space-y-1 pl-5 text-sm text-fg">
         <li>Each analysis is followed from the open of the next session, the first price one could have acted on, to the close of the last of {sessions} sessions. Dividends are included; costs of trading are not.</li>
         <li>Analyses of the same symbol within {sessions} sessions look at the same price movement. They are not independent, so the number of symbols says more about the evidence than the number of analyses.</li>
-        <li>In a replay the model may know from its training what happened next. Only the live market is a true test.</li>
+        <li>In a replay of real history the model may know from its training what happened next. The live market is the true test.</li>
         <li>Deleted analyses are gone from this page too.</li>
       </ul>
     </Card>
