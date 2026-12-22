@@ -68,12 +68,13 @@ describe('ratios of a short history', () => {
     const account = makeAccount()
     const report: Performance = {
       account_id: account.id, start_ts: '2026-01-02T21:00:00Z', end_ts: '2026-01-23T21:00:00Z', start_equity: 100000, end_equity: 103000, net_flow: 0, metrics: METRICS,
-      trades: { closed: 0, open: 1, wins: 0, losses: 0, win_rate: null, profit_factor: null, average_win: null, average_loss: null, average_holding_days: null },
+      trades: { closed: 1, open: 1, wins: 1, losses: 0, win_rate: null, profit_factor: null, average_win: null, average_loss: null, average_holding_days: null },
       benchmark: { symbol: 'SPY', metrics: METRICS, excess_return: 0, beta: null, correlation: null, curve: [1, 1.03] }, timestamps: ['2026-01-02T21:00:00Z', '2026-01-23T21:00:00Z'], curve: [1, 1.03],
     }
     mockApi((call) => (call.path === `/accounts/${account.id}/performance` ? { body: report } : undefined))
     renderRoutes([{ path: '/simulator/performance', element: <StaticSelectionProvider value={{ accountId: account.id, account }}><PerformancePage /></StaticSelectionProvider> }], { path: '/simulator/performance' })
     expect(await screen.findByText('Also Sortino and volatility. Given from 20 daily returns on; there are 14 so far.')).toBeInTheDocument()
     expect(screen.getAllByTitle('Given from 20 daily returns on; there are 14 so far.')).toHaveLength(2)
+    expect(screen.getAllByTitle('Given from 20 closed round trips on; there is 1 so far.')).toHaveLength(2) // win rate and profit factor
   })
 })

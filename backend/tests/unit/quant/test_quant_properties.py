@@ -131,7 +131,8 @@ def check_ratios(result: BacktestResult) -> None:
     closed = [trade.pnl for trade in result.trades if not trade.open]
     assert metrics.trades == len(closed)
     if closed:
-        assert metrics.win_rate == pytest.approx(sum(pnl > 0 for pnl in closed) / len(closed))
+        rate = sum(pnl > 0 for pnl in closed) / len(closed) if len(closed) >= 20 else None
+        assert metrics.win_rate == pytest.approx(rate)
         assert metrics.expectancy == pytest.approx(sum(closed) / len(closed))
 
 

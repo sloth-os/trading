@@ -26,7 +26,7 @@ from app.core.money import floor_to
 from app.db.models.sim import Account, CashTransaction, EquitySnapshot
 from app.engine.types import Valuation
 from app.marketdata.types import BarData, date_to_epoch
-from app.quant.metrics import benchmark_statistics, sharpe_ratio, sortino_ratio, volatility
+from app.quant.metrics import MIN_RATIO_TRADES, benchmark_statistics, sharpe_ratio, sortino_ratio, volatility
 
 __all__ = [
     "BenchmarkComparison",
@@ -470,6 +470,7 @@ class TradeStats:
     open: int
     wins: int
     losses: int
+    #: This and the profit factor: ``None`` for fewer than ``MIN_RATIO_TRADES`` closed round trips.
     win_rate: float | None
     #: Gross profit divided by gross loss (``None`` without losing trades).
     profit_factor: float | None
@@ -484,13 +485,14 @@ def trade_stats(trips: Sequence[RoundTrip]) -> TradeStats:
     wins = [value for value in results if value > 0]
     losses = [value for value in results if value < 0]
     holding = [trip.holding_seconds for trip in closed if trip.holding_seconds is not None]
+    enough = len(closed) >= MIN_RATIO_TRADES
     return TradeStats(
         closed=len(closed),
         open=len(trips) - len(closed),
         wins=len(wins),
         losses=len(losses),
-        win_rate=len(wins) / len(closed) if closed else None,
-        profit_factor=sum(wins) / -sum(losses) if losses else None,
+        win_rate=len(wins) / len(closed) if enough else None,
+        profit_factor=sum(wins) / -sum(losses) if enough and losses else None,
         average_win=sum(wins) / len(wins) if wins else None,
         average_loss=sum(losses) / len(losses) if losses else None,
         average_holding_days=sum(holding) / len(holding) / 86_400 if holding else None,

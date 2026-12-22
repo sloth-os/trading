@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react'
 
 import { BarList, HeatmapGrid, PriceChart, TimeSeriesChart, type Candle } from '@/charts'
-import { formatMoney, formatNumber, formatPercent, formatQty } from '@/lib/format'
+import { fewTradesReason, formatMoney, formatNumber, formatPercent, formatQty } from '@/lib/format'
 import { Badge, Callout, Card, Change, DataTable, EmptyState, KeyValueList, NotGiven, Select, StatTile, Tooltip, type Column, type SortState } from '@/ui'
 
 import { useSymbolBars } from './api'
@@ -26,7 +26,8 @@ export function MetricLabel({ metric }: { metric: MetricDefinition }) {
 
 function MetricValue({ metric, metrics, currency }: { metric: MetricDefinition; metrics: Metrics; currency: string }) {
   const value = metrics[metric.key]
-  if (value === null || value === undefined || !Number.isFinite(value)) return <NotGiven reason={tooShortFor(metric.key, metrics)} />
+  const reason = tooShortFor(metric.key, metrics)
+  if (reason !== null || value === null || value === undefined || !Number.isFinite(value)) return <NotGiven reason={reason} />
   if (DIRECTIONAL.has(metric.key)) return <Change value={value} kind={metric.kind === 'signed-money' ? 'money' : 'percent'} currency={currency} />
   return <>{formatMetric(metric.kind, value, currency)}</>
 }
@@ -284,7 +285,7 @@ export function ContributionSection({ rows, currency = 'USD', loading, error, on
   const columns: Column<SymbolResult>[] = [
     { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <span className="font-mono">{row.symbol}</span> },
     { id: 'trades', header: 'Trades', align: 'right', cell: (row) => formatNumber(row.trades, { decimals: 0 }) },
-    { id: 'win', header: 'Win rate', align: 'right', cell: (row) => (row.win_rate === null ? '—' : formatPercent(row.win_rate, { decimals: 0 })) },
+    { id: 'win', header: 'Win rate', align: 'right', cell: (row) => (row.win_rate === null || fewTradesReason(row.trades) ? <NotGiven reason={fewTradesReason(row.trades)} /> : formatPercent(row.win_rate, { decimals: 0 })) },
     { id: 'pnl', header: 'Profit / loss', align: 'right', cell: (row) => <Change value={row.pnl} kind="money" currency={currency} /> },
     { id: 'realized', header: 'Realized', align: 'right', hideBelow: 'md', cell: (row) => <Change value={row.realized_pnl} kind="money" currency={currency} noArrow /> },
     { id: 'unrealized', header: 'Unrealized', align: 'right', hideBelow: 'md', cell: (row) => <Change value={row.unrealized_pnl} kind="money" currency={currency} noArrow /> },

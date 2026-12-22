@@ -125,9 +125,15 @@ def test_round_trips_are_reconstructed_from_fills() -> None:
     assert (other.symbol, other.is_open, other.exit_ts) == ("BBB", True, None)
 
     stats = trade_stats(trips)
-    assert (stats.closed, stats.open, stats.wins, stats.losses, stats.win_rate) == (1, 2, 0, 1, 0.0)
-    assert stats.profit_factor == 0.0 and stats.average_loss == -154.0 and stats.average_holding_days == 4.0
+    assert (stats.closed, stats.open, stats.wins, stats.losses) == (1, 2, 0, 1)
+    assert stats.average_loss == -154.0 and stats.average_holding_days == 4.0
     assert trade_stats([]).win_rate is None
+    # One trade is no rate: 19 closed round trips give none either, 20 do.
+    assert [(item.win_rate, item.profit_factor) for item in (stats, trade_stats([long_trip] * 19))] == [
+        (None, None)
+    ] * 2
+    enough = trade_stats([long_trip] * 20 + [short_trip])
+    assert (enough.closed, enough.open, enough.win_rate, enough.profit_factor) == (20, 1, 0.0, 0.0)
 
 
 async def test_keyed_locks_serialize_per_key_and_clean_up() -> None:

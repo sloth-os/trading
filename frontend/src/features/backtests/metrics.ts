@@ -1,5 +1,5 @@
 /** The metrics of a backtest: labels, definitions (shown on hover) and how each value is written. */
-import { EMPTY, formatMoney, formatNumber, formatPercent, shortHistoryReason } from '@/lib/format'
+import { EMPTY, formatMoney, formatNumber, formatPercent, fewTradesReason, shortHistoryReason } from '@/lib/format'
 
 import type { Metrics } from './types'
 
@@ -105,8 +105,15 @@ export const DIRECTIONAL = new Set(['total_return', 'cagr', 'excess_return', 'al
 /** Metrics of the distribution of daily returns: missing when the test is too short for them. */
 const RATIOS_OF_RETURNS = new Set(['volatility', 'sharpe', 'sortino', 'calmar', 'alpha', 'beta', 'correlation', 'tracking_error', 'information_ratio', 'psr', 'deflated_sharpe'])
 
-/** Why a metric has no value because of the length of the test (the first bar has no return). */
+/** Ratios of closed trades: missing when there are too few of them. */
+const RATIOS_OF_TRADES = new Set(['win_rate', 'payoff_ratio', 'profit_factor'])
+
+/**
+ * Why a metric is not given: the test is too short (the first bar has no return) or has too few closed trades.
+ * This decides also for reports from before the server left such figures out.
+ */
 export function tooShortFor(key: string, metrics: Metrics): string | null {
+  if (RATIOS_OF_TRADES.has(key)) return fewTradesReason(metrics.trades)
   return RATIOS_OF_RETURNS.has(key) && typeof metrics.bars === 'number' ? shortHistoryReason(Math.max(0, metrics.bars - 1)) : null
 }
 

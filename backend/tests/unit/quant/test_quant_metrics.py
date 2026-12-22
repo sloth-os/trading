@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from app.quant import metrics as m
+from app.quant.results import SymbolSummary
 
 DAY = 86_400
 EQUITY = [100.0, 110.0, 99.0, 108.9]  # returns: +10 %, -10 %, +10 %
@@ -77,13 +78,16 @@ def test_undefined_metrics_are_none_not_nan():
     assert m.calmar_ratio(0.1, 0.0) is None
     assert m.probabilistic_sharpe_ratio([0.01, 0.02]) is None
     assert m.trade_statistics([]).win_rate is None
-    assert m.trade_statistics([5.0, 7.0]).profit_factor is None  # no losing trade
+    assert m.trade_statistics([5.0, 7.0] * 10).profit_factor is None  # no losing trade
     assert m.compute_metrics([], []).bars == 0
 
 
 def test_trade_statistics():
-    stats = m.trade_statistics([100, -50, 30, -20], returns=[0.10, -0.05, 0.03, -0.02], bars_held=[5, 3, 8, 4])
-    assert stats.count == 4
+    # Five times the same four trades, because a ratio needs at least 20 of them.
+    stats = m.trade_statistics(
+        [100, -50, 30, -20] * 5, returns=[0.10, -0.05, 0.03, -0.02] * 5, bars_held=[5, 3, 8, 4] * 5
+    )
+    assert stats.count == 20
     assert stats.win_rate == 0.5
     assert (stats.avg_win, stats.avg_loss) == (65, -35)
     assert stats.payoff_ratio == pytest.approx(65 / 35)
@@ -91,6 +95,17 @@ def test_trade_statistics():
     assert stats.expectancy == 15
     assert stats.avg_bars_held == 5
     assert (stats.best_trade, stats.worst_trade) == (0.10, -0.05)
+
+
+def test_ratios_of_trades_need_twenty_trades():
+    pnl = [100.0, -50.0] * 10
+    short, enough = m.trade_statistics(pnl[:19]), m.trade_statistics(pnl)
+    assert (short.win_rate, short.payoff_ratio, short.profit_factor) == (None, None, None)
+    assert (enough.win_rate, enough.payoff_ratio, enough.profit_factor) == (0.5, 2.0, 2.0)
+    # Counts, sums and averages need no distribution.
+    assert short.count == 19 and short.avg_win == 100 and short.avg_loss == -50 and short.expectancy is not None
+    assert [SymbolSummary("A", trades=n, wins=5).to_dict()["win_rate"] for n in (19, 20)] == [None, 0.25]
+    assert m.few_trades_note(20) is None and "Only 1 closed trade:" in (m.few_trades_note(1) or "")
 
 
 def test_probabilistic_sharpe_ratio_by_hand():
@@ -180,5 +195,5 @@ def test_compute_metrics_assembles_everything():
     assert result.benchmark_return == pytest.approx(0.10)
     assert result.excess_return == pytest.approx(0.0)
     assert result.max_drawdown == pytest.approx(-0.05)
-    assert result.win_rate == 0.6 and result.fees == 3.0
+    assert result.win_rate is None and result.fees == 3.0
     assert all(not isinstance(v, float) or math.isfinite(v) for v in result.to_dict().values())

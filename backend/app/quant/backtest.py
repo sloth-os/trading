@@ -44,7 +44,7 @@ from app.engine.types import (
 from app.marketdata.returns import total_return_closes
 from app.marketdata.types import SECONDS_PER_DAY, ActionData, BarData, date_to_epoch, epoch_to_date
 from app.quant.expr import EvaluationStopped
-from app.quant.metrics import compute_metrics, drawdown_series, monthly_returns, short_history_note
+from app.quant.metrics import MIN_RATIO_TRADES, compute_metrics, drawdown_series, monthly_returns, short_history_note
 from app.quant.results import (
     EXIT_REASONS,
     BacktestResult,
@@ -246,6 +246,7 @@ def run_backtest(
         warnings.append(
             f"Only {metrics.trades} closed trades: trade statistics and risk-adjusted ratios of so few trades "
             "are not reliable."
+            + ("" if metrics.trades >= MIN_RATIO_TRADES else f" Win rate and profit factor need {MIN_RATIO_TRADES}.")
         )
     warnings.append(SURVIVORSHIP_NOTE)
 

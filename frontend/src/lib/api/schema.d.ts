@@ -4161,7 +4161,7 @@ export interface components {
             job_id: number | null;
             /**
              * Metrics
-             * @description Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns and the comparison with the benchmark are null below 20 daily returns.
+             * @description Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns and the comparison with the benchmark are null below 20 daily returns, win rate, payoff ratio and profit factor below 20 closed trades.
              */
             metrics: {
                 [key: string]: unknown;
@@ -4228,7 +4228,7 @@ export interface components {
             job_id: number | null;
             /**
              * Metrics
-             * @description Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns and the comparison with the benchmark are null below 20 daily returns.
+             * @description Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns and the comparison with the benchmark are null below 20 daily returns, win rate, payoff ratio and profit factor below 20 closed trades.
              */
             metrics: {
                 [key: string]: unknown;

@@ -53,6 +53,14 @@ describe('backtest result sections', () => {
     expect(screen.getByText('+2.00%')).toBeInTheDocument()
   })
 
+  it('withholds the ratios of a few closed trades, also in a report that still holds them', () => {
+    renderWithProviders(<MetricTiles metrics={{ bars: 300, total_return: 0.02, trades: 1, win_rate: 1, profit_factor: 3.5, avg_win: 120 }} />)
+    expect(screen.getAllByTitle('Given from 20 closed trades on; there is 1 so far.')).toHaveLength(3)
+    expect(screen.queryByText('100.00%')).not.toBeInTheDocument()
+    expect(screen.queryByText('3.50')).not.toBeInTheDocument()
+    expect(screen.getByText('+$120.00')).toBeInTheDocument()
+  })
+
   it('draws equity and benchmark as two series on one axis, and the drawdown below', async () => {
     renderWithProviders(
       <>
@@ -135,6 +143,7 @@ describe('backtest result sections', () => {
     expect(rows[0]).toHaveTextContent('AAPL')
     expect(rows[0]).toHaveTextContent('+$2,100.00')
     expect(rows[1]).toHaveTextContent('MSFT')
+    expect(within(rows[1] as HTMLElement).getByTitle('Given from 20 closed trades on; there are 3 so far.')).toHaveTextContent('\u2014')
     expect(rows[1]).toHaveTextContent('\u2212$500.00')
     expect(screen.getByRole('table', { name: 'Contribution to the total return per symbol' })).toHaveTextContent('+2.10%')
   })

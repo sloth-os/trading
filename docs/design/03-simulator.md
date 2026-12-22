@@ -285,7 +285,8 @@ contains the dividends it received. A history of less than a year is not annuali
 Volatility, Sharpe, Sortino, beta and correlation need 20 daily returns, the rule of
 [04 section 5](04-quant.md#5-metrics) for every place that shows them.
 Trade statistics (win rate, profit factor, average holding time) come from
-round trips reconstructed from fills. A trade held across a split stays one round trip, on the new basis.
+round trips reconstructed from fills; win rate and profit factor are given from 20 closed ones on.
+A trade held across a split stays one round trip, on the new basis.
 
 ### 4.3 Funds check at fill time
 

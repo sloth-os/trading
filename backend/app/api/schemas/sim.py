@@ -567,6 +567,7 @@ class TradeStatsOut(ApiModel):
     open: int
     wins: int
     losses: int
+    #: This and the profit factor are null for fewer than 20 closed round trips.
     win_rate: float | None
     profit_factor: float | None
     average_win: float | None

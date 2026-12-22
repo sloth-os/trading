@@ -13,7 +13,7 @@ from pydantic import Field, model_validator
 
 from app.api.schemas.common import ApiModel, DailyRatio, RequestModel, UtcDateTime
 from app.db.models.quant import Backtest, Optimization
-from app.quant.metrics import MIN_RATIO_RETURNS
+from app.quant.metrics import MIN_RATIO_RETURNS, MIN_RATIO_TRADES
 from app.quant.spec import BacktestConfig, OptimizationConfig
 from app.workbench.tries import Tries
 
@@ -231,7 +231,8 @@ class BacktestOut(ApiModel):
     progress: float
     metrics: dict[str, Any] = Field(
         description="Performance figures; empty until the backtest is done. Volatility, the ratios of daily returns "
-        f"and the comparison with the benchmark are null below {MIN_RATIO_RETURNS} daily returns."
+        f"and the comparison with the benchmark are null below {MIN_RATIO_RETURNS} daily returns, "
+        f"win rate, payoff ratio and profit factor below {MIN_RATIO_TRADES} closed trades."
     )
     error: str
     job_id: int | None
@@ -315,6 +316,7 @@ class SampleStatsOut(ApiModel):
     profit_factor: float | None
     max_drawdown: float
     trades: int
+    #: Like the profit factor null for fewer than 20 closed trades.
     win_rate: float | None
 
 

@@ -29,6 +29,7 @@ from app.quant.backtest import BacktestCancelled, BacktestError, benchmark_curve
 from app.quant.compiler import SpecError, require_spec
 from app.quant.metrics import (
     MIN_RATIO_RETURNS,
+    MIN_RATIO_TRADES,
     Metrics,
     SharpeMoments,
     sharpe_moments,
@@ -600,7 +601,7 @@ def _diagnostics(
     out = search_notes(ranked, grid, method, opt, grid_size, in_sample_bars)
     if best is None or best.in_sample is None:
         out.append(
-            f"No parameter set produced a defined {opt.objective} with at least {opt.min_trades} trades; "
+            f"No parameter set produced a defined {opt.objective} with at least {trades_needed(opt)} trades; "
             "nothing can be recommended. Lower min_trades, widen the ranges or lengthen the window."
         )
         return out
@@ -660,6 +661,11 @@ def _is_neighbour(params: Mapping[str, float], best: Mapping[str, float], grid: 
     return steps == 1
 
 
+def trades_needed(opt: OptimizationConfig) -> int:
+    """How many closed trades a parameter set needs to be ranked: a profit factor is not given for fewer than 20."""
+    return max(opt.min_trades, MIN_RATIO_TRADES) if opt.objective == "profit_factor" else opt.min_trades
+
+
 def objective_surface(grid: Mapping[str, list[float]], trials: Sequence[Trial]) -> dict[str, Any] | None:
     """The objective over a two-parameter grid (rows follow ``ys``, columns ``xs``)."""
     if len(grid) != 2:
@@ -708,4 +714,5 @@ __all__ = [
     "run_trial_batch",
     "search_notes",
     "session_window",
+    "trades_needed",
 ]

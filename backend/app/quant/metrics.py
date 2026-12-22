@@ -9,6 +9,8 @@ Statistics of the *distribution* of returns (volatility, Sharpe, Sortino, Calmar
 benchmark, the confidence figures) need at least :data:`MIN_RATIO_RETURNS` returns: a handful of days
 produces large figures that mean nothing. The rule is applied in the functions below, so it holds for
 backtests, optimizations, windows of a walk-forward analysis, accounts, the leaderboard and AI tools alike.
+Likewise win rate, payoff ratio and profit factor need :data:`MIN_RATIO_TRADES` closed trades; the counts, sums
+and averages of the trades are always given.
 """
 
 from __future__ import annotations
@@ -28,6 +30,8 @@ SECONDS_PER_DAY = 86_400
 DAYS_PER_YEAR = 365.25
 #: Fewer daily returns than this give no volatility, no ratio and no comparison with a benchmark.
 MIN_RATIO_RETURNS: Final = 20
+#: Fewer closed trades than this give no win rate, payoff ratio or profit factor.
+MIN_RATIO_TRADES: Final = 20
 _EULER_GAMMA = 0.5772156649015329
 _NORMAL = NormalDist()
 
@@ -50,6 +54,16 @@ def short_history_note(returns: int) -> str | None:
     return (
         f"Only {returns} daily returns: volatility, Sharpe, Sortino and the other ratios of daily returns are given "
         f"from {MIN_RATIO_RETURNS} on, because over fewer days they are chance."
+    )
+
+
+def few_trades_note(closed: int) -> str | None:
+    """Why the ratios of ``closed`` closed trades are missing; ``None`` when there are enough of them."""
+    if closed >= MIN_RATIO_TRADES:
+        return None
+    return (
+        f"Only {closed} closed {'trade' if closed == 1 else 'trades'}: win rate and profit factor are given from "
+        f"{MIN_RATIO_TRADES} on, because over fewer trades they are chance."
     )
 
 
@@ -262,7 +276,8 @@ def trade_statistics(
     pnl: Sequence[float], returns: Sequence[float] | None = None, bars_held: Sequence[float] | None = None
 ) -> TradeStats:
     """Statistics of closed trades. ``pnl`` is net profit per trade in money, ``returns`` the trade
-    returns as fractions (for best / worst trade), ``bars_held`` the holding periods."""
+    returns as fractions (for best / worst trade), ``bars_held`` the holding periods. Fewer than
+    :data:`MIN_RATIO_TRADES` trades have no ratios."""
     values = _floats(pnl)
     count = len(values)
     if count == 0:
@@ -272,18 +287,19 @@ def trade_statistics(
     avg_win = float(np.mean(wins)) if len(wins) else None
     avg_loss = float(np.mean(losses)) if len(losses) else None
     gross_loss = -float(np.sum(losses))
-    ratios = _floats(returns) if returns is not None and len(returns) else None
+    fractions = _floats(returns) if returns is not None and len(returns) else None
+    enough = count >= MIN_RATIO_TRADES
     return TradeStats(
         count=count,
-        win_rate=len(wins) / count,
+        win_rate=len(wins) / count if enough else None,
         avg_win=avg_win,
         avg_loss=avg_loss,
-        payoff_ratio=_finite(avg_win / abs(avg_loss)) if avg_win is not None and avg_loss else None,
-        profit_factor=_finite(float(np.sum(wins)) / gross_loss) if gross_loss > 0 else None,
+        payoff_ratio=_finite(avg_win / abs(avg_loss)) if enough and avg_win is not None and avg_loss else None,
+        profit_factor=_finite(float(np.sum(wins)) / gross_loss) if enough and gross_loss > 0 else None,
         expectancy=float(np.mean(values)),
         avg_bars_held=float(np.mean(_floats(bars_held))) if bars_held is not None and len(bars_held) else None,
-        best_trade=_finite(float(np.max(ratios))) if ratios is not None else None,
-        worst_trade=_finite(float(np.min(ratios))) if ratios is not None else None,
+        best_trade=_finite(float(np.max(fractions))) if fractions is not None else None,
+        worst_trade=_finite(float(np.min(fractions))) if fractions is not None else None,
     )
 
 

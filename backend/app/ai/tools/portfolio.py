@@ -16,7 +16,7 @@ from app.ai.datapack import rounded
 from app.ai.risk import headroom
 from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure, resolve_account_id
 from app.db.models import Order
-from app.quant.metrics import short_history_note
+from app.quant.metrics import few_trades_note, short_history_note
 from app.sim.accounts import AccountDetail
 
 __all__ = ["PORTFOLIO_TOOLS", "account_in_world", "order_row"]
@@ -208,6 +208,7 @@ async def get_performance(ctx: ToolContext, args: GetPerformanceArgs) -> dict[st
             "win_rate": rounded(trades.win_rate),
             "profit_factor": rounded(trades.profit_factor),
             "average_holding_days": rounded(trades.average_holding_days, 1),
+            "note": few_trades_note(trades.closed),
         },
         "benchmark": None
         if benchmark is None

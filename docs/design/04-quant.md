@@ -266,7 +266,10 @@ tracking error, information ratio) and the two confidence figures are given from
 without meaning. Returns, drawdown and counts are always given. The rule sits in the functions that compute the
 figures, so it is the same for backtests, optimization trials, the windows of a walk-forward analysis, paper accounts, the
 leaderboard and AI tools. A search whose objective is such a ratio finds no valid trial on a shorter sample. Reports
-and AI tools state the reason; the web client shows a dash with it.
+and AI tools state the reason; the web client shows a dash with it. Win rate, payoff ratio and profit factor follow the
+same rule with closed trades: they are given from 20 on (`MIN_RATIO_TRADES`), per symbol as well, so a search for the
+best profit factor finds no valid trial below that, whatever its minimum number of trades is. The web client applies
+both rules to reports from before them, too.
 
 ## 6. Optimization and robustness
 

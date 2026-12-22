@@ -281,7 +281,8 @@ exit reason, results per symbol, the order log and warnings.
 for round-the-clock ones), `rf` the annual risk-free rate of the run (default 0). `std` is the sample standard deviation. A value
 that is undefined, such as a Sharpe ratio without any variation, is shown as missing and not as zero.
 Volatility and all ratios of daily returns (Sharpe, Sortino, Calmar, the comparison with the benchmark, the
-probabilistic Sharpe ratio) appear from 20 daily returns on: over fewer days they are chance, however impressive the number.
+probabilistic Sharpe ratio) appear from 20 daily returns on: over fewer days they are chance, however impressive the number. For the same reason win
+rate, payoff ratio and profit factor appear from 20 closed trades on.
 
 | Metric | Formula |
 |---|---|
@@ -311,7 +312,7 @@ are independent; smooth or trending returns make the Sharpe ratio look better th
 An optimization tries the parameter combinations of your ranges: all of them (`grid`), or a random sample when you ask
 for one or the grid exceeds the trial limit (200 by default, at most 1,000). It maximizes the Sharpe ratio by default;
 Sortino, CAGR, Calmar, total return and profit factor are available. Combinations with fewer than 10 trades (adjustable)
-do not qualify.
+do not qualify; for the profit factor it takes 20, because it is not given for fewer.
 
 The best of many tries looks good **even when no rule has any merit**. The report is built around that problem:
 

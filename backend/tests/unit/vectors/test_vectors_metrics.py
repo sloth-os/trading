@@ -57,7 +57,7 @@ def test_benchmark_figures() -> None:
 
 
 def test_trades_and_turnover() -> None:
-    stats = m.trade_statistics([100, -50, 0, 30])
+    stats = m.trade_statistics([100, -50, 0, 30] * 5)  # repeated, because ratios need 20 closed trades
     assert (stats.win_rate, stats.profit_factor, stats.expectancy) == (0.5, 2.6, 20)  # break-even is no win
     # 10,000 bought and 10,000 sold in one year on 10,000 of equity: 2, where a fund would publish 1.
     year = [0, int(365.25 * DAY)]

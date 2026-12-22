@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 
 import { useSelection } from '@/app/selection'
 import { TimeSeriesChart, type SeriesPoint, type TimeSeries } from '@/charts'
-import { formatMoney, formatNumber, formatPercent, MISSING_RATIO_REASON, shortHistoryReason } from '@/lib/format'
+import { fewTradesReason, formatMoney, formatNumber, formatPercent, MISSING_RATIO_REASON, shortHistoryReason } from '@/lib/format'
 import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, NotGiven, RefreshFailed, StatTile, Time } from '@/ui'
 
 import { useAccountDetail, usePerformance } from '../trade/api'
@@ -63,6 +63,7 @@ export function PerformancePage() {
   const benchmark = data?.benchmark ?? null
   const shortReason = shortHistoryReason(metrics?.periods)
   const relation = (value: number | null) => (value === null ? <NotGiven reason={shortReason ?? MISSING_RATIO_REASON} /> : ratio(value))
+  const fewTrades = fewTradesReason(data?.trades.closed, 'closed round trips')
   const short = data !== undefined && metrics !== undefined && metrics.periods < 2
 
   return (
@@ -140,8 +141,8 @@ export function PerformancePage() {
                 { label: 'Closed', value: <span className="tnum">{data.trades.closed}</span> },
                 { label: 'Open', value: <span className="tnum">{data.trades.open}</span> },
                 { label: 'Winners / losers', value: <span className="tnum">{`${data.trades.wins} / ${data.trades.losses}`}</span> },
-                { label: 'Win rate', value: <span className="tnum">{data.trades.win_rate === null ? '—' : formatPercent(data.trades.win_rate)}</span> },
-                { label: 'Profit factor', value: <span className="tnum">{ratio(data.trades.profit_factor)}</span> },
+                { label: 'Win rate', value: <span className="tnum">{data.trades.win_rate === null ? <NotGiven reason={fewTrades} /> : formatPercent(data.trades.win_rate)}</span> },
+                { label: 'Profit factor', value: <span className="tnum">{data.trades.profit_factor === null ? <NotGiven reason={fewTrades ?? 'Not defined: no closed round trip has ended with a loss.'} /> : ratio(data.trades.profit_factor)}</span> },
                 { label: 'Average win', value: data.trades.average_win === null ? '—' : <Change value={data.trades.average_win} kind="money" currency={currency} /> },
                 { label: 'Average loss', value: data.trades.average_loss === null ? '—' : <Change value={data.trades.average_loss} kind="money" currency={currency} /> },
                 { label: 'Average holding', value: data.trades.average_holding_days === null ? '—' : `${formatNumber(data.trades.average_holding_days, { decimals: 1 })} days` },

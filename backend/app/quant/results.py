@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from app.quant.metrics import Metrics
+from app.quant.metrics import MIN_RATIO_TRADES, Metrics
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -199,7 +199,7 @@ class SymbolSummary:
             "symbol": self.symbol,
             "trades": self.trades,
             "wins": self.wins,
-            "win_rate": round(self.wins / self.trades, 6) if self.trades else None,
+            "win_rate": round(self.wins / self.trades, 6) if self.trades >= MIN_RATIO_TRADES else None,
             "pnl": round(self.pnl, 2),
             "realized_pnl": round(self.realized_pnl, 2),
             "unrealized_pnl": round(self.unrealized_pnl, 2),
