@@ -292,7 +292,8 @@ continuous across splits and dividends appear as explicit cash events.
   earlier, because quotes are on the old basis until then), position quantities are multiplied by the ratio (cost basis
   unchanged, fractional remainders paid out in cash at the previous close when the account does not allow
   fractions), and the quantities and prices of working orders are adjusted. Announced splits wait in the live world's
-  settings. A split noticed late adjusts only shares bought and orders accepted before *x*. Stored bars are refreshed with the
+  settings. A split noticed late adjusts only shares bought and orders accepted before *x*. That holds
+  also when they were all sold since: the shares the split added come back, their cost having been charged to that sale. Stored bars are refreshed with the
   new adjustment. A quote whose price was made before *x* (the previous close, until the first trade) is restated for
   valuation wherever the books already carry the split. While the split cannot be booked on an account, its orders on the
   symbol are not matched and the account is not valued by the live cycle.

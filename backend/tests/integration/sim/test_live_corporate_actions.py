@@ -118,6 +118,34 @@ async def test_a_split_noticed_late_leaves_the_trades_of_its_ex_date_alone(h: Ha
     assert (order.qty, order.limit_price) == (D(1), D(40))
 
 
+async def test_a_split_noticed_after_everything_was_sold_restores_the_missing_shares(h: Harness) -> None:
+    """The old number of shares was sold at the price of the new basis: that was only half of the holding."""
+    await listed(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    day_trader = (await open_account(h, h.alice, LIVE, name="flat before and after")).account.id
+    await h.sim.live.tick()
+    await bought(h, account_id, 10)
+    h.clock.set(CLOSED)
+    await h.sim.live.tick()
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    await bought(h, day_trader, 3)
+    for item in (account_id, day_trader):
+        await h.sim.orders.close_position(h.alice, item, "AAA")
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 2
+
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).splits == 1
+    detail = await h.sim.accounts.detail(h.alice, account_id)
+    assert (detail.positions[0].qty, detail.valuation.equity) == (D(10), D("10000.00"))
+    assert await holding(h, day_trader) == D(0)
+    trips = await h.sim.orders.trades(h.alice, account_id)
+    assert [(trip.qty, trip.is_open) for trip in trips] == [(D(20), True)]
+
+
 async def test_a_split_survives_a_failing_write(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     await listed(h)
     account_id = (await open_account(h, h.alice, LIVE)).account.id

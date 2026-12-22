@@ -1011,20 +1011,27 @@ def apply_split(
 ) -> None:
     """Adjust a position and its open orders for a split (``ratio`` = new shares per old share).
 
-    With ``effective`` (the instant from which the instrument trades on the new basis) a position opened
-    or an order accepted later is left alone. ``settled_qty`` is the signed quantity traded into the
-    position since then: that part is on the new basis already.
+    With ``effective`` (the instant from which the instrument trades on the new basis) an order accepted later
+    is left alone. ``settled_qty`` is the signed quantity traded since then: it is on the new basis already, and
+    only what was held before is multiplied, also when the position has been closed or reversed meanwhile.
     """
     if ratio <= 0 or ratio == 1:
         return
     symbol = instrument.symbol
     quantum = instrument.qty_quantum(state.settings)
     pos = state.positions.get(symbol)
-    if pos is not None and (effective is None or pos.opened_ts < effective):
-        exact = mul(pos.qty - settled_qty, ratio) + settled_qty
-        if exact * pos.qty <= 0:  # more was closed on the new basis than the position had become
-            exact = ZERO
-            realized = -pos.cost_basis if pos.qty > 0 else pos.cost_basis
+    held = pos.qty if pos is not None else ZERO
+    before = held - settled_qty
+    exact = mul(before, ratio) + settled_qty
+    if before != 0 and pos is None and exact * before > 0:
+        # Sold as if it were everything; the shares that are left have borne their cost in that sale already.
+        pos = state.positions[symbol] = Position(symbol, ZERO, _CENT0, _CENT0, effective or ts)
+    if before != 0 and pos is not None:
+        if exact * held <= 0:
+            if exact * before <= 0:  # more was closed on the new basis than the position had become
+                exact = ZERO
+            realized = -pos.cost_basis if held > 0 else pos.cost_basis
+            pos.cost_basis = _CENT0
             pos.realized_pnl += realized
             state.realized_pnl += realized
         kept = floor_to(exact, quantum)
@@ -1034,7 +1041,7 @@ def apply_split(
             price = cash_in_lieu_price or div(pos.cost_basis, abs(exact))
             value = money(mul(fraction, price))
             removed = money(div(mul(pos.cost_basis, fraction), abs(exact)))
-            realized = value - removed if pos.qty > 0 else removed - value
+            realized = value - removed if exact > 0 else removed - value
             pos.cost_basis -= removed
             pos.realized_pnl += realized
             state.realized_pnl += realized
@@ -1043,7 +1050,7 @@ def apply_split(
                 effects,
                 ts,
                 "adjustment",
-                value if pos.qty > 0 else -value,
+                value if exact > 0 else -value,
                 "instrument",
                 symbol,
                 "cash in lieu of fractional shares",

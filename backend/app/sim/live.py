@@ -683,7 +683,13 @@ class LiveCycle:
                 .join(Account, Account.id == OrderRow.account_id)
                 .where(*live, OrderRow.symbol == action.symbol, OrderRow.status.in_(("held", *_WORKING_VALUES)))
             )
-            account_ids = sorted(set(holders) | set(with_orders))
+            # Who sold everything since then sold too little: the split left more shares.
+            traders = await session.scalars(
+                select(Fill.account_id)
+                .join(Account, Account.id == Fill.account_id)
+                .where(*live, Fill.symbol == action.symbol, Fill.ts >= new_basis)
+            )
+            account_ids = sorted({*holders, *with_orders, *traders})
 
         async def adjust(session: AsyncSession, account_id: int) -> Persisted | None:
             if await corporate.already_applied(session, account_id, corporate.SPLIT_REF_TYPE, [key]):
@@ -693,6 +699,7 @@ class LiveCycle:
             changed = await corporate.apply_split(
                 session,
                 loaded,
+                instrument,
                 action,
                 new_basis=new_basis,
                 ts=now,

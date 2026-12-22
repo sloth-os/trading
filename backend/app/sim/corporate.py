@@ -24,7 +24,7 @@ from app.db.models.sim import CashTransaction, Fill
 from app.engine import book
 from app.engine.types import CashEntry, Effects
 from app.marketdata.api import TradingCalendar
-from app.marketdata.types import ActionData
+from app.marketdata.types import ActionData, InstrumentRef
 from app.sim.mapping import LoadedAccount
 from app.sim.snapshots import SplitMark
 
@@ -168,6 +168,7 @@ async def pay_dividends(
 async def apply_split(
     session: AsyncSession,
     loaded: LoadedAccount,
+    ref: InstrumentRef,
     action: ActionData,
     *,
     new_basis: datetime,
@@ -175,7 +176,7 @@ async def apply_split(
     effects: Effects,
     cash_in_lieu_price: Decimal | None = None,
 ) -> bool:
-    """Apply a split to the position and the open orders of its symbol (live world).
+    """Apply a split to the position and the open orders of its symbol ``ref`` (live world).
 
     Only what predates ``new_basis`` is adjusted: shares traded and orders accepted since then are on the
     new basis already. A zero-amount ledger row dated ``new_basis`` marks the split as applied (see
@@ -184,14 +185,13 @@ async def apply_split(
     """
     state = loaded.state
     symbol = action.symbol
-    instrument = loaded.instruments.get(symbol)
     position = state.positions.get(symbol)
+    traded = await traded_since(session, loaded.account.id, symbol, new_basis)
+    held_before = (Decimal(0) if position is None else position.qty) - traded
     orders = [order for order in state.orders.values() if order.symbol == symbol and order.is_open]
-    stamps = [order.submitted_ts for order in orders]
-    if position is not None:
-        stamps.append(position.opened_ts)
-    if instrument is None or not any(stamp < new_basis for stamp in stamps):
+    if held_before == 0 and not any(order.submitted_ts < new_basis for order in orders):
         return False
+    instrument = loaded.instruments.get(symbol) or loaded.add_instrument(ref)
     ratio = D(action.value)
     book.apply_split(
         state,
@@ -201,7 +201,7 @@ async def apply_split(
         effects,
         cash_in_lieu_price,
         effective=new_basis,
-        settled_qty=await traded_since(session, loaded.account.id, symbol, new_basis),
+        settled_qty=traded,
     )
     effects.cash.append(
         CashEntry(

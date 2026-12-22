@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import pytest
+
 from app.engine import book
 from app.engine.types import (
     AccountSettings,
@@ -191,3 +193,36 @@ def test_rounding_to_cents_never_favours_the_trader() -> None:
     submit(state, OrderRequest("AAA", Side.SELL, qty=D("0.000099")), n=1)  # 0.0099 pays nothing
     step(state, 2, AAA=bar(2, 100, 100, 100, 100))
     assert state.cash == 0
+
+
+@pytest.mark.parametrize(
+    ("held", "traded"), [(10, -4), (10, -10), (10, -15), (10, -30), (-10, 10), (-10, 15), (-10, -5)]
+)
+def test_a_split_noticed_after_trades_gives_every_old_share_its_new_ones(held: int, traded: int) -> None:
+    """The account ends up as if the split had been booked before the trades of the ex-date at 50."""
+    marks = {"AAA": D(50)}
+    accounts = []
+    for late in (False, True):
+        state = account("20000.00", kind="margin", allow_short=True)
+        hold(state, "AAA", str(held), "1000.00")
+        if not late:
+            book.apply_split(state, AAA, D(2), day(1), Effects())
+        side = Side.BUY if traded > 0 else Side.SELL
+        submit(state, OrderRequest("AAA", side, qty=D(abs(traded))), ref="50", AAA="50")
+        step(state, 2, marks=marks, AAA=bar(2, 50, 50, 50, 50))
+        if late:
+            book.apply_split(state, AAA, D(2), day(3), Effects(), D(50), effective=day(1), settled_qty=D(traded))
+        accounts.append(state)
+    booked, noticed = accounts
+    quantities = [state.positions["AAA"].qty if state.positions else 0 for state in accounts]
+    assert quantities == [2 * held + traded] * 2
+    values = [book.valuation(state, marks) for state in accounts]
+    assert values[0].equity == values[1].equity
+    result = [state.realized_pnl + value.unrealized_pnl for state, value in zip(accounts, values, strict=True)]
+    assert result[0] == result[1] and booked.cash == noticed.cash
+
+
+def test_a_reverse_split_noticed_after_a_complete_sale_leaves_nothing_to_adjust() -> None:
+    state = account()
+    book.apply_split(state, AAA, D("0.1"), day(3), Effects(), D(50), effective=day(1), settled_qty=D(-10))
+    assert state.positions == {} and state.realized_pnl == 0
