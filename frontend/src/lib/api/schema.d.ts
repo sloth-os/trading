@@ -575,6 +575,27 @@ export interface paths {
         patch: operations["update_user"];
         trace?: never;
     };
+    "/api/v1/admin/users/{user_id}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset User Password
+         * @description Give a user who forgot the password a temporary one, valid for 72 hours. It is part of this response only
+         *     and has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens.
+         */
+        post: operations["reset_user_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users/{user_id}/revoke-sessions": {
         parameters: {
             query?: never;
@@ -958,7 +979,8 @@ export interface paths {
         put?: never;
         /**
          * Change Password
-         * @description Change the password. Every other session of the user is revoked.
+         * @description Change the password. Every other session of the user is revoked. After a password reset this is the only
+         *     way on: the new password must differ from the temporary one.
          */
         post: operations["change_password"];
         delete?: never;
@@ -2839,6 +2861,8 @@ export interface components {
             llm_daily_token_limit: number | null;
             /** Locked Until */
             locked_until: string | null;
+            /** Must Change Password */
+            must_change_password: boolean;
             /**
              * Role
              * @enum {string}
@@ -2849,6 +2873,8 @@ export interface components {
              * @enum {string}
              */
             status: "active" | "disabled";
+            /** Temporary Password Expires At */
+            temporary_password_expires_at: string | null;
             /** Username */
             username: string;
         };
@@ -5115,6 +5141,25 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /**
+         * PasswordResetOut
+         * @description A temporary password and what the reset ended.
+         */
+        PasswordResetOut: {
+            /** Closed Streams */
+            closed_streams: number;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Revoked Sessions */
+            revoked_sessions: number;
+            /** Revoked Tokens */
+            revoked_tokens: number;
+            /** Temporary Password */
+            temporary_password: string;
+        };
         /** PerformanceOut */
         PerformanceOut: {
             /** Account Id */
@@ -6462,6 +6507,8 @@ export interface components {
             last_login_at: string | null;
             /** Locale */
             locale: string;
+            /** Must Change Password */
+            must_change_password: boolean;
             /**
              * Role
              * @enum {string}
@@ -8257,6 +8304,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminUserOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reset_user_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

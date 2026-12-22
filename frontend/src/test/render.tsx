@@ -21,6 +21,7 @@ export function makeUser(overrides: Partial<User> = {}): User {
     settings: {},
     created_at: '2026-01-02T10:00:00Z',
     last_login_at: '2026-03-01T09:00:00Z',
+    must_change_password: false,
     ...overrides,
   }
 }

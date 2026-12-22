@@ -169,6 +169,9 @@ class UserOut(ApiModel):
     settings: dict[str, Any]
     created_at: UtcDateTime
     last_login_at: UtcDateTime | None
+    #: The password is a temporary one: until it is changed every other operation answers
+    #: ``403 password_change_required``.
+    must_change_password: bool
 
 
 class AuthState(ApiModel):
@@ -232,6 +235,20 @@ class AdminUserOut(ApiModel):
     locked_until: UtcDateTime | None
     created_at: UtcDateTime
     last_login_at: UtcDateTime | None
+    #: The password was reset and the user has not chosen a new one yet.
+    must_change_password: bool
+    temporary_password_expires_at: UtcDateTime | None
+
+
+class PasswordResetOut(ApiModel):
+    """A temporary password and what the reset ended."""
+
+    #: The temporary password. It is shown exactly once and cannot be retrieved later.
+    temporary_password: str = Field(repr=False)
+    expires_at: UtcDateTime
+    revoked_sessions: int
+    revoked_tokens: int
+    closed_streams: int
 
 
 class InviteOut(ApiModel):

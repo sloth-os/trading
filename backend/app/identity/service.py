@@ -9,8 +9,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
 from sqlalchemy import ColumnElement, delete, func, or_, select, update
@@ -26,6 +26,7 @@ from app.core.security import (
     constant_time_equals,
     hash_password,
     hash_token,
+    new_temporary_password,
     new_token,
     verify_password,
 )
@@ -42,9 +43,11 @@ from app.identity.schemas import (
 __all__ = [
     "API_TOKEN_PREFIX",
     "IdentityService",
+    "PasswordReset",
     "Principal",
     "SessionGrant",
     "csrf_matches",
+    "password_change_required",
 ]
 
 log = logging.getLogger(__name__)
@@ -52,6 +55,8 @@ log = logging.getLogger(__name__)
 API_TOKEN_PREFIX: Final = "sqt_"  # noqa: S105 (a prefix, not a secret)
 MAX_TOKENS_PER_USER: Final = 20
 MAX_SESSIONS_PER_USER: Final = 30
+#: How long a temporary password can be used to sign in and choose a new one.
+TEMPORARY_PASSWORD_TTL: Final = timedelta(hours=72)
 #: A session's ``last_seen_at`` and sliding expiry are refreshed at most this often.
 _SESSION_TOUCH_INTERVAL: Final = timedelta(minutes=5)
 _TOKEN_TOUCH_INTERVAL: Final = timedelta(minutes=1)
@@ -87,8 +92,24 @@ class SessionGrant:
         return f"<SessionGrant user={self.user.id} session={self.session.id}>"
 
 
+@dataclass(frozen=True, slots=True)
+class PasswordReset:
+    """The outcome of a password reset. Only the hash of ``temporary_password`` is stored."""
+
+    user: User
+    temporary_password: str = field(repr=False)
+    expires_at: datetime
+    revoked_sessions: int
+    revoked_tokens: int
+    closed_streams: int
+
+
 def _invalid_credentials() -> NotAuthenticated:
     return NotAuthenticated("The user name or password is not correct.", code="invalid_credentials")
+
+
+def password_change_required() -> Forbidden:
+    return Forbidden("Choose a new password before you continue.", code="password_change_required")
 
 
 def _field_error(field: str, message: str, kind: str = "value_error") -> ValidationFailed:
@@ -201,6 +222,7 @@ class IdentityService:
             self._check_not_locked(row)
             verified = row.password_hash == user.password_hash
             if verified:
+                self._check_temporary_password(row)
                 row.failed_logins = 0
                 row.locked_until = None
                 row.last_login_at = now
@@ -219,6 +241,16 @@ class IdentityService:
         if user.locked_until is not None and user.locked_until > utcnow():
             raise Forbidden(
                 "Too many failed sign-in attempts. The account is locked for a while.", code="account_locked"
+            )
+
+    @staticmethod
+    def _check_temporary_password(user: User) -> None:
+        """For a caller who has just presented the right password: nobody else learns that it was a temporary one."""
+        expires_at = user.temporary_password_expires_at
+        if expires_at is not None and expires_at <= utcnow():
+            raise Forbidden(
+                "This temporary password has expired. Ask the administrator of this server for a new one.",
+                code="temporary_password_expired",
             )
 
     async def logout(self, user_id: int, session_id: int) -> None:
@@ -382,6 +414,13 @@ class IdentityService:
             raise NotFound("User not found.")
         return user
 
+    async def find_user(self, username: str) -> User:
+        async with self._db.read_session() as session:
+            user = await session.scalar(select(User).where(User.username == normalize_username(username)))
+        if user is None:
+            raise NotFound("User not found.")
+        return user
+
     async def update_profile(self, user_id: int, changes: ProfileUpdate) -> User:
         """Apply the fields present in ``changes``. Preference keys are merged; ``null`` removes a key."""
         provided = changes.model_fields_set
@@ -413,18 +452,26 @@ class IdentityService:
         return user
 
     async def change_password(self, user_id: int, current: str, new: str, *, keep_session_id: int | None) -> int:
-        """Change the password and revoke every other session. Returns the number of revoked sessions."""
+        """Change the password and revoke every other session. Returns the number of revoked sessions.
+
+        This also ends the state after a password reset, in which the user can do nothing else.
+        """
         user = await self.get_user(user_id)
         matches, _ = await self._verify(user.password_hash, current)
         if not matches:
             raise _invalid_credentials()
+        self._check_temporary_password(user)
         self._check_new_password(new, user.username, "body.new_password")
+        if user.must_change_password and new == current:
+            raise _field_error("body.new_password", "must not be the temporary password")
         new_hash = await self._hash(new)
         async with self._db.write_session() as session:
             row = await self._require_user(session, user_id)
             if row.password_hash != user.password_hash:  # changed meanwhile: ``current`` is not the password any more
                 raise _invalid_credentials()
             row.password_hash = new_hash
+            row.must_change_password = False
+            row.temporary_password_expires_at = None
             row.failed_logins = 0
             row.locked_until = None
             revoked = await self._revoke_sessions(session, user_id, except_session_id=keep_session_id)
@@ -544,7 +591,9 @@ class IdentityService:
         secret = new_token(API_TOKEN_PREFIX)
         now = utcnow()
         async with self._db.write_session() as session:
-            await self._require_user(session, user_id)  # locked: parallel requests count each other's tokens
+            user = await self._require_user(session, user_id)  # locked: parallel requests count each other's tokens
+            if user.must_change_password:  # reset meanwhile: the tokens it revoked must stay the last ones
+                raise password_change_required()
             count = await session.scalar(
                 select(func.count())
                 .select_from(ApiToken)
@@ -572,6 +621,14 @@ class IdentityService:
                 raise NotFound("API token not found.")
             row.revoked_at = utcnow()
             self._audit(session, "token.revoke", user_id, target_type="api_token", target_id=str(token_id))
+
+    async def _revoke_tokens(self, session: AsyncSession, user_id: int) -> int:
+        result = await session.execute(
+            update(ApiToken)
+            .where(ApiToken.user_id == user_id, ApiToken.revoked_at.is_(None))
+            .values(revoked_at=utcnow())
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
 
     # --- administration -------------------------------------------------------------------------
 
@@ -693,6 +750,47 @@ class IdentityService:
             revoked = await self._revoke_sessions(session, user_id, except_session_id=except_session_id)
             self._audit(session, "admin.revoke_sessions", admin_id, "user", str(user_id))
         return revoked
+
+    async def reset_password(self, user_id: int, *, admin_id: int | None = None, ip: str = "") -> PasswordReset:
+        """Replace a forgotten password by a temporary one, which the user has to change after signing in.
+
+        Ends the lock, all sessions, open event streams and API tokens of the user; data, bots and agents stay
+        as they are. ``admin_id`` is the acting administrator, whose rights are checked again inside the
+        transaction and who cannot reset their own password; ``None`` is the operator's command line.
+        """
+        password = new_temporary_password()
+        password_hash = await self._hash(password)
+        expires_at = utcnow() + TEMPORARY_PASSWORD_TTL
+        async with self._db.write_session() as session:
+            users = await self._lock_users(session, User.id.in_({user_id} if admin_id is None else {admin_id, user_id}))
+            if admin_id is not None:
+                acting = users.get(admin_id)
+                if acting is None or acting.role != "admin" or acting.status != "active":
+                    raise Forbidden("Administrator rights are required.")
+                if user_id == admin_id:
+                    raise Conflict("Change your own password on your profile page.", code="cannot_modify_self")
+            user = users.get(user_id)
+            if user is None:
+                raise NotFound("User not found.")
+            user.password_hash = password_hash
+            user.must_change_password = True
+            user.temporary_password_expires_at = expires_at
+            user.failed_logins = 0
+            user.locked_until = None
+            revoked_sessions = await self._revoke_sessions(session, user_id, except_session_id=None)
+            revoked_tokens = await self._revoke_tokens(session, user_id)
+            meta: dict[str, Any] = {"revoked_sessions": revoked_sessions, "revoked_tokens": revoked_tokens}
+            if admin_id is None:
+                meta["command_line"] = True
+            self._audit(session, "admin.password_reset", admin_id, "user", str(user_id), ip=ip, meta=meta)
+        return PasswordReset(
+            user=user,
+            temporary_password=password,
+            expires_at=expires_at,
+            revoked_sessions=revoked_sessions,
+            revoked_tokens=revoked_tokens,
+            closed_streams=self._bus.end_user(user_id),
+        )
 
     async def create_invite(self, admin_id: int, note: str = "", expires_in_hours: int = 168) -> tuple[Invite, str]:
         """Create a single-use invitation. Returns the row and the code, which is never stored."""

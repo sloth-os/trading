@@ -56,6 +56,15 @@ def new_token(prefix: str = "", nbytes: int = 32) -> str:
     return prefix + secrets.token_urlsafe(nbytes)
 
 
+#: Lower-case letters and digits without the ones that are mistaken for each other (0/o, 1/i/l).
+_READABLE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+
+
+def new_temporary_password() -> str:
+    """A random password that can be read out: four groups of five characters, 99 bits of entropy."""
+    return "-".join("".join(secrets.choice(_READABLE_ALPHABET) for _ in range(5)) for _ in range(4))
+
+
 def hash_token(token: str) -> str:
     """Tokens are high-entropy, so a plain SHA-256 is the right storage hash."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()

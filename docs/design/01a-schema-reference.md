@@ -115,6 +115,8 @@ Constraints and indexes: index (`user_id`, `id`).
 | `llm_daily_token_limit` | Integer | yes |  |
 | `failed_logins` | Integer | no |  |
 | `locked_until` | UTCDateTime | yes |  |
+| `must_change_password` | Boolean | no |  |
+| `temporary_password_expires_at` | UTCDateTime | yes |  |
 | `last_login_at` | UTCDateTime | yes |  |
 | `updated_at` | UTCDateTime | no |  |
 | `created_at` | UTCDateTime | no |  |

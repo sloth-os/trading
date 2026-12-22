@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from fastapi import FastAPI
@@ -39,7 +39,7 @@ from app.db.models import (
     StrategyVersion,
     TradeProposal,
 )
-from tests.conftest import API, ApiClient
+from tests.conftest import API, PASSWORD, ApiClient
 from tests.integration.api_quant.quant_support import ALWAYS_LONG, BACKTEST_CONFIG
 from tests.integration.api_sim.support import SYMBOL, replay_account, submit
 
@@ -164,6 +164,9 @@ PUBLIC: set[Route] = {
     ("POST", "/auth/login"),
     ("POST", "/auth/logout"),
 }
+
+#: What a session can do, besides the public routes, before the user has replaced a temporary password.
+OPEN_BEFORE_PASSWORD_CHANGE: set[Route] = {("GET", "/auth/me"), ("POST", "/auth/password")}
 
 #: Unsafe routes that change nothing of the caller's: a ``read`` token may use them.
 READ_ONLY_POSTS: set[Route] = {
@@ -538,6 +541,31 @@ async def test_every_route_needs_authentication_and_every_unsafe_one_the_csrf_to
             assert unprotected.json()["error"]["code"] == "csrf_failed", (method, path)
 
 
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_temporary_password_opens_nothing_but_its_change(
+    app: FastAPI, context: AppContext, admin_client: ApiClient, client: ApiClient, role: Literal["user", "admin"]
+) -> None:
+    user = await context.identity.create_user("carol", PASSWORD, role=role)
+    reset = await admin_client.post(f"{API}/admin/users/{user.id}/reset-password")
+    signed_in = await client.login("carol", reset.json()["temporary_password"])
+    assert signed_in.status_code == 200, signed_in.text
+
+    refused = 0
+    for route, operation in operations(app):
+        method, path = route
+        if route in PUBLIC:
+            continue
+        context.limits.reset()
+        answer = await client.request(method, _absent_url(path, operation))
+        if route in OPEN_BEFORE_PASSWORD_CHANGE:
+            assert answer.status_code != 403, (method, path, answer.text)
+            continue
+        assert answer.status_code == 403, (method, path, answer.text)
+        assert answer.json()["error"]["code"] == "password_change_required", (method, path)
+        refused += 1
+    assert refused >= 100
+
+
 async def test_every_route_enforces_the_documented_token_scope(
     app: FastAPI, context: AppContext, admin_client: ApiClient, client_factory: ClientFactory
 ) -> None:
@@ -608,5 +636,12 @@ async def test_ids_beyond_the_database_range_are_client_errors(
 
 def test_the_tables_name_existing_routes(app: FastAPI) -> None:
     known = {route for route, _operation in operations(app)}
-    named = {*BODIES, *PUBLIC, *READ_ONLY_POSTS, *WRITE_SCOPE_EXCEPTIONS, *(route for route, _ in REFERENCES)}
+    named = {
+        *BODIES,
+        *PUBLIC,
+        *OPEN_BEFORE_PASSWORD_CHANGE,
+        *READ_ONLY_POSTS,
+        *WRITE_SCOPE_EXCEPTIONS,
+        *(route for route, _ in REFERENCES),
+    }
     assert named <= known

@@ -22,7 +22,7 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY backend/app ./app
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini ./
-COPY backend/scripts/backup.py ./scripts/backup.py
+COPY backend/scripts/backup.py backend/scripts/reset_password.py ./scripts/
 RUN uv sync --locked --no-dev
 
 # --- runtime ------------------------------------------------------------------------------------

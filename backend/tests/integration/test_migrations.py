@@ -19,6 +19,12 @@ from app.db.session import Database, make_database
 from app.main import create_app
 from tests.conftest import ADMIN_NAME
 
+_INSERT_USER_AT_0001 = text(
+    "INSERT INTO users (username, display_name, password_hash, role, status, locale, settings, failed_logins,"
+    " updated_at, created_at) VALUES (:username, '', 'x', 'user', 'active', 'en', '{}', 0,"
+    " '2026-12-18 00:00:00.000000', '2026-12-18 00:00:00.000000')"
+)
+
 
 async def test_migrated_database_matches_the_models(db: Database) -> None:
     def differences(connection: Connection) -> list[object]:
@@ -49,8 +55,8 @@ async def test_ids_are_never_reused_and_existing_rows_survive_the_change(setting
     try:
         await upgrade_database(database, "0001")
         async with database.write_session() as session:
-            session.add_all([models.User(username=name, password_hash="x") for name in ("first", "last")])
-            await session.flush()
+            for name in ("first", "last"):  # not through the model, which has columns of later revisions
+                await session.execute(_INSERT_USER_AT_0001, {"username": name})
             session.add(models.ChatThread(user_id=1, title="Kept", context={}))
         async with database.read_engine.connect() as connection:
             before = await connection.run_sync(indexes)
@@ -66,6 +72,11 @@ async def test_ids_are_never_reused_and_existing_rows_survive_the_change(setting
 
         async with database.write_session() as session:
             assert (await session.scalars(select(models.ChatThread.title))).all() == ["Kept"]
+            users = (await session.scalars(select(models.User))).all()
+            assert [(user.must_change_password, user.temporary_password_expires_at) for user in users] == [
+                (False, None),
+                (False, None),
+            ]
             last = await session.get(models.User, 2)
             await session.delete(last)
             await session.flush()

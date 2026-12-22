@@ -9,7 +9,7 @@ BACKUP_DIR ?= backups
 
 .DEFAULT_GOAL := help
 .PHONY: help install dev dev-backend dev-frontend test test-backend test-frontend lint format build \
-        generate check-generated e2e secret-key backup docker-build docker-up docker-down docker-logs
+        generate check-generated e2e secret-key backup reset-password docker-build docker-up docker-down docker-logs
 
 help: ## list the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | sort
@@ -59,6 +59,10 @@ secret-key: ## print a new value for SQ_SECRET_KEY
 
 backup: ## consistent copy of the SQLite database and key file into BACKUP_DIR (the server may run)
 	cd $(BACKEND) && uv run python scripts/backup.py create $(abspath $(BACKUP_DIR))
+
+reset-password: ## temporary password for USERNAME=<user name> (the server may run)
+	@test -n "$(USERNAME)" || { echo "usage: make reset-password USERNAME=<user name>" >&2; exit 2; }
+	@cd $(BACKEND) && uv run python scripts/reset_password.py "$(USERNAME)"
 
 docker-build: ## build the container image
 	docker build --tag $(IMAGE) .

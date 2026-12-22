@@ -12,6 +12,11 @@ Authentication
     Cookie-authenticated requests with an unsafe method must present the session's ``X-CSRF-Token`` and
     pass the Origin check. Bearer requests are exempt (browsers never attach them on their own).
 
+    After a password reset the user has to choose a new password first: until then every dependency above
+    answers ``403 password_change_required``. ``signed_in_principal`` (``signed_in_with_scope``) is the same
+    without this rule, for the two routes that lead out of the state: ``GET /auth/me`` and
+    ``POST /auth/password``.
+
 Usage::
 
     @router.get("/orders")
@@ -46,7 +51,7 @@ from app.core.caller import caller_id_var
 from app.core.config import Settings
 from app.core.errors import AppError, Forbidden, NotAuthenticated
 from app.db.models import User
-from app.identity.service import Principal, csrf_matches
+from app.identity.service import Principal, csrf_matches, password_change_required
 
 __all__ = [
     "CSRF_HEADER",
@@ -59,6 +64,7 @@ __all__ = [
     "OptionalUser",
     "PageParams",
     "Pagination",
+    "SignedInPrincipal",
     "authenticate_request",
     "check_origin",
     "client_address",
@@ -77,6 +83,8 @@ __all__ = [
     "rate_limit_user",
     "require_admin",
     "require_scope",
+    "signed_in_principal",
+    "signed_in_with_scope",
 ]
 
 SESSION_COOKIE: Final = "sq_session"
@@ -247,8 +255,11 @@ def enforce_csrf(request: Request, ctx: AppContext, principal: Principal) -> Non
         raise Forbidden("The CSRF token is missing or not valid.", code="csrf_failed")
 
 
-async def current_principal(request: Request, security_scopes: SecurityScopes, ctx: Context) -> Principal:
-    """The authenticated caller, with scope and CSRF enforcement (see the module documentation)."""
+async def signed_in_principal(request: Request, security_scopes: SecurityScopes, ctx: Context) -> Principal:
+    """The authenticated caller, with scope and CSRF enforcement, even while they have to change their password.
+
+    Only for the routes a user needs in that state; everything else uses :func:`current_principal`.
+    """
     principal = await authenticate_request(request, ctx)
     if principal is None:
         raise NotAuthenticated("Sign in to continue.", headers={"WWW-Authenticate": "Bearer"})
@@ -267,6 +278,13 @@ async def current_principal(request: Request, security_scopes: SecurityScopes, c
     return principal
 
 
+async def current_principal(principal: Annotated[Principal, Depends(signed_in_principal)]) -> Principal:
+    """The authenticated caller, with scope and CSRF enforcement (see the module documentation)."""
+    if principal.user.must_change_password:
+        raise password_change_required()
+    return principal
+
+
 async def current_user(principal: Annotated[Principal, Depends(current_principal)]) -> User:
     """The authenticated user (cookie session; API tokens only where a scope is declared)."""
     return principal.user
@@ -275,13 +293,14 @@ async def current_user(principal: Annotated[Principal, Depends(current_principal
 async def optional_user(request: Request, ctx: Context) -> User | None:
     """The caller if they are signed in, otherwise ``None``. For public routes that personalize.
 
-    Invalid or expired credentials count as "not signed in". Only use it on safe (GET) routes.
+    Invalid or expired credentials and a password that has to be changed first count as "not signed in".
+    Only use it on safe (GET) routes.
     """
     try:
         principal = await authenticate_request(request, ctx)
     except AppError:
         return None
-    return None if principal is None else principal.user
+    return None if principal is None or principal.user.must_change_password else principal.user
 
 
 async def require_admin(principal: Annotated[Principal, Depends(current_principal)]) -> User:
@@ -301,6 +320,12 @@ def principal_with_scope(scope: str) -> Any:
     return Security(current_principal, scopes=[scope])
 
 
+def signed_in_with_scope(scope: str) -> Any:
+    """:func:`signed_in_principal`, also for API tokens carrying ``scope``."""
+    return Security(signed_in_principal, scopes=[scope])
+
+
+SignedInPrincipal = Annotated[Principal, Depends(signed_in_principal)]
 CurrentPrincipal = Annotated[Principal, Depends(current_principal)]
 CurrentUser = Annotated[User, Depends(current_user)]
 OptionalUser = Annotated[User | None, Depends(optional_user)]

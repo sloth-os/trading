@@ -11,7 +11,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 
-from app.api.deps import AdminUser, ClientAddress, Context, CurrentPrincipal, Pagination, id_page, require_admin
+from app.api.deps import (
+    AdminUser,
+    ClientAddress,
+    Context,
+    CurrentPrincipal,
+    Pagination,
+    id_page,
+    rate_limit_user,
+    require_admin,
+)
 from app.api.schemas.common import Page
 from app.api.schemas.jobs import AdminJobOut, JobStatus
 from app.api.schemas.market import MarketSourceOut
@@ -28,6 +37,7 @@ from app.identity.schemas import (
     InviteCreate,
     InviteCreated,
     InviteOut,
+    PasswordResetOut,
     RevokedSessions,
     RuntimeSettingsOut,
     RuntimeSettingsUpdate,
@@ -114,6 +124,17 @@ async def revoke_user_sessions(user_id: int, principal: CurrentPrincipal, ctx: C
     keep = principal.session_id if user_id == principal.user.id else None
     revoked = await ctx.identity.admin_revoke_sessions(principal.user.id, user_id, except_session_id=keep)
     return RevokedSessions(revoked=revoked)
+
+
+@router.post(
+    "/users/{user_id}/reset-password",
+    response_model=PasswordResetOut,
+    dependencies=[Depends(rate_limit_user("write"))],
+)
+async def reset_user_password(user_id: int, admin: AdminUser, ctx: Context, ip: ClientAddress) -> PasswordResetOut:
+    """Give a user who forgot the password a temporary one, valid for 72 hours. It is part of this response only
+    and has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens."""
+    return PasswordResetOut.model_validate(await ctx.identity.reset_password(user_id, admin_id=admin.id, ip=ip))
 
 
 # --- invitations ------------------------------------------------------------------------------------

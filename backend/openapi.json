@@ -918,6 +918,10 @@
             ],
             "title": "Locked Until"
           },
+          "must_change_password": {
+            "title": "Must Change Password",
+            "type": "boolean"
+          },
           "role": {
             "enum": [
               "admin",
@@ -934,6 +938,18 @@
             "title": "Status",
             "type": "string"
           },
+          "temporary_password_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temporary Password Expires At"
+          },
           "username": {
             "title": "Username",
             "type": "string"
@@ -949,7 +965,9 @@
           "llm_daily_token_limit",
           "locked_until",
           "created_at",
-          "last_login_at"
+          "last_login_at",
+          "must_change_password",
+          "temporary_password_expires_at"
         ],
         "title": "AdminUserOut",
         "type": "object"
@@ -7612,6 +7630,41 @@
         "title": "PasswordChange",
         "type": "object"
       },
+      "PasswordResetOut": {
+        "description": "A temporary password and what the reset ended.",
+        "properties": {
+          "closed_streams": {
+            "title": "Closed Streams",
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "revoked_sessions": {
+            "title": "Revoked Sessions",
+            "type": "integer"
+          },
+          "revoked_tokens": {
+            "title": "Revoked Tokens",
+            "type": "integer"
+          },
+          "temporary_password": {
+            "title": "Temporary Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "temporary_password",
+          "expires_at",
+          "revoked_sessions",
+          "revoked_tokens",
+          "closed_streams"
+        ],
+        "title": "PasswordResetOut",
+        "type": "object"
+      },
       "PerformanceOut": {
         "properties": {
           "account_id": {
@@ -11319,6 +11372,10 @@
             "title": "Locale",
             "type": "string"
           },
+          "must_change_password": {
+            "title": "Must Change Password",
+            "type": "boolean"
+          },
           "role": {
             "enum": [
               "admin",
@@ -11346,7 +11403,8 @@
           "locale",
           "settings",
           "created_at",
-          "last_login_at"
+          "last_login_at",
+          "must_change_password"
         ],
         "title": "UserOut",
         "type": "object"
@@ -14423,6 +14481,59 @@
         ]
       }
     },
+    "/api/v1/admin/users/{user_id}/reset-password": {
+      "post": {
+        "description": "Give a user who forgot the password a temporary one, valid for 72 hours. It is part of this response only\nand has to be changed after signing in. Ends the user's lock, sessions, event streams and API tokens.",
+        "operationId": "reset_user_password",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordResetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Reset User Password",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/users/{user_id}/revoke-sessions": {
       "post": {
         "description": "Sign a user out everywhere (the administrator's own current session is kept).",
@@ -15776,7 +15887,7 @@
     },
     "/api/v1/auth/password": {
       "post": {
-        "description": "Change the password. Every other session of the user is revoked.",
+        "description": "Change the password. Every other session of the user is revoked. After a password reset this is the only\nway on: the new password must differ from the temporary one.",
         "operationId": "change_password",
         "requestBody": {
           "content": {

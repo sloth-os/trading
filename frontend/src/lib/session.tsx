@@ -52,6 +52,7 @@ export function normalizeMe(raw: unknown): Me | null {
     settings: isRecord(source.settings) ? source.settings : {},
     created_at: typeof source.created_at === 'string' ? source.created_at : '',
     last_login_at: typeof source.last_login_at === 'string' ? source.last_login_at : null,
+    must_change_password: source.must_change_password === true,
   }
   return { user, csrf_token: typeof raw.csrf_token === 'string' ? raw.csrf_token : '' }
 }

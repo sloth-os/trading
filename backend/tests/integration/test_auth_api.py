@@ -20,7 +20,8 @@ async def test_register_login_me_logout(client: ApiClient, client_factory: Clien
     body = registered.json()
     assert body["user"]["username"] == "carol" and body["user"]["role"] == "user"
     assert body["auth"] == "session" and body["csrf_token"]
-    assert "password" not in registered.text and "password_hash" not in body["user"]
+    assert PASSWORD not in registered.text and "$argon2" not in registered.text
+    assert [key for key in body["user"] if "password" in key] == ["must_change_password"]
     cookie = registered.headers["set-cookie"]
     assert cookie.startswith("sq_session=") and "HttpOnly" in cookie and "SameSite=lax" in cookie
     assert "Secure" not in cookie  # plain HTTP deployment

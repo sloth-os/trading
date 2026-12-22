@@ -15,12 +15,13 @@ from app.api.deps import (
     ClientAddress,
     Context,
     CurrentPrincipal,
+    SignedInPrincipal,
     authenticate_request,
     enforce_csrf,
     enforce_origin,
-    principal_with_scope,
     rate_limit_ip,
     rate_limit_user,
+    signed_in_with_scope,
 )
 from app.api.state import AppContext
 from app.core.errors import AppError
@@ -104,7 +105,7 @@ async def logout(request: Request, response: Response, ctx: Context) -> None:
 
 
 @router.get("/me", response_model=AuthState)
-async def get_me(principal: Annotated[Principal, principal_with_scope("read")]) -> AuthState:
+async def get_me(principal: Annotated[Principal, signed_in_with_scope("read")]) -> AuthState:
     """The signed-in user, their preferences and the CSRF token of the session."""
     return AuthState(
         user=UserOut.model_validate(principal.user),
@@ -129,8 +130,9 @@ async def delete_me(body: AccountDeletion, principal: CurrentPrincipal, response
 
 
 @router.post("/password", response_model=RevokedSessions, dependencies=[Depends(rate_limit_ip("auth"))])
-async def change_password(body: PasswordChange, principal: CurrentPrincipal, ctx: Context) -> RevokedSessions:
-    """Change the password. Every other session of the user is revoked."""
+async def change_password(body: PasswordChange, principal: SignedInPrincipal, ctx: Context) -> RevokedSessions:
+    """Change the password. Every other session of the user is revoked. After a password reset this is the only
+    way on: the new password must differ from the temporary one."""
     revoked = await ctx.identity.change_password(
         principal.user.id, body.current_password, body.new_password, keep_session_id=principal.session_id
     )

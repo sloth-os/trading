@@ -157,6 +157,27 @@ async def test_stream_sends_heartbeats_and_closes_when_the_session_is_revoked(
     assert context.bus.subscriber_count() == 0
 
 
+async def test_a_password_reset_closes_the_users_streams_at_once(
+    app: FastAPI, context: AppContext, admin_client: ApiClient, user_client: ApiClient, other_client: ApiClient
+) -> None:
+    alice, bob = user_client.user["id"], other_client.user["id"]
+    async with (
+        Stream(app, _cookie(user_client)) as first,
+        Stream(app, _cookie(user_client)) as second,
+        Stream(app, _cookie(other_client)) as others,
+    ):
+        for stream in (first, second, others):
+            assert await stream.chunk() == ": connected\n\n"
+        reset = await admin_client.post(f"{API}/admin/users/{alice}/reset-password")
+        assert reset.json()["closed_streams"] == 2
+        context.bus.emit("order", alice, order_id=1)
+        context.bus.emit("order", bob, order_id=2)
+
+        assert await first.chunk() == "" and await second.chunk() == ""  # the end of the response
+        assert '"order_id":2' in await others.chunk()
+        assert context.bus.subscriber_count(alice) == 0 and context.bus.subscriber_count(bob) == 1
+
+
 async def test_stream_requires_authentication_and_limits_connections(
     app: FastAPI, context: AppContext, user_client: ApiClient, other_client: ApiClient
 ) -> None:

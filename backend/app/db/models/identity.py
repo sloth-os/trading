@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.clock import utcnow
@@ -29,6 +29,10 @@ class User(Base, TimestampMixin):
     llm_daily_token_limit: Mapped[int | None] = mapped_column(Integer)
     failed_logins: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    #: Set when the password was reset: until the user chooses a new one, their session can do nothing else.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    #: End of validity of the temporary password; NULL when the password is the user's own.
+    temporary_password_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 

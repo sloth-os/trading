@@ -1,8 +1,10 @@
-"""Operational scripts: the generated ``.env.example`` and online backup / restore."""
+"""Operational scripts: the generated ``.env.example``, online backup / restore and the password reset."""
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
+import os
 import re
 import sqlite3
 import sys
@@ -194,3 +196,60 @@ async def test_restore_refuses_while_a_production_server_holds_the_data_director
         (tmp_path / "elsewhere" / "slothquant.db").rename(tmp_path / "elsewhere" / "moved.db")
         with pytest.raises(backup.BackupError, match="stop it first"):
             backup.restore_backup(target, written)
+
+
+# --- password reset -----------------------------------------------------------------------------------
+
+
+async def run_reset(data_dir: Path, username: str) -> tuple[int, str, str]:
+    """The script as an operator runs it: another process than the server."""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "scripts/reset_password.py",
+        username,
+        cwd=BACKEND_DIR,
+        env={"PATH": os.environ["PATH"], "SQ_ENV": "test", "SQ_DATA_DIR": str(data_dir)},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    output, errors = await process.communicate()
+    return process.returncode or 0, output.decode(), errors.decode()
+
+
+async def test_password_reset_from_the_command_line_reaches_the_running_server(tmp_path: Path) -> None:
+    application = create_app(app_settings(tmp_path))
+    async with application.router.lifespan_context(application):
+        transport = httpx2.ASGITransport(app=application)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
+
+            async def sign_in(password: str) -> httpx2.Response:
+                return await client.post("/api/v1/auth/login", json={"username": "root", "password": password})
+
+            await register(application, "root")
+            assert (await sign_in("a-long-password-1")).status_code == 200
+            assert (await client.get("/api/v1/accounts")).status_code == 200
+
+            status, output, errors = await run_reset(tmp_path, "Root")
+            assert status == 0, errors
+            password = output.removesuffix("\n")
+            assert re.fullmatch(r"[a-z2-9]{5}(-[a-z2-9]{5}){3}", password)  # nothing else on standard output
+            assert password not in errors and "ended 2 sessions and 0 API tokens" in errors
+
+            assert (await client.get("/api/v1/accounts")).status_code == 401
+            assert (await sign_in("a-long-password-1")).status_code == 401
+            assert (await sign_in(password)).json()["user"]["must_change_password"] is True
+
+            status, output, errors = await run_reset(tmp_path, "nobody")
+            assert (status, output) == (1, "") and errors == "error: there is no user named 'nobody'\n"
+
+
+async def test_password_reset_needs_the_servers_database(tmp_path: Path) -> None:
+    status, output, errors = await run_reset(tmp_path, "root")
+    assert (status, output) == (1, "") and "no database at" in errors
+    assert os.listdir(tmp_path) == []
+
+    with sqlite3.connect(tmp_path / "slothquant.db") as connection:
+        connection.execute("CREATE TABLE alembic_version (version_num VARCHAR(32))")
+        connection.execute("INSERT INTO alembic_version VALUES ('0002')")
+    status, output, errors = await run_reset(tmp_path, "root")
+    assert (status, output) == (1, "") and "belongs to another version" in errors

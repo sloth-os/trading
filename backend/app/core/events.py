@@ -77,6 +77,14 @@ class EventBus:
         for sub in self._subs:
             sub.queue.shutdown()
 
+    def end_user(self, user_id: int) -> int:
+        """End a user's subscriptions at once, without what is still queued. Returns how many there were."""
+        ended = [sub for sub in self._subs if sub.user_id == user_id]
+        for sub in ended:
+            self._subs.discard(sub)
+            sub.queue.shutdown(immediate=True)
+        return len(ended)
+
     def publish(self, event: Event) -> None:
         if self._closed:
             return
