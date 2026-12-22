@@ -6,6 +6,7 @@ import { check, checkEqual, money, sumUnits, units, until } from '../harness.mjs
 const NAME = 'Spring cup'
 const START = '2024-01-02'
 const END = '2024-02-15'
+const AFTER_TEN_SESSIONS = '2024-01-17' // 15 January is a holiday
 const CASH = '50000.00'
 const SYMBOL = 'SYN-ALFA'
 
@@ -153,7 +154,8 @@ export async function run(h) {
   await h.step("the standings equal the accounts' equity", async () => {
     await clockOf(olga).getByLabel('Number of days to step').fill('10')
     await clockOf(olga).getByRole('button', { name: 'Step 10 days' }).click()
-    await until(async () => (await refresh()).last_session > '2024-01-12' && (await olga.get(`/worlds/${game.world_id}`)).phase === 'idle', 'the clock to move by ten sessions')
+    // Exactly the tenth session: the world is idle for a moment between two sessions of the step as well.
+    await until(async () => (await refresh()).last_session === AFTER_TEN_SESSIONS && (await olga.get(`/worlds/${game.world_id}`)).phase === 'idle', 'the clock to move by ten sessions')
     const details = { Mia: await mia.get(`/accounts/${accounts.mia}`), Ben: await ben.get(`/accounts/${accounts.ben}`) }
     const standings = await until(async () => {
       const found = await mia.get(competitionPath('/standings'))
