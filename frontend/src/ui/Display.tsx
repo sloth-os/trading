@@ -324,9 +324,10 @@ export function Time({ value, format = 'datetime', seconds = false, exchangeZone
   const zone = format !== 'datetime' || dateOnly || zoneNamed || isSameClock(timeZone, exchangeZone) ? '' : zoneAbbreviation(date, timeZone)
   const title = [world ? 'Simulated world time' : null, format === 'relative' ? local : null, exchange || null].filter(Boolean).join(' · ') || undefined
   return (
-    <time dateTime={dateOnly ? (value as string) : date.toISOString()} title={title} className={cn('tnum whitespace-nowrap', world && 'underline decoration-dotted underline-offset-2', className)}>
-      {text}
+    <time dateTime={dateOnly ? (value as string) : date.toISOString()} title={title} className={cn('tnum', world && 'underline decoration-dotted underline-offset-2', className)}>
+      <span className="whitespace-nowrap">{text}</span>
       {zone ? <span className="text-muted"> {zone}</span> : null}
+      {world ? <wbr /> : null}
       {world ? <span className="ml-1 rounded-xs bg-warning-soft px-1 text-2xs font-medium text-warning no-underline">sim</span> : null}
     </time>
   )
