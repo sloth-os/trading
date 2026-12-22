@@ -56,6 +56,8 @@ account) and a form library. Internationalization is **deferred**: all interface
 * On a narrow screen (below 768 px) the navigation opens as a drawer, the badges stand above the page and the copilot
   panel covers the page: it opens only on demand and closes when the page changes. On a phone the world and account
   selectors take a second line of the header.
+* A `401` does not sign the user out by itself: the client asks `GET /auth/me`, and that answer decides. A request that was under
+  way while the browser signed in again carries the cookie of the replaced session; it is repeated once.
 * After signing out, the next sign-in starts on the dashboard. After a session expired, the same user returns to
   the page they were on; another user starts on the dashboard.
 
