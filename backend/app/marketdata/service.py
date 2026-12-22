@@ -568,7 +568,8 @@ class MarketDataService:
 
         self._instruments: dict[str, InstrumentRef] = {}
         self._by_id: dict[int, InstrumentRef] = {}
-        self._reference_checked: set[str] = set()
+        #: Stand-ins whose real listing was asked for a short while ago.
+        self._reference_checked: _Expiring[str, bool] = _Expiring(self._now)
         self._unknown: _Expiring[str, bool] = _Expiring(self._now)
         self._skip: _Expiring[tuple[Hashable, ...], bool] = _Expiring(self._now)
         self._attempts: _Expiring[tuple[Hashable, ...], bool] = _Expiring(self._now)
@@ -808,7 +809,7 @@ class MarketDataService:
             return False
         logger.info("market data mode changed from %s to %s (%s)", before, self.mode, self._mode_reason)
         self._real_prices_available = False
-        await self._warm_quotes()
+        await self._read_stored()
         if self._settings.market_poller_enabled:
             self._spawn(self._seed_quietly(), "marketdata:universe")
         self.preload(self._ahead)
@@ -831,9 +832,9 @@ class MarketDataService:
         await self.self_test()
         if self._started:
             try:
-                await self._warm_quotes()
+                await self._read_stored()
             except Exception:
-                logger.exception("could not read the stored quotes")
+                logger.exception("could not read the stored market data")
 
     def _set_mode(self, mode: str) -> None:
         if mode == self._mode:
@@ -1078,7 +1079,7 @@ class MarketDataService:
         if not decided:
             self._spawn(self.ready(), "marketdata:connect")
         else:
-            await self._warm_quotes()
+            await self._read_stored()
         if self._configured_mode != MODE_SYNTHETIC:
             self._spawn(self._keep_asking(at_once=decided), "marketdata:ask-again")
         if self._settings.market_poller_enabled:
@@ -1116,6 +1117,13 @@ class MarketDataService:
             logger.warning(
                 "the XNYS calendar data ends on %s; later sessions follow the holiday rules only", last_day.isoformat()
             )
+
+    async def _read_stored(self) -> None:
+        """What the stored data has to give in the mode that was just decided: stand-ins are named as such while
+        prices are generated, and by their symbol until their real name is known otherwise."""
+        if self.mode != MODE_HYBRID:
+            await self._store.name_stand_ins(synthetic.STAND_IN_LABEL if self.mode == MODE_SYNTHETIC else "")
+        await self._warm_quotes()
 
     async def _warm_quotes(self) -> None:
         delayed = {provider.name: provider.delayed for provider in self._providers}
@@ -1258,7 +1266,7 @@ class MarketDataService:
             instrument.meta.get("source") == SYNTHETIC
             and not instrument.is_synthetic
             and self.mode != MODE_SYNTHETIC
-            and instrument.symbol not in self._reference_checked
+            and not self._reference_checked.has(instrument.symbol)
         )
 
     def _new_instrument(self, symbol: str, hit: SearchHit, source: str) -> NewInstrument:
@@ -1356,7 +1364,7 @@ class MarketDataService:
             return instrument
         if listing.hit is None and not listing.errors and self.mode == MODE_LIVE:
             return None
-        self._reference_checked.add(instrument.symbol)
+        self._reference_checked.put(instrument.symbol, True, _RETRY_TTL if listing.errors else _UNKNOWN_SYMBOL_TTL)
         if listing.hit is None or listing.source == SYNTHETIC:
             return instrument
         new = self._new_instrument(instrument.symbol, listing.hit, listing.source)
@@ -1386,7 +1394,7 @@ class MarketDataService:
             raise self._unknown_symbol(symbol.strip()) from None
         await self.ready()
         cached = self._instruments.get(canonical)
-        if cached is not None:
+        if cached is not None and not self._is_stale_stand_in(cached):
             return cached
         if self._unknown.has(canonical):
             raise self._unknown_symbol(canonical)
@@ -2362,12 +2370,12 @@ class MarketDataService:
         updated: list[QuoteData] = []
         for instrument, fresh in accepted:
             quote = fresh
-            if not self._kind_fits(instrument.symbol, quote.source):
-                continue  # asked for before the mode changed
             if self._is_misplaced(instrument, quote, await self._series_of(instrument)):
                 continue  # the real bars arrived while the sources of real quotes were being asked
             if quote.prev_close is None:
                 quote = replace(quote, prev_close=await self._own_prev_close(instrument, quote))
+            if not self._kind_fits(instrument.symbol, quote.source):
+                continue  # asked for before the mode changed; nothing is awaited between here and the cache
             current = self._quotes.get(instrument.symbol)
             same_kind = current is not None and (current.source == SYNTHETIC) == (quote.source == SYNTHETIC)
             if current is not None and same_kind and quote.ts < current.ts:
@@ -2543,7 +2551,8 @@ class MarketDataService:
         if instrument.asset_class == "index":
             return True
         series = await self._series_of(instrument)
-        checked = None if series is None else series.actions_checked_at
+        fits = series is not None and self._kind_fits(instrument.symbol, series.source)
+        checked = series.actions_checked_at if series is not None and fits else None
         if checked is not None and self._now() - checked < _ACTIONS_TTL:
             history_checked = self._history_mark(instrument, _SPLIT_HISTORY)[1]
             if splits_since is None or (history_checked is not None and history_checked >= splits_since):

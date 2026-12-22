@@ -293,10 +293,13 @@ _BUILTIN: Final[dict[str, _Preset]] = dict(
     ]
 )
 
+#: Follows the symbol in the name of a stand-in.
+STAND_IN_LABEL: Final = " (synthetic stand-in)"
+
 #: Stand-ins for well-known real symbols, pinned near their split-adjusted level on the anchor date so
 #: that a synthetic market looks familiar. The data is fiction and is labelled as such.
 _STAND_INS: Final[dict[str, _Preset]] = {
-    symbol: _Preset(f"{symbol} (synthetic stand-in)", kind, "", price, vol, beta, div)
+    symbol: _Preset(f"{symbol}{STAND_IN_LABEL}", kind, "", price, vol, beta, div)
     for symbol, kind, price, vol, beta, div in (
         ("AAPL", KIND_STOCK, 7509, 28, 1200, 60),
         ("MSFT", KIND_STOCK, 16062, 26, 1100, 80),
@@ -342,7 +345,7 @@ def _make_listing(symbol: str, preset: _Preset | None) -> SyntheticListing:
     elif guessed == "synthetic":
         name, kind, sector = f"Synthetic {symbol.removeprefix(SYNTHETIC_PREFIX)}", KIND_STOCK, ""
     else:
-        name, kind, sector = f"{symbol} (synthetic stand-in)", _KIND_OF_ASSET_CLASS[guessed], ""
+        name, kind, sector = f"{symbol}{STAND_IN_LABEL}", _KIND_OF_ASSET_CLASS[guessed], ""
     return SyntheticListing(
         symbol=symbol,
         name=name,

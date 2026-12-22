@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime
 from typing import Any, Final
 
 import numpy as np
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import Insert
@@ -313,6 +313,21 @@ class MarketStore:
                 setattr(row, name, value)
             await session.flush()
             return _ref(row)
+
+    async def name_stand_ins(self, label: str) -> None:
+        """Names the rows that the generator created for real symbols by their symbol, followed by ``label``."""
+        named = Instrument.symbol + label
+        async with self._db.write_session() as session:
+            await session.execute(
+                update(Instrument)
+                .where(
+                    Instrument.meta["source"].as_string() == SYNTHETIC_SOURCE,
+                    Instrument.asset_class != "synthetic",
+                    Instrument.name != named,
+                )
+                .values(name=named)
+                .execution_options(synchronize_session=False)
+            )
 
     async def search_instruments(self, query: str, *, limit: int = 12) -> list[InstrumentRef]:
         """Stored instruments matching by symbol (exact, then prefix), then by name."""
