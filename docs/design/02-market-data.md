@@ -164,7 +164,8 @@ reads it: it is never stored, and valuations, fills, indicators, strategies, bac
 and replay worlds use `bars`, which waits for the whole checked series. The requests of steps 1 and 2 are `interactive`
 while somebody looks at the chart, otherwise `backfill`. When the splits cannot be checked, the page stays visible and
 marked as preliminary, and the download is tried again after 15 minutes. All readers of a symbol share one download,
-and all users who look up the same new symbol share one lookup.
+and all users who look up the same new symbol share one lookup. Measured on 2026-12-22 with a stock from Tencent
+(Nasdaq silent): first bars after 3.5 seconds, checked after 9, complete after 18.5.
 
 **Quote batches.** When a source rejects a batch because of a symbol, the batch is halved until the culprit is found,
 and the culprit is not asked for again for a day. When every part is rejected although its symbols are accepted alone,
