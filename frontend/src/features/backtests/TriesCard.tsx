@@ -8,6 +8,9 @@ type Luck = components['schemas']['LuckOut']
 
 export type ReportKind = 'backtest' | 'search' | 'walk_forward'
 
+/** Below this many parameter sets the distance between their results is a poor measure (rule for all figures). */
+const FEW_SETS = 20
+
 const count = (value: number) => formatNumber(value, { decimals: 0 })
 const ratio = (value: number) => formatNumber(value, { decimals: 2 })
 const times = (value: number) => (value === 1 ? 'once' : `${count(value)} times`)
@@ -41,7 +44,7 @@ function Assumptions({ tries, kind }: { tries: Tries; kind: ReportKind }) {
       <ul className="mt-2 list-disc space-y-1 pl-5 text-xs leading-5 text-muted">
         <li>Counted are the stored backtests of all versions of the strategy and every parameter set of its searches, in a walk-forward analysis once per window. Deleting a report does not lower the number. Backtests that a model runs in a conversation are not stored and cannot be counted.</li>
         {luck ? <li>The yardstick assumes independent tries. Similar ones, such as neighbouring values of a parameter, count for less: the best of them would reach less by luck.</li> : null}
-        {luck?.spread === 'search' ? <li>How far worthless tries lie apart is measured among the parameter sets of this search.</li> : null}
+        {luck?.spread === 'search' ? <li>How far worthless tries lie apart is measured among the parameter sets of this search.{tries.own < FEW_SETS ? ` With only ${count(tries.own)} of them, that distance is uncertain: if they are much alike, the yardstick is too low.` : ''}</li> : null}
         {luck?.spread === 'sampling' ? <li>{kind === 'search' ? 'The results of this search are too few or all the same, which does not show' : 'One result cannot show'} how far tries lie apart. Used instead is the spread that chance alone gives the Sharpe ratio of a worthless strategy over that many days.</li> : null}
         {luck && kind === 'walk_forward' ? <li>The unseen test parts were not used to choose anything within this analysis. Counting its own parameter sets against them makes the yardstick a strict one.</li> : null}
       </ul>

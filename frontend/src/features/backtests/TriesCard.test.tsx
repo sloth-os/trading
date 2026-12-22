@@ -29,6 +29,15 @@ describe('the tries of a strategy', () => {
     expect(screen.getByText(/The results of this search are too few or all the same, which does not show how far tries lie apart/)).toBeInTheDocument()
   })
 
+  it('says that few parameter sets make a poor yardstick', () => {
+    const search = (own: number) => tries({ own, total: own, earlier: 0, luck: { days: 400, sharpe: 3, lucky_sharpe: 0.4, spread: 'search' } })
+    const few = renderWithProviders(<TriesCard tries={search(6)} kind="search" />)
+    expect(screen.getByText(/With only 6 of them, that distance is uncertain/)).toBeInTheDocument()
+    few.unmount()
+    renderWithProviders(<TriesCard tries={search(20)} kind="search" />)
+    expect(screen.queryByText(/that distance is uncertain/)).not.toBeInTheDocument()
+  })
+
   it('has nothing to correct at the first try, whatever the ratio', () => {
     renderWithProviders(<TriesCard tries={tries({ earlier: 0, total: 1, luck: { days: 251, sharpe: 1.2, lucky_sharpe: 0, spread: 'sampling' } })} kind="backtest" />)
     expect(screen.getByText('This strategy has been tried once up to this report.')).toBeInTheDocument()
