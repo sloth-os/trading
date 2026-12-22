@@ -5,7 +5,7 @@ describes how the simulation behaves; the full specification is
 [`docs/design/03-simulator.md`](../design/03-simulator.md).
 
 - [Worlds](#worlds) · [Accounts](#accounts) · [Orders](#orders) · [How orders fill](#how-orders-fill) · [Costs](#costs)
-- [Margin and short selling](#margin-and-short-selling) · [Dividends and splits](#dividends-and-splits) · [Performance](#performance) · [Leaderboard](#leaderboard) · [What is not modelled](#what-is-not-modelled)
+- [Margin and short selling](#margin-and-short-selling) · [When the server was off](#when-the-server-was-off) · [Dividends and splits](#dividends-and-splits) · [Performance](#performance) · [Leaderboard](#leaderboard) · [What is not modelled](#what-is-not-modelled)
 
 ## Worlds
 
@@ -131,6 +131,16 @@ long positions plus 30 % of the short positions. (Real brokers ask for more on c
 3. if debt remains when every position is gone, it is written off, and the account carries the mark *blown up*.
 
 The live world evaluates margin about every five minutes and at the session close.
+
+## When the server was off
+
+The live world needs a running server. After a pause it first closes the sessions it missed, one after the other, from the stored
+daily prices: day orders lapse, dividends, interest and fees are booked with the date they belong to, and the equity curve
+gets the end-of-day value of every session. If a closing price cannot be found, that day stays empty.
+
+Orders that were waiting fill at the prices after the return, never at a price from the pause; that includes an opening price that
+passed more than ten minutes ago. Margin is judged at the present prices, and a margin call found at the return gives you the
+usual hour.
 
 ## Dividends and splits
 

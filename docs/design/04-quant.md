@@ -326,10 +326,21 @@ a parameter set, which creates a new strategy version.
 A deployment binds one strategy version, a symbol list and parameter values to one paper account.
 
 * **Replay worlds**: the bot runs inside every world step, right after the new bar is processed.
-* **Live world**: the bot runs once per session after the close, as soon as the final daily bar of every
-  symbol it trades or refers to is available (retrying for up to six hours, also after a restart; a symbol without
-  a bar for more than a week has stopped trading and is not waited for); 24×7 instruments use the 00:00 UTC bar
-  boundary. The bots of all users are evaluated independently, so a slow one does not cost the others their session.
+* **Live world**: the bot decides on the bars of the backtester's master calendar (§4), one run per bar:
+
+  | Symbols | Decision bars | Evaluated |
+  |---|---|---|
+  | only exchange-traded | every session | after the close of the exchange |
+  | a 24×7 instrument is traded | every UTC day, weekends and holidays included | after 00:00 UTC |
+  | exchange-traded, with a 24×7 instrument as reference | every session | after 00:00 UTC of the following day, when the reference's bar is complete |
+
+  The run waits for the final daily bar of every symbol the strategy trades or refers to (retrying for up to six hours, also
+  after a restart; a symbol without a bar for more than a week has stopped trading and is not waited for). The bots
+  of all users are evaluated independently, so a slow one does not cost the others their bar. After a longer
+  downtime only the latest completed bar is evaluated: older decisions could not be executed any more.
+  The decisions are those of the backtest; execution differs in one point. In a backtest the buys of a rebalance wait together
+  with a sale whose market is closed (§4). Live, a purchase of a 24×7 instrument that the account can already afford is
+  made at once.
 * Orders are idempotent per bot, bar and symbol: a run that is repeated after an interruption places exactly the
   orders that are still missing. Pausing, stopping or deleting a bot waits for a run in progress.
 * Each run stores what was evaluated (`deployment_runs`: bar time, signal values that fired, intents, resulting

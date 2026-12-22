@@ -63,12 +63,37 @@ A scheduler loop (`live_tick`, default every 15 s, adaptive to provider pacing) 
 1. Build the set of *hot* symbols: instruments with working orders, then instruments with open positions, then
    instruments subscribed by connected clients.
 2. Fetch quotes (batched and paced, `02-market-data.md`) and publish `quote` events.
-3. For each account with working orders on symbols whose quote changed: match (§3.1) inside the account guard.
-4. On session boundaries per calendar: at the open, fill queued market orders at the official open; at the
-   close, expire `day` orders, pay the next session’s dividends (splits: §6), accrue financing, evaluate margin and
-   write end-of-day snapshots. Intraday equity snapshots are written every 5 minutes for accounts with
-   positions. The close maintenance runs on the XNYS calendar for every account, including accounts that hold
-   round-the-clock instruments; `day` orders follow their own instrument's session.
+3. When a session has closed: expire `day` orders, pay the next session’s dividends (splits: §6), accrue financing,
+   evaluate margin and write end-of-day snapshots. The close maintenance runs on the XNYS calendar for every account,
+   including accounts that hold round-the-clock instruments; `day` orders follow their own instrument's session.
+   Sessions that ended while the server was off are closed first, in order (see below).
+4. For each account with working orders on symbols whose quote changed: match (§3.1) inside the account guard. Market
+   orders that waited for the open fill at the official open.
+5. Every 5 minutes: write intraday equity snapshots and check margin for accounts with positions in an open market.
+
+The automations are called once after each session close, and once after each UTC day for bots on round-the-clock
+instruments (`04-quant.md` §7).
+
+### Sessions missed while the server was off
+
+The books do not change while the server is off, so the missed closes can be made up exactly. The first tick closes every
+missed session of every account, oldest first, before anything is matched. Each close is one transaction that also
+moves `accounts.last_bar_ts`: an interrupted catch-up goes on where it stopped, and nothing is booked twice.
+
+* Splits that took effect in the meantime are booked first. Stored bars and dividend amounts are on the basis after
+  the split, and position × price is the same on either basis.
+* Each session is booked with the time of its close: `day` orders lapse, the dividends of the next session are paid and
+  financing accrues up to the next session.
+* The end-of-day snapshot uses the stored daily bar of that date. That is also so for a round-the-clock instrument, whose
+  bar ends at 00:00 UTC. An instrument that did not trade keeps its last price.
+* When the bar of a holding is still missing, the account waits up to 15 minutes and is not matched meanwhile. After
+  that the close is booked without a snapshot: a gap in the curve, not an invented value.
+* A deposit or withdrawal made after the return, before the catch-up, belongs to the day on which it was made.
+* Margin is evaluated once, at the present prices. A shortfall that came and went while the server was off is no margin
+  call; one that is there at the return starts its hour of grace then.
+* No order fills at a price of the past. An official open that is more than ten minutes old, and passed while the server
+  was off or the machine suspended, is ignored; waiting orders meet the first quote after the return.
+* Intraday snapshots are not made up. A bot is evaluated on the latest completed bar only.
 
 ## 2. Orders
 
@@ -349,9 +374,9 @@ its working orders on request.
 * The live loop is idempotent: a quote can only fill an order that is still working when the guard re-reads it,
   so a crash between quote fetch and commit loses nothing and duplicates nothing.
 * A session close that fails for one account is repeated for that account by the following ticks, also after a restart.
-* If the application was down across several live session closes, the latest close is maintained at the next
-  start: dividends and financing cover the whole gap, end-of-day snapshots of the missed sessions are not
-  back-filled.
+  Until then the account is neither matched nor valued. The exception is a due split that cannot be booked: only orders on that
+  symbol rest (§6). If the account trades before a missed close is made up, that session gets no snapshot.
+* Sessions missed while the application was down are closed one by one at the next start (§1).
 * A replay step is atomic per account and records the cursor last; after a crash the step is repeated only for
   accounts that have not yet processed that bar (`accounts.last_bar_ts`).
 

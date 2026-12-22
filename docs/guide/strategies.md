@@ -359,8 +359,12 @@ looks good has the same problem as any other search.
 
 A bot runs one strategy version on one paper account.
 
-- In a **replay world** it decides after every bar as the world advances. In the **live world** it runs once per session,
-  after the close, when the final daily bar of every symbol has arrived; it retries every five minutes for up to six hours.
+- In a **replay world** it decides after every bar as the world advances. In the **live world** it decides on the same daily
+  bars as a backtest: a bot on stocks and funds once per session, after the close; a bot that trades crypto once per
+  day, weekends and holidays included, after the day has ended at 00:00 UTC. A bot on stocks whose rules refer to a crypto symbol
+  decides once per session as well, but only after 00:00 UTC. It waits until the final daily bar of every symbol has
+  arrived and retries every five minutes for up to six hours.
+- After the server was off, a bot decides on the latest completed bar only; the decisions it missed are not made up.
 - An account has at most one automation at a time, a bot or an agent. Pausing or stopping the bot frees the account; it
   does not close positions.
 - Every run is recorded with the rules that fired, the orders and any refusal. Bot orders pass the same checks as yours.
