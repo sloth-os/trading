@@ -19,8 +19,8 @@ from app.quant.optimize import (
     OptimizationResult,
     SegmentStats,
     TrialBatch,
-    _parameter_sets,
     parameter_grid,
+    parameter_sets,
     run_optimization,
     run_trial_batch,
 )
@@ -304,7 +304,7 @@ def test_progress_is_monotonic_and_cancellation_stops_the_search():
 def test_unusable_requests_are_rejected_with_clear_messages():
     data = bars()
     walk_forward = options(walk_forward={"train_bars": 250, "test_bars": 60})
-    with pytest.raises(OptimizationError, match="walk-forward analysis is not available in this version"):
+    with pytest.raises(OptimizationError, match="is run by run_walk_forward"):
         run_optimization(spec(), CONFIG, walk_forward, data)
     with pytest.raises(OptimizationError, match="too few to hold out 50% of it"):
         run_optimization(spec(), config(575), options(oos_fraction=0.5), data)
@@ -331,9 +331,9 @@ def test_a_grid_larger_than_any_index_is_sampled():
         | {"signals": {"long_entry": "close > p0"}}
     )
     grid = parameter_grid(parsed)
-    sets, method = _parameter_sets(grid, 50, seed=3)
+    sets, method = parameter_sets(grid, 50, seed=3)
     assert method == "random" and len({tuple(item.values()) for item in sets}) == 50
-    assert sets == _parameter_sets(grid, 50, seed=3)[0]
+    assert sets == parameter_sets(grid, 50, seed=3)[0]
     assert all(item[name] in grid[name] for item in sets for name in grid)
 
 

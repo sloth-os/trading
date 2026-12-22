@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -88,6 +88,19 @@ class BacktestCancelled(Exception):
     """``should_cancel`` returned true while the backtest was running."""
 
 
+@dataclass(frozen=True, slots=True)
+class ParameterChange:
+    """New parameter values that decide from the close of the first bar on or after ``day``.
+
+    Positions and working orders stay as they are. Values that differ from the ones in force restart the
+    strategy's own memory (the drawdown stop and the rebalance schedule), like a bot that is moved to a new
+    strategy version. ``params=None`` means that the strategy makes no decisions.
+    """
+
+    day: date
+    params: Mapping[str, float] | None
+
+
 def run_backtest(
     spec: StrategySpec | Mapping[str, Any],
     config: BacktestConfig,
@@ -98,6 +111,8 @@ def run_backtest(
     benchmark: BarData | None = None,
     progress: Callable[[float], None] | None = None,
     should_cancel: Callable[[], bool] | None = None,
+    changes: Sequence[ParameterChange] = (),
+    log_rows: int = MAX_LOG_ROWS,
 ) -> BacktestResult:
     """Run ``spec`` over ``[config.start, config.end]`` on ``bars`` (symbol → daily bars).
 
@@ -107,6 +122,8 @@ def run_backtest(
     split-adjusted). ``instruments`` describes the traded symbols (plain equities when omitted).
     ``benchmark`` is compared as buy-and-hold with dividends reinvested. ``progress`` receives fractions
     in ``[0, 1]``; when ``should_cancel`` returns true the run stops with :class:`BacktestCancelled`.
+    ``changes`` replaces the parameters of ``config`` during the run (ascending by day); the charted
+    indicators are those of ``config``. The order, fill and trade logs keep at most ``log_rows`` rows.
 
     Raises :class:`~app.quant.compiler.SpecError` for an unusable spec and :class:`BacktestError` when
     there is nothing to test.
@@ -134,6 +151,9 @@ def run_backtest(
     exposure = np.empty(count, dtype=np.float64)
     journal = _Journal(prepared, first)
     strategy_state: dict[str, Any] = {}
+    drawdown_stopped = False
+    decider: tuple[StrategyRunner, Prepared] | None = (runner, prepared)
+    pending = list(changes)
     marks: dict[str, Decimal] = {}
     report_every = max(1, count // 100)
 
@@ -170,9 +190,18 @@ def run_backtest(
         if len(effects.events) != seen_events or effects.new_orders:
             valuation = book.valuation(state, marks)  # expiries and liquidation orders change buying power
 
-        if index < last:
-            decision = runner.decide(prepared, index, portfolio_view(state, valuation), strategy_state)
+        due: ParameterChange | None = None
+        while pending and date_to_epoch(pending[0].day) <= stamp:
+            due = pending.pop(0)
+        if due is not None:
+            changed = _decider_for(due, spec, config, bars, decider, should_cancel)
+            if changed is not decider:
+                decider, strategy_state = changed, {}
+
+        if index < last and decider is not None:
+            decision = decider[0].decide(decider[1], index, portfolio_view(state, valuation), strategy_state)
             strategy_state = decision.state
+            drawdown_stopped = drawdown_stopped or bool(strategy_state.get("halted"))
             journal.note(decision.notes)
             if decision.intents:
                 submission = submit_intents(
@@ -206,8 +235,8 @@ def run_backtest(
         financing=float(state.financing),
         risk_free=config.risk_free_rate,
     )
-    warnings = _warnings(runner, prepared, bars, config, first, last, benchmark, bench_curve, journal, state)
-    if strategy_state.get("halted"):
+    warnings = _warnings(runner, prepared, bars, config, first, last, benchmark, bench_curve, journal, state, log_rows)
+    if drawdown_stopped:
         warnings.append("The drawdown stop was triggered: the strategy closed its positions and stopped trading.")
     if metrics.trades < FEW_TRADES:
         warnings.append(
@@ -235,9 +264,9 @@ def run_backtest(
             drawdown=drawdown_series(equity),
             benchmark=bench_curve,
         ),
-        trades=tuple(all_trades[-MAX_LOG_ROWS:]),
-        orders=tuple(journal.order_records(MAX_LOG_ROWS)),
-        fills=tuple(journal.fills[:MAX_LOG_ROWS]),
+        trades=tuple(all_trades[-log_rows:]),
+        orders=tuple(journal.order_records(log_rows)),
+        fills=tuple(journal.fills[:log_rows]),
         per_symbol=tuple(journal.per_symbol(all_trades, float(capital))),
         monthly_returns=monthly_returns(window_ts, equity),
         series=_chart_series(prepared, first, last, journal),
@@ -265,6 +294,26 @@ def _window(prepared: Prepared, config: BacktestConfig) -> tuple[int, int]:
     if last - first + 1 > MAX_BARS:
         raise BacktestError(f"the window has {last - first + 1} bars; the limit is {MAX_BARS} (30 years of daily bars)")
     return first, last
+
+
+def _decider_for(
+    change: ParameterChange,
+    spec: StrategySpec | Mapping[str, Any],
+    config: BacktestConfig,
+    bars: Mapping[str, BarData],
+    current: tuple[StrategyRunner, Prepared] | None,
+    should_cancel: Callable[[], bool] | None,
+) -> tuple[StrategyRunner, Prepared] | None:
+    """The runner and its evaluated rules after ``change``; ``current`` itself when nothing differs."""
+    if change.params is None:
+        return None
+    runner = StrategyRunner(spec, {**config.params, **change.params}, symbols=config.symbols)
+    if current is not None and runner.params == current[0].params:
+        return current
+    try:
+        return runner, runner.prepare(bars, should_stop=should_cancel)
+    except EvaluationStopped:
+        raise BacktestCancelled("the backtest was cancelled") from None
 
 
 def _dividends_by_bar(
@@ -611,6 +660,7 @@ def _warnings(
     bench_curve: FloatArray | None,
     journal: _Journal,
     state: AccountState,
+    log_rows: int,
 ) -> list[str]:
     out: list[str] = []
     start_ts, end_ts = int(prepared.ts[first]), int(prepared.ts[last])
@@ -653,10 +703,10 @@ def _warnings(
         out.append(f"Positions were force-liquidated {journal.notices['liquidation']} time(s) to restore margin.")
     if state.blown_up_count:
         out.append("The account lost more than its equity; the deficit was written off.")
-    if len(journal.orders) > MAX_LOG_ROWS or len(journal.fills) > MAX_LOG_ROWS:
-        out.append(f"The order and fill logs are truncated to their first {MAX_LOG_ROWS} rows.")
-    if len(journal.trades) > MAX_LOG_ROWS:
-        out.append(f"The trade list shows the most recent {MAX_LOG_ROWS} trades; statistics cover all of them.")
+    if len(journal.orders) > log_rows or len(journal.fills) > log_rows:
+        out.append(f"The order and fill logs are truncated to their first {log_rows} rows.")
+    if len(journal.trades) > log_rows:
+        out.append(f"The trade list shows the most recent {log_rows} trades; statistics cover all of them.")
     if not journal.fills:
         out.append("The strategy never traded in this window.")
     return out

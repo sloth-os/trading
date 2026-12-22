@@ -27,8 +27,15 @@ from app.engine.types import InstrumentInfo
 from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_date
 from app.quant.backtest import BacktestCancelled, BacktestError, benchmark_curve, run_backtest
 from app.quant.compiler import SpecError, require_spec
-from app.quant.metrics import SharpeMoments, expected_max_sharpe, psr_from_moments, sharpe_moments, simple_returns
-from app.quant.results import BacktestResult
+from app.quant.metrics import (
+    Metrics,
+    SharpeMoments,
+    expected_max_sharpe,
+    psr_from_moments,
+    sharpe_moments,
+    simple_returns,
+)
+from app.quant.results import BacktestResult, FloatArray, IntArray
 from app.quant.runner import StrategyRunner
 from app.quant.spec import BacktestConfig, OptimizationConfig, ParamRange, StrategySpec
 
@@ -69,7 +76,11 @@ class SegmentStats:
     @staticmethod
     def of(result: BacktestResult, risk_free: float = 0.0) -> SegmentStats:
         """The figures of ``result``; ``risk_free`` is the annual rate its Sharpe ratio was computed with."""
-        m = result.metrics
+        return SegmentStats.from_metrics(result.metrics, result.equity.equity, risk_free)
+
+    @staticmethod
+    def from_metrics(m: Metrics, equity: FloatArray, risk_free: float = 0.0) -> SegmentStats:
+        """The figures of an equity curve and the metrics computed from it."""
         return SegmentStats(
             total_return=m.total_return,
             cagr=m.cagr,
@@ -81,7 +92,7 @@ class SegmentStats:
             max_drawdown=m.max_drawdown,
             trades=m.trades,
             win_rate=m.win_rate,
-            moments=sharpe_moments(simple_returns(result.equity.equity) - risk_free / m.periods_per_year),
+            moments=sharpe_moments(simple_returns(equity) - risk_free / m.periods_per_year),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -194,13 +205,14 @@ def run_trial_batch(batch: TrialBatch) -> list[Trial]:
     """Backtest every parameter set of ``batch`` on its window; one :class:`Trial` per set, in order.
 
     A parameter set that makes the spec invalid (for example a window of zero bars) yields a trial with
-    ``error`` set instead of failing the batch.
+    ``error`` set instead of failing the batch. Bars after the end of the window are not looked at.
     """
     trials: list[Trial] = []
+    bars = {symbol: series.window(None, batch.config.end) for symbol, series in batch.bars.items()}
     for params in batch.param_sets:
         config = batch.config.model_copy(update={"params": {**batch.config.params, **params}, "benchmark": None})
         try:
-            result = run_backtest(batch.spec, config, batch.bars, actions=batch.actions, instruments=batch.instruments)
+            result = run_backtest(batch.spec, config, bars, actions=batch.actions, instruments=batch.instruments)
         except SpecError as exc:
             trials.append(Trial(params=dict(params), error=str(exc)))
             continue
@@ -258,7 +270,7 @@ def parameter_grid(spec: StrategySpec, ranges: Mapping[str, ParamRange] | None =
     return grid
 
 
-def _parameter_sets(grid: Mapping[str, list[float]], max_trials: int, seed: int) -> tuple[list[dict[str, float]], str]:
+def parameter_sets(grid: Mapping[str, list[float]], max_trials: int, seed: int) -> tuple[list[dict[str, float]], str]:
     """The parameter sets to evaluate and the method used: the whole grid when it fits under the cap,
     otherwise a seeded random sample of it without repetition."""
     names = list(grid)
@@ -310,20 +322,17 @@ def run_optimization(
     and the best :data:`TOP_CANDIDATES` are then evaluated on the held-out part. ``bars``, ``actions``
     and ``instruments`` are as for :func:`~app.quant.backtest.run_backtest`.
 
-    Raises :class:`OptimizationError` for an unusable request (including a walk-forward request, which
-    this version does not support), :class:`~app.quant.compiler.SpecError` for an unusable spec and
-    :class:`~app.quant.backtest.BacktestCancelled` when ``should_cancel`` returns true.
+    Raises :class:`OptimizationError` for an unusable request, :class:`~app.quant.compiler.SpecError` for an
+    unusable spec and :class:`~app.quant.backtest.BacktestCancelled` when ``should_cancel`` returns true.
+    A request with ``opt.walk_forward`` belongs to :func:`~app.quant.walk_forward.run_walk_forward`.
     """
     if opt.walk_forward is not None:
-        raise OptimizationError(
-            "walk-forward analysis is not available in this version; remove walk_forward and use oos_fraction "
-            "to hold out the end of the window instead"
-        )
+        raise OptimizationError("a request with walk_forward is run by run_walk_forward")
     parsed = require_spec(spec)
     base = config if config is not None else opt.backtest
     runner = StrategyRunner(parsed, base.params, symbols=base.symbols)
     grid = parameter_grid(parsed, opt.params)
-    param_sets, method = _parameter_sets(grid, opt.max_trials, opt.seed)
+    param_sets, method = parameter_sets(grid, opt.max_trials, opt.seed)
     grid_size = math.prod(len(values) for values in grid.values())
     in_config, out_config, in_bars = _split(runner, base, bars, opt.oos_fraction)
     action_list = tuple(actions or ())
@@ -343,7 +352,7 @@ def run_optimization(
     trials = _evaluate(
         param_sets, lambda sets: batch_of(sets, in_config, opt.min_trades), executor, should_cancel, advance
     )
-    ranked = _ranked(trials)
+    ranked = rank_trials(trials)
     top = [trial for trial in ranked if trial.eligible][:TOP_CANDIDATES]
 
     if out_config is not None and top:
@@ -377,12 +386,12 @@ def run_optimization(
         out_of_sample=out_window,
         benchmark_returns=_benchmark_returns(benchmark, action_list, in_window, out_window),
         deflated_sharpe=deflated,
-        surface=_surface(grid, ranked),
+        surface=objective_surface(grid, ranked),
         warnings=tuple(warnings),
     )
 
 
-def _ranked(trials: Sequence[Trial]) -> list[Trial]:
+def rank_trials(trials: Sequence[Trial]) -> list[Trial]:
     """Eligible trials by objective (best first, ties in evaluation order), then the others likewise."""
 
     def rank(index: int) -> tuple[bool, float, int]:
@@ -396,19 +405,25 @@ def _key(params: Mapping[str, float]) -> tuple[tuple[str, float], ...]:
     return tuple(sorted(params.items()))
 
 
-def _split(
-    runner: StrategyRunner, config: BacktestConfig, bars: Mapping[str, BarData], oos_fraction: float
-) -> tuple[BacktestConfig, BacktestConfig | None, int]:
-    """In-sample and out-of-sample configs (split by bar count) and the number of in-sample bars."""
+def session_window(runner: StrategyRunner, config: BacktestConfig, bars: Mapping[str, BarData]) -> IntArray:
+    """The sessions of the run: the dates in its window on which at least one traded symbol has a bar."""
     stamps = [bars[symbol].ts for symbol in runner.traded_symbols if symbol in bars and len(bars[symbol])]
     if not stamps:
         raise BacktestError("there is no market data for the strategy's symbols")
-    calendar = np.unique(np.concatenate(stamps))
+    calendar = np.unique(np.concatenate(stamps)).astype(np.int64)
     lo = int(np.searchsorted(calendar, date_to_epoch(config.start), side="left"))
     hi = (
         len(calendar) if config.end is None else int(np.searchsorted(calendar, date_to_epoch(config.end), side="right"))
     )
-    window = calendar[lo:hi]
+    window: IntArray = calendar[lo:hi]
+    return window
+
+
+def _split(
+    runner: StrategyRunner, config: BacktestConfig, bars: Mapping[str, BarData], oos_fraction: float
+) -> tuple[BacktestConfig, BacktestConfig | None, int]:
+    """In-sample and out-of-sample configs (split by bar count) and the number of in-sample bars."""
+    window = session_window(runner, config, bars)
     if len(window) < MIN_IN_SAMPLE_BARS:
         raise BacktestError(
             f"the window from {config.start} has {len(window)} bars; an optimization needs at least {MIN_IN_SAMPLE_BARS}"
@@ -435,37 +450,58 @@ def _evaluate(
     advance: Callable[[int], None],
 ) -> list[Trial]:
     """Run the trials inline or through ``executor``; results keep the order of ``param_sets``."""
+    batches = [make_batch(chunk) for chunk in chunked(param_sets, executor)]
+    results = run_tasks(
+        run_trial_batch, batches, executor, should_cancel, lambda index: advance(len(batches[index].param_sets))
+    )
+    return [trial for trials in results for trial in trials]
+
+
+def chunked(param_sets: Sequence[dict[str, float]], executor: Executor | None) -> list[Sequence[dict[str, float]]]:
+    """The parameter sets of each trial batch: one inline, :data:`TRIAL_BATCH` with an executor."""
+    size = 1 if executor is None else TRIAL_BATCH
+    return [param_sets[i : i + size] for i in range(0, len(param_sets), size)]
+
+
+def run_tasks[T, R](
+    function: Callable[[T], R],
+    tasks: Sequence[T],
+    executor: Executor | None,
+    should_cancel: Callable[[], bool] | None,
+    finished: Callable[[int], None],
+) -> list[R]:
+    """``function`` of every task, inline or through ``executor``; results keep the order of ``tasks``.
+
+    ``finished`` is called with the index of each completed task. When ``should_cancel`` returns true, the
+    tasks that have not started are dropped and :class:`BacktestCancelled` is raised.
+    """
 
     def check() -> None:
         if should_cancel is not None and should_cancel():
             raise BacktestCancelled("the optimization was cancelled")
 
+    results: dict[int, R] = {}
     if executor is None:
-        trials: list[Trial] = []
-        for params in param_sets:
+        for index, task in enumerate(tasks):
             check()
-            trials.extend(run_trial_batch(make_batch([params])))
-            advance(1)
-        return trials
+            results[index] = function(task)
+            finished(index)
+        return [results[index] for index in range(len(tasks))]
 
-    chunks = [param_sets[i : i + TRIAL_BATCH] for i in range(0, len(param_sets), TRIAL_BATCH)]
-    futures: dict[Future[list[Trial]], int] = {
-        executor.submit(run_trial_batch, make_batch(chunk)): index for index, chunk in enumerate(chunks)
-    }
-    results: dict[int, list[Trial]] = {}
+    futures: dict[Future[R], int] = {executor.submit(function, task): index for index, task in enumerate(tasks)}
     try:
         pending = set(futures)
         while pending:
-            finished, pending = wait(pending, timeout=CANCEL_POLL_SECONDS, return_when=FIRST_COMPLETED)
+            done, pending = wait(pending, timeout=CANCEL_POLL_SECONDS, return_when=FIRST_COMPLETED)
             check()
-            for future in finished:
+            for future in done:
                 results[futures[future]] = future.result()
-                advance(len(chunks[futures[future]]))
+                finished(futures[future])
     except BaseException:
         for future in futures:
             future.cancel()
         raise
-    return [trial for index in range(len(chunks)) for trial in results[index]]
+    return [results[index] for index in range(len(tasks))]
 
 
 # --------------------------------------------------------------------------------------------------
@@ -486,6 +522,34 @@ def _deflated_sharpe(best: Trial | None, trials: Sequence[Trial]) -> float | Non
     return psr_from_moments(best.in_sample.moments, hurdle)
 
 
+def search_notes(
+    trials: Sequence[Trial],
+    grid: Mapping[str, list[float]],
+    method: str,
+    opt: OptimizationConfig,
+    grid_size: int,
+    in_sample_bars: int,
+) -> list[str]:
+    """Remarks on the search itself: sampling, unusable parameter sets, too much freedom."""
+    out: list[str] = []
+    if method == "random" and opt.method == "grid":
+        out.append(
+            f"The grid has {grid_size} combinations, more than the cap of {opt.max_trials} trials: "
+            f"{len(trials)} of them were sampled at random (seed {opt.seed})."
+        )
+    failed = [trial for trial in trials if trial.error]
+    if failed:
+        out.append(
+            f"{len(failed)} parameter set(s) are invalid and were skipped; for example {failed[0].params}: {failed[0].error}"
+        )
+    if len(grid) > 3 and in_sample_bars < SHORT_SAMPLE_BARS:
+        out.append(
+            f"{len(grid)} parameters are optimized on only {in_sample_bars} in-sample bars: with that much freedom "
+            "a good fit is easy to find by chance."
+        )
+    return out
+
+
 def _diagnostics(
     best: Trial | None,
     ranked: Sequence[Trial],
@@ -496,22 +560,7 @@ def _diagnostics(
     in_sample_bars: int,
     deflated: float | None,
 ) -> list[str]:
-    out: list[str] = []
-    if method == "random" and opt.method == "grid":
-        out.append(
-            f"The grid has {grid_size} combinations, more than the cap of {opt.max_trials} trials: "
-            f"{len(ranked)} of them were sampled at random (seed {opt.seed})."
-        )
-    failed = [trial for trial in ranked if trial.error]
-    if failed:
-        out.append(
-            f"{len(failed)} parameter set(s) are invalid and were skipped; for example {failed[0].params}: {failed[0].error}"
-        )
-    if len(grid) > 3 and in_sample_bars < SHORT_SAMPLE_BARS:
-        out.append(
-            f"{len(grid)} parameters are optimized on only {in_sample_bars} in-sample bars: with that much freedom "
-            "a good fit is easy to find by chance."
-        )
+    out = search_notes(ranked, grid, method, opt, grid_size, in_sample_bars)
     if best is None or best.in_sample is None:
         out.append(
             f"No parameter set produced a defined {opt.objective} with at least {opt.min_trades} trades; "
@@ -576,7 +625,7 @@ def _is_neighbour(params: Mapping[str, float], best: Mapping[str, float], grid: 
     return steps == 1
 
 
-def _surface(grid: Mapping[str, list[float]], trials: Sequence[Trial]) -> dict[str, Any] | None:
+def objective_surface(grid: Mapping[str, list[float]], trials: Sequence[Trial]) -> dict[str, Any] | None:
     """The objective over a two-parameter grid (rows follow ``ys``, columns ``xs``)."""
     if len(grid) != 2:
         return None
@@ -614,7 +663,14 @@ __all__ = [
     "SegmentStats",
     "Trial",
     "TrialBatch",
+    "chunked",
+    "objective_surface",
     "parameter_grid",
+    "parameter_sets",
+    "rank_trials",
     "run_optimization",
+    "run_tasks",
     "run_trial_batch",
+    "search_notes",
+    "session_window",
 ]
