@@ -93,8 +93,8 @@ cannot change them; a violation is returned to it as a structured tool error so 
 | `allowed_order_types` | market, limit, stop, stop_limit, trailing_stop | |
 | `allow_short` | false | sells may not exceed the long position |
 | `max_order_pct` | 10 % of equity | notional of one order |
-| `max_position_pct` | 25 % of equity | resulting absolute position value |
-| `max_gross_leverage` | 1.0 | (long + \|short\|) / equity after the order |
+| `max_position_pct` | 25 % of equity | resulting absolute position value, working orders counted as filled |
+| `max_gross_leverage` | 1.0 | (long + \|short\|) / equity after the order, working orders counted as filled |
 | `max_orders_per_run` / `max_orders_per_day` | 5 / 20 | |
 | `daily_loss_limit_pct` | 5 % | when today’s equity change breaches it, only reducing orders are allowed until the next session |
 | `max_drawdown_pct` | 25 % from the agent’s equity peak | the agent is paused (`status = paused`, reason recorded) |

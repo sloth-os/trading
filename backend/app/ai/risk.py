@@ -5,10 +5,14 @@ valuation of the account and the order service's own preview, never numbers supp
 violation is raised as :class:`RiskViolation`; the tool layer returns it to the model as a structured
 error so that it can adapt. The account's own rules (buying power, margin, shortability) are enforced
 afterwards by the order service as for any order.
+
+Exposure is judged as if every working order of the account had filled: an automation usually runs while
+the market is closed, so its earlier orders are not in the positions yet.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -18,13 +22,14 @@ from sqlalchemy import func, select
 from app.ai.context import ToolContext
 from app.core.errors import ValidationFailed
 from app.db.models import Order
-from app.engine.types import OrderRequest, Side
+from app.engine.types import WORKING_STATUSES, OrderRequest, OrderType, Side
 from app.sim.accounts import AccountDetail
 from app.sim.orders import OrderPreview
 
 __all__ = ["RiskViolation", "check_order", "headroom"]
 
 ZERO = Decimal("0")
+_WORKING = tuple(status.value for status in WORKING_STATUSES)
 
 
 class RiskViolation(ValidationFailed):
@@ -90,6 +95,87 @@ async def _day_start_equity(ctx: ToolContext, account_id: int) -> float | None:
     return float((earlier[-1] if earlier else snapshots[0]).equity)
 
 
+@dataclass(slots=True)
+class _Pending:
+    """What the working orders of one symbol could still trade on one side."""
+
+    qty: Decimal = ZERO
+    value: Decimal = ZERO
+
+    def add(self, qty: Decimal, price: Decimal) -> None:
+        self.qty += qty
+        self.value += qty * price
+
+
+@dataclass(slots=True)
+class _Book:
+    buys: _Pending = field(default_factory=_Pending)
+    sells: _Pending = field(default_factory=_Pending)
+
+
+def _fill_price(side: Side, kind: OrderType, stated: Decimal, market: Decimal) -> Decimal:
+    """The highest price a fill can be expected at. Only the limit of a purchase caps it: a sale limited
+    below the market, or a stop that is already triggered, trades at the market price."""
+    if side is Side.BUY and kind in (OrderType.LIMIT, OrderType.STOP_LIMIT):
+        return stated
+    return max(stated, market)
+
+
+async def _working_orders(ctx: ToolContext, account_id: int) -> dict[str, _Book]:
+    """The unfilled part of the account's working orders by symbol.
+
+    Protective reduce-only orders are left out, they can never open a position. A reduce-only market order
+    does count: it takes the position away before a later sale gets its turn.
+    """
+    async with ctx.db.read_session() as session:
+        rows = (
+            await session.scalars(select(Order).where(Order.account_id == account_id, Order.status.in_(_WORKING)))
+        ).all()
+    books: dict[str, _Book] = {}
+    for row in rows:
+        kind, side = OrderType(row.type), Side(row.side)
+        if row.reduce_only and kind is not OrderType.MARKET:
+            continue
+        stated = row.limit_price or row.stop_price or row.ref_price or ZERO
+        price = _fill_price(side, kind, stated, row.ref_price or stated)
+        if row.qty is not None:
+            qty = row.qty - row.filled_qty
+        elif row.notional is not None and price > ZERO:
+            qty = (row.notional - row.filled_notional) / price
+        else:
+            continue
+        if qty > ZERO:
+            book = books.setdefault(row.symbol, _Book())
+            (book.buys if side is Side.BUY else book.sells).add(qty, price)
+    return books
+
+
+def _grown(held: Decimal, held_price: Decimal, pending: _Pending, side: Side) -> tuple[Decimal, Decimal]:
+    """Quantity and absolute value of a position once ``pending`` has filled on top of it."""
+    resulting = held + pending.qty if side is Side.BUY else held - pending.qty
+    if held * resulting > ZERO:
+        kept = min(abs(held), abs(resulting)) * held_price
+        return resulting, kept + (pending.value if abs(resulting) > abs(held) else ZERO)
+    opened = pending.value * abs(resulting) / pending.qty if pending.qty > ZERO else ZERO
+    return resulting, opened
+
+
+def _others_growth(detail: AccountDetail, books: dict[str, _Book], symbol: str) -> Decimal:
+    """Gross exposure that the working orders of the other symbols can still add."""
+    total = ZERO
+    positions = {position.symbol: position for position in detail.positions}
+    for name, book in books.items():
+        if name == symbol:
+            continue
+        position = positions.get(name)
+        held = ZERO if position is None else position.qty
+        now = ZERO if position is None else abs(position.market_value)
+        price = now / abs(held) if held else ZERO
+        worst = max(_grown(held, price, book.buys, Side.BUY)[1], _grown(held, price, book.sells, Side.SELL)[1])
+        total += max(ZERO, worst - now)
+    return total
+
+
 async def check_order(
     ctx: ToolContext, account_id: int, request: OrderRequest, preview: OrderPreview, detail: AccountDetail
 ) -> None:
@@ -124,17 +210,28 @@ async def check_order(
             maximum=limits.max_orders_per_day,
         )
 
-    price = preview.est_price or preview.ref_price
+    stated = preview.est_price or preview.ref_price
     quantity = preview.est_qty
-    if price is None or quantity is None or price <= ZERO:
+    if stated is None or quantity is None or stated <= ZERO:
         raise RiskViolation("no_price", f"No price is available for {symbol}, so the order size cannot be checked.")
+    market = preview.ref_price or stated
+    price = _fill_price(request.side, request.type, stated, market)
     current = _position_qty(detail, symbol)
-    resulting = current + quantity if request.side is Side.BUY else current - quantity
-    if resulting < ZERO and not limits.allow_short:
+    books = await _working_orders(ctx, account_id)
+    book = books.get(symbol, _Book())
+    pending = book.buys if request.side is Side.BUY else book.sells
+    waiting = pending.qty
+    if request.reduce_only:  # clamped to the position when it fills, whatever else is working
+        pending, waiting = _Pending(), ZERO
+    pending.add(quantity, price)
+    resulting, position_value = _grown(current, market, pending, request.side)
+    if request.side is Side.SELL and resulting < ZERO and not limits.allow_short:
         raise RiskViolation(
             "allow_short",
-            "Short selling is not allowed: a sale may not exceed the position held.",
+            "Short selling is not allowed: a sale, together with the sell orders that are still working, may not "
+            "exceed the position held.",
             position=str(current),
+            working_sell_qty=str(waiting),
             order_qty=str(quantity),
         )
     reducing = abs(resulting) < abs(current) and (resulting == ZERO or (resulting > ZERO) == (current > ZERO))
@@ -176,17 +273,18 @@ async def check_order(
             order_notional=_money(order_notional),
             maximum=_money(max_order),
         )
-    position_value = abs(resulting) * price
     max_position = equity * Decimal(str(limits.max_position_pct))
     if position_value > max_position:
         raise RiskViolation(
             "max_position_pct",
-            f"The position in {symbol} would be worth about {_money(position_value)}; the limit is "
+            f"The position in {symbol} would be worth about {_money(position_value)} with all working orders "
+            f"filled; the limit is "
             f"{_money(max_position)} ({limits.max_position_pct:.0%} of equity).",
             position_value=_money(position_value),
             maximum=_money(max_position),
         )
-    gross = valuation.long_value + valuation.short_value - abs(current) * price + position_value
+    gross = valuation.long_value + valuation.short_value - abs(current) * market + position_value
+    gross += _others_growth(detail, books, symbol)
     leverage = float(gross / equity)
     if leverage > limits.max_gross_leverage + 1e-9:
         raise RiskViolation(
