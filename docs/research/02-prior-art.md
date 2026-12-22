@@ -67,5 +67,44 @@ The share of a bar's volume can be capped, but the cap is off by default [I].
   confirms the decision to treat strategies as data (N3 in the [design overview](../design/00-overview.md)) [I].
 - **Audit your own claims.** QuantDinger's makers [examined 224 of its own forecasts](https://doi.org/10.5281/zenodo.25245206). The direction was right in 65 % of them, but always
   naming each market's more frequent direction would have been right in 71 %. The direction did not even come from the language model but from a
-  threshold on a technical score [V]. The analyst here has no record of how its ratings turned out (section 7, rank 1).
+  threshold on a technical score [V]. The analyst here keeps no record of how its ratings turned out (section 7, rank 3).
+
+## 3. Simulators for learners and groups
+
+| | StockTrak and HowTheMarketWorks | The Stock Market Game (SIFMA Foundation) | TradingView | Alpaca paper account | Interactive Brokers paper account |
+|---|---|---|---|---|---|
+| For whom | universities (paid) and [schools or anybody (free, with advertising)](https://www.howthemarketworks.com/teachers-guide/stocktrak/) [V] | school teams with a teacher [V] | users of the charting site [V] | developers; [open to anybody by e-mail](https://docs.alpaca.markets/us/docs/paper-trading.md) [V] | [clients with a funded live account](https://www.interactivebrokers.com/support/faq/content/paper-account-60341604) [V] |
+| Licence | closed service | closed service | closed service | closed service | closed service |
+| Page used | [settings, dated Dec 2020](https://www.stocktrak.com/stock-market-simulations/virtual-trading-product-specs/) [V] | [rules of a 2026 contest](https://www.stockmarketgame.org/document/CHC_2026_Rules.pdf) [V] | [help](https://www.tradingview.com/support/solutions/43000516466-paper-trading-main-functionality/), [contest rules, Feb 2026](https://cn.tradingview.com/the-leap/february-2026-eurex/rules/) [V] | [documentation, July 2026](https://docs.alpaca.markets/us/docs/paper-trading.md) [V] | [limitations](https://www.interactivebrokers.com/support/faq/content/limitations-paper-trading-account-35807733) [V] |
+| Prices and fills | real-time bid and ask for US shares; delayed or end-of-day elsewhere | closing price of the day, whole orders only | live chart data | real-time quotes, order size not checked against the market | live data; fills from the best price only |
+| Costs | commission by the organizer, 10 dollars by default; interest on cash and loans | 5 dollars a trade, a fee on sales, interest | 1 dollar a futures contract in the contest | none for market impact, delay, regulatory fees, dividends or borrowing | like the account |
+| Strategy language | none | none | Pine Script for backtests | any program, through the API | any program, through the API |
+| Language models | none found | none found | none found for paper trading | none found | none found |
+
+None of these runs on your own server. For a group that wants its own simulator, the choice is between a paid service and a project like
+this one [I]. We did not find out what the service costs. Investopedia's simulator, often named first, could not be read: the site refuses automated access.
+
+### Rules that organizers use
+
+| Rule | StockTrak | Stock Market Game contest | TradingView contest | Here |
+|---|---|---|---|---|
+| Largest position | 25 % by default | 20 % | contracts per product | **missing** (agents have a limit, people do not) |
+| No very cheap or illiquid shares | from 3 dollars; order up to 200 % of the day's volume | above 5 dollars and 100 million market value | fixed list | from 1 dollar and 10 % of the average volume, on public accounts |
+| Fixed list of symbols | yes | by type | yes | yes |
+| Minimum activity | not found | 10,000 dollars in each of three asset classes | 3 trading days | **missing** |
+| Score | return, optionally the Sharpe ratio | return compared with the S&P 500 | realized profit | return; drawdown and Sharpe ratio beside it |
+| No second try | organizer's choice | one team per pupil | no reset, one account | one account per member |
+| Reason for each trade | "trading note" required by default | no | no | a note field exists on orders; it cannot be demanded |
+| Bots and models | not found | not found | not found | the organizer allows or forbids each |
+| Teacher sees all trades | yes | by team | – | **missing** |
+
+Scoring by realized profit, as TradingView does, rewards one big bet. The return against an index, as the Stock Market Game does, rewards
+what a beginner should learn [I].
+
+### Does a simulator teach anything?
+
+A [randomized experiment with 704 students](https://download.uni-mainz.de/RePEc/pdf/Discussion_Paper_2603.pdf) (working paper, May 2026, not peer-reviewed) says yes [V]. A game of 20 rounds with short lessons raised
+financial knowledge two weeks later by 0.25 to 0.30 standard deviations. The same game with short messages during play, about diversification,
+overtrading, holding on to losers and following the crowd, raised it by about 0.5. The authors also cite work in which badges and other game elements led to
+more, and more random, trading [D]. So the cheap, effective step is a remark at the right moment, not a badge.
 
