@@ -34,8 +34,8 @@ export function FillsTable({ accountId, currency = 'USD', worldTime = false, com
     { id: 'side', header: 'Side', cell: (row) => (row.side === 'buy' ? 'Buy' : 'Sell') },
     { id: 'qty', header: 'Quantity', align: 'right', cell: (row) => formatQty(row.qty) },
     { id: 'price', header: 'Price', align: 'right', cell: (row) => formatPrice(row.price, { currency }) },
-    { id: 'notional', header: 'Value', align: 'right', hideBelow: 'md', cell: (row) => formatMoney(row.notional, { currency }) },
-    { id: 'commission', header: 'Commission', align: 'right', hideBelow: 'lg', cell: (row) => formatMoney(row.commission, { currency }) },
+    { id: 'notional', header: 'Value', align: 'right', hideBelow: 'lg', cell: (row) => formatMoney(row.notional, { currency }) },
+    { id: 'commission', header: 'Commission', align: 'right', hideBelow: 'md', cell: (row) => formatMoney(row.commission, { currency }) },
     { id: 'pnl', header: 'Realized P&L', headerLabel: 'Realized profit and loss', align: 'right', hideBelow: 'md', cell: (row) => <Pnl value={row.realized_pnl} currency={currency} /> },
     { id: 'order', header: 'Order', align: 'right', hideBelow: 'lg', cell: (row) => `#${row.order_id}` },
   ]

@@ -60,7 +60,8 @@ describe('gains and losses', () => {
     expect(gain).toMatchObject({ direction: 'up', arrow: '\u25B2', text: '+$12.50', full: '\u25B2 +$12.50', spoken: 'up $12.50' })
     const loss = formatChange('-0.012', { kind: 'percent' })
     expect(loss).toMatchObject({ direction: 'down', arrow: '\u25BC', text: `${MINUS}1.20%`, spoken: 'down 1.20%' })
-    expect(formatChange('0', { kind: 'percent' }).direction).toBe('flat')
+    // An unchanged figure has no mark: a dash would read as a minus sign.
+    expect(formatChange('0', { kind: 'money' })).toMatchObject({ direction: 'flat', arrow: '', text: '$0.00', full: '$0.00', spoken: 'unchanged $0.00' })
   })
 })
 

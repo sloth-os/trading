@@ -117,14 +117,12 @@ export function DashboardPage() {
               <Card flush title="Positions" actions={<Link to="/trade" className="text-xs font-medium text-accent-text hover:underline">Open trade</Link>}>
                 <PositionsTable accountId={accountId} currency={currency} compact />
               </Card>
-              <div className="grid items-start gap-4 lg:grid-cols-2">
-                <Card flush title="Open orders" actions={<Link to="/trade?tab=orders" className="text-xs font-medium text-accent-text hover:underline">All orders</Link>}>
-                  <OrdersTable accountId={accountId} currency={currency} worldTime={isReplay} compact />
-                </Card>
-                <Card flush title="Recent fills" actions={<Link to="/trade?tab=fills" className="text-xs font-medium text-accent-text hover:underline">All fills</Link>}>
-                  <FillsTable accountId={accountId} currency={currency} worldTime={isReplay} compact />
-                </Card>
-              </div>
+              <Card flush title="Open orders" actions={<Link to="/trade?tab=orders" className="text-xs font-medium text-accent-text hover:underline">All orders</Link>}>
+                <OrdersTable accountId={accountId} currency={currency} worldTime={isReplay} compact />
+              </Card>
+              <Card flush title="Recent fills" actions={<Link to="/trade?tab=fills" className="text-xs font-medium text-accent-text hover:underline">All fills</Link>}>
+                <FillsTable accountId={accountId} currency={currency} worldTime={isReplay} compact />
+              </Card>
             </>
           )}
         </div>

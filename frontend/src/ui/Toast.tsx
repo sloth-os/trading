@@ -45,7 +45,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const toast = useCallback((options: ToastOptions) => {
     const id = nextId.current++
     // Keep the stack short: the oldest toast makes room.
-    setToasts((list) => [...list.slice(-3), { ...options, id }])
+    setToasts((list) => [...list.slice(-2), { ...options, id }])
     return id
   }, [])
 
@@ -99,7 +99,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             </RToast.Root>
           )
         })}
-        <RToast.Viewport className="fixed right-0 bottom-0 z-[70] m-0 flex w-[min(24rem,100vw)] list-none flex-col gap-2 p-4 outline-none" />
+        {/* Above overlays and drawers, below dialogs: a late confirmation must not cover a dialog's buttons. */}
+        <RToast.Viewport className="fixed right-0 bottom-0 z-[45] m-0 flex w-[min(24rem,100vw)] list-none flex-col gap-2 p-4 outline-none" />
       </RToast.Provider>
     </ToastContext.Provider>
   )

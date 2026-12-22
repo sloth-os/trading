@@ -113,6 +113,7 @@ export async function run(h) {
     await clock.getByText('Paused').waitFor()
     await page.getByRole('button', { name: 'World: Time machine' }).waitFor()
     await trader.shot('worlds')
+    await trader.checkLayout('worlds')
     world = (await trader.list('/worlds')).find((item) => item.name === 'Time machine')
     checkEqual(world.kind, 'replay', 'kind of the new world')
     checkEqual(world.data_mode, 'synthetic', 'data of the new world')
@@ -135,6 +136,7 @@ export async function run(h) {
     await page.getByRole('button', { name: 'Account: Replay account' }).waitFor()
     await page.getByRole('row', { name: /Replay account/ }).getByText('$50,000.00').first().waitFor()
     await trader.shot('accounts')
+    await trader.checkLayout('accounts')
     account = (await trader.list('/accounts')).find((item) => item.name === 'Replay account')
     checkEqual(account.world_id, world.id, 'world of the account')
     checkEqual(account.cash, '50000.00', 'starting cash')
@@ -195,6 +197,7 @@ export async function run(h) {
     await showOrders('Working')
     await orderRow(order.id).getByText('Working').waitFor()
     await trader.shot('order-working')
+    await trader.checkLayout('order-working')
     checkEqual((await trader.list(accountPath('/fills'))).length, 0, 'fills before the clock moves')
   })
 
@@ -216,11 +219,13 @@ export async function run(h) {
     await position.getByText(money(detail.positions[0].market_value)).waitFor()
     await page.getByText(money(detail.equity), { exact: true }).first().waitFor()
     await trader.shot('position')
+    await trader.checkLayout('position')
     await openTab('Fills')
     const row = page.getByRole('table', { name: 'Fills' }).getByRole('row', { name: new RegExp(SYMBOL) })
     await row.getByText(money(fill.price), { exact: true }).waitFor()
     await row.getByText('$1.00', { exact: true }).waitFor()
     await trader.shot('fills')
+    await trader.checkLayout('fills')
 
     await showOrders('All')
     await orderRow(order.id).click({ position: { x: 20, y: 10 } })
@@ -231,6 +236,7 @@ export async function run(h) {
     checkEqual(labels.join(), 'Accepted,Fill', 'order timeline')
     checkEqual(order.events.map((event) => event.kind).join(), 'accepted,fill', 'order events')
     await trader.shot('order-timeline')
+    await trader.checkLayout('order-timeline')
     await page.keyboard.press('Escape')
     await drawer.waitFor({ state: 'hidden' })
   })
@@ -322,6 +328,7 @@ export async function run(h) {
       return Date.parse(shown) - Date.parse(before) >= 5 * 86_400_000
     }, 'the shown clock to advance by five days')
     await trader.shot('playing')
+    await trader.checkLayout('playing')
     await clock.getByRole('button', { name: 'Pause' }).click()
     await clock.getByText('Paused').waitFor()
     await until(async () => (await refreshWorld()).phase === 'idle', 'the world to settle')
@@ -399,12 +406,14 @@ export async function run(h) {
     const netProfit = money(trades[0].net_pnl)
     await row.getByText(netProfit.startsWith('−') ? netProfit : `+${netProfit}`, { exact: true }).waitFor()
     await trader.shot('round-trips')
+    await trader.checkLayout('round-trips')
     await openTab('Cash ledger')
     const table = page.getByRole('table', { name: 'Cash ledger' })
     await table.getByText('Deposit').waitFor()
     checkEqual(await table.locator('tbody tr').count(), ledger.length, 'rows of the cash ledger')
     checkEqual((await table.locator('tbody tr').first().locator('td').last().textContent()).trim(), money(detail.cash), 'the latest balance in the ledger')
     await trader.shot('ledger')
+    await trader.checkLayout('ledger')
   })
 
   await h.step('dashboard and performance report of the replay account', async () => {
@@ -414,6 +423,7 @@ export async function run(h) {
     const detail = await trader.get(accountPath())
     await page.getByText(money(detail.equity), { exact: true }).first().waitFor()
     await trader.shot('dashboard-replay')
+    await trader.checkLayout('dashboard-replay')
     await main.getByRole('link', { name: 'Simulator' }).click()
     await page.getByRole('navigation', { name: 'Simulator sections' }).getByRole('link', { name: 'Performance' }).click()
     await page.getByRole('figure', { name: 'Growth of 100' }).locator('canvas').first().waitFor()
@@ -498,6 +508,7 @@ export async function run(h) {
     check(price >= quotes[0].low * 0.99 && price <= quotes[0].high * 1.01, `the live fill at ${fill.price} is far from the day's range ${quotes[0].low} to ${quotes[0].high}`)
     checkLedger(await trader.list(accountPath('/ledger')), (await trader.get(accountPath())).cash)
     await trader.shot('live-position')
+    await trader.checkLayout('live-position')
   })
 
   await h.step('watchlist and live dashboard', async () => {
@@ -517,12 +528,14 @@ export async function run(h) {
     const [list] = await trader.list('/watchlists')
     checkEqual(list.items.map((item) => item.symbol).join(), `${SYMBOL},${LIVE_SYMBOL}`, 'symbols of the watchlist')
     await trader.shot('markets')
+    await trader.checkLayout('markets')
 
     await main.getByRole('link', { name: 'Dashboard' }).click()
     await page.getByRole('table', { name: 'Watchlist Robots' }).getByRole('link', { name: SYMBOL }).waitFor()
     await page.getByRole('table', { name: 'Positions' }).getByRole('link', { name: LIVE_SYMBOL }).waitFor()
     await page.getByRole('table', { name: 'Recent fills' }).getByRole('link', { name: LIVE_SYMBOL }).waitFor()
     await trader.shot('dashboard-live')
+    await trader.checkLayout('dashboard-live')
   })
 
   await h.step('dark theme and tablet width', async () => {
@@ -534,10 +547,10 @@ export async function run(h) {
       await page.setViewportSize({ width: 1360, height: 900 })
       await trader.goto(path)
       await page.getByRole('button', { name: 'Account: Live account' }).waitFor()
+      await trader.checkLayout(name)
       await trader.shot(`${name}-dark`)
       await page.setViewportSize({ width: 820, height: 1100 })
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-      check(overflow <= 0, `${path} is ${overflow} px wider than a tablet screen`)
+      await trader.checkLayout(`${name} on a tablet`)
       await trader.shot(`${name}-tablet-dark`)
     }
   })

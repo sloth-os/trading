@@ -13,7 +13,8 @@ export const MINUS = '\u2212'
 export type SignDisplay = 'auto' | 'always' | 'never'
 export type Direction = 'up' | 'down' | 'flat'
 
-export const ARROWS: Record<Direction, string> = { up: '\u25B2', down: '\u25BC', flat: '\u2013' }
+/** No mark for an unchanged figure: a dash in front of `$0.00` reads as a minus sign. */
+export const ARROWS: Record<Direction, string> = { up: '\u25B2', down: '\u25BC', flat: '' }
 export const DIRECTION_WORDS: Record<Direction, string> = { up: 'up', down: 'down', flat: 'unchanged' }
 
 type Nullable<T> = T | null | undefined
@@ -209,5 +210,5 @@ export function formatChange(value: Nullable<DecimalInput>, options: ChangeForma
   const percentRatio = kind === 'percent' && (scale ?? 'ratio') === 'ratio'
   const direction = directionOf(percentRatio ? { int: parsed.int * 100n, scale: parsed.scale } : parsed, effectiveDecimals)
   const arrow = ARROWS[direction]
-  return { direction, arrow, text, full: `${arrow} ${text}`, spoken: `${DIRECTION_WORDS[direction]} ${unsigned}` }
+  return { direction, arrow, text, full: arrow ? `${arrow} ${text}` : text, spoken: `${DIRECTION_WORDS[direction]} ${unsigned}` }
 }

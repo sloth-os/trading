@@ -235,7 +235,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
             />
           </Field>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)] gap-3">
             <Field label="Order type">
               <Select value={state.type} onValueChange={(type) => update({ type })} options={TYPE_OPTIONS} />
             </Field>

@@ -443,6 +443,22 @@ export class Actor {
     return this.harness.shot(this.page, name)
   }
 
+  /** Nothing may be cut off sideways: neither the page nor, on a desktop screen, a table inside its card. */
+  async checkLayout(what) {
+    const cut = await this.page.evaluate(() => {
+      const wider = (element) => element.scrollWidth - element.clientWidth
+      const found = []
+      for (const element of [document.documentElement, ...document.querySelectorAll('main')]) if (wider(element) > 0) found.push(`the page by ${wider(element)} px`)
+      if (window.innerWidth < 1280) return found
+      for (const table of document.querySelectorAll('table')) {
+        const by = wider(table.parentElement)
+        if (table.checkVisibility() && by > 0) found.push(`table "${table.caption?.textContent}" by ${by} px`)
+      }
+      return found
+    })
+    check(cut.length === 0, `${what} does not fit its width: ${cut.join('; ')}`)
+  }
+
   /**
    * Run `action`, during which this page is expected to receive an error response `status` from a URL
    * containing `urlPart` (for example a refused sign-in). The browser's log line for exactly that response
@@ -557,10 +573,15 @@ export class Harness {
 
   async shot(page, name) {
     this.shotCount += 1
+    const path = join(this.shotsDir, `${String(this.shotCount).padStart(2, '0')}-${slug(name)}.png`)
+    // The shell scrolls inside its main area: a window as tall as the content shows all of it.
+    const viewport = page.viewportSize()
+    const hidden = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('main')].map((main) => main.scrollHeight - main.clientHeight)))
+    if (hidden > 0) await page.setViewportSize({ width: viewport.width, height: Math.min(viewport.height + hidden, 4_000) })
     // Charts draw on animation frames and toasts slide in: give the page a moment to come to rest.
     await page.waitForTimeout(400)
-    const path = join(this.shotsDir, `${String(this.shotCount).padStart(2, '0')}-${slug(name)}.png`)
     await page.screenshot({ path, fullPage: true })
+    if (hidden > 0) await page.setViewportSize(viewport)
     return path
   }
 

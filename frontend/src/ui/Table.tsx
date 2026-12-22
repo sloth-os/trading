@@ -14,7 +14,7 @@ const ALIGN: Record<Align, string> = { left: 'text-left', right: 'text-right', c
 
 export function Table({ className, children, ...rest }: HTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="w-full min-w-0 overflow-x-auto">
+    <div className="relative w-full min-w-0 overflow-x-auto">
       <table className={cn('w-full border-collapse text-sm', className)} {...rest}>
         {children}
       </table>
@@ -56,7 +56,7 @@ export interface Column<T> {
   sortable?: boolean
   /** CSS width, for example `8rem`. */
   width?: string
-  /** Hide the column on narrow screens. */
+  /** Hide the column while the table is narrow: `md` below 35rem of table width, `lg` below 54rem, `xl` below 62rem. */
   hideBelow?: 'md' | 'lg' | 'xl'
   /** Do not wrap the cell content. */
   nowrap?: boolean
@@ -99,7 +99,7 @@ export function Pagination({ hasPrevious, hasNext, onPrevious, onNext, page, pag
         ) : null}
         {onPageSizeChange && pageSize !== undefined ? (
           <label className="flex items-center gap-1.5">
-            <span>Rows per page</span>
+            <span className="whitespace-nowrap">Rows per page</span>
             <Select
               className="w-20"
               controlSize="sm"
@@ -186,7 +186,12 @@ function compareValues(a: unknown, b: unknown): number {
   return (a as number) < (b as number) ? -1 : 1
 }
 
-const HIDE: Record<NonNullable<Column<unknown>['hideBelow']>, string> = { md: 'hidden md:table-cell', lg: 'hidden lg:table-cell', xl: 'hidden xl:table-cell' }
+/** Measured on the table's own container, not the screen: the same table sits in full-width and in half-width cards. */
+const HIDE: Record<NonNullable<Column<unknown>['hideBelow']>, string> = {
+  md: 'hidden @min-[35rem]:table-cell',
+  lg: 'hidden @min-[54rem]:table-cell',
+  xl: 'hidden @min-[62rem]:table-cell',
+}
 
 export interface DataTableProps<T> {
   columns: readonly Column<T>[]
@@ -272,8 +277,8 @@ export function DataTable<T>({
   const columnCount = columns.length + (rowActions ? 1 : 0)
 
   return (
-    <div className={cn('min-w-0', className)}>
-      <div className="w-full overflow-x-auto">
+    <div className={cn('@container min-w-0', className)}>
+      <div className="relative w-full overflow-x-auto">
         <table className="w-full border-collapse text-sm" aria-busy={loading || refreshing || undefined}>
           <caption className="sr-only">{caption}</caption>
           <thead className="bg-surface-2 text-xs text-muted">

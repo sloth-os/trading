@@ -54,9 +54,9 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, o
         ),
       },
       { id: 'qty', header: 'Quantity', align: 'right', sortValue: (row) => dec.toNumber(row.qty), cell: (row) => formatQty(row.qty) },
-      { id: 'avg_cost', header: 'Average cost', align: 'right', hideBelow: 'md', cell: (row) => formatPrice(row.avg_cost, { currency }) },
+      { id: 'avg_cost', header: 'Avg. cost', headerLabel: 'Average cost', align: 'right', hideBelow: 'md', cell: (row) => formatPrice(row.avg_cost, { currency }) },
       { id: 'mark', header: 'Price', align: 'right', cell: (row) => (row.mark === null ? <span title="No price available: valued at cost">—</span> : formatPrice(row.mark, { currency })) },
-      { id: 'value', header: 'Market value', align: 'right', sortValue: (row) => dec.toNumber(row.market_value), cell: (row) => formatMoney(row.market_value, { currency }) },
+      { id: 'value', header: 'Value', headerLabel: 'Market value', align: 'right', sortValue: (row) => dec.toNumber(row.market_value), cell: (row) => formatMoney(row.market_value, { currency }) },
       { id: 'unrealized', header: 'Unrealized P&L', headerLabel: 'Unrealized profit and loss', align: 'right', sortValue: (row) => dec.toNumber(row.unrealized_pnl), cell: (row) => <Change value={row.unrealized_pnl} kind="money" currency={currency} /> },
       { id: 'realized', header: 'Realized P&L', headerLabel: 'Realized profit and loss', align: 'right', hideBelow: 'lg', cell: (row) => <Change value={row.realized_pnl} kind="money" currency={currency} /> },
       {

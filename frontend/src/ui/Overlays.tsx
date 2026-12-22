@@ -206,7 +206,7 @@ export function Drawer({ open, onOpenChange, title, description, side = 'right',
         <RDialog.Content
           {...(description ? {} : { 'aria-describedby': undefined })}
           className={cn(
-            'fixed inset-y-0 z-50 flex flex-col border-line bg-surface shadow-lg',
+            'fixed inset-y-0 z-[42] flex flex-col border-line bg-surface shadow-lg',
             side === 'right' ? 'right-0 animate-slide-in-right border-l' : 'left-0 animate-slide-in-left border-r',
             widthClass,
           )}

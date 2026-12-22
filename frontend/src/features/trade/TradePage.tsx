@@ -56,14 +56,14 @@ export function TradePage() {
       ) : (
         <div className="flex flex-col gap-4">
           <AccountSummary accountId={accountId} />
-          <div className="grid items-start gap-4 xl:grid-cols-[22rem_minmax(0,1fr)]">
+          <div className="grid items-start gap-4 xl:grid-cols-[20rem_minmax(0,1fr)] 2xl:grid-cols-[22rem_minmax(0,1fr)]">
             <OrderTicket accountId={accountId} worldId={worldId} currency={currency} symbol={symbol} onSymbolChange={(next) => setParam('symbol', next)} positions={positions.data} />
             <Card flush className="min-w-0">
               <Tabs
                 aria-label="Account activity"
                 value={tab}
                 onValueChange={(next) => setParam('tab', next === 'positions' ? '' : next)}
-                className="gap-0 [&>[role=tablist]]:px-2"
+                className="gap-0! [&>[role=tablist]]:px-2"
                 tabs={[
                   { value: 'positions', label: 'Positions', content: <PositionsTable accountId={accountId} currency={currency} onTrade={(next) => setParam('symbol', next)} /> },
                   { value: 'orders', label: 'Orders', content: <OrdersTable accountId={accountId} currency={currency} worldTime={isReplay} /> },
