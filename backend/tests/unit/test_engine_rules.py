@@ -1,0 +1,180 @@
+"""Corner cases of the simulation engine: bracket legs on the entry bar, margin, splits, costs."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from app.engine import book
+from app.engine.types import (
+    AccountSettings,
+    AccountState,
+    Bar,
+    BracketLeg,
+    CommissionModel,
+    Effects,
+    InstrumentInfo,
+    Order,
+    OrderRequest,
+    OrderStatus,
+    OrderType,
+    Position,
+    Side,
+    TimeInForce,
+)
+
+D = Decimal
+T0 = datetime(2024, 1, 2, tzinfo=UTC)
+AAA, BBB = InstrumentInfo("AAA"), InstrumentInfo("BBB")
+INSTRUMENTS = {"AAA": AAA, "BBB": BBB}
+
+
+def day(n: int) -> datetime:
+    return T0 + timedelta(days=n)
+
+
+def bar(n: int, o: float, h: float, low: float, c: float, volume: float = 1e6) -> Bar:
+    return Bar(day(n), o, h, low, c, volume)
+
+
+def account(cash: str = "10000.00", kind: str = "cash", **settings: Any) -> AccountState:
+    rules = AccountSettings(**{"slippage_bps": D(0), **settings})
+    return AccountState(kind=kind, cash=D(cash), settings=rules, net_deposits=D(cash))
+
+
+def hold(state: AccountState, symbol: str, qty: str, cost: str) -> None:
+    state.positions[symbol] = Position(symbol, D(qty), D(cost), D("0.00"), day(-9))
+
+
+def submit(state: AccountState, request: OrderRequest, ref: str = "100", n: int = 0, **marks: str) -> Order:
+    prices = {symbol: D(price) for symbol, price in marks.items()}
+    return book.submit_order(state, request, INSTRUMENTS[request.symbol], D(ref), prices, day(n), Effects())
+
+
+def step(state: AccountState, n: int, *, marks: dict[str, Decimal] | None = None, **bars: Bar) -> Effects:
+    effects = Effects()
+    book.process_bar(state, INSTRUMENTS, bars, marks or {}, day(n), day(n), effects)
+    return effects
+
+
+def test_a_leg_never_fills_outside_the_bar_that_completes_its_parent() -> None:
+    """With a participation cap the entry spreads over several bars; its average price may lie far above
+    the bar on which it completes, and is no price a take-profit could have traded at on that bar."""
+    state = account(max_participation=D("0.5"))
+    submit(
+        state,
+        OrderRequest("AAA", Side.BUY, qty=D(10), tif=TimeInForce.GTC, take_profit=BracketLeg(price=D(105))),
+    )
+    step(state, 1, AAA=bar(1, 140, 141, 139, 140, volume=10))
+    second = step(state, 2, AAA=bar(2, 80, 82, 79, 81, volume=100))
+    assert [(fill.side, fill.price) for fill in second.fills] == [(Side.BUY, D(80))]
+    assert state.positions["AAA"].qty == D(10)
+
+
+def test_a_stop_loss_guards_an_entry_that_was_cut_to_the_affordable_quantity() -> None:
+    state = account("1000.00", allow_fractional=False)
+    order = submit(state, OrderRequest("AAA", Side.BUY, qty=D(9), stop_loss=BracketLeg(price=D(95))))
+    effects = step(state, 1, AAA=bar(1, 125, 126, 90, 92))  # 8 shares are affordable at 125, then it crashes
+    assert (order.status, order.filled_qty, order.reject_reason) == (OrderStatus.CANCELED, D(8), "insufficient_funds")
+    assert [(fill.side, fill.qty, fill.price) for fill in effects.fills] == [
+        (Side.BUY, D(8), D(125)),
+        (Side.SELL, D(8), D(95)),
+    ]
+
+
+def test_covers_are_booked_before_new_purchases() -> None:
+    """Closing a short frees margin for the purchase of the same bar, whatever order they were given in."""
+    state = account("15000.00", kind="margin", allow_short=True)
+    hold(state, "AAA", "-100", "10000.00")  # equity 5,000 carries 10,000 of exposure at most
+    marks = {"AAA": D(100)}
+    purchase = OrderRequest("BBB", Side.BUY, qty=D(90))
+    order = book.submit_order(state, purchase, BBB, D(100), marks, day(0), Effects(), extra_buying_power=D(10000))
+    submit(state, OrderRequest("AAA", Side.BUY, qty=D(100), reduce_only=True), AAA="100")
+    step(state, 1, marks=marks, AAA=bar(1, 100, 100, 100, 100), BBB=bar(1, 100, 100, 100, 100))
+    assert (order.status, order.filled_qty) == (OrderStatus.FILLED, D(90))
+
+
+def test_a_margin_call_accepts_no_sale_beyond_the_position() -> None:
+    state = account("0.00", kind="margin", allow_short=True)
+    hold(state, "AAA", "10", "1000.00")
+    state.margin_call_since_ts = day(-1)
+    assert submit(state, OrderRequest("AAA", Side.SELL, qty=D(10)), AAA="100").status is OrderStatus.NEW
+    second = submit(state, OrderRequest("AAA", Side.SELL, qty=D(10)), AAA="100")
+    assert (second.status, second.reject_reason) == (OrderStatus.REJECTED, "margin_call_reduce_only")
+
+    short = account("2000.00", kind="margin", allow_short=True)
+    hold(short, "AAA", "-10", "1000.00")
+    short.margin_call_since_ts = day(-1)
+    assert submit(short, OrderRequest("AAA", Side.BUY, qty=D(6)), AAA="100").status is OrderStatus.NEW
+    assert submit(short, OrderRequest("AAA", Side.BUY, qty=D(6)), AAA="100").status is OrderStatus.REJECTED
+
+
+def test_an_unfillable_liquidation_order_does_not_block_the_others() -> None:
+    """A halted instrument keeps its liquidation order waiting; what still trades is sold regardless."""
+    state = account("-14000.00", kind="margin")
+    hold(state, "AAA", "100", "10000.00")
+    hold(state, "BBB", "100", "10000.00")
+    marks = {"AAA": D(80), "BBB": D(80)}
+    for n in (1, 2):
+        book.evaluate_margin(state, INSTRUMENTS, marks, day(n), Effects(), liquidate=True)
+    assert sorted(order.symbol for order in state.working_orders()) == ["AAA", "BBB"]
+    step(state, 3, marks=marks, BBB=bar(3, 60, 60, 60, 60))  # AAA is halted
+    left = state.positions["BBB"].qty
+    marks["BBB"] = D(60)
+    assert book.valuation(state, marks).margin_call
+    effects = Effects()
+    book.evaluate_margin(state, INSTRUMENTS, marks, day(3), effects, liquidate=True)
+    assert [(order.symbol, order.qty) for order in effects.new_orders] == [("BBB", left)]
+
+
+def test_an_amount_order_cut_short_says_so() -> None:
+    """The account can only pay for half of the amount: the order must not read as completely filled."""
+    state = account("1000.00")
+    order = submit(state, OrderRequest("AAA", Side.BUY, notional=D(1000)))
+    state.cash = D("500.00")
+    step(state, 1, AAA=bar(1, 100, 100, 100, 100))
+    assert (order.status, order.reject_reason) == (OrderStatus.CANCELED, "insufficient_funds")
+    assert (state.cash, round(order.filled_qty, 2)) == (D("0.00"), D(5))
+
+
+def test_a_split_scales_what_an_order_has_already_filled() -> None:
+    state = account(max_participation=D("0.5"))
+    order = submit(state, OrderRequest("AAA", Side.BUY, qty=D(10), tif=TimeInForce.GTC))
+    step(state, 1, AAA=bar(1, 100, 100, 100, 100, volume=8))
+    assert (order.filled_qty, state.positions["AAA"].qty) == (D(4), D(4))
+    book.apply_split(state, AAA, D(2), day(2), Effects())
+    step(state, 3, AAA=bar(3, 50, 50, 50, 50))
+    assert order.status is OrderStatus.FILLED
+    assert state.positions["AAA"].qty == D(20)
+
+
+def test_a_reverse_split_leaves_no_order_without_quantity() -> None:
+    state = account(allow_fractional=False)
+    order = submit(
+        state, OrderRequest("AAA", Side.BUY, OrderType.LIMIT, qty=D(5), limit_price=D(90), tif=TimeInForce.GTC)
+    )
+    book.apply_split(state, AAA, D("0.1"), day(1), Effects())
+    assert (order.status, order.reject_reason) == (OrderStatus.CANCELED, "split")
+
+
+def test_a_cash_account_never_owes_a_commission() -> None:
+    """The fee of a sale is taken from its proceeds and the cash at hand; it cannot create a debt."""
+    state = account("0.00", commission=CommissionModel(kind="flat", rate=D(10)))
+    hold(state, "AAA", "10", "50.00")
+    order = submit(state, OrderRequest("AAA", Side.SELL, qty=D(1)), ref="5", AAA="5")
+    step(state, 1, AAA=bar(1, 5, 5, 5, 5))
+    assert state.cash >= 0
+    assert order.status in (OrderStatus.CANCELED, OrderStatus.FILLED)
+
+
+def test_the_average_price_of_a_small_fill_is_the_price_it_traded_at() -> None:
+    state = account("100.00", crypto_slippage_bps=D(0))
+    coin = InstrumentInfo("BTC-USD", asset_class="crypto")
+    request = OrderRequest("BTC-USD", Side.BUY, qty=D("0.00000010"), stop_loss=BracketLeg(pct=D("0.1")))
+    order = book.submit_order(state, request, coin, D(60000), {}, day(0), Effects())
+    book.process_bar(
+        state, {"BTC-USD": coin}, {"BTC-USD": bar(1, 60000, 60000, 60000, 60000)}, {}, day(1), day(1), Effects()
+    )
+    assert order.avg_fill_price == D(60000)
+    assert [leg.stop_price for leg in state.working_orders()] == [D(54000)]

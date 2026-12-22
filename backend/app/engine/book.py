@@ -8,7 +8,7 @@ services (state loaded from and saved to the database).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from decimal import ROUND_CEILING, ROUND_HALF_EVEN, Decimal
 
@@ -193,6 +193,17 @@ def _children(state: AccountState, parent: Order) -> list[Order]:
     return [o for o in state.orders.values() if o.parent_order_id == parent.id]
 
 
+def _working_qty(state: AccountState, symbol: str, side: Side, price: Decimal) -> Decimal:
+    """Quantity still to trade by the working orders on one side of a symbol, reduce-only orders left out
+    (they never trade beyond the position). Amount orders count at ``price``."""
+    total = ZERO
+    for order in state.orders.values():
+        if order.is_working and order.side is side and order.symbol == symbol and not order.reduce_only:
+            remaining = order.remaining_qty
+            total += div((order.notional or ZERO) - order.filled_notional, price) if remaining is None else remaining
+    return total
+
+
 # --------------------------------------------------------------------------------------------------
 # Order acceptance
 # --------------------------------------------------------------------------------------------------
@@ -351,16 +362,11 @@ def submit_order(
             return reject(RejectReason.NOTHING_TO_REDUCE)
     else:
         if state.margin_call_since_ts is not None:
-            closes_only = (buy and held < 0 and est_qty <= -held) or (not buy and held > 0 and est_qty <= held)
-            if not closes_only:
+            reducible = max(ZERO, -held) if buy else max(ZERO, held)
+            if est_qty > reducible - _working_qty(state, order.symbol, order.side, ref_price):
                 return reject(RejectReason.MARGIN_CALL)
         if not buy:
-            working_sells = sum(
-                (o.remaining_qty or ZERO)
-                for o in state.orders.values()
-                if o.is_working and o.side is Side.SELL and o.symbol == order.symbol and not o.reduce_only
-            )
-            available = max(ZERO, held) - working_sells
+            available = max(ZERO, held) - _working_qty(state, order.symbol, Side.SELL, ref_price)
             if est_qty > available:
                 short_error = can_short(state, instrument)
                 if short_error is not None:
@@ -496,6 +502,8 @@ def apply_fill(
     notional = money(mul(qty, price))
     commission = commission_for(state.settings.commission, qty, price, notional)
     buy = order.side is Side.BUY
+    if state.kind != "margin":  # a cash account cannot owe money: the fee is limited to what is there
+        commission = min(commission, max(_CENT0, state.cash - notional if buy else state.cash + notional))
     signed = qty if buy else -qty
     realized = _CENT0
     pos = state.positions.get(order.symbol)
@@ -538,11 +546,12 @@ def apply_fill(
         state.fees_paid += commission
     state.realized_pnl += realized
 
+    # The average of the prices, not of the notionals: those are rounded to cents, which would distort the
+    # price of a small quantity.
+    traded = mul(order.avg_fill_price or ZERO, order.filled_qty) + mul(price, qty)
     order.filled_qty += qty
     order.filled_notional += notional
-    order.avg_fill_price = div(order.filled_notional, order.filled_qty).quantize(
-        _PRICE_DP, rounding=ROUND_HALF_EVEN, context=CTX
-    )
+    order.avg_fill_price = div(traded, order.filled_qty).quantize(_PRICE_DP, rounding=ROUND_HALF_EVEN, context=CTX)
     _touch(effects, order)
 
     fill = Fill(order.id, order.symbol, order.side, qty, price, notional, commission, realized, ts, market_ts)
@@ -681,7 +690,7 @@ def _execute(
 
     if order.qty is None:
         left = floor_to(div((order.notional or ZERO) - order.filled_notional, price), quantum)
-        done = left <= 0 or not capped
+        done = left <= 0 or not (capped or short_of_funds or clipped)
     else:
         done = order.filled_qty >= order.qty
     if order.reduce_only and want == full and not capped:
@@ -765,6 +774,16 @@ def _order_sort_key(order: Order) -> tuple[int, int]:
     return (0 if order.side is Side.SELL else 1, order.id)
 
 
+def _bar_sort_key(state: AccountState, order: Order) -> tuple[int, int, int]:
+    """Sells and buy-to-covers before the other buys, because they free the funds. On each side market orders come first: they trade at the open, before any level a
+    resting order (a bracket leg of the same position, for example) can reach inside the bar."""
+    side, number = _order_sort_key(order)
+    pos = state.positions.get(order.symbol)
+    if pos is not None and pos.qty < 0:
+        side = 0
+    return (side, 0 if order.type is OrderType.MARKET else 1, number)
+
+
 def process_bar(
     state: AccountState,
     instruments: Mapping[str, InstrumentInfo],
@@ -782,7 +801,7 @@ def process_bar(
     """
     todo = sorted(
         (o for o in state.orders.values() if o.is_working and o.symbol in bars and o.submitted_ts < open_ts),
-        key=_order_sort_key,
+        key=lambda order: _bar_sort_key(state, order),
     )
     for order in todo:
         if not order.is_working:  # cancelled as a side effect of an earlier fill in this bar
@@ -821,22 +840,24 @@ def _match_on_bar(
         return
     ts = open_ts if (match.at_open and entry_price is None) else close_ts
     fill = _execute(state, order, instrument, match, ts, bar.ts, marks, effects, volume=bar.volume)
-    if fill is None or order.status is not OrderStatus.FILLED:
+    if fill is None or order.is_open:
         return
     # Bracket legs released by this fill see the rest of the bar (see the same-bar child rule).
     legs = [c for c in _children(state, order) if c.is_working]
     legs.sort(key=lambda c: 0 if c.type in (OrderType.STOP, OrderType.TRAILING_STOP) else 1)  # stop-loss first
     for leg in legs:
         if leg.is_working:
-            _match_on_bar(
-                state, instruments, leg, bar, marks, close_ts, close_ts, effects, order.avg_fill_price, match.at_open
-            )
+            _match_on_bar(state, instruments, leg, bar, marks, close_ts, close_ts, effects, fill.price, match.at_open)
 
 
-def end_of_bar(state: AccountState, ts: datetime, effects: Effects) -> None:
-    """Bar-driven worlds: expire DAY orders that had their session, and anything past ``expires_ts``."""
+def end_of_bar(state: AccountState, ts: datetime, effects: Effects, *, closed: Collection[str] = ()) -> None:
+    """Bar-driven worlds: expire DAY orders that had their session, and anything past ``expires_ts``.
+
+    ``closed`` are symbols whose market held no session on this bar (exchange-traded instruments on a weekend
+    bar of a 24x7 instrument): their orders keep waiting for the next session.
+    """
     for order in list(state.orders.values()):
-        if not order.is_working:
+        if not order.is_working or order.symbol in closed:
             continue
         if order.submitted_ts >= ts:
             continue
@@ -938,15 +959,28 @@ def apply_split(
     ts: datetime,
     effects: Effects,
     cash_in_lieu_price: Decimal | None = None,
+    *,
+    effective: datetime | None = None,
+    settled_qty: Decimal = ZERO,
 ) -> None:
-    """Adjust a position and its open orders for a split (``ratio`` = new shares per old share)."""
+    """Adjust a position and its open orders for a split (``ratio`` = new shares per old share).
+
+    With ``effective`` (the instant from which the instrument trades on the new basis) a position opened
+    or an order accepted later is left alone. ``settled_qty`` is the signed quantity traded into the
+    position since then: that part is on the new basis already.
+    """
     if ratio <= 0 or ratio == 1:
         return
     symbol = instrument.symbol
     quantum = instrument.qty_quantum(state.settings)
     pos = state.positions.get(symbol)
-    if pos is not None:
-        exact = mul(pos.qty, ratio)
+    if pos is not None and (effective is None or pos.opened_ts < effective):
+        exact = mul(pos.qty - settled_qty, ratio) + settled_qty
+        if exact * pos.qty <= 0:  # more was closed on the new basis than the position had become
+            exact = ZERO
+            realized = -pos.cost_basis if pos.qty > 0 else pos.cost_basis
+            pos.realized_pnl += realized
+            state.realized_pnl += realized
         kept = floor_to(exact, quantum)
         fraction = abs(exact) - abs(kept)
         if fraction > 0:
@@ -972,18 +1006,28 @@ def apply_split(
         if pos.qty == 0:
             del state.positions[symbol]
         effects.touched_symbols.add(symbol)
+    exhausted: list[Order] = []  # orders for less than one new share
     for order in state.orders.values():
         if order.symbol != symbol or not order.is_open:
             continue
+        if effective is not None and order.submitted_ts >= effective:
+            continue
         if order.qty is not None:
-            order.qty = max(floor_to(mul(order.qty, ratio), quantum), order.filled_qty)
-        for name in ("limit_price", "stop_price", "trail_amount", "trail_ref_price", "ref_price"):
+            remaining = floor_to(mul(order.qty - order.filled_qty, ratio), quantum)
+            order.filled_qty = floor_to(mul(order.filled_qty, ratio), quantum)
+            order.qty = order.filled_qty + remaining
+            if remaining <= 0:
+                exhausted.append(order)
+        for name in ("limit_price", "stop_price", "trail_amount", "trail_ref_price", "ref_price", "avg_fill_price"):
             value = getattr(order, name)
             if value is not None:
                 adjusted = div(value, ratio)
                 setattr(order, name, adjusted.quantize(price_tick(adjusted), rounding=ROUND_HALF_EVEN, context=CTX))
         _touch(effects, order)
         _event(effects, order, ts, "replaced", reason="split", ratio=str(ratio))
+    for order in exhausted:
+        if order.is_working:
+            _cancel(state, order, ts, effects, "split")
     _cleanup_reduce_only(state, symbol, ts, effects)
 
 
@@ -1060,8 +1104,10 @@ def evaluate_margin(
         return val
     if not liquidate:
         return val
-    if any(o.is_working and o.meta.get("liquidation") for o in state.orders.values()):
-        return val  # liquidation already in flight
+    # An order that is still waiting (a halted instrument) does not hold up the sale of the other positions.
+    in_flight = {o.symbol for o in state.orders.values() if o.is_working and o.meta.get("liquidation")}
+    if state.positions.keys() <= in_flight:
+        return val
 
     for order in list(state.orders.values()):
         if order.is_open and not order.reduce_only and order.parent_order_id is None:
@@ -1073,7 +1119,7 @@ def evaluate_margin(
         fraction = min(_ONE, max(ZERO, _ONE - keep))
     for pos in list(state.positions.values()):
         instrument = instruments.get(pos.symbol)
-        if instrument is None:
+        if instrument is None or pos.symbol in in_flight:
             continue
         quantum = instrument.qty_quantum(state.settings)
         steps = (mul(abs(pos.qty), fraction) / quantum).to_integral_value(rounding=ROUND_CEILING)

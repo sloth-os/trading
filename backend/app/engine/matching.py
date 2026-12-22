@@ -83,9 +83,7 @@ def match_bar(
     low = min(low, o, c)
     child = entry_price is not None
     if entry_price is not None:
-        o = entry_price
-        h = max(h, o)
-        low = min(low, o)
+        o = min(max(entry_price, low), h)  # slippage may put the entry outside the bar; no leg trades there
     buy = order.side is Side.BUY
     kind = order.type
 
