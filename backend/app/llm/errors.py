@@ -42,6 +42,10 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 _MAX_PROVIDER_MESSAGE = 300
+#: Only the start of an error text is examined: a hostile body may be megabytes of input that is slow to
+#: match. Far more than is shown, so that redaction sees whole keys before the final cut.
+_MAX_EXAMINED = 8000
+_MAX_DETAILS = 20
 _MIN_SECRET_LENGTH = 6
 _MASK = "***"
 
@@ -200,7 +204,7 @@ class ErrorFields:
 
 def _text(value: Any) -> str:
     if isinstance(value, str):
-        return value
+        return value[:_MAX_EXAMINED]
     if isinstance(value, bool) or value is None:
         return ""
     if isinstance(value, (int, float)):
@@ -210,17 +214,17 @@ def _text(value: Any) -> str:
 
 def _detail_text(detail: Any) -> str:
     if isinstance(detail, str):
-        return detail
+        return _text(detail)
     if isinstance(detail, list):
         parts: list[str] = []
-        for item in detail:
+        for item in detail[:_MAX_DETAILS]:
             if isinstance(item, dict):
                 location = item.get("loc")
                 where = ".".join(str(piece) for piece in location) if isinstance(location, list) else ""
                 text = _text(item.get("msg")) or _text(item.get("message"))
                 parts.append(f"{where}: {text}" if where and text else text or where)
             elif isinstance(item, str):
-                parts.append(item)
+                parts.append(_text(item))
         return "; ".join(part for part in parts if part)
     return ""
 
@@ -241,7 +245,7 @@ def extract_error_fields(body: Any, raw_text: str = "") -> ErrorFields:
         except ValueError:
             return ErrorFields(message=raw_text or _strip_markup(body))
         if not isinstance(parsed, (dict, list)):
-            return ErrorFields(message=body)
+            return ErrorFields(message=_text(body))
         return extract_error_fields(parsed, raw_text)
     if not isinstance(body, dict):
         return ErrorFields(message=raw_text)
@@ -249,7 +253,7 @@ def extract_error_fields(body: Any, raw_text: str = "") -> ErrorFields:
     inner: dict[str, Any] = error if isinstance(error, dict) else {}
     message = (
         _text(inner.get("message"))
-        or (error if isinstance(error, str) else "")
+        or (_text(error) if isinstance(error, str) else "")
         or _text(body.get("message"))
         or _detail_text(body.get("detail"))
         or _text(body.get("msg"))
@@ -369,6 +373,10 @@ def _header(headers: Mapping[str, str] | None, *names: str) -> str:
     return ""
 
 
+def _request_id(redactor: Redactor, value: str | None) -> str | None:
+    return redactor.clean(value, limit=80) or None if value else None
+
+
 def error_from_status(
     status: int,
     body: Any,
@@ -391,7 +399,7 @@ def error_from_status(
         _compose(kind, host, status, provider_message),
         status=status,
         provider_code=redactor.clean(fields.code or fields.type, limit=80) or None,
-        request_id=request_id or _header(headers, "request-id", "x-request-id") or None,
+        request_id=_request_id(redactor, request_id or _header(headers, "request-id", "x-request-id")),
         retry_after=parse_retry_after(headers) if headers is not None else None,
         retryable=retryable,
         param=fields.param or None,
@@ -412,7 +420,7 @@ def error_from_body(
         kind,
         _compose(kind, host, None, provider_message),
         provider_code=redactor.clean(fields.code or fields.type, limit=80) or None,
-        request_id=request_id,
+        request_id=_request_id(redactor, request_id),
         retryable=kind in RETRYABLE_KINDS,
         param=fields.param or None,
         provider_message=provider_message,
@@ -507,9 +515,10 @@ def map_exception(exc: BaseException, *, redactor: Redactor, host: str = "") -> 
 
 def _strip_markup(text: str) -> str:
     """The start of a non-JSON body as one line of text, without HTML markup."""
+    text = text[:_MAX_EXAMINED]
     if "<" in text and ">" in text:
         text = re.sub(r"(?s)<(script|style)\b.*?</\1>|<[^>]+>", " ", text)
-    return re.sub(r"\s+", " ", text).strip()[:_MAX_PROVIDER_MESSAGE]
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _plain_text(response: httpx2.Response) -> str:

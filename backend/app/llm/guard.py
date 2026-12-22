@@ -64,7 +64,7 @@ _RESOLVE_TIMEOUT_SECONDS = 10.0
 _LIMITS = httpx2.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30.0)
 _DEFAULT_TIMEOUT = httpx2.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
 
-#: Ranges ``ipaddress`` reports as global although they can map onto internal IPv4 space.
+#: Ranges ``ipaddress`` reports as global although they reach, or can map onto, internal address space.
 _EXTRA_BLOCKED_NETWORKS = tuple(
     ipaddress.ip_network(network)
     for network in (
@@ -72,6 +72,12 @@ _EXTRA_BLOCKED_NETWORKS = tuple(
         "64:ff9b:1::/48",  # local-use NAT64
         "2002::/16",  # 6to4
         "2001::/32",  # Teredo
+        "::/96",  # IPv4-compatible
+        "::ffff:0:0:0/96",  # IPv4-translated
+        "192.88.99.0/24",  # 6to4 relays
+        "fec0::/10",  # site-local (deprecated)
+        "5f00::/16",  # segment routing
+        "168.63.129.16/32",  # host agent of a cloud platform, reachable from every guest
     )
 )
 

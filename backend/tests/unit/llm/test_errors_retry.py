@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import ssl
+import time
 from typing import Any
 
 import httpx2
@@ -126,6 +127,26 @@ def test_redaction_of_the_exact_key_key_like_text_and_control_characters() -> No
     assert len(long_text) == 300 and long_text.endswith("…")
     jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkw.SflKxwRJSMeKKF2QT4fwpMeJf36"
     assert jwt not in Redactor()(f"token {jwt} rejected")
+
+
+def test_a_key_at_the_cut_of_a_long_message_is_masked_as_a_whole() -> None:
+    """Truncation comes after redaction: otherwise the first half of a key would survive it."""
+    key = "0123456789abcdefghijklmnopqrstuvwxyz"
+    for start in range(255, 300):
+        page = "x" * start + " " + key + " is not a valid key"
+        for body in (page, f"<html><body>{page}</body></html>"):
+            error = error_from_status(500, body, {"x-request-id": f"req-{key}"}, redactor=Redactor(key))
+            shown = str(error.to_dict()) + error.provider_message
+            assert key[:8] not in shown, (start, body[:10])
+
+
+@pytest.mark.parametrize(
+    "body", [">" + "<" * 2_000_000, "<script" * 400_000 + ">", {"error": {"message": "max " * 1_000_000}}]
+)
+def test_a_hostile_error_body_does_not_occupy_the_event_loop(body: Any) -> None:
+    started = time.perf_counter()
+    error_from_status(500, body, {}, redactor=REDACTOR)
+    assert time.perf_counter() - started < 1.0
 
 
 def test_offending_parameter_detection() -> None:

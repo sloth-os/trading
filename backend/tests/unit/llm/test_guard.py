@@ -65,6 +65,12 @@ def test_public_addresses_are_allowed(address: str) -> None:
         "fe80::1%eth0",
         "fc00::1",
         "fd00:ec2::254",
+        "::127.0.0.1",  # IPv4-compatible
+        "::ffff:0:10.0.0.1",  # IPv4-translated
+        "192.88.99.1",  # 6to4 relay
+        "fec0::1",  # site-local
+        "5f00::1",  # segment routing
+        "168.63.129.16",  # cloud host agent
         "ff02::1",
         "::ffff:127.0.0.1",  # IPv4-mapped loopback
         "::ffff:10.0.0.1",
