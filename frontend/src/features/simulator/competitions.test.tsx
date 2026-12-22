@@ -192,12 +192,15 @@ describe('the list', () => {
     const { router } = openPage('/simulator/competitions')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'New competition' }))
-    await user.type(await screen.findByLabelText(/^Name/), 'Spring cup')
+    // Pasted: one input event per text. Each event renders the whole dialog, and single keys are not what is tested.
+    await user.click(await screen.findByLabelText(/^Name/))
+    await user.paste('Spring cup')
     const submit = screen.getByRole('button', { name: 'Create competition' })
     expect(submit).toBeDisabled()
     await user.type(screen.getByLabelText(/^First day/), '2024-01-02')
     await user.type(screen.getByLabelText(/^Last day/), '2024-03-28')
-    await user.type(screen.getByLabelText(/^Allowed symbols/), 'syn-alfa, SYN-BYTE syn-alfa')
+    await user.click(screen.getByLabelText(/^Allowed symbols/))
+    await user.paste('syn-alfa, SYN-BYTE syn-alfa')
     await user.click(screen.getByLabelText('AI agents may trade'))
     // Ranking by the difference to the benchmark is offered only where members can join later.
     expect(screen.queryByRole('radio', { name: 'Difference to the benchmark' })).not.toBeInTheDocument()
