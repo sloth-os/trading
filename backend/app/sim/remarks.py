@@ -58,7 +58,8 @@ _WHOLE_MARKET: Final = frozenset(
 )  # fmt: skip
 #: Funds that multiply or reverse the daily move of what they follow carry the risk of a single share.
 _GEARED: Final = re.compile(
-    r"\b(?:-?[1-4](?:\.\d+)?x|ultra(?:pro|short)*\b(?![- ]?short)|leveraged|inverse|bull|bear)\b", re.IGNORECASE
+    r"\b(?:-?[1-4](?:\.\d+)?x|ultra(?:pro|short)*\b(?![- ]?short)|proshares short\b(?![- ]?term)|leveraged|inverse|bull|bear)\b",
+    re.IGNORECASE,
 )
 #: A position counts as winning or losing from this distance to its average cost on: less is a day's noise.
 _CLEAR_MOVE: Final = Decimal("0.05")
@@ -161,7 +162,7 @@ async def recent_trading(
         round_trips=sum(1 for trip in trips if trip.exit_ts is not None and trip.exit_ts >= since),
         executions=len(recent),
         costs=trading_costs(recent, state.settings),
-        at_least=not executions.complete and executions.fills[0].ts >= since,
+        at_least=not executions.complete,
     )
 
 

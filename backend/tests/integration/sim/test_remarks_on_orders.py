@@ -59,42 +59,53 @@ async def test_a_replay_shows_the_remarks_of_its_own_present(h: Harness) -> None
     assert (refused.accepted, refused.remarks) == (False, [])
 
 
-async def _history(h: Harness, account_id: int, moments: list[datetime]) -> None:
-    """A round trip in AAA at each moment, bought and sold at 100 with a commission of 1 each."""
-    instrument = await h.market.resolve("AAA")
+async def _executions(h: Harness, account_id: int, executions: list[tuple[str, str, datetime]]) -> None:
+    """One share of each (symbol, side, time) at 100 with a commission of 1."""
     async with h.db.write_session() as session:
-        for moment in moments:
-            for number, side in enumerate(("buy", "sell")):
-                ts = moment + timedelta(minutes=number)
-                row = Order(
+        for symbol, side, ts in executions:
+            instrument = await h.market.resolve(symbol)
+            row = Order(
+                account_id=account_id,
+                user_id=h.alice,
+                instrument_id=instrument.id,
+                symbol=symbol,
+                side=side,
+                type="market",
+                qty=D(1),
+                status="filled",
+                filled_qty=D(1),
+                submitted_ts=ts,
+            )
+            session.add(row)
+            await session.flush()
+            session.add(
+                Fill(
+                    order_id=row.id,
                     account_id=account_id,
-                    user_id=h.alice,
                     instrument_id=instrument.id,
-                    symbol="AAA",
+                    symbol=symbol,
                     side=side,
-                    type="market",
                     qty=D(1),
-                    status="filled",
-                    filled_qty=D(1),
-                    submitted_ts=ts,
+                    price=D(100),
+                    notional=D(100),
+                    commission=D(1),
+                    realized_pnl=D(0),
+                    ts=ts,
                 )
-                session.add(row)
-                await session.flush()
-                session.add(
-                    Fill(
-                        order_id=row.id,
-                        account_id=account_id,
-                        instrument_id=instrument.id,
-                        symbol="AAA",
-                        side=side,
-                        qty=D(1),
-                        price=D(100),
-                        notional=D(100),
-                        commission=D(1),
-                        realized_pnl=D(0),
-                        ts=ts,
-                    )
-                )
+            )
+
+
+def _trips(moments: list[datetime]) -> list[tuple[str, str, datetime]]:
+    """A round trip in AAA at each moment."""
+    return [
+        ("AAA", side, moment + timedelta(minutes=number))
+        for moment in moments
+        for number, side in enumerate(("buy", "sell"))
+    ]
+
+
+async def _history(h: Harness, account_id: int, moments: list[datetime]) -> None:
+    await _executions(h, account_id, _trips(moments))
 
 
 async def test_round_trips_of_the_last_twenty_sessions(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -150,3 +161,25 @@ async def test_habits_over_a_split_and_for_the_owner_only(h: Harness) -> None:
     assert then.traded_value == D(2200) and then.turnover is None
     with pytest.raises(NotFound):
         await h.sim.accounts.habits(h.bob, account_id)
+
+
+async def test_a_round_trip_whose_beginning_is_not_read_makes_the_count_a_lower_bound(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Eleven round trips ended in the last twenty sessions. The purchase of one of them is older than the executions
+    that are read, although these reach back beyond the twenty sessions."""
+    for symbol in ("AAA", "BBB"):
+        await h.market.add_instrument(symbol)
+        h.market.set_bars(symbol, date(2024, 10, 1), [100.0] * 43)
+        h.market.set_quote(symbol, 100.0)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    old, first = datetime(2024, 10, 31, 15, 0, tzinfo=UTC), datetime(2024, 11, 4, 15, 0, tzinfo=UTC)
+    aaa = _trips([old + timedelta(hours=1), *(first + timedelta(hours=number) for number in range(10))])
+    sold = ("BBB", "sell", first + timedelta(days=1))
+    await _executions(h, account_id, [("BBB", "buy", old), *aaa, sold])
+    for limit, trips, at_least in ((24, 11, False), (23, 10, True)):
+        monkeypatch.setattr(remarks, "_MAX_EXECUTIONS", limit)
+        preview = await h.sim.orders.preview(h.alice, account_id, order(Side.BUY, 1), with_remarks=True)
+        [remark] = preview.remarks
+        assert isinstance(remark, ManyRoundTrips)
+        assert (remark.round_trips, remark.at_least) == (trips, at_least)

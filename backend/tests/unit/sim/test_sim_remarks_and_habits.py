@@ -104,6 +104,7 @@ def test_reducing_a_large_position_is_not_remarked() -> None:
         (ref("SYN-ALFA", "synthetic", "Alfa Robotics"), "0.20"),
         (ref("JPST", "etf", "JPMorgan Ultra-Short Income ETF"), "0.40"),
         (ref("SHV", "etf", "iShares Short Treasury Bond ETF"), "0.40"),
+        (ref("SH", "etf", "ProShares Short S&P500"), "0.20"),
         (ref("SSO", "etf", "ProShares Ultra S&P500"), "0.20"),
         (ref("SDS", "etf", "ProShares UltraShort S&P500"), "0.20"),
         (ref("TQQQ", "etf", "ProShares UltraPro QQQ"), "0.20"),
