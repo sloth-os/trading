@@ -39,6 +39,8 @@ Settings of the calling shell (`SQ_*` and keys of model providers) are not passe
 | `trading` | replay world, account, charts, every order type, play and pause, fills and the cash ledger to the cent |
 | `isolation` | two users: pages, every route with an id, event stream; the opt-in leaderboard |
 | `markets` | the screener checked against bars, a watchlist from its result, market data sources in the administration |
+| `quant` | a strategy from a template, form and JSON view, versions, gallery, backtest and optimization pages against the API, bots |
+| `consistency` | a backtest and a bot in a replay world make the same trades and end with the same equity (API only, several minutes) |
 | `restart` | sessions, worlds, accounts, working orders and the replay clock survive a restart; the orders still fill |
 
 ## Writing a journey
