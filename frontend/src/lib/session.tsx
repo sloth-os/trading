@@ -3,9 +3,9 @@
  * token (kept in memory only). The session cookie itself is HttpOnly and never visible to scripts.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { api, http, setCsrfToken, setUnauthorizedHandler, unwrap } from './api/client'
+import { api, http, setCsrfToken, setStaleTokenHandler, setUnauthorizedHandler, unwrap } from './api/client'
 import { ApiError } from './api/errors'
 import type { LoginRequest, Me, Preferences, ProfileUpdate, RegisterRequest, User } from './api/types'
 import { authKeys } from './query'
@@ -82,16 +82,28 @@ async function fetchMe(): Promise<Me | null> {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
+  const dropPrivateData = useCallback(() => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'meta' && q.queryKey !== ME_KEY }), [queryClient])
+  /** Reads the session again. The cookie is shared by all tabs, so the answer can be another user's session. */
+  const loadMe = useCallback(async (): Promise<Me | null> => {
+    const next = await fetchMe()
+    const previous = queryClient.getQueryData<Me | null>(ME_KEY)
+    if (previous && previous.user.id !== next?.user.id) dropPrivateData()
+    return next
+  }, [queryClient, dropPrivateData])
   const query = useQuery({
     queryKey: ME_KEY,
-    queryFn: fetchMe,
+    queryFn: loadMe,
     staleTime: Infinity,
     gcTime: Infinity,
-    refetchOnWindowFocus: false,
+    // Another tab may have signed in as someone else in the meantime.
+    refetchOnWindowFocus: (q) => (q.state.data ? 'always' : false),
     retry: (count, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 2,
   })
   const me = query.data ?? null
   const userId = me?.user.id ?? null
+  // A direct change of user starts the page anew: drafts and open conversations belong to the previous one.
+  const [seen, setSeen] = useState({ userId, changes: 0 })
+  if (seen.userId !== userId) setSeen({ userId, changes: seen.changes + (seen.userId !== null && userId !== null ? 1 : 0) })
 
   const applyMe = useCallback(
     (raw: unknown): Me | null => {
@@ -109,9 +121,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setCsrfToken(null)
     eventStream.stop()
     // Drop everything that belonged to the previous user, then record "signed out".
-    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'meta' && q.queryKey !== ME_KEY })
+    dropPrivateData()
     queryClient.setQueryData(ME_KEY, null)
-  }, [queryClient])
+  }, [queryClient, dropPrivateData])
 
   // A 401 on any request means the session ended elsewhere (expired, revoked): sign out locally.
   useEffect(
@@ -122,6 +134,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [queryClient, forget],
   )
 
+  const refetchMe = query.refetch
+  useEffect(() => setStaleTokenHandler(() => void refetchMe()), [refetchMe])
+
   // One event stream per tab while signed in.
   useEffect(() => {
     if (userId === null) return
@@ -129,13 +144,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => eventStream.stop()
   }, [userId, queryClient])
 
-  const refetchMe = query.refetch
   const value = useMemo<SessionValue>(() => {
     const loadAfterAuth = async (raw: unknown): Promise<User> => {
       // The token in the answer is used when present; `GET /auth/me` stays the single source for the rest.
       const direct = applyMe(raw)
       if (direct?.csrf_token) return direct.user
-      const fresh = await queryClient.fetchQuery({ queryKey: ME_KEY, queryFn: fetchMe, staleTime: 0 })
+      const fresh = await queryClient.fetchQuery({ queryKey: ME_KEY, queryFn: loadMe, staleTime: 0 })
       if (!fresh) throw new ApiError({ status: 401, code: 'not_authenticated', message: 'Sign-in did not start a session. Check that cookies are allowed for this site.' })
       return fresh.user
     }
@@ -155,11 +169,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         try {
           await api.POST('/api/v1/auth/logout')
         } catch (error) {
-          // Already signed out server-side is fine; anything else still ends the local session.
-          if (!(error instanceof ApiError)) throw error
-        } finally {
-          forget()
+          // A session that is already over is fine. After any other failure the cookie is still valid, and a
+          // sign-in page would leave the session open for the next person at this browser.
+          if (!(error instanceof ApiError && error.isUnauthenticated)) throw error
         }
+        forget()
       },
       updateProfile: async (patch) => {
         const user = await unwrap(api.PATCH('/api/v1/auth/me', { body: patch }))
@@ -176,9 +190,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         forget()
       },
     }
-  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, forget, queryClient])
+  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, loadMe, forget, queryClient])
 
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+  return (
+    <SessionContext.Provider value={value}>
+      <Fragment key={seen.changes}>{children}</Fragment>
+    </SessionContext.Provider>
+  )
 }
 
 export function useSession(): SessionValue {

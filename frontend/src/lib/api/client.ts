@@ -20,6 +20,7 @@ type UnauthorizedHandler = (error: ApiError) => void
 
 let csrfToken: string | null = null
 let unauthorizedHandler: UnauthorizedHandler | null = null
+let staleTokenHandler: (() => void) | null = null
 
 /** Set by the session provider from `GET /auth/me`; cleared on sign-out. Kept in memory only. */
 export function setCsrfToken(token: string | null): void {
@@ -33,6 +34,17 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): () 
   unauthorizedHandler = handler
   return () => {
     if (unauthorizedHandler === handler) unauthorizedHandler = null
+  }
+}
+
+/**
+ * Called when a request was refused because its CSRF token is not the session's: another tab of this browser
+ * signed in, so the token (and possibly the user) known here is out of date. Returns the removal function.
+ */
+export function setStaleTokenHandler(handler: (() => void) | null): () => void {
+  staleTokenHandler = handler
+  return () => {
+    if (staleTokenHandler === handler) staleTokenHandler = null
   }
 }
 
@@ -51,10 +63,11 @@ export function apiHeaders(method: string, extra?: HeadersInit): Headers {
   return headers
 }
 
-/** Turn a failed response into a thrown ApiError and apply the sign-out rule. */
+/** Turn a failed response into a thrown ApiError and apply the session rules. */
 export async function failFromResponse(response: Response): Promise<never> {
   const error = await errorFromResponse(response)
   if (error.status === 401 && !CREDENTIAL_CODES.has(error.code)) unauthorizedHandler?.(error)
+  if (error.status === 403 && error.code === 'csrf_failed') staleTokenHandler?.()
   throw error
 }
 
