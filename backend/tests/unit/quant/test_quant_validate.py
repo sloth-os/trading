@@ -157,6 +157,13 @@ def test_indicators_may_be_declared_in_any_order():
     assert issues_for(reorder) == []
 
 
+def test_an_empty_universe_asks_for_a_symbol():
+    def change(spec):
+        spec["universe"] = []
+
+    assert find(issues_for(change), "$.universe").message == "choose at least one symbol"
+
+
 def test_unknown_symbols_and_weight_keys():
     issues = issues_for(lambda s: None, known_symbols={"AAPL", "MSFT"})
     assert "unknown symbol 'NVDA'" in find(issues, "$.universe[2]").message

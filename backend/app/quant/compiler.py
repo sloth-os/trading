@@ -178,6 +178,8 @@ def _schema_issues(exc: ValidationError, raw: Mapping[str, Any]) -> list[Issue]:
             message = f"unknown field {str(loc[-1])!r}" + (f"; allowed fields: {', '.join(allowed)}" if allowed else "")
         elif kind == "missing":
             message = "this required field is missing"
+        elif kind == "too_short" and loc in (("universe",), ("symbols",)):
+            message = "choose at least one symbol"
         elif kind == "string_pattern_mismatch" and loc and loc[0] in ("universe", "symbols"):
             message = "not a valid symbol: use upper-case letters, digits and . - = ^ (for example AAPL or BRK.B)"
         elif kind not in ("value_error", "indicator_shape"):
