@@ -655,8 +655,8 @@ class LiveCycle:
         ex_from: dict[str, datetime] = {}
         for symbol in sorted(symbols):
             try:
-                actions[symbol] = await md.actions(symbol, start=start, end=end)
                 own = md.calendar_for(await md.resolve(symbol))
+                actions[symbol] = await md.actions(symbol, start=start, end=end)
             except AppError as exc:
                 log.warning("corporate actions of %s unavailable at the session close: %s", symbol, exc.code)
                 continue
