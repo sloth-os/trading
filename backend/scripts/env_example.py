@@ -123,7 +123,7 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
             Entry("market_data_mode", "auto (probe, else synthetic), live, hybrid or synthetic (no network)."),
             Entry("http_user_agent", "User-Agent for public data endpoints; must not identify a person."),
             Entry("http_contact", "Contact string some sources require (SEC EDGAR); they stay off while empty."),
-            Entry("market_providers_disabled", "Comma-separated provider ids to switch off, e.g. sina,tencent."),
+            Entry("market_providers_disabled", "Comma-separated provider ids to switch off, e.g. nasdaq,coinbase."),
             Entry("alphavantage_api_key", "Optional Alpha Vantage key.", SECRET),
             Entry("finnhub_api_key", "Optional Finnhub key.", SECRET),
             Entry("tiingo_api_key", "Optional Tiingo key.", SECRET),

@@ -51,7 +51,7 @@ flowchart LR
     JOBS[Scheduler + job runner]
     DB[(SQLite / Postgres)]
   end
-  PUB[(Public market data\nNasdaq · Sina · Tencent · US Treasury · Coinbase · …)]
+  PUB[(Public market data\nNasdaq · Tencent · US Treasury · Coinbase)]
   OAI[(OpenAI-compatible endpoint)]
   ANT[(Claude-compatible endpoint)]
   SPA <-->|cookie session, CSRF header| API

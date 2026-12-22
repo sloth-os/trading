@@ -47,7 +47,8 @@ async def test_world_market_never_shows_anything_after_the_world_clock(h: Harnes
     assert [action.ex_date for action in await market.actions("AAA")] == [days[1]]
     assert [item.title for item in await market.news("AAA")] == ["old headline"]
     profile = await market.profile("AAA")
-    assert profile["sector"] == "Tech" and "market_cap" not in profile and "market_cap" in profile["withheld"][0]
+    assert profile["sector"] == "Tech" and "market_cap" not in profile
+    assert "hidden in replay worlds" in profile["withheld"][0] and "_" not in profile["withheld"][0]
     assert list(await market.financials("AAA")) == ["withheld"]
     clock = market.clock()
     assert clock.state == "closed" and clock.next_open == datetime(2024, 6, 6, 13, 30, tzinfo=UTC)

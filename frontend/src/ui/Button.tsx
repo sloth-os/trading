@@ -62,7 +62,9 @@ export function Button({
   if (asChild) {
     return (
       <Slot.Root ref={ref} className={buttonClasses(variant, size, className)} {...rest}>
-        {children}
+        {leftIcon}
+        <Slot.Slottable>{children}</Slot.Slottable>
+        {rightIcon}
       </Slot.Root>
     )
   }

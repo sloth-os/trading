@@ -209,7 +209,8 @@ async def test_intraday_snapshots_margin_call_and_liquidation(h: Harness) -> Non
     h.clock.advance(300)
     await h.sim.live.tick()
     assert (await h.sim.accounts.detail(h.alice, account_id)).in_margin_call
-    assert [kind for _, kind, _, _ in h.notices] == ["margin_call"]
+    account_name = (await h.sim.accounts.detail(h.alice, account_id)).account.name
+    assert [(kind, title) for _, kind, title, _ in h.notices] == [("margin_call", f"Margin call: {account_name}")]
 
     h.clock.advance(1800)
     await h.sim.live.tick()  # within the hour of grace nothing is sold

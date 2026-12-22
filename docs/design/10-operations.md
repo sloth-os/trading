@@ -65,7 +65,7 @@ usually touch:
 | `SQ_REGISTRATION_MODE` | `open` (must be set in production) | `open`, `invite`, `closed` |
 | `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | bootstrap administrator; set both for the first production start |
 | `SQ_MARKET_DATA_MODE` | `auto` | `auto`, `live`, `hybrid`, `synthetic` |
-| `SQ_MARKET_PROVIDERS_DISABLED` | empty | for example `sina,tencent` |
+| `SQ_MARKET_PROVIDERS_DISABLED` | empty | for example `nasdaq,coinbase` |
 | `SQ_HTTP_CONTACT` | empty | contact string for sources that require a declared client |
 | `SQ_OUTBOUND_PROXY`, `SQ_CA_BUNDLE` | empty | egress proxy and extra trust anchors |
 | `SQ_DEMO_LLM_ENABLED` | `true` | built-in demo model for users without a provider |

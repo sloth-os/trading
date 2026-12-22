@@ -72,8 +72,6 @@ DEFAULT_GROUP_LIMITS: Final[Mapping[str, GroupLimits]] = {
     "api.nasdaq.com": GroupLimits(rate=1 / 2, burst=2, read_timeout=10.0),
     "www.nasdaq.com": GroupLimits(rate=1 / 2, burst=2, read_timeout=10.0),
     "www.nasdaqtrader.com": GroupLimits(rate=1 / 10, burst=1, read_timeout=30.0),
-    "hq.sinajs.cn": GroupLimits(rate=1 / 3, burst=2, read_timeout=5.0),
-    "stock.finance.sina.com.cn": GroupLimits(rate=1 / 3, burst=1, read_timeout=30.0),
     "qt.gtimg.cn": GroupLimits(rate=1 / 3, burst=2, read_timeout=5.0),
     "web.ifzq.gtimg.cn": GroupLimits(rate=1 / 3, burst=1, read_timeout=15.0),
     "smartbox.gtimg.cn": GroupLimits(rate=1 / 3, burst=2, read_timeout=5.0),

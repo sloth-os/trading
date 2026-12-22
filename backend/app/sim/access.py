@@ -144,6 +144,8 @@ async def announce(deps: SimDeps, persisted: Persisted) -> None:
     for kind, text in persisted.notices:
         title = _NOTICE_TITLES.get(kind, kind.replace("_", " "))
         try:
-            await deps.notify(persisted.user_id, kind, title, text, persisted.account_id)
+            async with deps.db.read_session() as session:
+                account = await account_row(session, persisted.user_id, persisted.account_id)
+            await deps.notify(persisted.user_id, kind, f"{title}: {account.name}", text, persisted.account_id)
         except Exception:
             log.exception("could not deliver the %s notice of account %s", kind, persisted.account_id)

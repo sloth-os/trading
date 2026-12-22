@@ -59,7 +59,10 @@ _FINANCIALS_WITHHELD: Final = (
     "Financial statements are not stored point in time; they are hidden in replay worlds so that later "
     "figures cannot leak into the past."
 )
-_PROFILE_WITHHELD: Final = "Present-day figures are hidden in replay worlds: "
+_PROFILE_WITHHELD: Final = (
+    "Present-day key figures, such as market value and ratios, are hidden in replay worlds so that later "
+    "figures cannot leak into the past."
+)
 _NEWS_WITHHELD_LIMIT: Final = 200
 
 
@@ -319,15 +322,14 @@ class WorldMarket:
         return [item for item in items if item.published_at < self.view.now]
 
     async def profile(self, symbol: str) -> dict[str, Any]:
-        """The instrument's profile. Replay worlds keep the timeless entries and list the rest under
-        ``withheld``."""
+        """The instrument's profile. Replay worlds keep the timeless entries only; ``withheld`` says when
+        others were left out."""
         instrument = await self.resolve(symbol)
         profile = await self._md.profile(instrument.symbol)
         if self.view.is_live:
             return profile
         kept = {key: value for key, value in profile.items() if key in _TIMELESS_PROFILE_KEYS}
-        hidden = sorted(key for key in profile if key not in _TIMELESS_PROFILE_KEYS)
-        kept["withheld"] = [_PROFILE_WITHHELD + ", ".join(hidden)] if hidden else []
+        kept["withheld"] = [_PROFILE_WITHHELD] if len(kept) < len(profile) else []
         return kept
 
     async def financials(self, symbol: str) -> dict[str, Any]:

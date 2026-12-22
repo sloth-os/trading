@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     #: Contact string that some public APIs require automated clients to declare (SEC EDGAR). Set by
     #: the operator; sources that need it stay disabled while it is empty.
     http_contact: str = ""
-    #: Provider ids to switch off, for example ``sina,tencent``.
+    #: Provider ids to switch off, for example ``nasdaq,coinbase``.
     market_providers_disabled: CsvList = Field(default_factory=list)
     alphavantage_api_key: SecretStr | None = None
     finnhub_api_key: SecretStr | None = None

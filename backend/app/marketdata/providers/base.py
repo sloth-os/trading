@@ -123,7 +123,7 @@ class Fetcher(Protocol):
 
 @runtime_checkable
 class MarketDataProvider(Protocol):
-    #: Short stable id: ``nasdaq``, ``sina``, ``tencent``, ``coinbase``, ``treasury``, ``synthetic`` …
+    #: Short stable id: ``nasdaq``, ``tencent``, ``coinbase``, ``treasury``, ``synthetic`` …
     name: ClassVar[str]
     capabilities: ClassVar[frozenset[Capability]]
     #: Asset classes the adapter can serve (``equity``, ``etf``, ``index``, ``crypto``, ``synthetic``).
