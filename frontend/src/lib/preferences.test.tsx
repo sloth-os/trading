@@ -3,6 +3,7 @@ import { afterEach, expect, it } from 'vitest'
 
 import { makeUser } from '@/test/render'
 
+import type { User } from './api/types'
 import { PreferencesProvider, usePreferences } from './preferences'
 import { StaticSessionProvider } from './session'
 
@@ -36,4 +37,19 @@ it("does not hand one user's colour convention to the next user of the browser",
   render(signedInAs({}, 2))
   expect(await screen.findByText('system, green_up')).toBeInTheDocument()
   await waitFor(() => expect(document.documentElement.dataset.updown).toBe('green-up'))
+})
+
+it('also when the next user signs in on the same page, without a reload', async () => {
+  const page = (user: User | null) => (
+    <StaticSessionProvider value={{ user }}>
+      <PreferencesProvider>
+        <Probe />
+      </PreferencesProvider>
+    </StaticSessionProvider>
+  )
+  const { rerender } = render(page(makeUser({ id: 1, settings: { theme: 'dark', color_convention: 'red_up' } })))
+  expect(await screen.findByText('dark, red_up')).toBeInTheDocument()
+  rerender(page(null))
+  rerender(page(makeUser({ id: 2, settings: {} })))
+  expect(await screen.findByText('system, green_up')).toBeInTheDocument()
 })

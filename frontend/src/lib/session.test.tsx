@@ -6,13 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiError, mockApi, type MockCall, type MockReply } from '@/features/trade/testing'
 import { makeUser } from '@/test/render'
 
-import { api, unwrap } from './api/client'
+import { api, getCsrfToken, unwrap } from './api/client'
 import { useEventStreamStatus } from './hooks/useEventStream'
 import { SessionProvider, useSession } from './session'
 
 class SilentSource {
+  static latest: SilentSource | null = null
   onopen = null
-  onerror = null
+  onerror: (() => void) | null = null
+  constructor() {
+    SilentSource.latest = this
+  }
   addEventListener(): void {}
   close(): void {}
 }
@@ -42,7 +46,7 @@ function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
   )
 }
 
-function setup(handler: (call: MockCall) => MockReply) {
+function setup(handler: (call: MockCall) => MockReply | Promise<MockReply>) {
   const calls = mockApi(handler)
   const onFailure = vi.fn()
   render(
@@ -98,6 +102,7 @@ describe('session', () => {
     expect(onFailure).toHaveBeenCalledTimes(1)
     expect(calls.filter((call) => call.method === 'POST' && call.path === '/watchlists')).toHaveLength(1)
   })
+
   it('reads the session again when the window gets the focus, also when it was never hidden', async () => {
     let current = alice
     setup((call) => {
@@ -109,5 +114,47 @@ describe('session', () => {
     current = bob
     act(() => void window.dispatchEvent(new Event('focus')))
     expect(await screen.findByText('list of: bob')).toBeInTheDocument()
+  })
+
+  it('stays signed out when an answer from before the sign-out arrives late', async () => {
+    let arrive = () => {}
+    const late = new Promise<void>((resolve) => (arrive = resolve))
+    let reads = 0
+    const { user } = setup(async (call) => {
+      if (call.path === '/auth/me') {
+        reads += 1
+        if (reads > 1) await late
+        return { body: alice }
+      }
+      if (call.path === '/watchlists') return { body: { owner: 'alice' } }
+      if (call.path === '/auth/logout') return { body: {} }
+      return undefined
+    })
+    await screen.findByText('list of: alice')
+    act(() => void window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(reads).toBe(2))
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByText('status: anonymous')).toBeInTheDocument()
+    await act(async () => {
+      arrive()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(screen.getByText('status: anonymous')).toBeInTheDocument()
+    expect(getCsrfToken()).toBeNull()
+  })
+
+  it('signs out an idle tab whose session was revoked: the server ends its event stream', async () => {
+    let revoked = false
+    setup((call) => {
+      if (revoked) return apiError(401, 'not_authenticated', 'Sign in to continue.')
+      if (call.path === '/auth/me') return { body: alice }
+      if (call.path === '/watchlists') return { body: { owner: 'alice' } }
+      return undefined
+    })
+    await screen.findByText('list of: alice')
+    revoked = true
+    act(() => SilentSource.latest?.onerror?.())
+    expect(await screen.findByText('status: anonymous')).toBeInTheDocument()
+    expect(screen.getByText('list of: nothing')).toBeInTheDocument()
   })
 })

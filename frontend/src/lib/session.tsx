@@ -66,9 +66,10 @@ export function preferencesOf(user: User | null | undefined): Preferences {
   return preferences
 }
 
-async function fetchMe(): Promise<Me | null> {
+async function fetchMe(signal: AbortSignal): Promise<Me | null> {
   try {
-    const me = normalizeMe(await unwrap(api.GET('/api/v1/auth/me')))
+    const me = normalizeMe(await unwrap(api.GET('/api/v1/auth/me', { signal })))
+    signal.throwIfAborted()
     setCsrfToken(me?.csrf_token || null)
     return me
   } catch (error) {
@@ -84,8 +85,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const dropPrivateData = useCallback(() => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'meta' && q.queryKey !== ME_KEY }), [queryClient])
   /** Reads the session again. The cookie is shared by all tabs, so the answer can be another user's session. */
-  const loadMe = useCallback(async (): Promise<Me | null> => {
-    const next = await fetchMe()
+  const loadMe = useCallback(async ({ signal }: { signal: AbortSignal }): Promise<Me | null> => {
+    const next = await fetchMe(signal)
     const previous = queryClient.getQueryData<Me | null>(ME_KEY)
     if (previous && previous.user.id !== next?.user.id) dropPrivateData()
     return next
@@ -105,25 +106,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [seen, setSeen] = useState({ userId, changes: 0 })
   if (seen.userId !== userId) setSeen({ userId, changes: seen.changes + (seen.userId !== null && userId !== null ? 1 : 0) })
 
-  const applyMe = useCallback(
-    (raw: unknown): Me | null => {
-      const next = normalizeMe(raw)
-      if (next) {
-        setCsrfToken(next.csrf_token || null)
-        queryClient.setQueryData(ME_KEY, next)
-      }
-      return next
+  /** Records what a request just established. A read still on its way was answered before that: it is dropped. */
+  const putMe = useCallback(
+    (next: Me | null) => {
+      void queryClient.cancelQueries({ queryKey: ME_KEY, exact: true })
+      setCsrfToken(next?.csrf_token || null)
+      queryClient.setQueryData(ME_KEY, next)
     },
     [queryClient],
   )
 
+  const applyMe = useCallback(
+    (raw: unknown): Me | null => {
+      const next = normalizeMe(raw)
+      if (next) putMe(next)
+      return next
+    },
+    [putMe],
+  )
+
   const forget = useCallback(() => {
-    setCsrfToken(null)
     // Drop everything that belonged to the previous user, then record "signed out". The event stream ends with
     // the user id (below): ending it here would render views that then read their dropped data again.
     dropPrivateData()
-    queryClient.setQueryData(ME_KEY, null)
-  }, [queryClient, dropPrivateData])
+    putMe(null)
+  }, [putMe, dropPrivateData])
 
   // A 401 on any request means the session ended elsewhere (expired, revoked): sign out locally.
   useEffect(
@@ -145,12 +152,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('focus', check)
   }, [userId, refetchMe])
 
-  // One event stream per tab while signed in.
+  // One event stream per tab while signed in. The server ends the stream of a session that is over, and an
+  // EventSource does not tell why it failed: the session is read again, which signs an idle tab out.
   useEffect(() => {
     if (userId === null) return
+    const unsubscribe = eventStream.onStatus((status) => {
+      if (status === 'reconnecting') void refetchMe({ cancelRefetch: false })
+    })
     eventStream.start(queryClient)
-    return () => eventStream.stop()
-  }, [userId, queryClient])
+    return () => {
+      unsubscribe()
+      eventStream.stop()
+    }
+  }, [userId, queryClient, refetchMe])
 
   const value = useMemo<SessionValue>(() => {
     const loadAfterAuth = async (raw: unknown): Promise<User> => {
@@ -186,7 +200,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       updateProfile: async (patch) => {
         const user = await unwrap(api.PATCH('/api/v1/auth/me', { body: patch }))
         const current = queryClient.getQueryData<Me | null>(ME_KEY)
-        queryClient.setQueryData<Me | null>(ME_KEY, { user, csrf_token: current?.csrf_token ?? '' })
+        putMe({ user, csrf_token: current?.csrf_token ?? '' })
         return user
       },
       changePassword: async (currentPassword, newPassword) => {
@@ -198,7 +212,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         forget()
       },
     }
-  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, loadMe, forget, queryClient])
+  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, putMe, loadMe, forget, queryClient])
 
   return (
     <SessionContext.Provider value={value}>

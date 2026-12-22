@@ -103,9 +103,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     if (next.theme !== stored.theme || next.color_convention !== stored.color_convention || next.timezone !== stored.timezone) {
       setStored(next)
     }
-    // Only react to profile changes, not to local edits in flight.
+    // Only react to a sign-in and to profile changes, not to local edits in flight.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverPrefs?.theme, serverPrefs?.color_convention, serverPrefs?.timezone])
+  }, [user?.id, serverPrefs?.theme, serverPrefs?.color_convention, serverPrefs?.timezone])
 
   const resolvedTheme: ResolvedTheme = stored.theme === 'system' ? system : stored.theme
   useEffect(() => {
