@@ -1,12 +1,14 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderRoutes } from '@/test/render'
 
+import { FillsTable } from './ActivityTables'
 import { OrdersTable } from './OrdersTable'
 import { PositionsTable } from './PositionsTable'
-import { makeOrder, makeOrderDetail, makePosition, mockApi } from './testing'
+import { makeFill, makeOrder, makeOrderDetail, makePosition, mockApi } from './testing'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -116,5 +118,35 @@ describe('OrdersTable', () => {
     await user.click(submit)
     await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ limit_price: '185.00' }))
     expect(await screen.findByText('Order replaced')).toBeInTheDocument()
+  })
+})
+
+describe('changing the account', () => {
+  it('never shows the rows of the previous account while the new ones load', async () => {
+    let answer = () => {}
+    const loaded = new Promise<void>((resolve) => (answer = resolve))
+    mockApi(async (call) => {
+      if (call.path === '/accounts/12/fills') return { body: { items: [makeFill({ symbol: 'AAPL' })], next_cursor: null } }
+      if (call.path === '/accounts/13/fills') {
+        await loaded
+        return { body: { items: [makeFill({ id: 2, account_id: 13, symbol: 'MSFT' })], next_cursor: null } }
+      }
+      return undefined
+    })
+    function Page() {
+      const [accountId, setAccountId] = useState(12)
+      return (
+        <>
+          <button onClick={() => setAccountId(13)}>Other account</button>
+          <FillsTable accountId={accountId} />
+        </>
+      )
+    }
+    renderRoutes([{ path: '/', element: <Page /> }])
+    expect(await screen.findByText('AAPL')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Other account' }))
+    expect(screen.queryByText('AAPL')).not.toBeInTheDocument()
+    await act(async () => answer())
+    expect(await screen.findByText('MSFT')).toBeInTheDocument()
   })
 })

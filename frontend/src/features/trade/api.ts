@@ -1,8 +1,8 @@
 /** Queries and mutations of one paper account: detail, positions, orders, fills, ledger and round trips. */
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
 import { api, unwrap } from '@/lib/api/client'
-import { accountKeys } from '@/lib/query'
+import { accountKeys, keepPreviousWithin } from '@/lib/query'
 
 import type { AccountDetail, EquityCurve, EquityRange, Fill, LedgerEntry, Order, OrderDetail, OrderPreview, OrderReplace, OrderRequest, Page, Performance, Position, RoundTrip } from './types'
 
@@ -57,7 +57,7 @@ export function useOrders(accountId: number | null, params: PageParams & { statu
     queryFn: (): Promise<Page<Order>> =>
       unwrap(api.GET('/api/v1/accounts/{account_id}/orders', { params: { path: path(accountId as number), query: { status: params.status, limit: params.limit ?? 50, cursor: params.cursor } } })),
     enabled: accountId !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousWithin(tradeKeys.account(accountId ?? 0)),
   })
 }
 
@@ -76,7 +76,7 @@ export function useFills(accountId: number | null, params: PageParams = {}) {
     queryFn: (): Promise<Page<Fill>> =>
       unwrap(api.GET('/api/v1/accounts/{account_id}/fills', { params: { path: path(accountId as number), query: { limit: params.limit ?? 50, cursor: params.cursor } } })),
     enabled: accountId !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousWithin(tradeKeys.account(accountId ?? 0)),
   })
 }
 
@@ -86,7 +86,7 @@ export function useLedger(accountId: number | null, params: PageParams = {}) {
     queryFn: (): Promise<Page<LedgerEntry>> =>
       unwrap(api.GET('/api/v1/accounts/{account_id}/ledger', { params: { path: path(accountId as number), query: { limit: params.limit ?? 50, cursor: params.cursor } } })),
     enabled: accountId !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousWithin(tradeKeys.account(accountId ?? 0)),
   })
 }
 
@@ -96,7 +96,7 @@ export function useRoundTrips(accountId: number | null, params: PageParams = {})
     queryFn: (): Promise<Page<RoundTrip>> =>
       unwrap(api.GET('/api/v1/accounts/{account_id}/trades', { params: { path: path(accountId as number), query: { limit: params.limit ?? 50, cursor: params.cursor } } })),
     enabled: accountId !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousWithin(tradeKeys.account(accountId ?? 0)),
   })
 }
 
@@ -105,7 +105,7 @@ export function useEquityCurve(accountId: number | null, range: EquityRange) {
     queryKey: tradeKeys.equity(accountId ?? 0, range),
     queryFn: (): Promise<EquityCurve> => unwrap(api.GET('/api/v1/accounts/{account_id}/equity', { params: { path: path(accountId as number), query: { range } } })),
     enabled: accountId !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousWithin(tradeKeys.account(accountId ?? 0)),
   })
 }
 

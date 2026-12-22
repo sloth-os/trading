@@ -3,7 +3,7 @@
  *
  * Events are hints. Subscribers react to them, and registered invalidation rules mark the matching queries
  * stale so React Query refetches what is on screen. Nothing is replayed after a reconnect: instead every
- * active query is refetched, because REST is the source of truth.
+ * query is marked stale and what is on screen is refetched, because REST is the source of truth.
  */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 
@@ -186,12 +186,12 @@ export class EventStreamClient {
     this.source = source
     source.onopen = () => {
       if (this.source !== source) return
-      const reopened = this.everOpened
+      const missed = this.everOpened || this.attempts > 0
       this.everOpened = true
       this.attempts = 0
       this.setStatus('open')
-      // Events may have been missed while disconnected: refresh what is on screen.
-      if (reopened) void this.queryClient?.refetchQueries({ type: 'active' })
+      // Events may have been missed while disconnected, also for pages that are not open right now.
+      if (missed) void this.queryClient?.invalidateQueries()
     }
     source.onerror = () => {
       if (this.source !== source) return

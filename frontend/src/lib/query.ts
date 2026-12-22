@@ -43,6 +43,16 @@ export const marketKeys = createKeys('market')
 export const worldKeys = createKeys('worlds')
 export const accountKeys = createKeys('accounts')
 
+/**
+ * Placeholder data that keeps the previous page or range on screen while the next one loads, but only when
+ * both belong to `scope` (a key prefix). Another account, world or symbol starts empty: its predecessor's
+ * figures under a new name would be wrong, not just old.
+ */
+export function keepPreviousWithin(scope: QueryKey) {
+  return <T>(previous: T | undefined, previousQuery: { queryKey: QueryKey } | undefined): T | undefined =>
+    previousQuery !== undefined && scope.every((part, index) => previousQuery.queryKey[index] === part) ? previous : undefined
+}
+
 function shouldRetry(failureCount: number, error: unknown): boolean {
   if (error instanceof ApiError) {
     // Client errors will not change on retry; network and upstream failures may.

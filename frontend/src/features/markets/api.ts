@@ -1,11 +1,11 @@
 /** Market data as of the selected world, and the user's watchlists. */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { api, unwrap } from '@/lib/api/client'
 import { ApiError } from '@/lib/api/errors'
 import { useEventStream } from '@/lib/hooks'
-import { createKeys, marketKeys } from '@/lib/query'
+import { createKeys, keepPreviousWithin, marketKeys } from '@/lib/query'
 
 import { LIVE_WORLD_ID, type Bars, type Fundamentals, type Indicators, type Instrument, type MarketClock, type News, type Overview, type Page, type Quote, type Quotes, type Watchlist } from '../trade/types'
 import type { ScreenRequest, ScreenResult } from './screen'
@@ -17,13 +17,22 @@ const worldScope = (worldId: number, ...rest: readonly unknown[]) => marketKeys.
 
 export const MAX_QUOTE_SYMBOLS = 50
 
+async function fetchQuotes(symbols: readonly string[], world: number): Promise<Quotes> {
+  const requests: Promise<Quotes>[] = []
+  for (let from = 0; from < symbols.length; from += MAX_QUOTE_SYMBOLS) {
+    requests.push(unwrap(api.GET('/api/v1/market/quotes', { params: { query: { symbols: symbols.slice(from, from + MAX_QUOTE_SYMBOLS).join(','), world_id: world } } })))
+  }
+  const answers = await Promise.all(requests)
+  return { world_id: world, quotes: answers.flatMap((answer) => answer.quotes), missing: answers.flatMap((answer) => answer.missing) }
+}
+
 /**
- * Latest quotes of some symbols. In the live world the request also registers the caller's interest, so
+ * Latest quotes of some symbols, asked for in as many requests as the server's limit requires. In the live world the request also registers the caller's interest, so
  * `quote` events arrive for these symbols; they are patched into the cached answer as they come.
  */
 export function useQuotes(symbols: readonly string[], worldId: number | null) {
   const world = worldId ?? LIVE_WORLD_ID
-  const list = useMemo(() => Array.from(new Set(symbols.map((symbol) => symbol.toUpperCase()))).sort().slice(0, MAX_QUOTE_SYMBOLS), [symbols])
+  const list = useMemo(() => Array.from(new Set(symbols.map((symbol) => symbol.toUpperCase()))).sort(), [symbols])
   const joined = list.join(',')
   const queryClient = useQueryClient()
 
@@ -36,7 +45,7 @@ export function useQuotes(symbols: readonly string[], worldId: number | null) {
         return {
           ...current,
           quotes: current.quotes.map((quote) =>
-            quote.symbol === event.symbol
+            quote.symbol === event.symbol && !(Date.parse(event.ts) < Date.parse(quote.ts))
               ? { ...quote, price: event.price, change_pct: event.change_pct, change: quote.prev_close === null ? quote.change : event.price - quote.prev_close, ts: event.ts }
               : quote,
           ),
@@ -48,9 +57,9 @@ export function useQuotes(symbols: readonly string[], worldId: number | null) {
 
   const query = useQuery({
     queryKey: worldScope(world, 'quotes', joined),
-    queryFn: (): Promise<Quotes> => unwrap(api.GET('/api/v1/market/quotes', { params: { query: { symbols: joined, world_id: world } } })),
+    queryFn: () => fetchQuotes(list, world),
     enabled: worldId !== null && list.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousWithin(worldScope(world, 'quotes')),
     // Keeps the interest in these symbols alive on the server and covers a missed event.
     refetchInterval: world === LIVE_WORLD_ID ? 30_000 : false,
   })
@@ -61,7 +70,9 @@ export function useQuotes(symbols: readonly string[], worldId: number | null) {
 export function useQuote(symbol: string | null, worldId: number | null) {
   const symbols = useMemo(() => (symbol ? [symbol] : []), [symbol])
   const result = useQuotes(symbols, worldId)
-  return { ...result, quote: symbol ? (result.bySymbol.get(symbol.toUpperCase()) ?? null) : null }
+  const quote = symbol ? (result.bySymbol.get(symbol.toUpperCase()) ?? null) : null
+  // The previous symbol's answer says nothing about this one: it is still loading.
+  return { ...result, quote, isPending: result.isPending || (result.isPlaceholderData && quote === null) }
 }
 
 export function useBars(symbol: string | null, worldId: number | null, limit: number) {
@@ -70,7 +81,7 @@ export function useBars(symbol: string | null, worldId: number | null, limit: nu
     queryKey: worldScope(world, 'bars', symbol, limit),
     queryFn: (): Promise<Bars> => unwrap(api.GET('/api/v1/market/bars', { params: { query: { symbol: symbol as string, timeframe: '1d', limit, world_id: world } } })),
     enabled: worldId !== null && Boolean(symbol),
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousWithin(worldScope(world, 'bars', symbol)),
     staleTime: 60_000,
   })
 }
@@ -87,7 +98,7 @@ export function useIndicators(symbol: string | null, worldId: number | null, exp
     queryFn: (): Promise<Indicators> =>
       unwrap(api.POST('/api/v1/market/indicators', { body: { symbol: symbol as string, world_id: world, timeframe: '1d', limit, expressions: expressions.map((item) => ({ name: item.name, expr: item.expr })) } })),
     enabled: worldId !== null && Boolean(symbol) && expressions.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousWithin(worldScope(world, 'indicators', symbol)),
     staleTime: 60_000,
     retry: false,
   })

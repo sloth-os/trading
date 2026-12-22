@@ -94,13 +94,13 @@ describe('event stream', () => {
 
   it('reconnects with backoff and refetches active queries when the stream is back', () => {
     const { stream, queryClient, last } = setup()
-    const refetch = vi.spyOn(queryClient, 'refetchQueries').mockResolvedValue()
+    const refresh = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()
     const statuses: string[] = []
     stream.onStatus((status) => statuses.push(status))
     stream.start(queryClient)
     const first = last()
     first.open()
-    expect(refetch).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
 
     first.fail()
     expect(first.closed).toBe(true)
@@ -118,7 +118,9 @@ describe('event stream', () => {
     expect(FakeSource.instances).toHaveLength(3)
 
     last().open()
-    expect(refetch).toHaveBeenCalledWith({ type: 'active' })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    // Queries of pages that are not open are stale too: no filter.
+    expect(refresh.mock.calls[0]?.[0]).toBeUndefined()
     expect(statuses).toEqual(['connecting', 'open', 'reconnecting', 'open'])
 
     // Events of a replaced source are ignored.
@@ -126,6 +128,16 @@ describe('event stream', () => {
     stream.subscribe('account', stale)
     first.emit('account', '{"account_id":1}')
     expect(stale).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the queries when the first attempts to open failed: events were missed since the page loaded', () => {
+    const { stream, queryClient, last } = setup()
+    const refresh = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()
+    stream.start(queryClient)
+    last().fail()
+    vi.advanceTimersByTime(1000)
+    last().open()
+    expect(refresh).toHaveBeenCalledTimes(1)
   })
 
   it('stops: closes the source and cancels a pending reconnect', () => {
