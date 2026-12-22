@@ -51,6 +51,8 @@ MAX_STEPS_PER_CALL: Final = 260
 #: Calendar days of bars loaded before the step's session, to find each symbol's previous close.
 _LOOKBACK_DAYS: Final = 30
 _RUN_TO_KEY: Final = "run_to"
+#: Automation claims of the bar at the cursor, until their runners are done.
+_UNSETTLED_KEY: Final = "unsettled"
 _OPEN_VALUES: Final = tuple(status.value for status in OPEN_STATUSES)
 
 
@@ -196,9 +198,13 @@ class ReplayService:
         return world_id in self._tasks
 
     async def start(self) -> None:
-        """After a restart: clear phases left over from an interrupted step and resume running worlds."""
+        """After a restart: clear phases left over from an interrupted step."""
         async with self._deps.db.write_session() as session:
             await session.execute(update(World).where(World.phase != "idle").values(phase="idle"))
+
+    async def resume(self) -> None:
+        """After a restart, once every automation runner is registered: go on playing the running worlds."""
+        async with self._deps.db.read_session() as session:
             running = list(
                 await session.scalars(select(World.id).where(World.kind == "replay", World.status == "running"))
             )
@@ -332,6 +338,7 @@ class ReplayService:
         """Complete the next session of a replay world."""
         deps = self._deps
         async with deps.guard.step(world_id):
+            await self._complete_automations(world_id)
             async with deps.guard.clock(world_id):
                 plan, outcome = await self._plan(world_id)
                 if plan is None:
@@ -344,18 +351,42 @@ class ReplayService:
                             persisted = await self._process_account(account_id, plan, market)
                         if persisted is not None:
                             await announce(deps, persisted)
-                    view, claims = await self._move_cursor(plan)
+                    await self._move_cursor(plan)
                 except BaseException:  # a cancelled step must not leave the world "stepping" either
                     # The cursor has not moved: the next call repeats the step for the accounts that
                     # did not get to process this bar.
                     await self._set_phase(world_id, "idle")
                     raise
-            if self._automation.has_work(claims):
-                try:
-                    await self._automation.run_bar(view, plan.bar_key, claims)
-                finally:
-                    await self._set_phase(world_id, "idle", announce_change=True)
+            await self._complete_automations(world_id)
             return _Outcome(advanced=True, finished=plan.last_step)
+
+    async def _complete_automations(self, world_id: int) -> None:
+        """Run the automations of the bar at the cursor that have not finished yet.
+
+        The claims are stored together with the cursor and removed when the runners are done. When the
+        process ends in between, the next step first completes the bar, so no automation misses it; the
+        runners skip what they have evaluated already.
+        """
+        deps = self._deps
+        try:
+            async with deps.db.read_session() as session:
+                world = await self._world(session, world_id)
+                unsettled = world.settings.get(_UNSETTLED_KEY)
+                if unsettled is None or world.cursor_ts is None:
+                    return
+                claims: dict[str, list[int]] = {}
+                for kind, account_ids in (await self._automation.claims_in(session, world_id)).items():
+                    if still_held := [item for item in account_ids if item in unsettled.get(kind, ())]:
+                        claims[kind] = still_held
+                view = build_view(world, deps.market_data, deps.clock())
+                bar_key = ensure_utc(world.cursor_ts)
+            if world.phase != "settling":  # resumed after an interruption
+                await self._set_phase(world_id, "settling", announce_change=True)
+            await self._automation.run_bar(view, bar_key, claims)
+        except BaseException:
+            await self._set_phase(world_id, "idle", announce_change=True)
+            raise
+        await self._set_phase(world_id, "idle", announce_change=True, settled=True)
 
     async def _finish(self, world_id: int) -> None:
         deps = self._deps
@@ -500,21 +531,24 @@ class ReplayService:
             await snapshots.write_snapshot(session, account, book.valuation(state, marks), plan.close_ts)
         return persisted
 
-    async def _move_cursor(self, plan: _Plan) -> tuple[WorldView, dict[str, list[int]]]:
-        """The step's last write: the cursor. Returns the new view and the automation claims."""
+    async def _move_cursor(self, plan: _Plan) -> None:
+        """The step's last write: the cursor and the automations that have to run on the bar."""
         deps = self._deps
         async with deps.db.write_session() as session:
             world = await self._world(session, plan.world_id)
             claims = await self._automation.claims_in(session, plan.world_id)
             world.cursor_ts = plan.bar_key
             world.last_advanced_at = deps.clock()
-            world.phase = "settling" if self._automation.has_work(claims) else "idle"
+            if self._automation.has_work(claims):
+                world.phase = "settling"
+                world.settings = {**world.settings, _UNSETTLED_KEY: claims}
+            else:
+                world.phase = "idle"
             if plan.last_step:
                 world.status = "finished"
                 world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
             users = await world_user_ids(session, world)
         publish_world(deps.bus, world, users)
-        return build_view(world, deps.market_data, deps.clock()), claims
 
     @staticmethod
     async def _world(session: AsyncSession, world_id: int) -> World:
@@ -523,11 +557,15 @@ class ReplayService:
             raise Conflict("The world was deleted.", code="world_not_found")
         return world
 
-    async def _set_phase(self, world_id: int, phase: str, *, announce_change: bool = False) -> None:
+    async def _set_phase(
+        self, world_id: int, phase: str, *, announce_change: bool = False, settled: bool = False
+    ) -> None:
         deps = self._deps
         async with deps.db.write_session() as session:
             world = await self._world(session, world_id)
             world.phase = phase
+            if settled:
+                world.settings = {key: value for key, value in world.settings.items() if key != _UNSETTLED_KEY}
             users = await world_user_ids(session, world) if announce_change else set()
         if announce_change:
             publish_world(deps.bus, world, users)

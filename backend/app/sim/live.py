@@ -39,7 +39,7 @@ from app.sim.automation import AutomationService
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
 from app.sim.mapping import Persisted, effects_empty, load_state, persist
-from app.sim.worlds import build_view
+from app.sim.worlds import SplitBasis, book_price, build_view, split_bases, split_bases_change
 
 __all__ = ["LiveCycle", "TickReport", "engine_quote"]
 
@@ -131,8 +131,13 @@ class LiveCycle:
         self._retry: set[int] = set()
         self._last_snapshot: datetime | None = None
         self._pending_splits: list[ActionData] = []
-        #: Splits applied by this process: from when on the symbol's quotes are on the new basis, and the ratio.
-        self._rebased: dict[str, tuple[datetime, float]] = {}
+        #: The latest split the books carry, by symbol (from the world's settings, refreshed by every tick).
+        self._split_bases: dict[str, SplitBasis] = {}
+        #: Due splits that some accounts do not carry yet (``None``: no account does). The quotes of these
+        #: symbols are on another basis than those books, which are neither matched nor valued meanwhile.
+        self._overdue: dict[str, frozenset[int] | None] = {}
+        #: Accounts may still lack the last session's close: one failed, or a previous process ended.
+        self._closes_missing = True
         self._holders: dict[str, frozenset[int]] = {}
         self._subscribers: dict[str, dict[int | None, datetime]] = {}
         self._listening = False
@@ -327,20 +332,15 @@ class LiveCycle:
                 log.warning("live quotes unavailable for %d symbols: %s", len(batch), exc.code)
         return quotes
 
-    def _mark(self, quote: QuoteData) -> Decimal | None:
-        """The quote as a valuation price on the basis of the books: a price made before a split that the
-        books already carry is restated."""
-        since, ratio = self._rebased.get(quote.symbol, (quote.ts, 1.0))
-        return to_price(quote.price if quote.ts >= since else quote.price / ratio)
-
     async def _marks(self, hot: _Hot, quotes: Mapping[str, QuoteData]) -> dict[str, Decimal]:
         """Valuation prices of the quoted symbols and of every holding. A holding without a new quote keeps
         its latest known price: at cost, a position that has gained or lost would falsify the margin test."""
         md = self._deps.market_data
-        marks = {symbol: price for symbol, quote in quotes.items() if (price := self._mark(quote)) is not None}
+        bases = self._split_bases
+        marks = {symbol: price for symbol, quote in quotes.items() if (price := book_price(quote, bases)) is not None}
         for symbol in sorted(hot.position_symbols() - marks.keys()):
             cached = md.cached_quote(symbol)
-            price = None if cached is None else self._mark(cached)
+            price = None if cached is None else book_price(cached, bases)
             if price is None:
                 bars = await md.bars(symbol, limit=1, allow_fetch=False)
                 price = None if bars.is_empty else to_price(float(bars.close[-1]))
@@ -384,7 +384,7 @@ class LiveCycle:
         for account_id in sorted(hot.working):
             # An account whose last matching failed is matched on everything it has working.
             wanted = usable.keys() if account_id in self._retry else symbols & usable.keys()
-            relevant = sorted(hot.working[account_id] & wanted)
+            relevant = sorted((hot.working[account_id] & wanted) - self._unsplit(account_id))
             if not relevant and account_id not in hot.expiring:
                 continue
             work = functools.partial(match, account_id=account_id, relevant=relevant)
@@ -444,7 +444,8 @@ class LiveCycle:
         return now - since >= MARGIN_CALL_GRACE or calendar.next_open(since) <= now
 
     async def _maintain_sessions(self, now: datetime, marks: Mapping[str, Decimal]) -> tuple[date | None, int]:
-        """Run the close maintenance of the live world's last completed session, once."""
+        """Run the close maintenance of the live world's last completed session, once per account. An account
+        whose share failed is taken up again by the next ticks."""
         deps = self._deps
         async with deps.db.read_session() as session:
             world = await session.get(World, LIVE_WORLD_ID)
@@ -460,6 +461,8 @@ class LiveCycle:
             await self._update_world_settings(**{_MAINTAINED_KEY: last.isoformat()})
             return None, 0
         if last <= date.fromisoformat(marker):
+            if self._closes_missing:
+                return None, await self._close_session(last, calendar, now, marks)
             return None, 0
         splits = await self._close_session(last, calendar, now, marks)
         await self._update_world_settings(**{_MAINTAINED_KEY: last.isoformat()})
@@ -508,6 +511,7 @@ class LiveCycle:
                 ]
             world = await session.get(World, LIVE_WORLD_ID)
         if world is None or not account_ids:
+            self._closes_missing = False
             return 0
 
         market = market_for(deps, build_view(world, deps.market_data, now))
@@ -531,12 +535,15 @@ class LiveCycle:
             for action in actions[symbol]:
                 if action.kind == "split":
                     splits += await self.apply_split(action)
+        failed: set[int] = set()
 
         async def close(session: AsyncSession, account_id: int) -> Persisted | None:
             loaded = await load_state(session, account_id)
             account = loaded.account
             if not loaded.active or (account.last_bar_ts is not None and account.last_bar_ts >= key):
                 return None
+            if loaded.symbols() & self._unsplit(account_id):
+                raise RuntimeError("a due split is missing on the books")
             # Financing up to ``settled`` was booked by earlier closes (or precedes the account).
             settled = day
             if account.last_bar_ts is not None:
@@ -556,7 +563,9 @@ class LiveCycle:
             return persisted
 
         for account_id in account_ids:
-            await self._in_account(account_id, functools.partial(close, account_id=account_id), "session close")
+            work = functools.partial(close, account_id=account_id)
+            await self._in_account(account_id, work, "session close", retry=failed)
+        self._closes_missing = bool(failed)
         return splits
 
     # ------------------------------------------------------------------ intraday snapshots and margin
@@ -576,7 +585,7 @@ class LiveCycle:
         async def snapshot(session: AsyncSession, account_id: int) -> Persisted | None:
             nonlocal taken
             loaded = await load_state(session, account_id)
-            if not loaded.active or not loaded.state.positions:
+            if not loaded.active or not loaded.state.positions or loaded.symbols() & self._unsplit(account_id):
                 return None
             state = loaded.state
             effects = Effects()
@@ -604,11 +613,13 @@ class LiveCycle:
     async def _due_splits(self, now: datetime) -> int:
         """Apply the announced splits and those whose ex-date has come. A split stays queued until it is
         applied, so an error only delays it to the next tick."""
+        settings = await self._world_settings()
         due = [
             ActionData(item["symbol"], date.fromisoformat(item["ex_date"]), "split", item["ratio"])
-            for item in (await self._world_settings()).get(_SPLITS_DUE_KEY, [])
+            for item in settings.get(_SPLITS_DUE_KEY, [])
             if datetime.fromisoformat(item["from"]) <= now
         ]
+        self._split_bases = split_bases(settings)
         announced = tuple(self._pending_splits)
         applied = 0
         for action in (*due, *announced):
@@ -616,10 +627,16 @@ class LiveCycle:
                 applied += await self.apply_split(action)
             except AppError as exc:  # the others and the rest of the tick go on
                 log.warning("split of %s on %s could not be applied: %s", action.symbol, action.ex_date, exc.code)
+                if action in due or action.ex_date <= now.date():
+                    self._overdue[action.symbol] = None
                 continue
             if action in self._pending_splits:
                 self._pending_splits.remove(action)
         return applied
+
+    def _unsplit(self, account_id: int) -> set[str]:
+        """Symbols whose due split is missing on the books of the account."""
+        return {symbol for symbol, accounts in self._overdue.items() if accounts is None or account_id in accounts}
 
     async def apply_split(self, action: ActionData) -> int:
         """Apply a split to every live account with a position or open order in the instrument.
@@ -651,9 +668,9 @@ class LiveCycle:
         if now < new_basis:
             await self._update_world_settings(**{_SPLITS_DUE_KEY: [*waiting, due]})
             return 0
-        self._rebased[action.symbol] = (new_basis, action.value)
+        basis = SplitBasis(new_basis, action.value)
         cached = deps.market_data.cached_quote(action.symbol)
-        post_split_price = None if cached is None else self._mark(cached)
+        post_split_price = None if cached is None else book_price(cached, {action.symbol: basis})
         async with deps.db.read_session() as session:
             live = (Account.world_id == LIVE_WORLD_ID, Account.status == "active")
             holders = await session.scalars(
@@ -690,9 +707,13 @@ class LiveCycle:
             work = functools.partial(adjust, account_id=account_id)
             if await self._in_account(account_id, work, "split", retry=failed) is not None:
                 adjusted += 1
+        self._split_bases[action.symbol] = basis
+        changes = split_bases_change(world, action.symbol, basis)
         if failed:
-            await self._update_world_settings(**{_SPLITS_DUE_KEY: [*waiting, due]})
+            self._overdue[action.symbol] = frozenset(failed)
+            changes[_SPLITS_DUE_KEY] = [*waiting, due]
         else:
-            changes = {_SPLITS_DONE_KEY: [*done, key][-_SPLITS_REMEMBERED:], _SPLITS_DUE_KEY: waiting}
-            await self._update_world_settings(**changes)
+            self._overdue.pop(action.symbol, None)
+            changes |= {_SPLITS_DONE_KEY: [*done, key][-_SPLITS_REMEMBERED:], _SPLITS_DUE_KEY: waiting}
+        await self._update_world_settings(**changes)
         return adjusted

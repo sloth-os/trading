@@ -9,8 +9,10 @@ data behind the world clock.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Final
 
 from sqlalchemy import exists, func, select
@@ -19,8 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from app.db.models.sim import Account, World
+from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
-from app.marketdata.types import CALENDAR_24X7, CALENDAR_XNYS
+from app.marketdata.types import CALENDAR_24X7, CALENDAR_XNYS, QuoteData
 from app.sim.deps import SimDeps
 
 __all__ = [
@@ -29,12 +32,16 @@ __all__ = [
     "MIN_SPEED",
     "SCENARIOS",
     "Scenario",
+    "SplitBasis",
     "WorldCreate",
     "WorldService",
     "WorldUpdate",
     "WorldView",
+    "book_price",
     "build_view",
     "session_close",
+    "split_bases",
+    "split_bases_change",
     "world_user_ids",
 ]
 
@@ -45,6 +52,8 @@ MAX_SPEED: Final = 50.0
 #: Earliest start of a replay world (the generator and the calendar data begin in 1990).
 EARLIEST_START: Final = date(1990, 1, 2)
 _NAME_MAX = 100
+_SPLIT_BASES_KEY: Final = "split_bases"
+_SPLIT_BASES_KEPT: Final = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +107,36 @@ SCENARIOS: Final[tuple[Scenario, ...]] = (
 
 
 @dataclass(frozen=True, slots=True)
+class SplitBasis:
+    """A split that was applied to the books of the live world."""
+
+    #: When trading on the new basis began: earlier prices are on the old one.
+    since: datetime
+    ratio: float
+
+
+def split_bases(settings: Mapping[str, Any]) -> dict[str, SplitBasis]:
+    """The splits recorded in the live world's settings (see :func:`split_bases_change`)."""
+    stored = settings.get(_SPLIT_BASES_KEY, {})
+    return {symbol: SplitBasis(datetime.fromisoformat(since), ratio) for symbol, (since, ratio) in stored.items()}
+
+
+def split_bases_change(settings: Mapping[str, Any], symbol: str, basis: SplitBasis) -> dict[str, Any]:
+    """The change to the live world's settings that records ``basis`` as the latest split of ``symbol``."""
+    others = [item for item in settings.get(_SPLIT_BASES_KEY, {}).items() if item[0] != symbol]
+    recent = dict(others[-(_SPLIT_BASES_KEPT - 1) :])
+    return {_SPLIT_BASES_KEY: {**recent, symbol: [basis.since.isoformat(), basis.ratio]}}
+
+
+def book_price(quote: QuoteData, bases: Mapping[str, SplitBasis]) -> Decimal | None:
+    """The quote as a valuation price on the basis of the books: a price made before a split that the books
+    already carry (the previous close, until the first trade of the ex-date) is restated."""
+    basis = bases.get(quote.symbol)
+    restated = basis is not None and quote.ts < basis.since
+    return to_price(quote.price / basis.ratio if basis is not None and restated else quote.price)
+
+
+@dataclass(frozen=True, slots=True)
 class WorldView:
     """A world as of one instant. Everything a reader may see lies at or before ``now``."""
 
@@ -119,6 +158,8 @@ class WorldView:
     end: date | None = None
     speed: float = 1.0
     created_at: datetime | None = None
+    #: Live world: the latest split the books carry, by symbol.
+    split_bases: Mapping[str, SplitBasis] = field(default_factory=dict)
 
     @property
     def is_live(self) -> bool:
@@ -200,6 +241,7 @@ def build_view(world: World, market_data: MarketData, now: datetime) -> WorldVie
             last_session=calendar.last_completed_session(now),
             status="running",
             phase="idle",
+            split_bases=split_bases(world.settings),
             **common,
         )
     if world.cursor_ts is None:

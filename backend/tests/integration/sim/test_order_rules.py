@@ -143,3 +143,36 @@ async def test_a_deposit_that_restores_the_margin_calls_the_liquidation_off(h: H
     assert (order.status, order.reject_reason) == ("canceled", "margin_restored")
     await h.sim.replay.step(h.alice, world.id)
     assert (await h.sim.accounts.detail(h.alice, account_id)).positions[0].qty == D(190)
+
+
+async def test_a_sale_accepted_during_a_margin_call_never_opens_a_short(h: Harness) -> None:
+    """The forced liquidation fills first and shrinks the position the owner's own sale was accepted for."""
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", D0, [100.0, 100.0, 60.0, 60.0, 60.0, 60.0])
+    world = await replay_world(h, h.alice)
+    account = await open_account(h, h.alice, world.id, kind="margin", settings={"allow_short": True})
+    account_id = account.account.id
+    await h.sim.orders.submit(h.alice, account_id, market_buy(190))
+    await h.sim.replay.step(h.alice, world.id, 3)
+    forced = (await h.sim.orders.list(h.alice, account_id, status="open"))[0]
+    assert [row.source for row in forced] == ["system"]
+    await h.sim.orders.submit(h.alice, account_id, OrderRequest("AAA", Side.SELL, qty=D(190)))
+    await h.sim.replay.step(h.alice, world.id)
+    assert (await h.sim.accounts.detail(h.alice, account_id)).positions == []
+
+
+async def test_closing_the_position_does_not_call_a_forced_liquidation_off(h: Harness) -> None:
+    """The owner closes the position, which is allowed, and then cancels that order again."""
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", D0, [100.0, 100.0, 60.0, 60.0, 60.0, 60.0])
+    world = await replay_world(h, h.alice)
+    account_id = (await open_account(h, h.alice, world.id, kind="margin")).account.id
+    await h.sim.orders.submit(h.alice, account_id, market_buy(190))
+    await h.sim.replay.step(h.alice, world.id, 3)
+    forced = (await h.sim.orders.list(h.alice, account_id, status="open"))[0][0]
+    closing = (await h.sim.orders.close_position(h.alice, account_id, "AAA")).order
+    await h.sim.orders.cancel(h.alice, account_id, closing.id)
+    await h.sim.replay.step(h.alice, world.id)
+    assert (await h.sim.orders.detail(h.alice, account_id, forced.id)).order.status == "filled"
+    detail = await h.sim.accounts.detail(h.alice, account_id)
+    assert detail.positions[0].qty == D(190) - forced.qty and not detail.in_margin_call

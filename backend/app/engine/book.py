@@ -193,14 +193,22 @@ def _children(state: AccountState, parent: Order) -> list[Order]:
     return [o for o in state.orders.values() if o.parent_order_id == parent.id]
 
 
-def _working_qty(state: AccountState, symbol: str, side: Side, price: Decimal) -> Decimal:
-    """Quantity still to trade by the working orders on one side of a symbol, reduce-only orders left out
-    (they never trade beyond the position). Amount orders count at ``price``."""
+def _working_qty(
+    state: AccountState, symbol: str, side: Side, price: Decimal, *, with_reduce_only: bool = False
+) -> Decimal:
+    """Quantity still to trade by the working orders on one side of a symbol. Amount orders count at ``price``.
+
+    Reduce-only orders never trade beyond the position and are left out; ``with_reduce_only`` counts those that
+    were submitted as orders of their own (neither bracket legs nor forced liquidations).
+    """
     total = ZERO
     for order in state.orders.values():
-        if order.is_working and order.side is side and order.symbol == symbol and not order.reduce_only:
-            remaining = order.remaining_qty
-            total += div((order.notional or ZERO) - order.filled_notional, price) if remaining is None else remaining
+        if not order.is_working or order.side is not side or order.symbol != symbol:
+            continue
+        if order.reduce_only and (not with_reduce_only or order.parent_order_id is not None or is_liquidation(order)):
+            continue
+        remaining = order.remaining_qty
+        total += div((order.notional or ZERO) - order.filled_notional, price) if remaining is None else remaining
     return total
 
 
@@ -363,8 +371,11 @@ def submit_order(
     else:
         if state.margin_call_since_ts is not None:
             reducible = max(ZERO, -held) if buy else max(ZERO, held)
-            if est_qty > reducible - _working_qty(state, order.symbol, order.side, ref_price):
+            working = _working_qty(state, order.symbol, order.side, ref_price, with_reduce_only=True)
+            if est_qty > reducible - working:
                 return reject(RejectReason.MARGIN_CALL)
+            # The position may have shrunk (a forced liquidation), or an amount may buy more, when it fills.
+            order.reduce_only = True
         if not buy:
             available = max(ZERO, held) - _working_qty(state, order.symbol, Side.SELL, ref_price)
             if est_qty > available:
@@ -795,8 +806,9 @@ def _order_sort_key(order: Order) -> tuple[int, int]:
 
 
 def _bar_sort_key(state: AccountState, order: Order) -> tuple[int, int, int]:
-    """Sells and buy-to-covers before the other buys, because they free the funds. On each side market orders come first: they trade at the open, before any level a
-    resting order (a bracket leg of the same position, for example) can reach inside the bar."""
+    """Sells and buy-to-covers before the other buys, because they free the funds. On each side market orders
+    come first: they trade at the open, before any level a resting order (a bracket leg of the same position,
+    for example) can reach inside the bar."""
     side, number = _order_sort_key(order)
     pos = state.positions.get(order.symbol)
     if pos is not None and pos.qty < 0:

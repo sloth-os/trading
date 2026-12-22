@@ -91,13 +91,17 @@ class Simulator:
         """The market of a world the user may read (404 for another user's replay world)."""
         return self.market(await self.worlds.view(user_id, world_id))
 
-    async def start(self, *, live_loop: bool = True) -> None:
+    async def start(self, *, live_loop: bool = True, resume_worlds: bool = True) -> None:
         """Recover replay worlds and start the background tasks. ``live_loop=False`` leaves the live
-        cycle to explicit :meth:`LiveCycle.tick` calls (tests, one-shot tools)."""
+        cycle to explicit :meth:`LiveCycle.tick` calls (tests, one-shot tools). With
+        ``resume_worlds=False`` playing replay worlds wait for :meth:`ReplayService.resume`, which must
+        follow the registration of the automation runners."""
         if self._started:
             return
         self._started = True
         await self.replay.start()
+        if resume_worlds:
+            await self.replay.resume()
         await self.live.start(run_loop=live_loop)
 
     async def stop(self) -> None:
@@ -131,7 +135,7 @@ async def _start(ctx: AppContext) -> None:
         settings_provider=lambda: ctx.effective_settings,
         notifier=notify,
     )
-    await simulator.start(live_loop=ctx.settings.scheduler_enabled)
+    await simulator.start(live_loop=ctx.settings.scheduler_enabled, resume_worlds=False)
     ctx.simulator = simulator
     ctx.features["simulator"] = True
     # Quote events are broadcast: deliver them only to users who hold or recently requested the symbol.

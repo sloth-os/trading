@@ -52,7 +52,9 @@ after the world clock.
    `settling` until they finish or time out). Their orders queue for *d+2*.
 
 A step is therefore “the next day happens”: yesterday’s decisions execute at today’s open, and today’s close
-becomes the new present. Auto-play repeats steps at the world’s speed and waits for settling.
+becomes the new present. Auto-play repeats steps at the world’s speed and waits for settling. If the server stops
+while the automations run, the next step first completes them on the bar they were working on. After a restart
+playing worlds go on once all automations are registered.
 
 ### Live cycle
 
@@ -201,7 +203,8 @@ quantity `f` at price `p` on side `s` with commission `c`:
   the position is closed completely); realized P&L `= closed × p − removed` for a long, `removed − closed × p`
   for a short (computed in money units on the closed notional); `B −= removed`;
 * **crossing zero** is processed as a full close followed by an opening fill for the rest;
-* commission is expensed (`fees_paid`, a `commission` ledger row); it is not capitalized into the cost basis.
+* commission is expensed (`fees_paid`, a `commission` ledger row); it is not capitalized into the cost basis. A cash
+  account pays at most the cash it has after the trade, so a fee never creates a debt;
   Reported net P&L = realized + unrealized − fees + dividends − financing.
 
 Average cost is derived (`B / |q|`), never stored. Every cash change writes one `cash_transactions` row with
@@ -258,11 +261,12 @@ trader rule, no intraday-versus-overnight margin distinction.
 `maintenance = 0.25 × LMV + 0.30 × SMV`. When `equity < maintenance`:
 
 1. the account is flagged (`margin_call_since`), a notification is published, and only risk-reducing orders are
-   accepted;
+   accepted. They become `reduce_only`, so they cannot open the opposite position when a forced sale fills first;
 2. if the deficit persists at the next evaluation point (live: the next session open or 60 minutes, whichever
    comes first; replay: the next bar), the system cancels all open orders that are not reduce-only and submits `system`
    market orders that reduce positions pro rata until `equity ≥ 1.1 × maintenance`. The owner cannot cancel or
-   change these orders, but may close positions or deposit cash; they are cancelled (`margin_restored`) when the
+   change these orders (closing a position leaves them in place), but may close positions or deposit cash; they are
+   cancelled (`margin_restored`) when the
    margin call ends;
 3. if cash is still negative once every position is closed, it is set to zero with an `adjustment` ledger entry and the
    account is marked as *blown up* in its statistics (it stays usable; rankings show the event).
@@ -289,7 +293,9 @@ continuous across splits and dividends appear as explicit cash events.
   unchanged, fractional remainders paid out in cash at the previous close when the account does not allow
   fractions), and the quantities and prices of working orders are adjusted. Announced splits wait in the live world's
   settings. A split noticed late adjusts only shares bought and orders accepted before *x*. Stored bars are refreshed with the
-  new adjustment.
+  new adjustment. A quote whose price was made before *x* (the previous close, until the first trade) is restated for
+  valuation wherever the books already carry the split. While the split cannot be booked on an account, its orders on the
+  symbol are not matched and the account is not valued by the live cycle.
 * Symbol changes, mergers, spin-offs and delistings are not automated. An instrument that stops receiving
   data matches nothing and stays valued at its last close. (A staleness mark and an administrator action that
   retires an instrument are deferred.)
@@ -323,6 +329,7 @@ its working orders on request.
   cash and ledger rows commit together.
 * The live loop is idempotent: a quote can only fill an order that is still working when the guard re-reads it,
   so a crash between quote fetch and commit loses nothing and duplicates nothing.
+* A session close that fails for one account is repeated for that account by the following ticks, also after a restart.
 * If the application was down across several live session closes, the latest close is maintained at the next
   start: dividends and financing cover the whole gap, end-of-day snapshots of the missed sessions are not
   back-filled.

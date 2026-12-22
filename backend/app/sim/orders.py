@@ -610,7 +610,8 @@ class OrderService:
         """Flatten a position with a reduce-only market order.
 
         Closing the whole position (``qty=None``) first cancels the other open orders on the symbol, in
-        the same transaction, so nothing can re-open it.
+        the same transaction, so nothing can re-open it. A forced liquidation stays: were it replaced by
+        this order, the owner could cancel this one and so call the liquidation off.
         """
         deps = self._deps
         _check_number("qty", qty)
@@ -635,7 +636,12 @@ class OrderService:
                 effects = Effects()
                 if qty is None:
                     book.cancel_all(
-                        loaded.state, context.world.now, effects, reason="position_closed", symbol=position.symbol
+                        loaded.state,
+                        context.world.now,
+                        effects,
+                        reason="position_closed",
+                        symbol=position.symbol,
+                        keep_liquidation=True,
                     )
                 item.request = dataclasses.replace(
                     item.request,

@@ -17,6 +17,7 @@ from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.marketdata.types import ActionData
 from app.sim import live as live_module
 from app.sim.automation import AutomationContext
+from app.sim.service import Simulator
 from tests.integration.sim.support import assert_books_reconcile, open_account
 from tests.unit.sim.fakes import Harness, received
 
@@ -304,3 +305,36 @@ async def test_a_failing_account_does_not_stop_the_tick_for_the_others(
     monkeypatch.undo()
     h.clock.advance(1)
     assert (await h.sim.live.tick()).fills == 1  # the other account catches up once it works again
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_a_session_close_that_failed_for_one_account_is_made_up(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    await listed(h)
+    failing_id = (await open_account(h, h.alice, LIVE, name="fails")).account.id
+    other_id = (await open_account(h, h.alice, LIVE, name="other")).account.id
+    await h.sim.live.tick()
+    write = live_module.snapshots.write_snapshot
+
+    async def failing_write(session: AsyncSession, account: Any, *args: Any, **kwargs: Any) -> EquitySnapshot:
+        if account.id == failing_id:
+            raise RuntimeError("database is locked")
+        return await write(session, account, *args, **kwargs)
+
+    async def closing_snapshots(account_id: int) -> int:
+        async with h.db.read_session() as session:
+            query = select(EquitySnapshot).where(EquitySnapshot.account_id == account_id, EquitySnapshot.ts == CLOSE)
+            return len((await session.scalars(query)).all())
+
+    h.clock.set(datetime(2024, 12, 2, 21, 5, tzinfo=UTC))
+    with monkeypatch.context() as patch:
+        patch.setattr(live_module.snapshots, "write_snapshot", failing_write)
+        assert (await h.sim.live.tick()).session_closed == TODAY
+    assert [await closing_snapshots(item) for item in (failing_id, other_id)] == [0, 1]
+    if restarted:
+        h.sim = Simulator(h.settings, h.db, h.market, h.bus, clock=h.clock)  # type: ignore[arg-type]
+        await h.sim.start(live_loop=False)
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).session_closed is None  # the world's close itself does not run twice
+    assert [await closing_snapshots(item) for item in (failing_id, other_id)] == [1, 1]

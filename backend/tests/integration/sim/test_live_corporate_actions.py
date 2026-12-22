@@ -14,7 +14,9 @@ from app.core.errors import ServiceUnavailable
 from app.db.models.sim import EquitySnapshot
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.marketdata.types import ActionData, InstrumentRef
+from app.sim import corporate
 from app.sim import live as live_module
+from app.sim.service import Simulator
 from tests.integration.sim.support import open_account
 from tests.integration.sim.test_live_cycle import LIVE, bought, listed, market_buy
 from tests.unit.sim.fakes import Harness
@@ -245,3 +247,70 @@ async def test_a_split_that_cannot_be_applied_does_not_stop_the_market(
     h.clock.advance(20)
     assert (await h.sim.live.tick()).splits == 1
     assert await holding(h, account_id) == D(20)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_the_previous_close_is_restated_on_the_morning_of_a_split(h: Harness, restarted: bool) -> None:
+    """Until the first trade of the ex-date the quote is the old close while the books carry the split. The
+    account keeps its value, so a deposit at that moment cannot turn a doubled value into a return."""
+    await listed(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    h.market.add_action("AAA", EX_DATE, "split", 2.0)
+    account_id = (await open_account(h, h.alice, LIVE, kind="margin")).account.id
+    await h.sim.live.tick()
+    await bought(h, account_id, 100)
+    h.clock.set(CLOSED)
+    await h.sim.live.tick()
+    h.clock.set(PRE_MARKET)
+    h.market.set_quote("AAA", 100.0, ts=datetime(2024, 12, 2, 21, 0, tzinfo=UTC))
+    assert (await h.sim.live.tick()).splits == 1
+    if restarted:
+        h.sim = Simulator(h.settings, h.db, h.market, h.bus, clock=h.clock)  # type: ignore[arg-type]
+        await h.sim.start(live_loop=False)
+    detail = await h.sim.accounts.detail(h.alice, account_id)
+    assert (detail.positions[0].qty, detail.valuation.equity) == (D(200), D("10000.00"))
+
+    await h.sim.accounts.deposit(h.alice, account_id, D(1_000_000))
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    await h.sim.live.tick()
+    h.clock.set(NEXT_CLOSED)
+    await h.sim.live.tick()
+    report = await h.sim.accounts.performance(h.alice, account_id)
+    assert (report.metrics.total_return, report.end_equity) == (0.0, 1_010_000.0)
+
+
+async def test_nothing_trades_on_books_that_lack_a_due_split(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The split cannot be booked on one account at first: its stop must not see the price of the new basis,
+    while the account that has the split trades on."""
+    await listed(h)
+    stuck = (await open_account(h, h.alice, LIVE, name="stuck")).account.id
+    other = (await open_account(h, h.alice, LIVE, name="other")).account.id
+    await h.sim.live.tick()
+    for account_id in (stuck, other):
+        await bought(h, account_id, 10)
+    stop = OrderRequest("AAA", Side.SELL, OrderType.STOP, qty=D(10), stop_price=D(90), tif=TimeInForce.GTC)
+    order_id = (await h.sim.orders.submit(h.alice, stuck, stop)).order.id
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    h.clock.set(CLOSED)
+    await h.sim.live.tick()
+    await h.sim.orders.submit(h.alice, other, market_buy(1))
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    book_split = corporate.apply_split
+
+    async def failing(session: AsyncSession, loaded: Any, *args: Any, **kwargs: Any) -> bool:
+        if loaded.account.id == stuck:
+            raise RuntimeError("database is locked")
+        return await book_split(session, loaded, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(corporate, "apply_split", failing)
+        report = await h.sim.live.tick()
+    assert (report.splits, report.fills, report.snapshots) == (1, 1, 1)
+    assert await holding(h, other) == D(22)  # the waiting order for one old share bought two
+    h.clock.advance(20)
+    report = await h.sim.live.tick()
+    assert (report.splits, report.fills) == (1, 0)
+    order = (await h.sim.orders.detail(h.alice, stuck, order_id)).order
+    assert (order.status, order.qty, order.stop_price) == ("new", D(20), D(45))

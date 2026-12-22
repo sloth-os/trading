@@ -12,8 +12,9 @@ from sqlalchemy import update
 
 from app.core.clock import day_start
 from app.core.errors import Conflict
-from app.db.models import LIVE_WORLD_ID, User
+from app.db.models import LIVE_WORLD_ID, User, World
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
+from app.main import build_registry
 from app.sim.accounts import AccountUpdate
 from app.sim.automation import AutomationContext
 from app.sim.mapping import AutomationClaim
@@ -34,10 +35,15 @@ class Recorder:
     phases: list[str] = field(default_factory=list)
     delay: float = 0.0
     fail: bool = False
+    #: ``reached`` is set by this many calls.
+    wanted: int = 1
+    reached: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def on_bar(self, ctx: AutomationContext) -> None:
         self.calls.append(ctx)
         self.phases.append((await self.sim.worlds.view(None, ctx.world.id)).phase)
+        if len(self.calls) >= self.wanted:
+            self.reached.set()
         if self.delay:
             await asyncio.sleep(self.delay)
         if self.fail:
@@ -175,3 +181,44 @@ async def test_failing_and_slow_automations_do_not_stop_the_world(h: Harness) ->
     result = await asyncio.wait_for(h.sim.replay.step(h.alice, world.id, 2), timeout=3)
     assert result.steps == 2 and result.world.last_session == days[2] and result.world.phase == "idle"
     assert len(bots.calls) == 2 and len(agents.calls) == 2
+
+
+@pytest.mark.parametrize("crashed", [False, True])
+async def test_a_bar_whose_automations_were_interrupted_is_completed_after_a_restart(h: Harness, crashed: bool) -> None:
+    """The application stops while a bot works on the bar. After the restart the bot sees that bar, and only
+    then the next one."""
+    await h.market.add_instrument("AAA")
+    days = h.market.set_bars("AAA", D0, [100.0, 100.0, 100.0, 100.0])
+    world = await replay_world(h, h.alice)
+    account_id = (await open_account(h, h.alice, world.id)).account.id
+    slow = Recorder(h.sim, delay=60)
+    h.sim.automation.register("bot", slow)
+    await h.sim.automation.claim(account_id, "bot", 1)
+    playing = asyncio.create_task(h.sim.replay.step(h.alice, world.id))
+    await slow.reached.wait()
+    if not crashed:
+        playing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await playing
+    async with h.db.write_session() as session:  # it was playing
+        row = await session.get(World, world.id)
+        assert row is not None and row.phase == ("settling" if crashed else "idle")
+        row.status, row.speed = "running", 50.0
+
+    sim = Simulator(h.settings, h.db, h.market, h.bus, clock=h.clock)  # type: ignore[arg-type]
+    await sim.start(live_loop=False, resume_worlds=False)
+    bots = Recorder(sim, wanted=3)
+    sim.automation.register("bot", bots)
+    await sim.replay.resume()
+    await bots.reached.wait()
+    await sim.replay.pause(h.alice, world.id)
+    assert [ctx.bar_ts.date() for ctx in bots.calls[:3]] == days[1:4]
+    assert set(bots.phases) == {"settling"}
+    assert (await sim.worlds.view(h.alice, world.id)).phase == "idle"
+    await sim.stop()
+    playing.cancel()
+
+
+def test_playing_worlds_resume_after_the_runners_are_registered() -> None:
+    names = [service.name for service in build_registry().services]
+    assert names[-1] == "replay_worlds" and {"simulator", "workbench", "ai"} < set(names)
