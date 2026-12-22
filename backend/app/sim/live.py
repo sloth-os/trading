@@ -604,18 +604,21 @@ class LiveCycle:
     async def _due_splits(self, now: datetime) -> int:
         """Apply the announced splits and those whose ex-date has come. A split stays queued until it is
         applied, so an error only delays it to the next tick."""
+        due = [
+            ActionData(item["symbol"], date.fromisoformat(item["ex_date"]), "split", item["ratio"])
+            for item in (await self._world_settings()).get(_SPLITS_DUE_KEY, [])
+            if datetime.fromisoformat(item["from"]) <= now
+        ]
+        announced = tuple(self._pending_splits)
         applied = 0
-        for item in (await self._world_settings()).get(_SPLITS_DUE_KEY, []):
-            if datetime.fromisoformat(item["from"]) <= now:
-                action = ActionData(item["symbol"], date.fromisoformat(item["ex_date"]), "split", item["ratio"])
-                applied += await self.apply_split(action)
-        while self._pending_splits:
-            action = self._pending_splits[0]
+        for action in (*due, *announced):
             try:
                 applied += await self.apply_split(action)
-            except AppError as exc:
+            except AppError as exc:  # the others and the rest of the tick go on
                 log.warning("split of %s on %s could not be applied: %s", action.symbol, action.ex_date, exc.code)
-            self._pending_splits.pop(0)
+                continue
+            if action in self._pending_splits:
+                self._pending_splits.remove(action)
         return applied
 
     async def apply_split(self, action: ActionData) -> int:

@@ -10,9 +10,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import ServiceUnavailable
 from app.db.models.sim import EquitySnapshot
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
-from app.marketdata.types import ActionData
+from app.marketdata.types import ActionData, InstrumentRef
 from app.sim import live as live_module
 from tests.integration.sim.support import open_account
 from tests.integration.sim.test_live_cycle import LIVE, bought, listed, market_buy
@@ -208,3 +209,39 @@ async def test_a_trade_across_a_split_is_one_round_trip(h: Harness, ratio: float
     assert await holding(h, account_id) == D(0)
     report = await h.sim.accounts.performance(h.alice, account_id)
     assert (report.trades.closed, report.trades.open) == (1, 0)
+
+
+async def test_a_split_that_cannot_be_applied_does_not_stop_the_market(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the instrument of a due split cannot be resolved, everybody else keeps trading; the split
+    follows as soon as it can."""
+    await listed(h)
+    await h.market.add_instrument("BBB")
+    h.market.set_quote("BBB", 20.0)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await h.sim.live.tick()
+    await bought(h, account_id, 10)
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    await h.sim.live.tick()  # remembered for the ex-date
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    h.market.set_quote("BBB", 20.0, open=20.0)
+
+    resolve = h.market.resolve
+
+    async def unavailable(symbol: str) -> InstrumentRef:
+        if symbol == "AAA":
+            raise ServiceUnavailable("No source answers.")
+        return await resolve(symbol)
+
+    await h.sim.orders.submit(h.alice, account_id, market_buy(1, "BBB"))
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))  # also announced again
+    h.clock.advance(20)
+    with monkeypatch.context() as patch:
+        patch.setattr(h.market, "resolve", unavailable)
+        report = await h.sim.live.tick()
+        assert (report.fills, report.splits) == (1, 0)
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).splits == 1
+    assert await holding(h, account_id) == D(20)
