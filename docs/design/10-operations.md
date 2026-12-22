@@ -19,6 +19,9 @@ docker compose up -d            # builds the image, serves 127.0.0.1:8000 for th
 The image (`Dockerfile`) builds the web client with pnpm from its lockfile, installs the backend with uv from
 its lockfile without the development group, and runs one uvicorn process as an unprivileged user with the
 data directory as the volume `/data` and a health check on `/api/v1/health`. It starts in production mode.
+`docker-compose.yml` runs it without Linux capabilities, on a read-only root file system (only `/data` and a small
+`/tmp` in memory are writable) and with a limit on the number of processes. It sets no memory limit, because the need depends
+on the number of worker processes: add `mem_limit` when other services share the machine.
 
 Put a TLS-terminating reverse proxy in front, set `SQ_PUBLIC_URL` to the public origin (this enables `Secure`
 cookies and strict `Origin` checks) and list the proxy in `SQ_TRUSTED_PROXIES`. Response buffering must be off
@@ -158,7 +161,7 @@ Jobs that were running when the process stopped are marked failed (or re-queued 
 ## 7. Development
 
 `make help` lists the common tasks (`install`, `dev`, `test`, `lint`, `build`, `e2e`, `generate`,
-`secret-key`, `backup`, `reset-password`, `docker-build`, `docker-up`, …); the underlying commands:
+`audit`, `secret-key`, `backup`, `reset-password`, `docker-build`, `docker-up`, …); the underlying commands:
 
 ```bash
 cd backend && uv sync && uv run pytest -q            # backend tests (offline)
@@ -168,7 +171,7 @@ cd frontend && pnpm install && pnpm dev              # web client on :5173, prox
 ```
 
 Quality gates in CI: `ruff format --check`, `ruff check`, `mypy --strict`, `pytest`, the web client's type
-check, lint, unit tests and build, the OpenAPI and `.env.example` drift checks, and a start of the built image
-in production mode. The end-to-end suite against synthetic data and the demo model (`make e2e`) needs a
+check, lint, unit tests and build, the OpenAPI and `.env.example` drift checks, a look at the public
+vulnerability databases (`make audit`, also weekly) and a start of the built image in production mode. The end-to-end suite against synthetic data and the demo model (`make e2e`) needs a
 Chromium installation and is run before a release, not in the workflow. The workflow definition is `ci/github-actions.yml`; copy it to `.github/workflows/ci.yml` to
 activate it.

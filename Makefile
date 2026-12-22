@@ -8,7 +8,7 @@ JOURNEYS ?=
 BACKUP_DIR ?= backups
 
 .DEFAULT_GOAL := help
-.PHONY: help install dev dev-backend dev-frontend test test-backend test-frontend lint format build \
+.PHONY: help audit install dev dev-backend dev-frontend test test-backend test-frontend lint format build \
         generate check-generated e2e secret-key backup reset-password docker-build docker-up docker-down docker-logs
 
 help: ## list the targets
@@ -47,6 +47,10 @@ generate: ## regenerate backend/openapi.json and .env.example
 
 check-generated: ## fail when backend/openapi.json or .env.example is out of date
 	cd $(BACKEND) && uv run python scripts/export_openapi.py --check && uv run python scripts/env_example.py --check
+
+audit: ## look the locked dependencies up in the public vulnerability databases (needs the network)
+	cd $(BACKEND) && uv audit --frozen --preview-features audit-command
+	cd $(FRONTEND) && pnpm audit
 
 build: ## build the web client into frontend/dist
 	cd $(FRONTEND) && pnpm build

@@ -23,6 +23,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # The application writes to its volume only; the worker processes need a scratch directory.
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    pids_limit: 2048
     stop_grace_period: 30s
 
 volumes:

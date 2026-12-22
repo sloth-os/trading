@@ -67,6 +67,9 @@ The commands for Docker are in the [operations design](../design/10-operations.m
 2. Get the new version and rebuild: `docker compose up -d --build`; or `make install build` and restart your process.
 3. The database is migrated at start-up. There are no downgrades: to go back, restore the backup with the old version.
 
+Run `make audit` now and then: it looks the exact versions of all dependencies up in the public vulnerability databases. When it names a
+package, get a newer version of the platform or update that package in the lockfile.
+
 ## Health
 
 `GET /api/v1/health` answers `{"status": "ok", ...}` when the database works. If quotes are missing, look at **Admin → Market
