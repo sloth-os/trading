@@ -3,6 +3,9 @@
 This tour takes about fifteen minutes and needs no API key. It uses the generated market and the built-in demo model, so
 it also works without network access. Installing the platform is described in the [README](../../README.md#quick-start).
 
+A new user finds the same way on the dashboard: the card *First steps* links to each step and ticks what you have done. It
+goes away for good when you have finished the steps or press **Dismiss**.
+
 ## 1. Create an account
 
 Open the address of your server (`http://localhost:5173` with `make dev`, `http://localhost:8000` with Docker), choose
