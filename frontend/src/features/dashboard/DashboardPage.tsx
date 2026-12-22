@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
 import { TimeSeriesChart, type SeriesPoint } from '@/charts'
-import { formatMoney } from '@/lib/format'
+import { DEFAULT_EXCHANGE_ZONE, formatMoney, toIsoDate } from '@/lib/format'
 import { Button, Card, EmptyState, PageHeader, SegmentedControl, WalletIcon } from '@/ui'
 
 import { MarketClockCard } from '../markets/MarketClockCard'
@@ -41,7 +41,7 @@ export function equityPoints(points: readonly EquityPoint[]): SeriesPoint[] {
 export function dayChange(account: Pick<AccountDetail, 'equity' | 'net_deposits' | 'starting_cash' | 'world_now_ts'> | undefined, points: readonly EquityPoint[]): { amount: number; ratio: number | null } | null {
   const last = points[points.length - 1]
   if (!account || !last) return null
-  const closed = last.ts.slice(0, 10) === account.world_now_ts.slice(0, 10)
+  const closed = toIsoDate(last.ts, DEFAULT_EXCHANGE_ZONE) === toIsoDate(account.world_now_ts, DEFAULT_EXCHANGE_ZONE)
   const base = closed ? points[points.length - 2] : last
   if (!base) return null
   const booked = points.reduce((total, point) => total + point.net_flow, 0)

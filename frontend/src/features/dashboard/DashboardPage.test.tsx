@@ -20,6 +20,14 @@ describe('dayChange', () => {
     expect(dayChange(account, curve)?.amount).toBeCloseTo(400)
   })
 
+  it('keeps the change of the day until the day ends at the exchange, not in UTC', () => {
+    // 20:00 in New York; the date in UTC is already the next one.
+    const evening = makeAccount({ equity: '100400.00', world_now_ts: '2026-03-04T01:00:00Z' })
+    expect(dayChange(evening, curve)?.amount).toBeCloseTo(400)
+    const nextMorning = makeAccount({ equity: '100400.00', world_now_ts: '2026-03-04T13:00:00Z' })
+    expect(dayChange(nextMorning, curve)?.amount).toBeCloseTo(0)
+  })
+
   it('does not count cash paid in or out as a gain or loss', () => {
     // 50,000 paid in after the last close, another 1,000 on an earlier day.
     const flows = [close('2026-03-02', 100_000), close('2026-03-03', 101_400, 1_000)]

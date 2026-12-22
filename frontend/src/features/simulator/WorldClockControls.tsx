@@ -47,7 +47,12 @@ function nearestSpeed(speed: number): string {
   return best
 }
 
-export function WorldClockControls({ worldId, compact = false, className }: WorldClockControlsProps) {
+/** Keyed by world: the entered values and the outcome of the last command belong to one clock. */
+export function WorldClockControls(props: WorldClockControlsProps) {
+  return <ClockControls key={props.worldId} {...props} />
+}
+
+function ClockControls({ worldId, compact = false, className }: WorldClockControlsProps) {
   const query = useWorld(worldId)
   const clock = useWorldClock(worldId)
   const [steps, setSteps] = useState('5')
@@ -57,7 +62,7 @@ export function WorldClockControls({ worldId, compact = false, className }: Worl
 
   if (worldId === null) return null
   if (query.isPending) return <Skeleton className={cn('h-14 w-full', className)} />
-  if (query.error || !world) return <ErrorState error={query.error} title="Could not load the world clock" onRetry={() => void query.refetch()} compact className={className} />
+  if (!world) return <ErrorState error={query.error} title="Could not load the world clock" onRetry={() => void query.refetch()} compact className={className} />
   if (world.kind === 'live') return null
 
   const busy = clock.step.isPending || clock.play.isPending || clock.pause.isPending || clock.runTo.isPending

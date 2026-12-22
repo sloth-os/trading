@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/render'
@@ -188,5 +189,35 @@ describe('OrderTicket', () => {
     await user.click(submit)
     await waitFor(() => expect(sent()).toHaveLength(2))
     expect(sent()[1]).not.toBe(sent()[0])
+  })
+
+  it('does not show the rejection of one account under another, and keeps the typed order', async () => {
+    mockApi((call) => {
+      if (call.path === '/market/search') return { body: [] }
+      if (call.path === '/market/quotes') return { body: { world_id: 1, quotes: [makeQuote()], missing: [] } }
+      if (call.path.endsWith('/orders/preview')) return { body: makePreview() }
+      if (call.path === '/accounts/12/orders') return apiError(422, 'market_closed', 'The market is closed.')
+      return undefined
+    })
+    function Page() {
+      const [accountId, setAccountId] = useState(12)
+      return (
+        <>
+          <button onClick={() => setAccountId(13)}>Other account</button>
+          <OrderTicket accountId={accountId} worldId={1} symbol="AAPL" />
+        </>
+      )
+    }
+    renderWithProviders(<Page />)
+    const user = userEvent.setup()
+    const ticket = screen.getByRole('form', { name: 'Order ticket' })
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+    await user.click(submit)
+    expect(await within(ticket).findByText(/Order rejected/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Other account' }))
+    expect(within(ticket).queryByText(/Order rejected/)).not.toBeInTheDocument()
+    expect(within(ticket).getByLabelText(/^Quantity/)).toHaveValue('10')
   })
 })

@@ -116,7 +116,8 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
   const [state, setState] = useState<TicketState>({ ...EMPTY_TICKET, symbol: symbol ?? '' })
   const [touched, setTouched] = useState<Partial<Record<TicketField, boolean>>>({})
   const [showAll, setShowAll] = useState(false)
-  const [rejection, setRejection] = useState<ApiError | null>(null)
+  const [refused, setRefused] = useState<{ accountId: number | null; error: ApiError } | null>(null)
+  const rejection = refused?.accountId === accountId ? refused.error : null
   /** The submission that got no answer. The order may have been placed, so repeating it must reuse its id. */
   const [unanswered, setUnanswered] = useState<{ order: string; id: string } | null>(null)
   const formId = useId()
@@ -132,7 +133,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
 
   const update = (patch: Partial<TicketState>) => {
     setState((current) => normalizeTicket({ ...current, ...patch }))
-    setRejection(null)
+    setRefused(null)
   }
   const touch = (field: TicketField) => setTouched((current) => (current[field] ? current : { ...current, [field]: true }))
 
@@ -166,7 +167,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
     event.preventDefault()
     setShowAll(true)
     if (!canSubmit || !request) return
-    setRejection(null)
+    setRefused(null)
     const order = `${accountId}:${requestKey}`
     const id = unanswered?.order === order ? unanswered.id : newClientOrderId()
     submit.mutate(
@@ -182,7 +183,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
         onError: (error) => {
           // A refusal is an answer (a rejected order is stored with its id): the next attempt is a new order.
           setUnanswered(isUnanswered(error) ? { order, id } : null)
-          if (isApiError(error)) setRejection(error)
+          if (isApiError(error)) setRefused({ accountId, error })
           else toast.error('Could not submit the order', error)
         },
       },

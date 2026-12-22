@@ -1,5 +1,6 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/render'
@@ -120,5 +121,28 @@ describe('WorldClockControls', () => {
     renderWithProviders(<WorldClockControls worldId={2} />)
     expect(await screen.findByText('This world is advanced by its owner.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the notice, speed and target date of one world out of the next', async () => {
+    const worlds: Record<string, World> = { '/worlds/2': makeWorld(), '/worlds/3': makeWorld({ id: 3, name: 'Second world' }) }
+    mockApi((call) => (call.path === '/worlds/2/step' ? apiError(409, 'world_busy', 'The world is busy.') : call.path in worlds ? { body: worlds[call.path] } : undefined))
+    function Page() {
+      const [worldId, setWorldId] = useState(2)
+      return (
+        <>
+          <button onClick={() => setWorldId(3)}>Other world</button>
+          <WorldClockControls worldId={worldId} />
+        </>
+      )
+    }
+    renderWithProviders(<Page />)
+    const user = userEvent.setup()
+    await user.selectOptions(await screen.findByLabelText('Play speed'), '10')
+    await user.click(screen.getByRole('button', { name: 'Step 1 day' }))
+    expect(await screen.findByText('The clock did not move')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Other world' }))
+    expect(await screen.findByRole('region', { name: 'Clock of Second world' })).toBeInTheDocument()
+    expect(screen.queryByText('The clock did not move')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Play speed')).toHaveValue('1')
   })
 })
