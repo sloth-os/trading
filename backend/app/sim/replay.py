@@ -94,6 +94,8 @@ class _MarketStep:
     previous_closes: dict[str, Decimal] = field(default_factory=dict)
     closes: dict[str, Decimal] = field(default_factory=dict)
     dividends: dict[str, list[ActionData]] = field(default_factory=dict)
+    #: Symbols whose own exchange is closed on this date (stocks on a weekend of a round-the-clock world).
+    closed: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,12 +274,13 @@ class ReplayService:
                 self._respawn.discard(world_id)
                 self._spawn(world_id)  # ends at once unless the world is running again
 
-    async def _stop_playing(self, world_id: int) -> None:
-        """Auto-play ends on its own: back to ``paused`` unless the world finished meanwhile."""
+    async def _stop_playing(self, world_id: int, target: str | None) -> None:
+        """Auto-play ends on its own: back to ``paused`` unless the world finished meanwhile or its owner
+        has just given it another ``target`` (``None`` = play on), which the next task serves."""
         deps = self._deps
         async with deps.db.write_session() as session:
             world = await session.get(World, world_id)
-            if world is None:
+            if world is None or world.settings.get(_RUN_TO_KEY) != target:
                 return
             if world.status == "running":
                 world.status = "paused"
@@ -288,6 +291,7 @@ class ReplayService:
     async def _autoplay(self, world_id: int) -> None:
         loop = asyncio.get_running_loop()
         wake = self._wake[world_id]
+        target: str | None = None
         try:
             while True:
                 wake.clear()
@@ -315,12 +319,12 @@ class ReplayService:
                             await asyncio.wait_for(wake.wait(), timeout=delay)
                 else:
                     await asyncio.sleep(0)
-            await self._stop_playing(world_id)
+            await self._stop_playing(world_id, target)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("auto-play of world %s stopped after an error", world_id)
-            await self._stop_playing(world_id)
+            await self._stop_playing(world_id, target)
 
     # ------------------------------------------------------------------ one step
 
@@ -333,15 +337,15 @@ class ReplayService:
                 if plan is None:
                     return outcome
                 market = await self._load_market(plan)
-                await self._set_phase(world_id, "stepping")
                 try:
+                    await self._set_phase(world_id, "stepping")
                     for account_id in plan.account_ids:
                         async with deps.guard.account(account_id):
                             persisted = await self._process_account(account_id, plan, market)
                         if persisted is not None:
                             await announce(deps, persisted)
                     view, claims = await self._move_cursor(plan)
-                except Exception:
+                except BaseException:  # a cancelled step must not leave the world "stepping" either
                     # The cursor has not moved: the next call repeats the step for the accounts that
                     # did not get to process this bar.
                     await self._set_phase(world_id, "idle")
@@ -453,6 +457,17 @@ class ReplayService:
                 if close is not None:
                     market.closes[symbol] = close
         held = sorted(plan.held_symbols)
+        for symbol in held:
+            if symbol not in market.previous_closes:  # it stopped trading long ago: valued at its last close
+                older = await md.bars(symbol, end=plan.cursor_day, limit=1)
+                last_price = None if older.is_empty else to_price(float(older.close[-1]))
+                if last_price is not None:
+                    market.previous_closes[symbol] = last_price
+        market.closed = {
+            instrument.symbol
+            for instrument in (await md.resolve_many(sorted(plan.symbols))).values()
+            if not md.calendar_for(instrument).is_session(plan.next_day)
+        }
         first_ex = plan.cursor_day + timedelta(days=1)
         actions = await asyncio.gather(
             *(md.actions(symbol, start=first_ex, end=plan.next_day, kinds=("dividend",)) for symbol in held)
@@ -479,7 +494,7 @@ class ReplayService:
             marks: Mapping[str, Decimal] = {**market.previous_closes, **market.closes}
             book.accrue_financing(state, marks, plan.carry_days, plan.close_ts, effects)
             book.evaluate_margin(state, loaded.instruments, marks, plan.close_ts, effects, liquidate=True)
-            book.end_of_bar(state, plan.close_ts, effects)
+            book.end_of_bar(state, plan.close_ts, effects, closed=market.closed)
             persisted = await persist(session, loaded, effects)
             account.last_bar_ts = plan.bar_key
             await snapshots.write_snapshot(session, account, book.valuation(state, marks), plan.close_ts)
