@@ -54,7 +54,7 @@ NIST SP 800-63B-4 requires 15 when the password is the only factor, as it is her
 
 | # | The guidance asks for | Source | What the code does | Verdict |
 |---|---|---|---|---|
-| A1 | At least 8 characters, better 15; at least 15 when there is no second factor | [ASVS 6.2.1][V6], [NIST 3.1.1.1][NA] | At least 10, adjustable by the operator (`app/core/config.py:64`, `app/identity/service.py:138-140`) | Partly: enough for ASVS, too short for NIST |
+| A1 | At least 8 characters, better 15; at least 15 when there is no second factor | [ASVS 6.2.1][V6], [NIST 3.1.1.2][NA] | At least 10, adjustable by the operator (`app/core/config.py:64`, `app/identity/service.py:138-140`) | Partly: enough for ASVS, too short for NIST |
 | A2 | Refuse the most common passwords (at least the top 3000) | [ASVS 6.2.4][V6], [NIST 3.1.1.2][NA] | Only a password equal to the user name is refused (`app/identity/service.py:141`) | **Not met** |
 | A3 | Refuse words that belong to the service, and passwords known from breaches | [ASVS 6.2.11, 6.2.12][V6] | No such list | **Not met** |
 | A4 | No rules about character types, no cutting, long passwords and pasting allowed | [ASVS 6.2.5 to 6.2.9][V6] | No composition rules; up to 256 bytes, longer ones are never matched instead of being cut (`app/core/security.py:26,39`); normal password fields that password managers fill (`frontend/src/features/auth/SignInPage.tsx:93`) | Met |
@@ -104,4 +104,67 @@ invitation can ask, because the invitation is checked first.
 | W10 | Text is shown as text, and only safe kinds of links work | [ASVS 1.2.2][V1], [ASVS 3.2.2][V3] | React escapes; Markdown drops HTML and filters links (`frontend/src/ui/Markdown.tsx:105`); no place inserts raw HTML | Met |
 | W11 | No private data in the browser's permanent storage; private data is dropped at sign-out | [ASVS 14.3.1, 14.3.3][V14] | Only display settings and order numbers are stored (`frontend/src/lib/hooks/useLocalSetting.ts:14`). Data in memory is dropped when the session ends or another user signs in (`frontend/src/lib/session.tsx:95-102`) | Met |
 | W12 | Private answers are not kept in caches | [ASVS 14.3.2][V14] | `no-store` on every API answer (`app/api/middleware.py:112-113`) | Met |
+
+## 5. Access control and input
+
+| # | The guidance asks for | Source | What the code does | Verdict |
+|---|---|---|---|---|
+| C1 | Rights are checked on the server, for each function | [ASVS 8.2.1, 8.3.1][V8] | One central dependency authenticates and checks scopes (`app/api/deps.py:258-285`). API tokens are refused wherever no scope is named | Met |
+| C2 | Rights are checked for each object | [ASVS 8.2.2, 8.4.1][V8] | Rows are loaded together with their owner; a foreign one answers "not found" (for example `app/sim/access.py:65-70`, `app/workbench/strategies.py:135-138`). `tests/integration/test_api_isolation_matrix.py` tries the routes as another user | Met |
+| C3 | Administration has its own barrier | [ASVS 8.2.1][V8] | All routes behind one check, with a browser session only, never a token (`app/api/routers/admin.py:48`, `app/api/deps.py:306-310`) | Met |
+| C4 | Clients cannot set or see fields that are not meant for them | [ASVS 8.2.3][V8], [ASVS 15.3.1, 15.3.3][V15] | Unknown fields are refused (`app/api/schemas/common.py:61`); answers are built from separate models | Met |
+| C5 | A change of rights takes effect at once | [ASVS 8.3.2][V8] | On the next request; for an open event stream within 60 seconds (`app/api/routers/stream.py:29,53`) | Met differently: the stream carries only messages for that user, so a minute is acceptable |
+| C6 | Work in the background uses the rights of the user, not of the server | [ASVS 8.3.3][V8] | Jobs, bots and agents pass the owner's number to the same loaders (`app/ai/tools/trading.py:180-192`) | Met |
+| C7 | Input is checked on the server against types and limits | [ASVS 2.2][V2] | Typed models everywhere, bodies up to 1 MiB (`app/api/middleware.py:31,128-161`) | Met |
+| C8 | Limits against automated overuse | [ASVS 2.4.1][V2] | Buckets for writes, expensive work and model calls (`app/api/state.py:40-43`), quotas per user (`app/core/config.py:69-75`). Ordinary reads of one's own data have no limit | Partly |
+| C9 | No way from input into database commands | [ASVS 1.2.4][V1] | Statements are built by the ORM with bound values. The only literal statement is `SELECT 1` (`app/api/routers/system.py:38`), besides fixed settings of SQLite | Met |
+| C10 | User text is never run as code | [ASVS 1.3.2, 1.5.2][V1] | Strategy formulas have a parser of their own with a list of allowed elements, at most 500 characters, 200 elements and 25 levels (`app/quant/expr/parser.py:43-45`). No `eval`, no shell, no unpacking of foreign objects | Met |
+| C11 | A proxy header cannot be forged to look like another address | [ASVS 4.1.3][V4], [ASVS 15.3.4][V15] | The header is read only from proxies the operator lists, from right to left (`app/api/deps.py:138-158`) | Met |
+| C12 | Errors tell the user nothing internal | [ASVS 16.5.1, 16.5.4][V16] | One form for all errors; the unexpected ones show only a number to look up in the log (`app/api/middleware.py:118-122`, `app/api/errors.py:65-80`) | Met |
+| C13 | An operation happens entirely or not at all, and only once | [ASVS 2.3.3, 2.3.4][V2] | Transactions; a proposal is claimed by one conditional update before it is carried out (`app/ai/proposals.py:216-233`) | Met |
+
+C8: the server is one process, so a signed-in user who reads in a loop slows it down for all. A reverse proxy can limit this.
+
+## 6. Requests that leave the server
+
+This group matters because users enter the address of their model provider themselves. Without protection the server could be used
+to reach machines that only it can see. Guidance calls this server-side request forgery (SSRF).
+
+| # | The guidance asks for | Source | What the code does | Verdict |
+|---|---|---|---|---|
+| E1 | Only expected protocols and ports | [ASVS 1.3.6][V1], [SSRF][CSF] | `https` only; plain `http` or a private address only for `host:port` pairs the operator lists (`app/llm/guard.py:170-197`) | Met |
+| E2 | Check every address behind a name, IPv4 and IPv6, against non-public ranges | [SSRF][CSF] | All addresses must be public. Ten further ranges that lead inside by detours are blocked too, one of them the host agent of a cloud platform (`app/llm/guard.py:68-83,106-116,199-207`) | Met |
+| E3 | Connect to exactly the address that was checked, so that a second look-up cannot return another one | [SSRF][CSF] | The name is resolved once and the checked address is dialled; the certificate is still checked for the name (`app/llm/guard.py:221-279`) | Met |
+| E4 | Do not follow redirects | [SSRF][CSF], [ASVS 15.3.2][V15] | Off for model addresses (`app/llm/guard.py:419`); market data follows them on the same host only (`app/marketdata/http.py:315-318`) | Met |
+| E5 | Check certificates | [ASVS 12.3.2][V12] | Always; settings of the machine cannot turn it off (`app/llm/guard.py:359-365,420`) | Met |
+| E6 | A list of external systems the server may contact | [ASVS 13.2.4, 13.2.5][V13] | Market data: a fixed list in the code. Model providers: any public host, because users bring their own | Met differently: the address check of E1 to E3 replaces the list |
+| E7 | A second barrier in the network | [SSRF][CSF] | Left to the operator. With an outbound proxy the proxy resolves names itself, so E3 has to be enforced there (`app/llm/guard.py:17-19`) | Partly: advice, not enforced |
+
+## 7. Secrets and stored data
+
+| # | The guidance asks for | Source | What the code does | Verdict |
+|---|---|---|---|---|
+| K1 | Encrypt with a method that also detects changes | [ASVS 11.3.2, 11.3.3][V11] | Fernet from a widely used library: encryption plus a check value (`app/core/security.py:77-95`) | Met |
+| K2 | Keep the key away from the data | [Secrets][CSS] | In production the server does not start without a key from its configuration (`app/core/config.py:193-197`). In a trial it lies in a file next to the database, readable by the server only (`app/core/security.py:102-119`) | Met |
+| K3 | Secrets can be exchanged | [Secrets][CSS], [ASVS 13.3.4][V13] | Several keys can be given; the first encrypts, all decrypt. Nothing encrypts the old entries again: `SecretBox.rotate` exists but is never called (`app/core/security.py:97`) | Partly: the old key has to stay configured |
+| K4 | A vault for the secrets of the server | [ASVS 13.3.1][V13] | An environment variable from the operator | Not met; acceptable for one server, see below |
+| K5 | A stored key works only where it belongs | [Secrets][CSS] | Owner, provider and host are sealed in with the key and compared when it is opened (`app/ai/providers.py:89-116`); a new host deletes the key | Met; more than the source asks |
+| K6 | Never show a secret again | [ASVS 14.2.6][V14] | The interface returns "has a key" and the last characters (`app/ai/providers.py:216`, `app/core/security.py:126`) | Met |
+| K7 | No secrets in addresses | [ASVS 14.2.1][V14] | Keys and tokens travel in headers. The invitation link carries its code in the address, where a proxy may log it (`frontend/src/features/admin/InvitesPanel.tsx:19`) | Partly: the code has a limited number of uses and can be withdrawn |
+| K8 | Encrypt stored personal data | [LLM02:2026][L2] | Only model keys are encrypted. Chats, journals and e-mail addresses are plain in the database, whose file only the server's user can read since this review (`app/db/session.py:125-138`) | Partly: disk encryption is up to the operator |
+| K9 | Delete what is no longer needed, on a schedule | [ASVS 14.2.7][V14] | Ended sessions after two days (`app/identity/service.py:64,556`). The audit log, with network addresses, and notifications stay without limit | Partly |
+
+K4: a vault protects against people who can read the configuration of the server. On a single machine they can read its
+memory as well. It becomes worthwhile when several servers or administrators share the platform [I].
+
+## 8. Logging
+
+| # | The guidance asks for | Source | What the code does | Verdict |
+|---|---|---|---|---|
+| L1 | Record successful and failed sign-ins | [ASVS 16.3.1][V16], [Logging][CSL] | Success and "account locked" are recorded (`app/identity/service.py:213,233`). A single failure is not, nor is an attempt with an unknown name | **Not met** |
+| L2 | Record refused access | [ASVS 16.3.2][V16] | Nowhere: a refusal is only an answer to the caller (`app/api/errors.py:60-62`) | Not met |
+| L3 | Record changes that matter for security | [ASVS 16.3.3][V16] | Tokens, passwords, model providers, invitations, settings and changes to users, with the acting user (`app/identity/service.py:478-822`, `app/api/routers/llm.py:135-273`, `app/api/routers/admin.py:196`) | Met |
+| L4 | Text in a log cannot forge entries | [ASVS 16.4.1][V16], [Logging][CSL] | Control characters are escaped in both log formats (`app/core/logging.py:18-58`) | Met since this review |
+| L5 | No secrets in logs | [ASVS 16.2.5][V16] | Known patterns of keys are masked (`app/core/logging.py:11-31`), and the exact key in use is removed from messages of providers (`app/llm/errors.py:140-159`) | Met |
+| L6 | Send logs to a separate system | [ASVS 16.4.3][V16] | Written to standard output, optionally as JSON | Not applicable: the choice of a log system is the operator's |
 
