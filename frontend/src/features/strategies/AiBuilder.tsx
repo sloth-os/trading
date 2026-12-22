@@ -12,7 +12,7 @@ import { Badge, Button, Callout, Card, Checkbox, CodeBlock, ErrorState, Field, S
 import { Markdown } from '@/ui/Markdown'
 
 import { quantKeys } from './api'
-import { specToText } from './spec'
+import { pathLabel, pathSegments, specToText } from './spec'
 import type { Issue, StrategySpec } from './types'
 
 const AI_STRATEGY_PATH = '/api/v1/ai/strategy'
@@ -286,7 +286,9 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
                 <ul className="flex flex-col gap-1 text-sm">
                   {draft.issues.map((issue, index) => (
                     <li key={index} className="text-fg">
-                      <Badge tone={issue.level === 'error' ? 'danger' : 'warning'}>{issue.level === 'error' ? 'Error' : 'Warning'}</Badge> <span className="font-mono text-xs text-muted">{issue.path}</span> {issue.message}
+                      <Badge tone={issue.level === 'error' ? 'danger' : 'warning'}>{issue.level === 'error' ? 'Error' : 'Warning'}</Badge>{' '}
+                      {pathSegments(issue.path).length > 0 ? <span className="font-mono text-xs text-muted">{pathLabel(issue.path)} </span> : null}
+                      {issue.message}
                     </li>
                   ))}
                 </ul>
