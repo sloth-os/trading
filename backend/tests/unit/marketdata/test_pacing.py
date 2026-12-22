@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 from datetime import UTC, datetime
 
 import pytest
@@ -267,3 +268,98 @@ async def test_unknown_groups_get_the_default_budget_and_reset_closes_circuits()
     with pytest.raises(ValueError):
         async with pacer.slot("unknown.example.test", "urgent"):
             pass
+
+
+async def test_a_slow_answer_does_not_save_up_a_burst() -> None:
+    """Requests that queue behind a slow one leave at the configured rate, not back to back."""
+    vt = VirtualTime(auto=False)
+    pacer = make_pacer(vt, GroupLimits(rate=0.5, burst=2))
+    slow = asyncio.Event()
+    sent: list[float] = []
+
+    async def request(gate: asyncio.Event | None = None) -> None:
+        async with pacer.slot(GROUP):
+            sent.append(vt.now)
+            if gate is not None:
+                await gate.wait()
+            pacer.record_success(GROUP)
+
+    first = asyncio.create_task(request(slow))
+    await settle()
+    others = [asyncio.create_task(request()) for _ in range(8)]
+    for _ in range(20):
+        vt.advance(1.0)
+        await settle()
+    assert len(sent) == 1  # one connection at a time
+    slow.set()
+    for _ in range(40):
+        await settle()
+        vt.advance(0.5)
+    await asyncio.gather(first, *others)
+    waited = sent[1:]
+    # A full bucket allows two requests at once, then one every two seconds.
+    assert waited[0] == waited[1] == 20.0
+    assert all(later - earlier >= 2.0 - 1e-6 for earlier, later in itertools.pairwise(waited[1:]))
+
+
+async def test_priority_holds_while_the_connection_is_busy() -> None:
+    vt = VirtualTime(auto=False)
+    pacer = make_pacer(vt, GroupLimits(rate=1.0, burst=5))
+    busy = asyncio.Event()
+    order: list[str] = []
+
+    async def request(name: str, priority: str, gate: asyncio.Event | None = None) -> None:
+        async with pacer.slot(GROUP, priority):
+            order.append(name)
+            if gate is not None:
+                await gate.wait()
+            pacer.record_success(GROUP)
+
+    tasks = [asyncio.create_task(request("slow", PRIORITY_POLLING, busy))]
+    await settle()
+    tasks.append(asyncio.create_task(request("polling", PRIORITY_POLLING)))
+    await settle()
+    tasks.append(asyncio.create_task(request("user", PRIORITY_INTERACTIVE)))
+    await settle()
+    busy.set()
+    await asyncio.gather(*tasks)
+    assert order == ["slow", "user", "polling"]
+
+
+async def test_a_flood_of_user_requests_does_not_starve_polling() -> None:
+    """Prices of open positions keep coming while somebody keeps the interactive queue full."""
+    vt = VirtualTime(auto=False)
+    pacer = make_pacer(vt, GroupLimits(rate=1.0, burst=1))
+    order: list[str] = []
+
+    async def request(priority: str) -> None:
+        async with pacer.slot(GROUP, priority):
+            order.append(priority)
+            pacer.record_success(GROUP)
+
+    flood = [asyncio.create_task(request(PRIORITY_INTERACTIVE)) for _ in range(40)]
+    await settle()
+    polls = [asyncio.create_task(request(PRIORITY_POLLING)) for _ in range(3)]
+    for _ in range(16):
+        vt.advance(1.0)
+        await settle()
+    assert order.count(PRIORITY_POLLING) == 3
+    assert order[:3] == [PRIORITY_INTERACTIVE] * 3
+    for _ in range(40):
+        vt.advance(1.0)
+        await settle()
+    await asyncio.gather(*flood, *polls)
+
+
+async def test_waiting_requests_are_refused_as_soon_as_the_circuit_opens() -> None:
+    vt = VirtualTime(auto=False)
+    pacer = make_pacer(vt, GroupLimits(rate=0.1, burst=1))
+    await call(pacer)
+    waiting = [asyncio.create_task(call(pacer)) for _ in range(5)]
+    await settle()
+    pacer.record_blocked(GROUP, "HTTP 403")
+    vt.advance(10.0)  # the time until the next token, not until the fifth one
+    await settle()
+    assert all(task.done() for task in waiting)
+    outcomes = await asyncio.gather(*waiting, return_exceptions=True)
+    assert all(isinstance(outcome, CircuitOpenError) for outcome in outcomes)

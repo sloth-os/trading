@@ -5,8 +5,10 @@ Every upstream host belongs to a *host group* (usually the host name). Per group
 * a token bucket (sustained rate and burst) shared by three priorities: ``interactive`` requests go
   before ``polling`` requests, which go before ``backfill`` requests; a backfill request additionally only
   takes a token while the bucket is at least half full, so bulk downloads never drain the budget of
-  user-facing work;
-* a concurrency limit (plus one global limit across all groups);
+  user-facing work. After three requests in a row that overtook one of a lower priority, the oldest of
+  those goes first, so a flood of user requests cannot stop the poller;
+* a concurrency limit (plus one global limit across all groups). A token is taken only when the request
+  can go out: requests that queue behind a slow answer do not leave as a burst afterwards;
 * a circuit breaker: rate limiting opens it at once (``Retry-After`` wins, otherwise an exponential
   cool-down), a block opens it for hours, repeated ordinary failures open it with an exponential
   cool-down. After the cool-down one probe request is admitted (*half-open*): success closes the
@@ -45,6 +47,8 @@ REASON_BLOCKED: Final = "blocked"
 REASON_FAILURES: Final = "failures"
 
 _PRIORITY_RANK: Final[Mapping[str, int]] = {PRIORITY_INTERACTIVE: 0, PRIORITY_POLLING: 1, PRIORITY_BACKFILL: 2}
+#: Requests that may overtake waiting ones of a lower priority before the oldest of those is served.
+_MAX_OVERTAKING: Final = 3
 _TOKEN_EPSILON: Final = 1e-9
 _MIN_WAIT_SECONDS: Final = 0.001
 _MAX_ERROR_TEXT: Final = 300
@@ -146,10 +150,11 @@ class _Group:
     limits: GroupLimits
     tokens: float
     refilled_at: float
-    semaphore: asyncio.Semaphore
-    #: Tickets ``(priority rank, arrival number)`` of requests waiting for a token.
+    #: Tickets ``(priority rank, arrival number)`` of requests waiting for their turn.
     waiters: list[tuple[int, int]] = field(default_factory=list)
-    #: Set whenever the head of the queue changes, then replaced.
+    #: Consecutive admissions that overtook a waiting request of a lower priority.
+    overtaking: int = 0
+    #: Set whenever a request leaves the queue or finishes, then replaced.
     turn: asyncio.Event = field(default_factory=asyncio.Event)
     in_flight: int = 0
     state: str = STATE_CLOSED
@@ -214,7 +219,6 @@ class Pacer:
                 limits=limits,
                 tokens=float(limits.burst),
                 refilled_at=self._monotonic(),
-                semaphore=asyncio.Semaphore(limits.concurrency),
             )
             self._groups[name] = group
         return group
@@ -225,24 +229,26 @@ class Pacer:
     async def slot(self, group: str, priority: str = PRIORITY_INTERACTIVE) -> AsyncIterator[None]:
         """Waits for a token and a concurrency slot of ``group``.
 
-        Raises :class:`CircuitOpenError` without waiting while the group's circuit is open. The caller
+        Raises :class:`CircuitOpenError` while the group's circuit is open. The caller
         reports the outcome of its request with one of the ``record_*`` methods before leaving the block.
         """
         if priority not in _PRIORITY_RANK:
             raise ValueError(f"unknown priority {priority!r}")
         state = self._group(group)
         self._check(state)
-        await self._take_token(state, priority)
-        async with state.semaphore, self._global:
-            probe = self._admit(state)
-            state.in_flight += 1
-            try:
-                yield
-            finally:
-                state.in_flight -= 1
-                if probe and state.state == STATE_HALF_OPEN:
-                    # The probe ended without a recorded outcome (cancelled): let the next request probe.
-                    state.probing = False
+        await self._take_turn(state, priority)
+        try:
+            async with self._global:
+                probe = self._admit(state)
+                try:
+                    yield
+                finally:
+                    if probe and state.state == STATE_HALF_OPEN:
+                        # The probe ended without a recorded outcome (cancelled): let the next request probe.
+                        state.probing = False
+        finally:
+            state.in_flight -= 1
+            self._wake(state)
 
     def check(self, group: str) -> None:
         """Raises :class:`CircuitOpenError` when a request to ``group`` would be refused right now."""
@@ -283,25 +289,47 @@ class Pacer:
         state.tokens = min(float(state.limits.burst), state.tokens + elapsed * state.limits.rate)
         state.refilled_at = now
 
-    async def _take_token(self, state: _Group, priority: str) -> None:
+    @staticmethod
+    def _head(state: _Group) -> tuple[int, int]:
+        """The waiting request whose turn it is."""
+        first = min(state.waiters)
+        if state.overtaking >= _MAX_OVERTAKING:
+            overtaken = [ticket for ticket in state.waiters if ticket[0] > first[0]]
+            if overtaken:
+                return min(overtaken, key=lambda ticket: ticket[1])
+        return first
+
+    @staticmethod
+    def _wake(state: _Group) -> None:
+        turn, state.turn = state.turn, asyncio.Event()
+        turn.set()
+
+    async def _take_turn(self, state: _Group, priority: str) -> None:
+        """Waits until the request may go out, then takes a token and a place in ``in_flight``.
+
+        Raises :class:`CircuitOpenError` when the circuit opens in the meantime.
+        """
         ticket = (_PRIORITY_RANK[priority], next(self._tickets))
         # A backfill request needs the bucket at least half full (and at least one whole token).
         needed = max(1.0, state.limits.burst / 2) if priority == PRIORITY_BACKFILL else 1.0
         state.waiters.append(ticket)
         try:
             while True:
-                if min(state.waiters) != ticket:
+                self._check(state)
+                if self._head(state) != ticket or state.in_flight >= state.limits.concurrency:
                     await state.turn.wait()
                     continue
                 self._refill(state)
                 if state.tokens + _TOKEN_EPSILON >= needed:
                     state.tokens = max(0.0, state.tokens - 1.0)
+                    state.in_flight += 1
+                    overtook = ticket == min(state.waiters) and any(other[0] > ticket[0] for other in state.waiters)
+                    state.overtaking = state.overtaking + 1 if overtook else 0
                     return
                 await self._sleep(max(_MIN_WAIT_SECONDS, (needed - state.tokens) / state.limits.rate))
         finally:
             state.waiters.remove(ticket)
-            turn, state.turn = state.turn, asyncio.Event()
-            turn.set()
+            self._wake(state)
 
     # ------------------------------------------------------------------ outcomes
 
