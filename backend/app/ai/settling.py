@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Coroutine
-from typing import Any
+from collections.abc import Awaitable
 
 __all__ = ["uninterrupted"]
 
 log = logging.getLogger(__name__)
 
 
-async def uninterrupted[T](work: Coroutine[Any, Any, T]) -> T:
+async def uninterrupted[T](work: Awaitable[T]) -> T:
     """Run ``work`` to its end and return its result.
 
     A cancellation of the calling task (a closed connection, a stop request, shutdown) does not reach

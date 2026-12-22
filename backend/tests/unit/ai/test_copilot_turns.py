@@ -9,7 +9,15 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from app.ai.copilot import ChatService, ThreadContext, ThreadCreate, ThreadUpdate, history_messages, visible_text
+from app.ai.copilot import (
+    ChatService,
+    ChatTurn,
+    ThreadContext,
+    ThreadCreate,
+    ThreadUpdate,
+    history_messages,
+    visible_text,
+)
 from app.ai.providers import ProviderUpdate
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound
@@ -164,6 +172,45 @@ async def test_history_is_well_formed_after_cancellation(env: Env) -> None:
     assert names(events)[-1] == "message.end"
     assert_well_formed(env.factory.requests[-1].messages)
     assert len(env.factory.requests[-1].messages) == 5
+
+
+@pytest.mark.parametrize("stage", ["message.start", "text.delta"])
+async def test_a_turn_cancelled_again_and_again_closes_before_the_next_one(
+    env: Env, stage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dropped connection cancels its task repeatedly until it ends. The thread stays busy until the turn
+    is closed in the database, so the next message cannot slip in between."""
+    thread_id, _account_id = await _thread(env)
+    append = ChatTurn._append
+
+    async def slow_append(self: ChatTurn, rows: Any, **options: Any) -> list[int]:
+        if not options:
+            await asyncio.sleep(0.05)  # the closing write
+        ids = await append(self, rows, **options)
+        await asyncio.sleep(0.05)
+        return ids
+
+    monkeypatch.setattr(ChatTurn, "_append", slow_append)
+    env.script(ScriptStep(text="A long answer. " * 20_000))
+    turn = await env.chat.begin_turn(env.h.alice, thread_id, "Tell me a story.")
+    reached = asyncio.Event()
+
+    def watch(event: Event) -> None:
+        if event.kind == stage:
+            reached.set()
+
+    task = asyncio.create_task(turn.run(watch))
+    if stage == "message.start":
+        await asyncio.sleep(0.03)  # inside the write of the user's message
+    else:
+        await reached.wait()
+    while not task.done():
+        task.cancel()
+        await asyncio.sleep(0.005)
+    assert (await _roles(env, thread_id)) == [("user", ""), ("assistant", "canceled")]
+    await _say(env, thread_id, "Go on.", "Once upon a time.")
+    assert (await _roles(env, thread_id))[2:] == [("user", ""), ("assistant", "end_turn")]
+    assert_well_formed(env.factory.requests[-1].messages)
 
 
 async def test_history_is_well_formed_after_a_tool_error_and_a_provider_error(env: Env) -> None:

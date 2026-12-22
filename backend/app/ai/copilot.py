@@ -37,6 +37,7 @@ from app.ai.prompts import copilot_system_prompt, feature_line
 from app.ai.prompts.assistant import COPILOT_FEATURE, VERSION
 from app.ai.proposals import ProposalService, proposal_payload
 from app.ai.service import LLMService, ModelCall
+from app.ai.settling import uninterrupted
 from app.ai.tools.base import ToolDef
 from app.ai.tools.registry import ToolExecutor, tools_for
 from app.core.clock import iso_z, utcnow
@@ -644,12 +645,12 @@ class ChatTurn:
     async def _close(self, result: LoopResult | None, end_reason: str, error: str = "") -> int | None:
         """Store the turn's messages and its closing assistant row, exactly once: a second call (for
         example from the cancellation handler while the first write is in flight) waits for the first.
-        The write is shielded, so cancelling the turn cannot tear it."""
+        Cancelling the turn, even repeatedly, neither tears the write nor lets the turn end before it."""
         if not self._user_row_stored:
             return None
         if self._closing is None:
             self._closing = asyncio.ensure_future(self._write_closing(result, end_reason, error))
-        return await asyncio.shield(self._closing)
+        return await uninterrupted(self._closing)
 
     # ------------------------------------------------------------------ compaction
 
@@ -739,8 +740,13 @@ class ChatTurn:
     async def _run(self, emit: EventSink) -> None:
         service = self._service
         user_parts = [_text_part(self._context_block(), context=True), _text_part(self._text)]
-        ids = await self._append([{"role": "user", "parts": user_parts}], user_turn=True)
-        self._user_row_stored = True
+
+        async def open_turn() -> list[int]:
+            stored = await self._append([{"role": "user", "parts": user_parts}], user_turn=True)
+            self._user_row_stored = True
+            return stored
+
+        ids = await uninterrupted(open_turn())
         emit(
             Event(
                 "message.start",
