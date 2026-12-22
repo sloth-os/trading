@@ -6,6 +6,7 @@ import importlib.util
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -148,10 +149,16 @@ def test_forwarded_addresses_are_honoured_only_from_trusted_proxies() -> None:
     assert client_address(spoofed, proxied) == "203.0.113.9"
     # On a dual-stack socket an IPv4 proxy has an IPv4-mapped address.
     assert client_address(_request("::ffff:10.1.2.3", "203.0.113.9"), proxied) == "203.0.113.9"
+    for entry in ("::ffff:10.1.2.3", "::ffff:10.0.0.0/104"):  # and may be configured in that form
+        mapped = Settings(_env_file=None, env="test", trusted_proxies=[entry])
+        assert client_address(_request("::ffff:10.1.2.3", "203.0.113.9"), mapped) == "203.0.113.9"
+        assert client_address(_request("10.1.2.3", "203.0.113.9"), mapped) == "203.0.113.9"
 
 
-async def test_one_ipv6_network_shares_the_sign_in_limit(app: FastAPI) -> None:
+async def test_one_ipv6_network_shares_the_sign_in_limit(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
     """A subscriber can take a new address of its /64 for every request."""
+    # The clock stands still: on a busy machine the limit would refill during the test.
+    monkeypatch.setattr("app.core.ratelimit.time", SimpleNamespace(monotonic=lambda: 0.0))
     statuses = []
     for n in range(40):
         transport = httpx2.ASGITransport(app=app, client=(f"2001:db8:1:2::{n:x}", 5000))

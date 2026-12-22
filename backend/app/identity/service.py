@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Final, Literal
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -183,6 +183,8 @@ class IdentityService:
             async with self._db.write_session() as session:
                 row = await session.get(User, user.id, with_for_update=True)
                 if row is not None:
+                    # Locked meanwhile: a wrong guess gets the answer a right one would get.
+                    self._check_not_locked(row)
                     row.failed_logins += 1
                     if row.failed_logins >= settings.login_max_failures:
                         row.failed_logins = 0
@@ -436,25 +438,31 @@ class IdentityService:
         if not matches:
             raise _invalid_credentials()
         async with self._db.write_session() as session:
-            row = await self._require_user(session, user_id)
+            # The administrators too: two of them who leave at the same time must not both count the other.
+            others = await self._lock_users(session, or_(User.id == user_id, User.role == "admin"))
+            row = others.pop(user_id, None)
+            if row is None:
+                raise NotFound("User not found.")
             if row.password_hash != user.password_hash:  # changed meanwhile
                 raise _invalid_credentials()
             if row.role == "admin":
-                others = await session.scalar(
-                    select(func.count())
-                    .select_from(User)
-                    .where(User.role == "admin", User.status == "active", User.id != user_id)
-                )
-                if not others:
+                if not any(other.role == "admin" and other.status == "active" for other in others.values()):
                     raise Conflict("The only administrator cannot delete their account.", code="last_admin")
             await session.delete(row)
             self._audit(session, "user.delete", None, target_type="user", target_id=str(user_id))
 
     async def _require_user(self, session: AsyncSession, user_id: int) -> User:
-        user = await session.get(User, user_id)
+        """The user's row, locked for the rest of the transaction (SQLite has one writer at a time anyway)."""
+        user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("User not found.")
         return user
+
+    @staticmethod
+    async def _lock_users(session: AsyncSession, condition: ColumnElement[bool]) -> dict[int, User]:
+        """Several users by id, locked in ascending order so that two transactions never wait for each other."""
+        rows = await session.scalars(select(User).where(condition).order_by(User.id).with_for_update())
+        return {row.id: row for row in rows}
 
     # --- sessions -------------------------------------------------------------------------------
 
@@ -536,6 +544,7 @@ class IdentityService:
         secret = new_token(API_TOKEN_PREFIX)
         now = utcnow()
         async with self._db.write_session() as session:
+            await self._require_user(session, user_id)  # locked: parallel requests count each other's tokens
             count = await session.scalar(
                 select(func.count())
                 .select_from(ApiToken)
@@ -650,10 +659,12 @@ class IdentityService:
         """
         provided = changes.model_fields_set
         async with self._db.write_session() as session:
-            acting = await session.get(User, admin_id, with_for_update=True)
+            users = await self._lock_users(session, User.id.in_({admin_id, user_id}))
+            acting, user = users.get(admin_id), users.get(user_id)
             if acting is None or acting.role != "admin" or acting.status != "active":
                 raise Forbidden("Administrator rights are required.")
-            user = await self._require_user(session, user_id)
+            if user is None:
+                raise NotFound("User not found.")
             if user_id == admin_id and (
                 (changes.role is not None and changes.role != user.role)
                 or (changes.status is not None and changes.status != user.status)

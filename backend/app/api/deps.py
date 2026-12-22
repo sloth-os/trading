@@ -104,12 +104,16 @@ Context = Annotated[AppContext, Depends(get_context)]
 
 @lru_cache(maxsize=8)
 def _trusted_networks(entries: tuple[str, ...]) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
-    networks = []
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
     for entry in entries:
         try:
-            networks.append(ipaddress.ip_network(entry, strict=False))
+            network = ipaddress.ip_network(entry, strict=False)
         except ValueError:
             continue
+        mapped = network.network_address.ipv4_mapped if isinstance(network, ipaddress.IPv6Network) else None
+        if mapped is not None and network.prefixlen >= 96:  # like _parse_ip: ::ffff:10.0.0.1 is 10.0.0.1
+            network = ipaddress.ip_network((mapped, network.prefixlen - 96))
+        networks.append(network)
     return tuple(networks)
 
 

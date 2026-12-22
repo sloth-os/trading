@@ -13,7 +13,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, PlainSerializer, WithJsonSchema
+from pydantic import AfterValidator, BaseModel, ConfigDict, PlainSerializer, WithJsonSchema, model_validator
 
 from app.core.clock import ensure_utc, iso_z
 from app.core.money import to_text
@@ -55,9 +55,28 @@ UtcDateTime = Annotated[
 
 
 class RequestModel(BaseModel):
-    """Base of request bodies: unknown fields are an error, strings are not coerced from numbers."""
+    """Base of request bodies: unknown fields are an error, strings are not coerced from numbers, and all
+    text is valid Unicode."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _valid_unicode(cls, data: Any) -> Any:
+        """JSON can spell half of a surrogate pair (``"\\ud800"``). Pydantic accepts it in plain strings and
+        free-form objects; once stored, no answer that contains it could be sent any more."""
+        pending = [data]
+        while pending:
+            value = pending.pop()
+            if isinstance(value, str):
+                if not value.isascii() and any("\ud800" <= char <= "\udfff" for char in value):
+                    raise ValueError("the text is not valid Unicode")
+            elif isinstance(value, dict):
+                pending.extend(value)
+                pending.extend(value.values())
+            elif isinstance(value, list):
+                pending.extend(value)
+        return data
 
 
 class ApiModel(BaseModel):

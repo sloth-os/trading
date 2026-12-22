@@ -52,8 +52,11 @@ def _reject_unrepresentable_numbers(engine: AsyncEngine) -> None:
 
     @event.listens_for(engine.sync_engine, "handle_error")
     def _on_error(context: ExceptionContext) -> None:
-        if isinstance(context.original_exception, OverflowError):
-            raise ValidationFailed("A number in the request is out of range.", code="number_out_of_range")
+        cause: BaseException | None = context.original_exception
+        while cause is not None:  # asyncpg wraps the overflow in an error of its own
+            if isinstance(cause, OverflowError):
+                raise ValidationFailed("A number in the request is out of range.", code="number_out_of_range")
+            cause = cause.__cause__
 
 
 class Database:

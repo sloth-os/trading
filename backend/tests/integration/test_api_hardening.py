@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
@@ -26,6 +27,7 @@ from app.db.models import AuthSession, Job, User
 from app.jobs.runner import JobContext
 from app.main import create_app
 from tests.conftest import API, BASE_URL, PASSWORD, ApiClient
+from tests.integration.api_quant.quant_support import ALWAYS_LONG, BACKTEST_CONFIG
 from tests.integration.test_stream import Stream
 
 ClientFactory = Callable[..., Awaitable[ApiClient]]
@@ -96,11 +98,13 @@ async def test_a_sign_in_that_overlaps_a_password_change_gets_no_session(
     assert (await client.login("alice", NEW_PASSWORD)).status_code == 200
 
 
+@pytest.mark.parametrize("password", [PASSWORD, "wrong-horse-battery"])
 async def test_a_sign_in_that_overlaps_a_lock_is_refused(
-    user_client: ApiClient, client: ApiClient, context: AppContext, monkeypatch: pytest.MonkeyPatch
+    user_client: ApiClient, client: ApiClient, context: AppContext, monkeypatch: pytest.MonkeyPatch, password: str
 ) -> None:
+    """The right password and a wrong one get the same answer: parallel guesses learn nothing after the lock."""
     paused = PausedVerification(context, monkeypatch)
-    guess = asyncio.create_task(client.login("alice"))
+    guess = asyncio.create_task(client.login("alice", password))
     await asyncio.wait_for(paused.verified.wait(), 5)
     async with context.db.write_session() as session:
         await session.execute(
@@ -328,6 +332,26 @@ async def test_preferences_that_cannot_be_sent_back_are_refused(user_client: Api
         assert (await user_client.login("alice")).status_code == 200
     else:
         assert (await user_client.get(f"{API}/auth/me")).status_code == 200
+
+
+async def test_text_that_cannot_be_sent_back_is_refused_everywhere(
+    user_client: ApiClient, other_client: ApiClient
+) -> None:
+    """Stored in the tags of a published strategy, it would break the gallery for every user."""
+    lone = "\ud800"  # json.dumps writes it as an escape, which is valid JSON
+    for path, body in (
+        ("/strategies", {"spec": ALWAYS_LONG, "visibility": "public", "tags": [lone]}),
+        ("/backtests", {"spec": ALWAYS_LONG, "config": {**BACKTEST_CONFIG, "settings": {lone: 1}}}),
+        ("/auth/register", {"username": "carol", "password": PASSWORD, "email": f"{lone}@example.com"}),
+    ):
+        refused = await user_client.post(
+            f"{API}{path}", content=json.dumps(body), headers={"Content-Type": "application/json"}
+        )
+        assert refused.status_code == 422, (path, refused.text)
+        assert refused.json()["error"]["code"] == "validation_failed", path
+    assert (await other_client.get(f"{API}/strategies/public")).json()["items"] == []
+    paired = await user_client.post(f"{API}/watchlists", json={"name": "Rockets \U0001f680", "symbols": []})
+    assert paired.status_code == 201 and paired.json()["name"] == "Rockets \U0001f680"
 
 
 async def test_cursors_and_filters_beyond_the_database_range_are_client_errors(admin_client: ApiClient) -> None:
