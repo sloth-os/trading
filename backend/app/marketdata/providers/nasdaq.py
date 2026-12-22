@@ -31,6 +31,7 @@ from app.marketdata.providers.base import (
     NoDataError,
     SchemaChangedError,
     SymbolNotSupportedError,
+    UnknownBatchSymbolError,
 )
 from app.marketdata.providers.common import (
     NEW_YORK,
@@ -685,7 +686,7 @@ class NasdaqProvider(BaseProvider):
 
         Instruments the adapter cannot map are left out. When the vendor rejects the request because of
         an unknown symbol, that is reported as :class:`SymbolNotSupportedError` for a single instrument
-        and as :class:`NoDataError` for a batch, where the culprit cannot be told.
+        and as :class:`UnknownBatchSymbolError` for a batch, where the culprit cannot be told.
         """
         wanted: dict[str, str] = {}
         pairs: list[tuple[str, str]] = []
@@ -704,7 +705,9 @@ class NasdaqProvider(BaseProvider):
         except SymbolNotSupportedError as exc:
             if len(pairs) == 1:
                 raise
-            raise NoDataError("watchlist: the batch holds a symbol the vendor does not know", provider=NAME) from exc
+            raise UnknownBatchSymbolError(
+                "watchlist: the batch holds a symbol the vendor does not know", provider=NAME
+            ) from exc
         return parse_watchlist(data, wanted, self._clock())
 
     # ------------------------------------------------------------------ bars

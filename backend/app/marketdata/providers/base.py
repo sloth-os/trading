@@ -79,6 +79,10 @@ class NoDataError(ProviderError):
     """Valid symbol but an empty answer for this particular request."""
 
 
+class UnknownBatchSymbolError(NoDataError):
+    """A batch was rejected because of an unknown symbol in it, and the source does not say which."""
+
+
 class SchemaChangedError(ProviderError):
     """The response no longer has the expected shape."""
 
