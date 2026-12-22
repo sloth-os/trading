@@ -39,6 +39,9 @@ it('names the world of the analysis when another one is selected, and writes tim
 it('says that the world is gone', async () => {
   open([LIVE])
   expect(await screen.findAllByText('A deleted world')).not.toHaveLength(0)
+  // Only replays can be deleted: their simulated times stay marked as such.
+  const asOf = screen.getByText(/later prices are not part of this report/)
+  expect(within(asOf).getByText('sim')).toBeInTheDocument()
 })
 
 it('puts the nearest level first', () => {

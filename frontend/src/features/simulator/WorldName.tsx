@@ -13,7 +13,11 @@ export function useWorldNames() {
       if (world) return world.kind === 'live' ? 'Live market' : world.name
       return worlds.isPending ? '…' : 'A deleted world'
     },
-    isReplay: (id: number | undefined): boolean => find(id)?.kind === 'replay',
+    /** Also for a world that is gone: only replays can be deleted, and their times stay simulated ones. */
+    isReplay: (id: number | undefined): boolean => {
+      const world = find(id)
+      return world ? world.kind === 'replay' : id !== undefined && worlds.data !== undefined
+    },
   }
 }
 
