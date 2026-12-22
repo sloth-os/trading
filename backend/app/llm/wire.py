@@ -27,12 +27,12 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, Protocol
 
 import httpx2
 
-from app.llm.accumulators import RAW_REASON_MISSING, RAW_REASON_TRUNCATED, ProviderStreamError
+from app.llm.accumulators import RAW_REASON_MISSING, RAW_REASON_TRUNCATED, ProviderStreamError, estimate_usage
 from app.llm.capabilities import Capabilities, capabilities_for, pack_layers
 from app.llm.errors import ProviderError, Redactor, error_from_body, map_exception, offending_param, protocol_error
 from app.llm.retry import INTERACTIVE, RetryPolicy
@@ -111,6 +111,10 @@ class StreamAccumulator(Protocol):
     def feed_body(self, body: Mapping[str, Any]) -> list[StreamEvent]: ...
 
     def finish(self) -> list[StreamEvent]: ...
+
+    def reported_usage(self) -> Usage | None:
+        """What the server has reported so far."""
+        ...
 
 
 @dataclass(slots=True)
@@ -290,6 +294,7 @@ class WireClient[A: StreamAccumulator](ABC):
         self._redactor = Redactor(endpoint.api_key)
         self._base_capabilities = capabilities_for(endpoint)
         self._learned: dict[str, Any] = {}
+        self._unfinished = Usage()
         own = endpoint.params.get("timeout_s")
         if isinstance(own, (int, float)) and not isinstance(own, bool) and own > 0:
             deadline_seconds = min(deadline_seconds, float(own))
@@ -311,6 +316,10 @@ class WireClient[A: StreamAccumulator](ABC):
     def learned_capabilities(self) -> dict[str, Any]:
         learned: dict[str, Any] = pack_layers(learned=self._learned).get("learned", {})
         return learned
+
+    def unfinished_usage(self) -> Usage:
+        """Tokens spent on answers that never became a result: cancelled, broken or repeated requests."""
+        return self._unfinished
 
     def stream(self, request: LLMRequest) -> AsyncIterator[StreamEvent]:
         return self._run(request, _CallState(), buffered=False)
@@ -519,6 +528,8 @@ class WireClient[A: StreamAccumulator](ABC):
         self, plan: RequestPlan, capabilities: Capabilities, state: _CallState, deadline: float
     ) -> AsyncGenerator[StreamEvent]:
         accumulator = self._accumulator(plan, capabilities)
+        output_chars = 0
+        finished = interrupted = False
         try:
             if plan.stream:
                 stream = await self._within(deadline, self._create(plan))
@@ -530,6 +541,7 @@ class WireClient[A: StreamAccumulator](ABC):
                         except StopAsyncIteration:
                             break
                         for event in accumulator.feed(item.to_dict(warnings=False)):
+                            output_chars += len(event.text)
                             yield event
                 finally:
                     await stream.close()
@@ -540,18 +552,33 @@ class WireClient[A: StreamAccumulator](ABC):
                 for event in accumulator.feed_body(response.to_dict(warnings=False)):
                     yield event
             tail = accumulator.finish()
-        except LLMError:
+            stop = tail[-1]
+            if stop.reason is StopReason.ERROR:
+                raise self._stop_error(stop.raw_reason)
+            state.turn = self._turn(accumulator)
+            for event in tail:
+                yield event
+            finished = True
+        except LLMError as exc:
+            interrupted = exc.kind is LLMErrorKind.TIMEOUT
             raise
         except ProviderStreamError as exc:
             raise error_from_body(exc.body, redactor=self._redactor, host=self._host, in_stream=plan.stream) from exc
         except Exception as exc:
             raise self._map(exc) from exc
-        stop = tail[-1]
-        if stop.reason is StopReason.ERROR:
-            raise self._stop_error(stop.raw_reason)
-        state.turn = self._turn(accumulator)
-        for event in tail:
-            yield event
+        except BaseException:  # cancelled, or the consumer stopped reading
+            interrupted = True
+            raise
+        finally:
+            # The provider charges for the work it has done. An error before the first event did none; an
+            # interrupted request has at least been read.
+            if not finished and (interrupted or accumulator.received > 0):
+                spent = estimate_usage(plan.prompt_chars, output_chars)
+                reported = accumulator.reported_usage()
+                if reported is not None:
+                    output = max(reported.output_tokens, spent.output_tokens)
+                    spent = replace(reported, output_tokens=output, estimated=True)
+                self._unfinished += spent
 
     async def _within[T](self, deadline: float, awaitable: Coroutine[Any, Any, T]) -> T:
         """Await ``awaitable`` but not past the call's deadline."""

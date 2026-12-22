@@ -435,6 +435,10 @@ class LLMClient(Protocol):
         """Model ids offered by the endpoint; empty when the endpoint cannot list them."""
         ...
 
+    def unfinished_usage(self) -> Usage:
+        """Tokens spent through this client on requests that ended without a result."""
+        ...
+
     def learned_capabilities(self) -> dict[str, Any]:
         """Capability flags learned during calls on this client (for the caller to persist)."""
         ...

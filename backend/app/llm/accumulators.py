@@ -398,10 +398,13 @@ class OpenAIStreamAccumulator:
                 reason = StopReason.END
         output_chars = len(self._content) + sum(len(text) for text in self._reasoning.values())
         output_chars += sum(len(slot.arguments) + len(slot.name) for slot in calls)
-        usage = self._usage or estimate_usage(self._prompt_chars, output_chars)
+        usage = self.reported_usage() or estimate_usage(self._prompt_chars, output_chars)
         events.append(StreamEvent("usage", usage=usage))
         events.append(StreamEvent("stop", reason=reason, raw_reason=raw or RAW_REASON_MISSING))
         return events
+
+    def reported_usage(self) -> Usage | None:
+        return self._usage
 
     def native_message(self) -> dict[str, Any]:
         """The assistant message as the endpoint should see it again (content with any think tags,
@@ -614,10 +617,13 @@ class AnthropicStreamAccumulator:
             if reason in (StopReason.END, StopReason.TOOL_USE):
                 reason = StopReason.TOOL_USE if has_tools else StopReason.END
         output_chars = sum(len(json.dumps(block, ensure_ascii=False, default=str)) for block in blocks)
-        usage = usage_from_anthropic(self._usage) or estimate_usage(self._prompt_chars, output_chars)
+        usage = self.reported_usage() or estimate_usage(self._prompt_chars, output_chars)
         events.append(StreamEvent("usage", usage=usage))
         events.append(StreamEvent("stop", reason=reason, raw_reason=raw))
         return events
+
+    def reported_usage(self) -> Usage | None:
+        return usage_from_anthropic(self._usage)
 
     def native_content(self) -> list[dict[str, Any]]:
         """The content blocks exactly as received (thinking and unknown blocks included)."""

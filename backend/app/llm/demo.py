@@ -714,6 +714,9 @@ class _LocalClient:
     async def list_models(self) -> list[str]:
         return [self.endpoint.model or DEMO_MODEL]
 
+    def unfinished_usage(self) -> Usage:
+        return Usage()  # answers are computed in this process, nobody charges for them
+
 
 _DEMO_CAPABILITIES = Capabilities(
     stream_usage="implicit",

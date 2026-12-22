@@ -126,7 +126,7 @@ class LLMService:
 
     # ------------------------------------------------------------------ plumbing
 
-    def _rows(self, call: ModelCall, ledger: _Ledger) -> list[UsageRecord]:
+    def _rows(self, call: ModelCall, ledger: _Ledger, unfinished: Usage) -> list[UsageRecord]:
         provider = call.provider
 
         def row(usage: Usage, model: str, duration_ms: int, status: UsageStatus, code: str = "") -> UsageRecord:
@@ -159,7 +159,10 @@ class LLMService:
             if ledger.failure_is_verdict and rows:
                 rows[-1] = dataclasses.replace(rows[-1], status=status, error_code=code)
             else:
-                rows.append(row(Usage(), provider.model, 0, status, code))
+                rows.append(row(unfinished, provider.model, 0, status, code))
+                return rows
+        if unfinished.total:  # attempts that were repeated, or a request given up without an error
+            rows.append(row(unfinished, provider.model, 0, "error", "incomplete"))
         return rows
 
     @contextlib.asynccontextmanager
@@ -187,10 +190,11 @@ class LLMService:
                 for result in ledger.results:
                     call.usage = call.usage + result.usage
                     call.served_model = result.fallback_model or result.model or call.served_model
+                call.usage = call.usage + client.unfinished_usage()
                 await asyncio.shield(self._settle(call, client, ledger))
 
     async def _settle(self, call: ModelCall, client: LLMClient, ledger: _Ledger) -> None:
-        await self.meter.record(self._rows(call, ledger))
+        await self.meter.record(self._rows(call, ledger, client.unfinished_usage()))
         await self.providers.record_learned(call.provider.provider_id, client.learned_capabilities())
 
     # ------------------------------------------------------------------ flows
