@@ -471,6 +471,10 @@ class AccountService:
             effects = Effects()
             signed = amount if kind == "deposit" else -amount
             book.adjust_cash(state, signed, kind, context.world.now, effects, memo[:_MEMO_MAX])
+            if state.margin_call_since_ts is not None:  # a deposit may end the margin call at once
+                book.evaluate_margin(
+                    state, loaded.instruments, context.marks, context.world.now, effects, liquidate=False
+                )
             persisted = await persist(session, loaded, effects)
         await announce(deps, persisted)
         return persisted

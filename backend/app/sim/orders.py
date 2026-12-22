@@ -419,6 +419,15 @@ class OrderService:
         return order if order is not None and order.is_open else None
 
     @staticmethod
+    def _check_owner_may_change(order: EngineOrder) -> None:
+        if book.is_liquidation(order):
+            raise Conflict(
+                "This order ends a margin call and cannot be changed or cancelled. "
+                "Deposit cash or close positions to restore the margin.",
+                code="liquidation_order",
+            )
+
+    @staticmethod
     async def _not_open(session: AsyncSession, account_id: int, order_id: int) -> Exception:
         row = await session.get(OrderRow, order_id)
         if row is None or row.account_id != account_id:
@@ -487,6 +496,7 @@ class OrderService:
             order = self._open_order(loaded, order_id)
             if order is None:
                 raise await self._not_open(session, account_id, order_id)
+            self._check_owner_may_change(order)
             request = self._replacement_request(order, changes)
             view = context.world
             if order.status is OrderStatus.HELD:
@@ -561,15 +571,19 @@ class OrderService:
         deps = self._deps
         async with mutation(deps, user_id, account_id) as context, deps.db.write_session() as session:
             loaded = await load_state(session, account_id, user_id=user_id)
-            effects = Effects()
-            if not book.cancel_order(loaded.state, order_id, context.world.now, effects):
+            order = self._open_order(loaded, order_id)
+            if order is None:
                 raise await self._not_open(session, account_id, order_id)
+            self._check_owner_may_change(order)
+            effects = Effects()
+            book.cancel_order(loaded.state, order_id, context.world.now, effects)
             persisted = await persist(session, loaded, effects)
         await announce(deps, persisted)
         return next(row for row in persisted.orders if row.id == order_id)
 
     async def cancel_all(self, user_id: int, account_id: int, *, symbol: str | None = None) -> int:
-        """Cancel every open order of the account (optionally of one symbol). Returns the count."""
+        """Cancel every open order of the account (optionally of one symbol) except forced liquidations.
+        Returns the count."""
         deps = self._deps
         async with mutation(deps, user_id, account_id) as context:
             if symbol is not None:
@@ -577,7 +591,7 @@ class OrderService:
             async with deps.db.write_session() as session:
                 loaded = await load_state(session, account_id, user_id=user_id)
                 effects = Effects()
-                book.cancel_all(loaded.state, context.world.now, effects, symbol=symbol)
+                book.cancel_all(loaded.state, context.world.now, effects, symbol=symbol, keep_liquidation=True)
                 persisted = await persist(session, loaded, effects)
         await announce(deps, persisted)
         return len(persisted.orders)

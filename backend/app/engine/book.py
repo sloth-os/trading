@@ -469,16 +469,30 @@ def _cancel(
                 )
 
 
+def is_liquidation(order: Order) -> bool:
+    """Whether the system placed the order to end a margin call (see :func:`evaluate_margin`)."""
+    return bool(order.meta.get("liquidation"))
+
+
 def cancel_all(
-    state: AccountState, ts: datetime, effects: Effects, reason: str = "user", symbol: str | None = None
+    state: AccountState,
+    ts: datetime,
+    effects: Effects,
+    reason: str = "user",
+    symbol: str | None = None,
+    *,
+    keep_liquidation: bool = False,
 ) -> int:
+    def selected(order: Order) -> bool:
+        return (symbol is None or order.symbol == symbol) and not (keep_liquidation and is_liquidation(order))
+
     count = 0
     for order in list(state.orders.values()):
-        if order.is_open and order.parent_order_id is None and (symbol is None or order.symbol == symbol):
+        if order.is_open and order.parent_order_id is None and selected(order):
             _cancel(state, order, ts, effects, reason)
             count += 1
     for order in list(state.orders.values()):  # activated legs whose parent is already closed
-        if order.is_working and (symbol is None or order.symbol == symbol):
+        if order.is_working and selected(order):
             _cancel(state, order, ts, effects, reason)
             count += 1
     return count
@@ -1108,6 +1122,9 @@ def evaluate_margin(
         if state.margin_call_since_ts is not None:
             state.margin_call_since_ts = None
             effects.account_changed = True
+        for order in list(state.orders.values()):  # the deficit is gone: nothing more has to be sold
+            if order.is_working and is_liquidation(order):
+                _cancel(state, order, ts, effects, "margin_restored")
         return val
     if state.margin_call_since_ts is None:
         state.margin_call_since_ts = ts
@@ -1119,7 +1136,7 @@ def evaluate_margin(
     if not liquidate:
         return val
     # An order that is still waiting (a halted instrument) does not hold up the sale of the other positions.
-    in_flight = {o.symbol for o in state.orders.values() if o.is_working and o.meta.get("liquidation")}
+    in_flight = {o.symbol for o in state.orders.values() if o.is_working and is_liquidation(o)}
     if state.positions.keys() <= in_flight:
         return val
 

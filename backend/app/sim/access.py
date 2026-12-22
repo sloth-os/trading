@@ -14,6 +14,7 @@ reading prices and committing.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -131,6 +132,12 @@ async def mutation(
         if prepare is not None:
             await prepare(context)
         async with deps.guard.account(account_id):
+            if context.world.is_live:
+                # Time has passed since the context was read: a quote fetched meanwhile was observed before
+                # this mutation and must not count as newer than it.
+                now = deps.clock()
+                last_session = context.market.calendar.last_completed_session(now)
+                context.world = dataclasses.replace(context.world, now=now, last_session=last_session)
             yield context
 
 
