@@ -81,15 +81,17 @@ export async function run(h) {
     const analysis = await user.call('POST', '/ai/analyses', { symbol: SYMBOL, world_id: world.id })
     const agent = await user.call('POST', '/agents', { name: 'Momentum agent', account_id: agents.id, instructions: 'Follow the momentum.', config: { universe: { symbols: [SYMBOL, OTHER_SYMBOL] } } })
     const started = await user.call('POST', `/agents/${agent.id}/run`)
+    const trial = await user.call('POST', `/agents/${agent.id}/trials`, { market: 'generated', symbols: [SYMBOL, OTHER_SYMBOL], sessions: 4, decide_every: 2, repetitions: 2, strategy_id: strategy.id })
     const thread = await user.call('POST', '/chat/threads', { title: 'A conversation about nothing in particular' })
     for (const path of [`/backtests/${backtest.id}`, `/optimizations/${search.id}`, `/optimizations/${windows.id}`]) checkEqual((await finished(path)).status, 'done', `status of ${path}`)
     await finished(`/ai/analyses/${analysis.id}`)
+    checkEqual((await finished(`/agent-trials/${trial.id}`)).status, 'done', 'status of the trial')
     const [run] = await until(async () => {
       const runs = await user.list(`/agents/${agent.id}/runs`)
       return runs.length > 0 && runs[0].status !== 'running' ? runs : null
     }, `the agent run ${JSON.stringify(started)} to finish`)
     await user.stepWorld(world.id, 1)
-    Object.assign(ids, { game: game.id, strategy: strategy.id, backtest: backtest.id, search: search.id, windows: windows.id, bot: bot.id, analysis: analysis.id, agent: agent.id, run: run.id, thread: thread.id })
+    Object.assign(ids, { game: game.id, strategy: strategy.id, backtest: backtest.id, search: search.id, windows: windows.id, bot: bot.id, analysis: analysis.id, agent: agent.id, run: run.id, trial: trial.id, thread: thread.id })
 
     await user.goto('/')
     for (const [kind, name] of [['World', WORLD], ['Account', ACCOUNT]]) {
@@ -119,7 +121,7 @@ export async function run(h) {
     ]),
   )
   await h.step('copilot, analyst and agents', () =>
-    checkPages(['/ai/copilot', `/ai/copilot/${ids.thread}`, '/ai/proposals', '/ai/analyst', `/ai/analyst/${ids.analysis}`, '/ai/agents', '/ai/agents/new', `/ai/agents/${ids.agent}`, `/ai/agents/${ids.agent}/runs/${ids.run}`]),
+    checkPages(['/ai/copilot', `/ai/copilot/${ids.thread}`, '/ai/proposals', '/ai/analyst', `/ai/analyst/${ids.analysis}`, '/ai/agents', '/ai/agents/new', `/ai/agents/${ids.agent}`, `/ai/agents/${ids.agent}/runs/${ids.run}`, `/ai/agents/${ids.agent}/trials/new`, '/ai/agents/trials', `/ai/agents/trials/${ids.trial}`]),
   )
   await h.step('settings, administration and notifications', () =>
     checkPages([...['profile', 'appearance', 'providers', 'security', 'tokens', 'account'].map((name) => `/settings/${name}`), ...['users', 'invites', 'settings', 'providers', 'market-data', 'jobs', 'audit'].map((name) => `/admin/${name}`), '/notifications']),

@@ -1,5 +1,5 @@
 // The AI features on the built-in demo model, without any key: copilot, trade proposals, analyst, strategy
-// builder and trading agents in a replay world.
+// builder, trading agents in a replay world, and trials that repeat an agent.
 
 import { DatabaseSync } from 'node:sqlite'
 
@@ -123,7 +123,7 @@ export async function run(h) {
     // The approval counts for the proposal's own world and account, whatever is selected by then.
     await select('World', 'Live market')
     await user.goto('/ai/proposals')
-    await proposalCard(proposal.id).getByText('AI account (simulated money)').or(proposalCard(proposal.id).getByText(`Account ${replayAccount.id} (simulated money)`)).waitFor()
+    await proposalCard(proposal.id).getByText('AI account in AI world (simulated money)', { exact: true }).waitFor()
     await proposalCard(proposal.id).getByRole('button', { name: 'Approve and submit order' }).click()
     await page.getByText('Proposal approved').first().waitFor()
     const [order, ...others] = await orders(replayAccount)
@@ -292,6 +292,13 @@ export async function run(h) {
     if (agent.config.autonomy === 'execute') await page.getByRole('button', { name: 'Start agent' }).click()
   }
 
+  /** The trial whose page is open, when it has ended. */
+  const finishedTrial = () =>
+    until(async () => {
+      const trial = await user.get(`/agent-trials/${/trials\/(\d+)/.exec(page.url())[1]}`)
+      return ['queued', 'running'].includes(trial.status) ? null : trial
+    }, 'the trial to end', { timeoutMs: 60_000 })
+
   await h.step('an agent that proposes: run now leaves a decision, a journal note and a proposal', async () => {
     proposing = await createAgent({ name: 'Careful agent', account: secondAccount, symbols: UNIVERSE })
     checkEqual([proposing.status, proposing.config.autonomy].join(), 'paused,propose', 'a new agent')
@@ -373,6 +380,61 @@ export async function run(h) {
     await page.getByText(/Gross exposure would be [\d.]+ times equity; the limit is 0\.01/).first().waitFor()
     checkEqual((await orders(replayAccount)).length, before, 'orders of the account')
     await user.shot('agent-blocked')
+  })
+
+  await h.step('an agent is repeated over a generated market; the spread of the demo model is zero, and why', async () => {
+    const mine = async () => JSON.stringify([(await user.list('/accounts')).map((item) => item.id), (await user.list('/worlds')).map((item) => item.id), await user.list(`/agents/${proposing.id}/runs`), await orders(secondAccount)])
+    const before = await mine()
+    await user.goto(`/ai/agents/${proposing.id}`)
+    await page.getByRole('link', { name: 'Repeat and compare' }).click()
+    await page.getByRole('radio', { name: 'Generated market' }).click()
+    await page.getByLabel(/^Sessions/).fill('6')
+    await page.getByLabel(/^A decision every/).fill('3')
+    await page.getByLabel(/^Repetitions/).fill('2')
+    const plan = page.getByRole('list', { name: 'Before you start' })
+    await page.getByText('4: 2 repetitions of 2').waitFor()
+    await plan.getByText(/^About [\d,]+ tokens: 4 runs/).waitFor()
+    await plan.getByText(/In a trial it places them itself/).waitFor()
+    await user.shot('trial-form')
+    await user.checkLayout('the form of a trial')
+    await page.getByRole('button', { name: 'Start the trial' }).click()
+    await page.waitForURL(/\/ai\/agents\/trials\/\d+$/)
+    const first = await finishedTrial()
+    checkEqual([first.status, first.finished_repetitions, first.usage.runs].join(), 'done,2,4', `the trial (${first.error})`)
+    checkEqual(JSON.stringify(first.results[0].curve), JSON.stringify(first.results[1].curve), 'the curves of the demo model')
+    check(first.results[0].figures.trades > 0, 'the agent of the trial traded nothing')
+    await page.getByText('The spread is zero because this is the demo model').waitFor()
+    await page.getByRole('region', { name: 'Median and range of the repetitions' }).getByText(/in every repetition/).first().waitFor()
+    checkEqual(await page.getByRole('table', { name: 'The agent against the alternatives' }).getByRole('row').count(), 3, 'rows of the alternatives')
+    await page.getByRole('list', { name: 'Legend' }).getByText('Median of the repetitions').waitFor()
+    await page.getByRole('row', { name: 'Open repetition 2' }).click()
+    await dialog.getByText('Reports of the runs').waitFor()
+    checkEqual(await dialog.getByRole('listitem').filter({ hasText: /^Run \d/ }).count(), 2, 'reports of a repetition')
+    await user.shot('trial-repetition')
+    await page.keyboard.press('Escape')
+    await user.shot('trial')
+    await user.checkLayout('a trial')
+
+    // Another agent over the same prices, laid over the first one.
+    await page.getByRole('button', { name: 'Go on', exact: true }).click()
+    await page.getByText(new RegExp(`The same market as Trial ${first.id}`)).waitFor()
+    await page.getByLabel(/^Repetitions/).fill('2')
+    await page.getByRole('button', { name: 'Start the trial' }).click()
+    await page.waitForURL(new RegExp(`/ai/agents/trials/\\d+\\?with=${first.id}$`))
+    const second = await finishedTrial()
+    checkEqual(JSON.stringify(second.alternatives.map((item) => item.curve)), JSON.stringify(first.alternatives.map((item) => item.curve)), 'the alternatives over the same market')
+    await page.getByText('Both trials have the same median and the same range.').waitFor()
+    await page.getByRole('table', { name: 'The two trials side by side' }).waitFor()
+    await user.shot('trials-compared')
+    await user.checkLayout('two trials')
+    checkEqual(await mine(), before, 'accounts, worlds, runs and orders outside of the trials')
+
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('button', { name: 'Delete trial' }).click()
+    await page.waitForURL(/\/ai\/agents\/trials$/)
+    await page.getByRole('row', { name: `Open trial ${first.id}` }).waitFor()
+    checkEqual((await user.list('/agent-trials')).map((item) => item.id).join(), String(first.id), 'trials after deleting one')
+    await user.shot('trials')
   })
 
   await h.step('the usage report lists the calls of every feature', async () => {
