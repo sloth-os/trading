@@ -99,11 +99,8 @@ function PreviewPanel({ preview, currency }: { preview: OrderPreview; currency: 
     { label: 'Executes', value: EXECUTES[preview.executes] ?? preview.executes },
     ...(limit
       ? [
-          {
-            label: 'Largest quantity allowed',
-            value: <span className="tnum">{formatQty(limit.max_qty)}</span>,
-            hint: `Rule of the competition: ${positionRule(limit.max_position_pct).toLowerCase()}, now ${formatMoney(limit.max_value, { currency })}.`,
-          },
+          { label: 'Largest position allowed', value: <span className="tnum">{formatMoney(limit.max_value, { currency })}</span> },
+          { label: 'Largest quantity allowed', value: <span className="tnum">{formatQty(limit.max_qty)}</span> },
         ]
       : []),
   ]
@@ -168,7 +165,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
   const shown = (field: TicketField) => (showAll || touched[field] ? errors[field] : undefined)
 
   const tradedSymbol = state.symbol.trim().toUpperCase()
-  const { quote } = useQuote(tradedSymbol || null, worldId)
+  const { quote, isPending: quotePending } = useQuote(tradedSymbol || null, worldId)
   const held = positions?.find((position) => position.symbol === tradedSymbol) ?? null
 
   // The preview follows the ticket with a short delay; submitting needs a preview of exactly this ticket.
@@ -247,6 +244,8 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
                   </span>
                   <Change value={quote.change_pct} kind="percent" />
                 </>
+              ) : quotePending ? (
+                <span>Loading the price…</span>
               ) : null}
               {held ? (
                 <span>

@@ -34,7 +34,7 @@ describe('habits', () => {
   it('are counts and sums below twenty closed round trips, with the reason for each dash', async () => {
     const row = await openHabits(HABITS)
     expect(row('Largest position now')).toHaveTextContent('AAPL, $2,500.00 (25.0% of equity)')
-    expect(row('Closed round trips')).toHaveTextContent('3: 2 with a gain, 1 with a loss')
+    expect(row('Closed round trips')).toHaveTextContent('3 (2 with a gain, 1 with a loss)')
     expect(row('Commissions and slippage')).toHaveTextContent('$6.00')
     expect(screen.getAllByTitle('Given from 20 closed round trips on; there are 3 so far.')).toHaveLength(6)
   })

@@ -22,7 +22,7 @@ function rows(habits: Habits, currency: string) {
       label: 'Largest position now',
       value: largest === null ? 'None' : `${largest.symbol}, ${formatMoney(largest.value, { currency })}${largest.share === null ? '' : ` (${formatPercent(largest.share, { decimals: 1 })} of equity)`}`,
     },
-    { label: 'Closed round trips', value: `${habits.closed}: ${habits.winners} with a gain, ${habits.losers} with a loss` },
+    { label: 'Closed round trips', value: `${habits.closed} (${habits.winners} with a gain, ${habits.losers} with a loss)` },
     { label: 'Open positions', value: `${habits.open_winners} at a gain, ${habits.open_losers} at a loss` },
     { label: 'Bought and sold', value: `${formatMoney(habits.traded_value, { currency })} in ${habits.executions} ${habits.executions === 1 ? 'fill' : 'fills'}` },
     { label: 'Turnover', hint: 'Bought and sold, as a multiple of the average equity.', value: figure(habits.turnover, (value) => `${formatNumber(value, { decimals: 1 })} times`) },
