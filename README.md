@@ -78,8 +78,7 @@ make docker-up
 
 For a trial on your own machine set `SQ_ENV=dev` and `SQ_REGISTRATION_MODE=open` in `.env`, then open <http://localhost:8000>. Unchanged, the
 file selects production mode, which refuses to run without a secret key and a public `https://` address, and in which nobody can register
-without an invitation; see [Operations](docs/guide/operations.md). The image has been
-written and reviewed but **not yet built or started**: no Docker daemon was available during development.
+without an invitation; see [Operations](docs/guide/operations.md).
 
 ## First steps
 
@@ -193,8 +192,9 @@ simulation does not model market impact, settlement or taxes.
 e-mail, a second factor, stored intraday history, and further data sources (Sina, Kraken, FRED, SEC EDGAR, Nasdaq Trader, vendors with a key). The settings for
 those vendors exist and do nothing yet. The full list is in the [design overview](docs/design/00-overview.md#7-deferred-designed-not-part-of-version-1).
 
-**Not verified:** the Docker image and the CI workflow have never run; PostgreSQL is prepared in the models but has no driver and no tests. The model
-adapters were tested against mock servers that follow the documented protocols, never against a vendor's live API.
+**Not verified:** the CI workflow has not run on GitHub yet; its commands have been run by hand. PostgreSQL is prepared in the models, but its driver is not
+installed and only a few tests have run on it. The model adapters were tested against mock servers that follow the documented protocols, never
+against a vendor's live API.
 
 ## Documentation
 

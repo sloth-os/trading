@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # --- web client: built with pnpm from the lockfile ----------------------------------------------
 FROM node:22-slim AS client
 ENV CI=true
