@@ -1,5 +1,7 @@
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import type { FormEvent } from 'react'
+import { describe, expect, it, vi } from 'vitest'
 
 import { Button } from './Button'
 
@@ -14,5 +16,35 @@ describe('Button', () => {
     expect(link).toHaveAttribute('href', '/backtests/new')
     expect(link).toContainElement(screen.getByTestId('left'))
     expect(link).toContainElement(screen.getByTestId('right'))
+  })
+
+  it('takes no second press while it waits, and keeps the focus', async () => {
+    const [send, submit] = [vi.fn(), vi.fn((event: FormEvent) => event.preventDefault())]
+    const form = (loading: boolean) => (
+      <form onSubmit={submit}>
+        <input aria-label="Quantity" />
+        <Button loading={loading} onClick={send}>
+          Send
+        </Button>
+        <Button type="submit" loading={loading} disabled={loading}>
+          Order
+        </Button>
+      </form>
+    )
+    const { rerender } = render(form(false))
+    const user = userEvent.setup()
+    const button = screen.getByRole('button', { name: 'Order' })
+    await user.click(button)
+    expect(submit).toHaveBeenCalledTimes(1)
+    rerender(form(true))
+    expect(button).toHaveFocus()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    await user.keyboard('{Enter}')
+    await user.click(button)
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await user.type(screen.getByLabelText('Quantity'), '1{Enter}')
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(send).not.toHaveBeenCalled()
   })
 })

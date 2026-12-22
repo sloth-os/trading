@@ -1,5 +1,5 @@
 import { Slot } from 'radix-ui'
-import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react'
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode, Ref } from 'react'
 
 import { cn } from '@/lib/cn'
 
@@ -33,6 +33,22 @@ export function buttonClasses(variant: ButtonVariant = 'secondary', size: Button
   )
 }
 
+/**
+ * A button that waits for an answer takes no clicks (nor the Enter key of its form), but it stays focusable: a
+ * disabled one would drop the keyboard focus, and whoever pressed it would start again at the top of the page.
+ */
+function blocking({ loading, disabled, onClick }: Pick<ButtonProps, 'loading' | 'disabled' | 'onClick'>) {
+  if (!loading) return { disabled, onClick }
+  return {
+    'aria-disabled': true,
+    'aria-busy': true,
+    onClick: (event: MouseEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+    },
+  }
+}
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant
   size?: ButtonSize
@@ -55,13 +71,14 @@ export function Button({
   className,
   children,
   disabled,
+  onClick,
   type,
   ref,
   ...rest
 }: ButtonProps) {
   if (asChild) {
     return (
-      <Slot.Root ref={ref} className={buttonClasses(variant, size, className)} {...rest}>
+      <Slot.Root ref={ref} className={buttonClasses(variant, size, className)} onClick={onClick} {...rest}>
         {leftIcon}
         <Slot.Slottable>{children}</Slot.Slottable>
         {rightIcon}
@@ -73,9 +90,8 @@ export function Button({
       ref={ref}
       type={type ?? 'button'}
       className={buttonClasses(variant, size, className)}
-      disabled={disabled || loading}
-      aria-busy={loading || undefined}
       {...rest}
+      {...blocking({ loading, disabled, onClick })}
     >
       {loading ? <Spinner size={14} label="" /> : leftIcon}
       {children}
@@ -92,7 +108,7 @@ export interface IconButtonProps extends Omit<ButtonProps, 'leftIcon' | 'rightIc
 
 const ICON_SIZES: Record<ButtonSize, string> = { sm: 'h-7 w-7', md: 'h-8 w-8', lg: 'h-10 w-10' }
 
-export function IconButton({ label, icon, variant = 'ghost', size = 'md', loading = false, className, disabled, type, ref, ...rest }: IconButtonProps) {
+export function IconButton({ label, icon, variant = 'ghost', size = 'md', loading = false, className, disabled, onClick, type, ref, ...rest }: IconButtonProps) {
   return (
     <button
       ref={ref}
@@ -100,9 +116,8 @@ export function IconButton({ label, icon, variant = 'ghost', size = 'md', loadin
       aria-label={label}
       title={rest.title ?? label}
       className={cn(buttonClasses(variant, size), '!px-0', ICON_SIZES[size], className)}
-      disabled={disabled || loading}
-      aria-busy={loading || undefined}
       {...rest}
+      {...blocking({ loading, disabled, onClick })}
     >
       {loading ? <Spinner size={14} label="" /> : icon}
     </button>

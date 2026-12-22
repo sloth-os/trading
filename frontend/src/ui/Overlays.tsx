@@ -1,6 +1,6 @@
 /** Dialog, ConfirmDialog, Drawer, Tooltip, DropdownMenu and Tabs on Radix primitives. */
 import { AlertDialog as RAlert, Dialog as RDialog, DropdownMenu as RMenu, Tabs as RTabs, Tooltip as RTooltip } from 'radix-ui'
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useInsertionEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 
 import { errorMessage } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
@@ -12,6 +12,39 @@ import { CheckIcon, CloseIcon } from './icons'
 
 const OVERLAY = 'fixed inset-0 z-40 bg-overlay animate-fade-in'
 const DIALOG_SIZES = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl' } as const
+
+/** The control of the page that the last overlay was opened from, for overlays that follow one another. */
+let pageOrigin: HTMLElement | null = null
+
+/** The control that has the focus; for the item of a menu, which is about to close, the button of that menu. */
+function focusedControl(): HTMLElement | null {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || active === document.body) return null
+  const button = active.closest('[role=menu]')?.getAttribute('aria-labelledby')
+  return button ? document.getElementById(button) : active
+}
+
+/**
+ * Give the focus back when an overlay closes. The primitives do so only for overlays with a trigger of their own;
+ * ours are opened by state, and without this the keyboard would start again at the top of the page.
+ */
+function useReturnFocus(open: boolean): (event: Event) => void {
+  const origin = useRef<HTMLElement | null>(null)
+  // The only effect that runs before a field of the new content takes the focus (`autoFocus`).
+  useInsertionEffect(() => {
+    if (!open) return
+    origin.current = focusedControl()
+    if (origin.current && !origin.current.closest('[role=dialog], [role=alertdialog]')) pageOrigin = origin.current
+  }, [open])
+  return useCallback((event) => {
+    event.preventDefault()
+    // Whoever closed the overlay may have moved the focus on purpose.
+    if (document.activeElement && document.activeElement !== document.body) return
+    // After an overlay that led to another page: the content of that page.
+    const targets = [origin.current, pageOrigin, document.getElementById('main')]
+    targets.find((target) => target?.isConnected)?.focus()
+  }, [])
+}
 
 export interface DialogProps {
   open: boolean
@@ -27,12 +60,14 @@ export interface DialogProps {
 }
 
 export function Dialog({ open, onOpenChange, title, description, size = 'md', footer, modalOnly = false, children }: DialogProps) {
+  const returnFocus = useReturnFocus(open)
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
         <RDialog.Overlay className={OVERLAY} />
         <RDialog.Content
           {...(description ? {} : { 'aria-describedby': undefined })}
+          onCloseAutoFocus={returnFocus}
           onPointerDownOutside={modalOnly ? (event) => event.preventDefault() : undefined}
           onEscapeKeyDown={modalOnly ? (event) => event.preventDefault() : undefined}
           className={cn(
@@ -76,7 +111,7 @@ export interface ConfirmDialogProps {
   children?: ReactNode
 }
 
-/** Confirmation for destructive or irreversible actions. Focus starts on Cancel. */
+/** Confirmation for destructive or irreversible actions. Focus starts on Cancel, or in the field that has to be filled in. */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -91,6 +126,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const returnFocus = useReturnFocus(open)
 
   const handleOpenChange = (next: boolean) => {
     if (busy) return
@@ -109,24 +145,37 @@ export function ConfirmDialog({
       setError(errorMessage(caught))
     }
   }
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    event.stopPropagation() // the dialog can stand inside the form of a page
+    void confirm()
+  }
+  const focusField = (event: Event) => {
+    const field = (event.currentTarget as HTMLElement).querySelector<HTMLInputElement>('input:not([type=checkbox], [type=radio])')
+    if (!field) return
+    event.preventDefault()
+    field.focus()
+  }
 
   return (
     <RAlert.Root open={open} onOpenChange={handleOpenChange}>
       <RAlert.Portal>
         <RAlert.Overlay className={OVERLAY} />
-        <RAlert.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 animate-pop-in flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-surface p-5 shadow-lg">
+        <RAlert.Content onOpenAutoFocus={focusField} onCloseAutoFocus={returnFocus} className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 animate-pop-in flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-surface p-5 shadow-lg">
           <RAlert.Title className="text-base font-semibold text-fg">{title}</RAlert.Title>
           {description ? <RAlert.Description className="text-sm text-muted">{description}</RAlert.Description> : null}
-          {children}
-          {error ? <Callout tone="danger">{error}</Callout> : null}
-          <div className="mt-2 flex flex-wrap justify-end gap-2">
-            <RAlert.Cancel asChild>
-              <Button disabled={busy}>{cancelLabel}</Button>
-            </RAlert.Cancel>
-            <Button variant={tone === 'danger' ? 'danger' : 'primary'} loading={busy} disabled={confirmDisabled} onClick={() => void confirm()}>
-              {confirmLabel}
-            </Button>
-          </div>
+          <form onSubmit={submit} noValidate className="flex flex-col gap-3">
+            {children}
+            {error ? <Callout tone="danger">{error}</Callout> : null}
+            <div className="mt-2 flex flex-wrap justify-end gap-2">
+              <RAlert.Cancel asChild>
+                <Button disabled={busy}>{cancelLabel}</Button>
+              </RAlert.Cancel>
+              <Button type="submit" variant={tone === 'danger' ? 'danger' : 'primary'} loading={busy} disabled={confirmDisabled}>
+                {confirmLabel}
+              </Button>
+            </div>
+          </form>
         </RAlert.Content>
       </RAlert.Portal>
     </RAlert.Root>
@@ -200,12 +249,14 @@ export interface DrawerProps {
 
 /** A panel that slides in from the side (details, filters, navigation on small screens). */
 export function Drawer({ open, onOpenChange, title, description, side = 'right', widthClass = 'w-[min(28rem,calc(100vw-2rem))]', footer, children }: DrawerProps) {
+  const returnFocus = useReturnFocus(open)
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
         <RDialog.Overlay className={OVERLAY} />
         <RDialog.Content
           {...(description ? {} : { 'aria-describedby': undefined })}
+          onCloseAutoFocus={returnFocus}
           className={cn(
             'fixed inset-y-0 z-[42] flex flex-col border-line bg-surface shadow-lg',
             side === 'right' ? 'right-0 animate-slide-in-right border-l' : 'left-0 animate-slide-in-left border-r',

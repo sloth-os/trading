@@ -1,0 +1,90 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState, type FormEvent } from 'react'
+import { expect, it, vi } from 'vitest'
+
+import { renderWithProviders } from '@/test/render'
+
+import { Button } from './Button'
+import { ConfirmDialog, Dialog, DropdownMenu, useConfirm } from './Overlays'
+
+function Page() {
+  const [open, setOpen] = useState<'form' | 'secret' | null>(null)
+  const confirm = useConfirm()
+  return (
+    <>
+      <Button onClick={() => setOpen('form')}>New token</Button>
+      <DropdownMenu
+        trigger={<Button>Actions</Button>}
+        items={[
+          { label: 'Edit', onSelect: () => setOpen('form') },
+          { label: 'Delete', onSelect: () => void confirm({ title: 'Delete it?' }) },
+        ]}
+      />
+      {open === 'form' ? (
+        <Dialog open onOpenChange={() => setOpen(null)} title="Form" footer={<Button onClick={() => setOpen('secret')}>Create</Button>}>
+          <input aria-label="Name" autoFocus />
+        </Dialog>
+      ) : null}
+      {open === 'secret' ? (
+        <Dialog open onOpenChange={() => setOpen(null)} title="Secret">
+          Copy it
+        </Dialog>
+      ) : null}
+    </>
+  )
+}
+
+it('gives the focus back to the control a dialog was opened from', async () => {
+  renderWithProviders(<Page />)
+  const user = userEvent.setup()
+  const create = screen.getByRole('button', { name: 'New token' })
+  create.focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByLabelText('Name')).toHaveFocus()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(create).toHaveFocus())
+
+  // One dialog follows the other: the way back leads to the page, not to the button that is gone.
+  await user.keyboard('{Enter}')
+  await user.click(await screen.findByRole('button', { name: 'Create' }))
+  await screen.findByRole('dialog', { name: 'Secret' })
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(create).toHaveFocus())
+})
+
+it('gives the focus back to the button of the menu a dialog was opened from', async () => {
+  renderWithProviders(<Page />)
+  const user = userEvent.setup()
+  const actions = screen.getByRole('button', { name: 'Actions' })
+  for (const [item, role] of [['Edit', 'dialog'], ['Delete', 'alertdialog']] as const) {
+    actions.focus()
+    await user.keyboard('{Enter}')
+    await user.click(await screen.findByRole('menuitem', { name: item }))
+    await screen.findByRole(role)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole(role)).not.toBeInTheDocument())
+    await waitFor(() => expect(actions).toHaveFocus())
+  }
+})
+
+it('lets a confirmation with a field be typed and confirmed with the keyboard alone', async () => {
+  const [confirmed, outer] = [vi.fn(), vi.fn((event: FormEvent) => event.preventDefault())]
+  function Question() {
+    const [password, setPassword] = useState('')
+    return (
+      <form onSubmit={outer}>
+        <ConfirmDialog open onOpenChange={() => {}} title="Reset?" confirmDisabled={!password} onConfirm={() => confirmed(password)}>
+          <input aria-label="Your password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
+        </ConfirmDialog>
+      </form>
+    )
+  }
+  renderWithProviders(<Question />)
+  const user = userEvent.setup()
+  const dialog = await screen.findByRole('alertdialog')
+  await waitFor(() => expect(within(dialog).getByLabelText('Your password')).toHaveFocus())
+  await user.keyboard('secret{Enter}')
+  await waitFor(() => expect(confirmed).toHaveBeenCalledExactlyOnceWith('secret'))
+  expect(outer).not.toHaveBeenCalled()
+})
