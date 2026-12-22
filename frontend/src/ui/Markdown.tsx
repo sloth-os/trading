@@ -2,7 +2,9 @@
  * Safe rendering of untrusted Markdown (model output, news, shared strategy notes).
  *
  * - Raw HTML in the source is dropped: nothing from the text can become markup or script.
- * - Links open in a new tab without referrer or opener; only http, https and mailto links stay links.
+ * - Links open in a new tab without referrer or opener; only http, https and mailto links stay links. A link whose
+ *   text is not its address names the host it goes to: injected text can make a model write a link that carries data
+ *   of the conversation to a stranger's server under a harmless label.
  * - Images are never loaded (they would call remote hosts and can be used for tracking): the alternative
  *   text is shown instead.
  */
@@ -27,6 +29,19 @@ function textOf(node: ReactNode): string {
   return ''
 }
 
+const withoutScheme = (url: string) => url.replace(/^(https?:\/\/|mailto:)/i, '').replace(/\/$/, '')
+
+/** Where the link leads, unless its text already says so: the host, or the address of a mail link. */
+function destination(url: string, label: string): string {
+  if (withoutScheme(label.trim()) === withoutScheme(url)) return ''
+  try {
+    const { host, pathname } = new URL(url)
+    return host || pathname
+  } catch {
+    return url
+  }
+}
+
 const components: Components = {
   h1: ({ children }) => <h3 className="mt-4 mb-2 text-base font-semibold text-fg first:mt-0">{children}</h3>,
   h2: ({ children }) => <h3 className="mt-4 mb-2 text-base font-semibold text-fg first:mt-0">{children}</h3>,
@@ -43,9 +58,11 @@ const components: Components = {
   a: ({ href, children }) => {
     const url = href ? safeUrl(href) : ''
     if (!url) return <span>{children}</span>
+    const target = destination(url, textOf(children))
     return (
-      <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="text-accent-text underline underline-offset-2 hover:no-underline">
+      <a href={url} title={url} target="_blank" rel="noopener noreferrer nofollow" className="text-accent-text underline underline-offset-2 hover:no-underline">
         {children}
+        {target && ` (${target})`}
       </a>
     )
   },
