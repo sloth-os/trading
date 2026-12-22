@@ -17,12 +17,15 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Final
 
+from sqlalchemy import select
+
 from app.core.clock import utcnow
 from app.core.config import Settings
 from app.core.events import EventBus
+from app.db.models.identity import User
 from app.db.models.sim import LIVE_WORLD_ID
 from app.db.session import Database
-from app.marketdata.api import MarketData
+from app.marketdata.api import MarketData, ModeControl
 from app.sim.access import market_for
 from app.sim.accounts import AccountService
 from app.sim.automation import AutomationService
@@ -32,6 +35,7 @@ from app.sim.guard import Guard
 from app.sim.live import LiveCycle
 from app.sim.market_view import WorldMarket
 from app.sim.orders import OrderService
+from app.sim.price_kind import PriceKinds
 from app.sim.replay import ReplayService
 from app.sim.worlds import WorldService, WorldView
 
@@ -77,11 +81,20 @@ class Simulator:
         self.live = LiveCycle(self._deps, self.automation)
         self.competitions = CompetitionService(self._deps, self.replay, self.automation)
         self.orders.on_live_order = self.live.kick
+        #: Set by :meth:`follow_mode`; without it the mode of the market data is fixed.
+        self.price_kinds: PriceKinds | None = None
         self._started = False
 
     @property
     def market_data(self) -> MarketData:
         return self._deps.market_data
+
+    def follow_mode(self, control: ModeControl) -> PriceKinds:
+        """Let the accounts take part in the choice between real and generated prices."""
+        kinds = PriceKinds(self._deps, control)
+        kinds.on_change = self.live.prices_changed
+        self.price_kinds = kinds
+        return kinds
 
     @property
     def guard(self) -> Guard:
@@ -133,7 +146,6 @@ async def _start(ctx: AppContext) -> None:
         from app.marketdata.registry import build_market_data
 
         market_data = build_market_data(ctx.settings, ctx.db, ctx.bus)
-        await market_data.start()
         ctx.market_data = market_data
         ctx.services[_OWNED_MARKET_DATA] = market_data
 
@@ -148,6 +160,21 @@ async def _start(ctx: AppContext) -> None:
         settings_provider=lambda: ctx.effective_settings,
         notifier=notify,
     )
+    if isinstance(ctx.market_data, ModeControl):
+
+        async def tell_administrators(title: str, body: str) -> None:
+            async with ctx.db.read_session() as session:
+                query = select(User.id).where(User.role == "admin", User.status == "active").order_by(User.id)
+                administrators = list(await session.scalars(query))
+            for user_id in administrators:
+                await ctx.identity.notify(user_id, "real_prices_available", title, body)
+
+        kinds = simulator.follow_mode(ctx.market_data)
+        kinds.tell_administrators = tell_administrators
+        await kinds.start()
+    owned = ctx.services.get(_OWNED_MARKET_DATA)
+    if owned is not None:
+        await owned.start()  # it decides on real or generated prices, and needs to know the accounts for that
     await simulator.start(live_loop=ctx.settings.scheduler_enabled, resume_worlds=False)
 
     async def notify_member(user_id: int, kind: str, title: str, body: str, competition_id: int) -> None:

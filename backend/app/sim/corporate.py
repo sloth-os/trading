@@ -22,6 +22,7 @@ from app.core.clock import ensure_utc
 from app.core.money import D, to_text
 from app.db.models.sim import CashTransaction, Fill
 from app.engine import book
+from app.engine.costs import to_price
 from app.engine.types import CashEntry, Effects
 from app.marketdata.api import TradingCalendar
 from app.marketdata.types import ActionData, InstrumentRef
@@ -213,6 +214,9 @@ async def apply_split(
         effective=new_basis,
         settled_qty=traded,
     )
+    row = loaded.position_rows.get(symbol)
+    if row is not None and row.last_price is not None:
+        row.last_price = to_price(float(row.last_price / ratio))
     effects.cash.append(
         CashEntry(
             new_basis,

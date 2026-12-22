@@ -34,7 +34,7 @@ from app.engine.types import Effects
 from app.marketdata.api import TradingCalendar
 from app.marketdata.private import EARLIEST_SECRET_SESSION, new_market_seed
 from app.marketdata.symbols import is_synthetic_symbol
-from app.sim.access import announce, market_for, mutation
+from app.sim.access import announce, last_valued, market_for, mutation, stored_marks
 from app.sim.accounts import checked_cash, open_books, validate_settings
 from app.sim.automation import AutomationService
 from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
@@ -43,6 +43,7 @@ from app.sim.competition_rules import CompetitionRules, RankBy, has_ended, has_s
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.mapping import load_state, persist
+from app.sim.price_kind import Standstill, competition_kind, standstill
 from app.sim.replay import ReplayService
 from app.sim.standings import Standing, equity_line, member_books, rank, ranked_by
 from app.sim.worlds import CALENDARS, EARLIEST_START, WorldView, build_view
@@ -168,6 +169,8 @@ class Standings:
     benchmark: str
     #: The equity of the leaders and of the reader.
     lines: list[EquityLine]
+    #: Set while the accounts stand still: the figures are the last stored ones.
+    still: Standstill | None = None
 
 
 def _invalid(name: str, message: str, code: str) -> ValidationFailed:
@@ -623,6 +626,10 @@ class CompetitionService:
                 raise Conflict("The competition has ended.", code="competition_ended")
             if view.state == "running" and not view.rules.late_join:
                 raise Conflict("The competition has started and takes no more members.", code="competition_started")
+            kind = await competition_kind(session, competition_id)
+            still = standstill(kind, deps.market_data.mode)
+            if still is not None:
+                raise still.refusal()
             if view.members >= limit:
                 raise Conflict(f"The competition is full ({limit} members).", code="competition_full")
             account = Account(
@@ -632,6 +639,7 @@ class CompetitionService:
                 kind=competition.account_kind,
                 starting_cash=competition.starting_cash,
                 settings=dict(view.rules.settings),
+                price_kind=kind,
                 is_public=False,
             )
             await open_books(session, account, view.world)
@@ -673,7 +681,10 @@ class CompetitionService:
             account_id = view.account_id
             await self._automation.stop_on(account_id)
             persisted = None
-            async with mutation(deps, user_id, account_id) as context, deps.db.write_session() as session:
+            async with (
+                mutation(deps, user_id, account_id, while_still=True) as context,
+                deps.db.write_session() as session,
+            ):
                 competition = await session.get(Competition, competition_id)
                 member = await session.get(CompetitionMember, (competition_id, user_id))
                 if competition is None or member is None:
@@ -746,7 +757,7 @@ class CompetitionService:
             ).first()
         if row is None:
             raise _not_found()
-        return (*row, self.clock.changes.get(competition_id, 0))
+        return (*row, self.clock.changes.get(competition_id, 0), self._deps.market_data.mode)
 
     async def _compute(self, competition_id: int) -> Standings:
         deps = self._deps
@@ -763,27 +774,39 @@ class CompetitionService:
                 view = await self._view(session, 0, competition, is_admin=False)
                 market = market_for(deps, view.world)
                 books = [] if competition.final_standings is not None else await member_books(session, competition_id)
+            still = None if competition.closing_prices is not None else await self.clock.standstill(competition_id)
+            as_of = self._as_of(view)
             if competition.final_standings is not None:
                 entries = [Standing.from_dict(raw) for raw in competition.final_standings]
             else:
                 marks: Mapping[str, Decimal]
                 if competition.closing_prices is not None:
                     marks = {symbol: Decimal(price) for symbol, price in competition.closing_prices.items()}
+                elif still is not None:
+                    async with deps.db.read_session() as session:
+                        accounts = [item.member.account_id for item in books]
+                        marks = await stored_marks(session, accounts)
+                        as_of = await last_valued(session, accounts) or as_of
+                    still = dataclasses.replace(still, as_of=as_of)
                 else:
                     held = {
                         symbol for item in books if item.member.withdrawn_at is None for symbol in item.state.positions
                     }
                     marks = await market.marks(held)
-                end = noted(competition, "end") or await mark_at(market, self._as_of(view), otherwise="after")
-                entries = rank(competition, books, marks, await benchmark_returns(market, competition, books, end))
+                returns: dict[int, float] = {}
+                if still is None:
+                    end = noted(competition, "end") or await mark_at(market, as_of, otherwise="after")
+                    returns = await benchmark_returns(market, competition, books, end)
+                entries = rank(competition, books, marks, returns)
             result = Standings(
                 competition_id=competition_id,
                 state=view.state,
-                as_of=self._as_of(view),
+                as_of=as_of,
                 entries=entries,
                 ranked_by=ranked_by(view.rules, entries),
                 benchmark=market.benchmark_symbol,
                 lines=[],
+                still=still,
             )
             async with deps.db.read_session() as session:
                 for index in range(min(_LEADERS, sum(1 for item in entries if not item.withdrawn))):

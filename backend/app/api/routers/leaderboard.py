@@ -23,7 +23,7 @@ def get_leaderboard(ctx: Annotated[AppContext, Depends(get_context)]) -> Leaderb
     """The application's leaderboard service (created on first use; replaceable through the context)."""
     board = ctx.services.get(_SERVICE)
     if not isinstance(board, Leaderboard):
-        board = Leaderboard(ctx.db)
+        board = Leaderboard(ctx.db, mode=lambda: ctx.data_mode)
         ctx.services[_SERVICE] = board
     return board
 

@@ -43,6 +43,7 @@ from app.sim.deps import SimDeps
 from app.sim.events import publish_world
 from app.sim.mapping import Persisted, load_state, persist
 from app.sim.market_view import price_source
+from app.sim.price_kind import standstill
 from app.sim.worlds import (
     MAX_SPEED,
     MIN_SPEED,
@@ -254,10 +255,30 @@ class ReplayService:
             raise Conflict("Pause the world before stepping it manually.", code="world_running")
         return world
 
+    async def _check_kind(self, world_id: int) -> None:
+        """A world with an account that stands still does not move: the account could not follow."""
+        async with self._deps.db.read_session() as session:
+            kinds = set(
+                await session.scalars(
+                    select(Account.price_kind)
+                    .where(Account.world_id == world_id, Account.status == "active", Account.price_kind.is_not(None))
+                    .distinct()
+                )
+            )
+        if not kinds:
+            return
+        mode = await self._deps.market_data.ready()
+        for kind in sorted(filter(None, kinds)):
+            still = standstill(kind, mode)
+            if still is not None:
+                raise still.refusal()
+
     async def _set_running(
         self, user_id: int | None, world_id: int, *, speed: float | None, target: date | None
     ) -> WorldView:
         deps = self._deps
+        await self._controlled(user_id, world_id)
+        await self._check_kind(world_id)
         async with deps.db.write_session() as session:
             world = await self._worlds.authorize(session, user_id, world_id, control=True)
             if world.status == "finished":
@@ -349,6 +370,9 @@ class ReplayService:
             await self._stop_playing(world_id, target)
         except asyncio.CancelledError:
             raise
+        except Conflict as exc:  # the world cannot move for the moment
+            log.info("auto-play of world %s stopped: %s", world_id, exc.message)
+            await self._stop_playing(world_id, target)
         except Exception:
             log.exception("auto-play of world %s stopped after an error", world_id)
             await self._stop_playing(world_id, target)
@@ -359,6 +383,7 @@ class ReplayService:
         """Complete the next session of a replay world."""
         deps = self._deps
         async with deps.guard.step(world_id):
+            await self._check_kind(world_id)
             await self._complete_automations(world_id)
             async with deps.guard.clock(world_id):
                 plan, outcome = await self._plan(world_id)
@@ -559,6 +584,7 @@ class ReplayService:
             book.end_of_bar(state, plan.close_ts, effects, closed=market.closed)
             persisted = await persist(session, loaded, effects)
             account.last_bar_ts = plan.bar_key
+            loaded.remember_prices(marks)
             await snapshots.write_snapshot(session, account, book.valuation(state, marks), plan.close_ts)
         return persisted
 

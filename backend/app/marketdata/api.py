@@ -18,11 +18,12 @@ Rules every implementation follows:
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import Any, Protocol, runtime_checkable
 from zoneinfo import ZoneInfo
 
+from app.marketdata.mode import Decision
 from app.marketdata.types import (
     ActionData,
     BarData,
@@ -36,6 +37,11 @@ from app.marketdata.types import (
 )
 
 QuoteListener = Callable[[Sequence[QuoteData]], Awaitable[None] | None]
+#: ``await rule(answered, apply)`` calls ``apply`` with the decision of :func:`app.marketdata.mode.decide`, or not at
+#: all while there is none. Whoever knows the accounts supplies it and keeps them from changing meanwhile.
+ModeRule = Callable[[bool | None, Callable[[Decision], None]], Awaitable[None]]
+#: Called when the mode has changed at run time, or real prices have become available or unavailable.
+ModeListener = Callable[[], Awaitable[None]]
 
 
 @runtime_checkable
@@ -268,4 +274,40 @@ class MarketData(Protocol):
 
     async def risk_free_rate(self, on: date | None = None) -> float:
         """Annualized short-term risk-free rate as a fraction (3-month Treasury bill), ``0.0`` if unknown."""
+        ...
+
+
+@runtime_checkable
+class ModeControl(Protocol):
+    """How the accounts take part in the choice between real and generated prices (:mod:`app.marketdata.mode`)."""
+
+    @property
+    def mode(self) -> str: ...
+
+    @property
+    def configured_mode(self) -> str: ...
+
+    @property
+    def mode_reason(self) -> str: ...
+
+    @property
+    def real_prices_available(self) -> bool:
+        """``auto`` serves generated prices although the sources answered when they were last asked."""
+        ...
+
+    def answering(self, symbol: str | None = None) -> bool: ...
+
+    def set_mode_rule(self, rule: ModeRule) -> None:
+        """Let the accounts take part in the decision of ``auto``. Call it before the start."""
+        ...
+
+    def add_mode_listener(self, listener: ModeListener) -> None: ...
+
+    async def use_real_prices(self) -> bool:
+        """Repeat the decision after an administrator has chosen real prices. Returns whether the mode changed."""
+        ...
+
+    def hold_kinds(self, kinds: Mapping[str, str]) -> None:
+        """Hybrid mode: from now on the prices of these symbols are of the given kind (``real`` or ``generated``),
+        because accounts hold them. Every other symbol is served by whatever source has it."""
         ...

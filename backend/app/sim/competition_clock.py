@@ -5,6 +5,9 @@ that follows: telling the members, and at the end freezing the accounts and stor
 live cycle asks after every tick (:meth:`CompetitionClock.sweep`), the stepper after every step of a
 competition's world, so an end that passed while the server was off is settled soon after the next start.
 
+A competition whose accounts stand still (:mod:`app.sim.price_kind`) is neither started nor settled, and one whose
+closing prices are missing because their sources do not answer waits for them.
+
 A settlement can be interrupted at any point. It proceeds in steps that are each one transaction: first the
 closing prices of the competition are stored, then every account is frozen and valued at them, last come the
 standings together with the status ``finished``. What was done is found done when it is repeated.
@@ -40,6 +43,7 @@ from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
 from app.sim.guard import KeyedLocks
 from app.sim.mapping import load_state, persist
+from app.sim.price_kind import Standstill, competition_kind, standstill
 from app.sim.standings import member_books, rank
 from app.sim.worlds import WorldView, build_view
 
@@ -106,10 +110,18 @@ class CompetitionClock:
             if found is None or found[0].status == "finished":
                 return
             competition, view = found
+            if (await self.standstill(competition.id)) is not None:
+                return  # neither the start nor the end is known at prices of another kind; it follows later
             if competition.status == "scheduled" and has_started(competition, view):
                 await self._start(competition_id, view)
             if has_ended(competition, view):
                 await self._settle(competition, view)
+
+    async def standstill(self, competition_id: int) -> Standstill | None:
+        """Set while the accounts of the competition stand still."""
+        async with self._deps.db.read_session() as session:
+            kind = await competition_kind(session, competition_id)
+        return None if kind is None else standstill(kind, await self._deps.market_data.ready())
 
     async def _read(self, session: AsyncSession, competition_id: int) -> tuple[Competition, WorldView] | None:
         competition = await session.get(Competition, competition_id)
@@ -260,7 +272,7 @@ class CompetitionClock:
                     for account_id, bar_ts in accounts
                     if last is not None and bar_ts is not None and ensure_utc(bar_ts) < day_start(last)
                 ]
-                if behind and self._patient(competition.id):
+                if behind and self._patient(competition.id, symbols):
                     raise _NotReady(f"{len(behind)} accounts lack the close of a session")
                 prices = await self._live_prices(competition.id, view, symbols, ends_at)
             else:
@@ -280,14 +292,20 @@ class CompetitionClock:
         self, competition: Competition, view: WorldView, ends_at: datetime
     ) -> BenchmarkMark | None:
         """Where the benchmark stood at the end. It is waited for when the ranking depends on it."""
-        mark = await mark_at(market_for(self._deps, view), ends_at, otherwise="after")
-        uncertain = mark is None or not mark.certain
-        if uncertain and CompetitionRules.of(competition).rank_by == "excess_return" and self._patient(competition.id):
+        market = market_for(self._deps, view)
+        mark = await mark_at(market, ends_at, otherwise="after")
+        needed = CompetitionRules.of(competition).rank_by == "excess_return"
+        if needed and (mark is None or not mark.certain) and self._patient(competition.id, [market.benchmark_symbol]):
             raise _NotReady("the closing price of the benchmark is missing")
         return mark
 
-    def _patient(self, competition_id: int) -> bool:
+    def _patient(self, competition_id: int, symbols: Iterable[str]) -> bool:
+        """Whether to go on waiting for prices of ``symbols``. The time that this may take runs while their sources
+        answer; as long as one is silent, the wait has no limit."""
         now = self._deps.clock()
+        if not all(self._deps.market_data.answering(symbol) for symbol in symbols):
+            self._waiting_since.pop(competition_id, None)
+            return True
         return now - self._waiting_since.setdefault(competition_id, now) < _PATIENCE
 
     async def _live_prices(
@@ -303,7 +321,8 @@ class CompetitionClock:
                 calendar = deps.market_data.calendar_for(await market.resolve(symbol))
                 day = _session_of(calendar, ends_at)
                 if quote_is_of_session(calendar, day, view.now):
-                    return (await market.marks([symbol])).get(symbol), True
+                    price = (await market.marks([symbol])).get(symbol)
+                    return price, deps.market_data.answering(symbol)
                 close = stored_close(await market.bars(symbol, start=day - CLOSE_HISTORY), calendar, day)
                 if close.price is None:
                     return None, False
@@ -320,7 +339,7 @@ class CompetitionClock:
         uncertain = [
             symbol for symbol, (price, certain) in zip(symbols, found, strict=True) if price is None or not certain
         ]
-        if uncertain and self._patient(competition_id):
+        if uncertain and self._patient(competition_id, uncertain):
             raise _NotReady(f"the closing prices of {', '.join(uncertain)} are missing")
         if uncertain:
             log.warning("competition %s ends without certain prices of %s", competition_id, uncertain)

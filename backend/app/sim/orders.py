@@ -39,12 +39,14 @@ from app.engine.types import (
     TimeInForce,
 )
 from app.engine.types import Order as EngineOrder
+from app.marketdata.api import ModeControl
 from app.marketdata.types import InstrumentRef
 from app.sim import corporate
 from app.sim.access import AccountContext, account_row, announce, mutation, open_account
 from app.sim.competition_rules import CompetitionRules, OrderLimit, order_limit, refusal
 from app.sim.deps import SimDeps
 from app.sim.mapping import LoadedAccount, load_state, persist
+from app.sim.price_kind import bind, keep_kind
 from app.sim.remarks import Remark, recent_trading, remarks_for
 from app.sim.snapshots import RoundTrip, round_trips
 
@@ -203,6 +205,8 @@ class _Prepared:
     instrument: InstrumentRef
     ref_price: Decimal | None
     avg_daily_volume: float | None
+    #: Name of the source of the reference price.
+    source: str = ""
 
 
 def _check_number(name: str, value: Decimal | None) -> None:
@@ -270,6 +274,7 @@ class OrderService:
     async def _prepare(self, context: AccountContext, request: OrderRequest) -> _Prepared:
         _check_request(request)
         market = context.market
+        context.mode = await self._deps.market_data.ready()
         instrument = await market.resolve(request.symbol)
         ref_price = await market.reference_price(instrument.symbol)
         if ref_price is not None:
@@ -282,7 +287,8 @@ class OrderService:
             meta=dict(request.meta),
             expires_ts=self._expiry(request, instrument, context),
         )
-        return _Prepared(normalized, instrument, ref_price, volume)
+        quote = self._deps.market_data.cached_quote(instrument.symbol)
+        return _Prepared(normalized, instrument, ref_price, volume, "" if quote is None else quote.source)
 
     @staticmethod
     def _barred(context: AccountContext, symbol: str, source: str) -> RejectReason | None:
@@ -357,6 +363,8 @@ class OrderService:
         """Validate the order and estimate its cost, fee and buying-power effect without writing.
         ``with_remarks`` adds what :mod:`app.sim.remarks` has to say about an acceptable order."""
         context = await open_account(self._deps, user_id, account_id)
+        if context.still is not None:
+            raise context.still.refusal()
         prepared = await self._prepare(context, request)
         async with self._deps.db.read_session() as session:
             loaded = await load_state(session, account_id, user_id=user_id)
@@ -462,6 +470,7 @@ class OrderService:
         async def prepare(context: AccountContext) -> None:
             prepared.append(await self._prepare(context, request))
 
+        kinds: dict[str, str] | None = None
         async with mutation(deps, user_id, account_id, prepare=prepare) as context:
             item = prepared[0]
             earlier: OrderResult | None = None
@@ -473,7 +482,15 @@ class OrderService:
                     effects = Effects()
                     order = self._engine_submit(loaded, item, context, effects, expected_proceeds)
                     reject_data = self._reject_data(effects, order)
+                    accepted = order.status is not OrderStatus.REJECTED
+                    if accepted:
+                        market_data = deps.market_data
+                        await bind(session, loaded.account, order.symbol, context.mode, lambda: market_data.mode)
                     persisted = await persist(session, loaded, effects)
+                    if accepted:
+                        kinds = await keep_kind(session, deps, order.symbol, item.source)
+            if kinds is not None and isinstance(deps.market_data, ModeControl):
+                deps.market_data.hold_kinds(kinds)
         if earlier is not None:
             if earlier.order.status == OrderStatus.REJECTED.value:
                 raise OrderRejected(earlier.order.reject_reason, order_id=earlier.order.id)

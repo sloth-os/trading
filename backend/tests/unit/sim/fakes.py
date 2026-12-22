@@ -70,7 +70,7 @@ class FakeMarketData:
         self._upstream: dict[str, dict[str, Any]] = {}
         self._quotes: dict[str, QuoteData] = {}
         self._split_listeners: list[Callable[[ActionData], Any]] = []
-        self.mode = "synthetic"
+        self.mode = "live"
         self.profiles: dict[str, dict[str, Any]] = {}
         self.news_source = True
         self.statements: dict[str, dict[str, Any]] = {}

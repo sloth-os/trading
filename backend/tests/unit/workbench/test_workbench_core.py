@@ -278,6 +278,7 @@ async def test_runs_are_closed_when_their_job_ended_without_the_handler(db: Data
 
 async def test_run_data_is_keyed_by_the_spec_symbols(db: Database) -> None:
     market = FakeMarketData(db, FakeClock(datetime(2024, 12, 2, 15, 0, tzinfo=UTC)))
+    market.mode = "synthetic"
     for symbol in ("AAA", "BBB", "IDX"):
         await market.add_instrument(symbol)
     market.set_bars("AAA", date(2023, 1, 3), [100.0 + number for number in range(300)])

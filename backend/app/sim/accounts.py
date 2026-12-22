@@ -35,6 +35,7 @@ from app.sim.mapping import (
     load_state,
     persist,
 )
+from app.sim.price_kind import Standstill
 from app.sim.snapshots import KIND_EOD, KIND_INTRADAY, PERFORMANCE_KINDS, Flows, PerformanceReport
 from app.sim.worlds import WorldView, authorize_world
 
@@ -122,6 +123,8 @@ class AccountDetail:
     settings: AccountSettings
     automation: AutomationClaim | None
     open_orders: int
+    #: Set while the account stands still; the valuation is then the last stored one.
+    still: Standstill | None = None
 
     @property
     def net_pnl(self) -> Decimal:
@@ -314,6 +317,7 @@ class AccountService:
             settings=state.settings,
             automation=automation_claim(loaded.account.settings),
             open_orders=sum(1 for order in state.orders.values() if order.is_open),
+            still=context.still,
         )
 
     async def detail(self, user_id: int, account_id: int) -> AccountDetail:
@@ -369,7 +373,7 @@ class AccountService:
             splits = await corporate.split_marks(session, account_id)
         market = context.market
         benchmark_bars = None
-        if len(rows) >= 2:
+        if len(rows) >= 2 and context.still is None:  # there is no benchmark at the prices of the account then
             benchmark_bars = await market.benchmark_total_return(rows[0].ts.date(), rows[-1].ts.date())
         return snapshots.build_report(
             rows,
@@ -535,9 +539,13 @@ class AccountService:
     # ------------------------------------------------------------------ reset and close
 
     async def reset(self, user_id: int, account_id: int, *, starting_cash: Decimal | None = None) -> AccountDetail:
-        """Start over: orders, fills, positions, ledger and snapshots are erased and the reset is counted."""
+        """Start over: orders, fills, positions, ledger and snapshots are erased and the reset is counted. The next
+        order binds the account to the kind of prices of its time."""
         deps = self._deps
-        async with mutation(deps, user_id, account_id) as context, deps.db.write_session() as session:
+        async with (
+            mutation(deps, user_id, account_id, while_still=True) as context,
+            deps.db.write_session() as session,
+        ):
             account = await account_row(session, user_id, account_id)
             if account.status != "active":
                 raise Conflict("The account is closed.", code="account_closed")
@@ -549,6 +557,7 @@ class AccountService:
             await session.execute(delete(Position).where(Position.account_id == account_id))
             await session.execute(delete(CashTransaction).where(CashTransaction.account_id == account_id))
             await snapshots.delete_snapshots(session, account_id)
+            account.price_kind = None
             account.cash = account.starting_cash
             account.net_deposits = account.starting_cash
             account.realized_pnl = account.fees_paid = account.dividends = account.financing = Decimal("0.00")
@@ -565,7 +574,10 @@ class AccountService:
         """Close the account: open orders are cancelled, the books are frozen and it stops counting
         against the account limit. An account that an automation trades must be released first."""
         deps = self._deps
-        async with mutation(deps, user_id, account_id) as context, deps.db.write_session() as session:
+        async with (
+            mutation(deps, user_id, account_id, while_still=True) as context,
+            deps.db.write_session() as session,
+        ):
             loaded = await load_state(session, account_id, user_id=user_id)
             account = loaded.account
             if automation_claim(account.settings) is not None:

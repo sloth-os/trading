@@ -47,7 +47,7 @@ from app.core.events import EventBus
 from app.core.logging import redact
 from app.db.session import Database
 from app.marketdata import synthetic
-from app.marketdata.api import QuoteListener, TradingCalendar
+from app.marketdata.api import ModeListener, ModeRule, QuoteListener, TradingCalendar
 from app.marketdata.calendar import get_calendar
 from app.marketdata.mode import (
     GENERATED,
@@ -138,11 +138,6 @@ MIN_SPLIT_CHANGE: Final = 0.03
 MAX_DISCOVERIES: Final = 200
 
 SplitListener = Callable[[ActionData], Awaitable[None] | None]
-#: ``await rule(answered, apply)`` calls ``apply`` with the decision of :func:`app.marketdata.mode.decide`, or not at
-#: all while there is none. Whoever knows the accounts supplies it and keeps them from changing meanwhile.
-ModeRule = Callable[[bool | None, Callable[[Decision], None]], Awaitable[None]]
-#: Called when the mode has changed at run time, or real prices have become available or unavailable.
-ModeListener = Callable[[], Awaitable[None]]
 
 _DAY: Final = timedelta(days=1)
 _UNKNOWN_SYMBOL_TTL: Final = 24 * 3600.0

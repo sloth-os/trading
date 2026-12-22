@@ -7,7 +7,9 @@ writes everything the engine changed in that same transaction. Exact columns sta
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
@@ -187,6 +189,13 @@ class LoadedAccount:
         self.instruments[ref.symbol] = info
         self.instrument_ids[ref.symbol] = ref.id
         return info
+
+    def remember_prices(self, marks: Mapping[str, Decimal]) -> None:
+        """Note the prices of a snapshot on the positions: they value the account while it stands still."""
+        for symbol, row in self.position_rows.items():
+            price = marks.get(symbol)
+            if price is not None and price != row.last_price:
+                row.last_price = price
 
     def symbols(self) -> set[str]:
         """Symbols of the positions and open orders."""
@@ -388,6 +397,10 @@ async def persist(session: AsyncSession, loaded: LoadedAccount, effects: Effects
             position_row.cost_basis = position.cost_basis
             position_row.realized_pnl = position.realized_pnl
             position_row.opened_ts = position.opened_ts
+
+    for fill in effects.fills:
+        if (position_row := loaded.position_rows.get(fill.symbol)) is not None:
+            position_row.last_price = fill.price
 
     account.cash = state.cash
     account.realized_pnl = state.realized_pnl

@@ -35,6 +35,7 @@ from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.hidden import is_hidden_account
 from app.sim.mapping import AUTOMATION_KEY, AutomationClaim, automation_claim, load_state, persist
+from app.sim.price_kind import standstill, trades_at
 from app.sim.worlds import WorldView
 
 __all__ = ["AUTOMATION_SOURCES", "AutomationContext", "AutomationRunner", "AutomationService"]
@@ -132,6 +133,9 @@ class AutomationService:
             current = automation_claim(account.settings)
             if current == wanted:
                 return wanted
+            still = standstill(account.price_kind, deps.market_data.mode)
+            if still is not None:
+                raise still.refusal()
             if account.competition_id is not None:
                 competition = await session.get(Competition, account.competition_id)
                 if competition is not None and not automation_allowed(competition, kind):
@@ -192,7 +196,10 @@ class AutomationService:
         """Cancel the open orders an automation placed on the account (optionally only those of one
         ``source_ref``). Returns the number of orders cancelled, bracket legs included."""
         deps = self._deps
-        async with mutation(deps, user_id, account_id) as context, deps.db.write_session() as session:
+        async with (
+            mutation(deps, user_id, account_id, while_still=True) as context,
+            deps.db.write_session() as session,
+        ):
             loaded = await load_state(session, account_id, user_id=user_id)
             effects = Effects()
             for order in list(loaded.state.orders.values()):
@@ -207,13 +214,18 @@ class AutomationService:
 
     # ------------------------------------------------------------------ running
 
-    @staticmethod
-    async def claims_in(session: AsyncSession, world_id: int) -> dict[str, list[int]]:
-        """Active accounts of a world by the automation kind that holds them. Nothing runs for disabled users."""
+    async def claims_in(self, session: AsyncSession, world_id: int) -> dict[str, list[int]]:
+        """Active accounts of a world by the automation kind that holds them. Nothing runs for disabled users and on
+        accounts that stand still."""
         rows = await session.execute(
             select(Account.id, Account.settings)
             .join(User, User.id == Account.user_id)
-            .where(Account.world_id == world_id, Account.status == "active", User.status == "active")
+            .where(
+                Account.world_id == world_id,
+                Account.status == "active",
+                User.status == "active",
+                trades_at(self._deps.market_data.mode),
+            )
             .order_by(Account.id)
         )
         claims: dict[str, list[int]] = {}

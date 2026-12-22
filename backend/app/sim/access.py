@@ -1,5 +1,8 @@
 """How the services reach one account: tenant check, world view, prices, and the mutation protocol.
 
+An account that stands still (:mod:`app.sim.price_kind`) is shown at the prices of its latest snapshot and refuses
+every mutation but those that end it.
+
 Every user-facing account mutation follows the same steps:
 
 1. read the account (another user's account answers 404) and its world;
@@ -18,13 +21,14 @@ import dataclasses
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFound
-from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, Position, World
+from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, EquitySnapshot, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.engine.types import OPEN_STATUSES
 from app.sim.deps import SimDeps
@@ -32,9 +36,20 @@ from app.sim.events import publish_persisted
 from app.sim.hidden import account_visible, is_hidden_account
 from app.sim.mapping import Persisted
 from app.sim.market_view import WorldMarket
+from app.sim.price_kind import Standstill, standstill
 from app.sim.worlds import WorldView, build_view
 
-__all__ = ["AccountContext", "account_row", "announce", "market_for", "mutation", "open_account", "world_view"]
+__all__ = [
+    "AccountContext",
+    "account_row",
+    "announce",
+    "last_valued",
+    "market_for",
+    "mutation",
+    "open_account",
+    "stored_marks",
+    "world_view",
+]
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +74,10 @@ class AccountContext:
     marks: dict[str, Decimal] = field(default_factory=dict)
     #: The competition the account takes part in; its rules decide which orders are accepted.
     competition: Competition | None = None
+    #: Set while the account stands still; ``marks`` are then the prices of its latest snapshot.
+    still: Standstill | None = None
+    #: The market data mode in which the prices of this context were read.
+    mode: str = ""
 
 
 def market_for(deps: SimDeps, view: WorldView) -> WorldMarket:
@@ -94,6 +113,23 @@ async def account_symbols(session: AsyncSession, account_id: int) -> set[str]:
     return set(held) | set(working)
 
 
+async def stored_marks(session: AsyncSession, account_ids: Iterable[int]) -> dict[str, Decimal]:
+    """The prices at which the positions of accounts that stand still were last valued."""
+    rows = await session.execute(
+        select(Position.symbol, Position.last_price)
+        .where(Position.account_id.in_(list(account_ids)), Position.last_price.is_not(None))
+        .order_by(Position.updated_at)
+    )
+    return {symbol: price for symbol, price in rows if price is not None}
+
+
+async def last_valued(session: AsyncSession, account_ids: Iterable[int]) -> datetime | None:
+    latest: datetime | None = await session.scalar(
+        select(func.max(EquitySnapshot.ts)).where(EquitySnapshot.account_id.in_(list(account_ids)))
+    )
+    return latest
+
+
 async def open_account(
     deps: SimDeps,
     user_id: int | None,
@@ -108,16 +144,30 @@ async def open_account(
         view = await world_view(deps, session, account.world_id)
         symbols = await account_symbols(session, account_id)
         competition = None if account.competition_id is None else await session.get(Competition, account.competition_id)
+    # Whoever is bound to a kind of prices has to know which one there is.
+    mode = deps.market_data.mode if account.price_kind is None else await deps.market_data.ready()
+    still = standstill(account.price_kind, mode)
     market = market_for(deps, view)
     marks: dict[str, Decimal] = {}
     wanted = symbols | set(extra_symbols)
-    if with_marks and wanted:
+    if still is not None:
+        async with deps.db.read_session() as session:
+            marks = await stored_marks(session, [account_id])
+            still = dataclasses.replace(still, as_of=await last_valued(session, [account_id]))
+    elif with_marks and wanted:
         marks = await market.marks(wanted)
     if with_marks and competition is not None and competition.closing_prices is not None:
         # The books of the competition are closed at these prices; the market goes on without them.
         marks |= {symbol: Decimal(price) for symbol, price in competition.closing_prices.items() if symbol in wanted}
     return AccountContext(
-        account=account, world=view, market=market, symbols=symbols, marks=marks, competition=competition
+        account=account,
+        world=view,
+        market=market,
+        symbols=symbols,
+        marks=marks,
+        competition=competition,
+        still=still,
+        mode=mode,
     )
 
 
@@ -128,6 +178,7 @@ async def mutation(
     account_id: int,
     *,
     prepare: Callable[[AccountContext], Awaitable[None]] | None = None,
+    while_still: bool = False,
 ) -> AsyncIterator[AccountContext]:
     """Hold what an account mutation needs and yield the freshly read context.
 
@@ -135,6 +186,9 @@ async def mutation(
     further market data reads (a new order's instrument and reference price). Inside the block the
     caller opens one write transaction, re-loads the account with :func:`app.sim.mapping.load_state`
     and persists the engine's effects.
+
+    An account that stands still refuses with ``Conflict(code="price_kind_mismatch")`` unless ``while_still``: that
+    is for what ends the account, its automation or its present life and needs no price.
     """
     async with deps.db.read_session() as session:
         world_id = (await account_row(session, user_id, account_id)).world_id
@@ -142,6 +196,8 @@ async def mutation(
         if world_id != LIVE_WORLD_ID:
             await stack.enter_async_context(deps.guard.clock(world_id))
         context = await open_account(deps, user_id, account_id)
+        if context.still is not None and not while_still:
+            raise context.still.refusal()
         if prepare is not None:
             await prepare(context)
         async with deps.guard.account(account_id):

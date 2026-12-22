@@ -7,7 +7,10 @@ the matching and records its progress per account (``accounts.last_bar_ts``) and
 (``worlds.settings``), so a tick that dies half-way is simply completed by the next one. Sessions that
 ended while the server was off are closed the same way, one after the other, from the stored daily bars.
 
-The accounts of a competition stand still from its end on: no quote, session or split after it touches them.
+The accounts of a competition stand still from its end on: no quote, session or split after it touches them. So do
+accounts that were opened at another kind of prices than the present one (:mod:`app.sim.price_kind`), until it
+returns; only a split of the shares they hold is booked, as it changes no value. While the sources of an instrument
+are silent, nothing is valued or closed at its last price.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import ColumnElement, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
@@ -35,6 +38,7 @@ from app.engine import book
 from app.engine.costs import to_price
 from app.engine.types import WORKING_STATUSES, Effects, Quote
 from app.marketdata.api import TradingCalendar
+from app.marketdata.mode import GENERATED, MIXED, REAL
 from app.marketdata.types import CALENDAR_24X7, ActionData, BarData, QuoteData
 from app.sim import corporate, snapshots
 from app.sim.access import announce, market_for
@@ -44,6 +48,7 @@ from app.sim.competition_rules import ended_live_accounts
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
 from app.sim.mapping import Persisted, effects_empty, load_state, persist
+from app.sim.price_kind import held_kinds, standstill, trades_at
 from app.sim.worlds import SplitBasis, book_price, build_view, split_bases, split_bases_change
 
 __all__ = ["LiveCycle", "TickReport", "engine_quote"]
@@ -152,6 +157,8 @@ class LiveCycle:
         self._utc_day: date | None = None
         #: Accounts may still lack the close of a session: one failed, or a previous process ended.
         self._closes_missing = True
+        #: The mode in which the present tick reads its prices.
+        self._mode = ""
         #: The accounts known to lack one. They are neither matched nor valued meanwhile.
         self._behind: frozenset[int] = frozenset()
         #: Since when a closing price is waited for.
@@ -188,6 +195,16 @@ class LiveCycle:
                 await task
         self._loop_task = None
         self._background.clear()
+
+    def _mode_now(self) -> str:
+        return self._deps.market_data.mode
+
+    def prices_changed(self) -> None:
+        """The market data has another mode: accounts that stood still go on and lack the sessions in between."""
+        self._closes_missing = True
+        self._last_snapshot = None
+        self._price_missing_since = None
+        self.kick()
 
     def kick(self) -> None:
         """Ask for a tick soon (an order was accepted and should see a fresh quote)."""
@@ -261,6 +278,7 @@ class LiveCycle:
     async def tick(self) -> TickReport:
         """One pass of the live cycle (see the module documentation). Safe to call at any time."""
         async with self._tick_lock:
+            self._mode = await self._deps.market_data.ready()
             hot = await self._read_hot(self._deps.clock())
             symbols = self._register(hot, self._deps.clock())
             quotes = await self._fetch_quotes(hot, symbols)
@@ -288,8 +306,9 @@ class LiveCycle:
         return fresh
 
     async def _read_hot(self, now: datetime) -> _Hot:
+        """The live accounts that trade at present. One that stands still needs no price."""
         hot = _Hot()
-        live = (Account.world_id == LIVE_WORLD_ID, Account.status == "active")
+        live = (Account.world_id == LIVE_WORLD_ID, Account.status == "active", trades_at(self._mode))
         async with self._deps.db.read_session() as session:
             orders = await session.execute(
                 select(
@@ -443,23 +462,26 @@ class LiveCycle:
         what: str,
         *,
         retry: set[int] | None = None,
+        priced: bool = True,
     ) -> Persisted | None:
         """Run one account's share of the tick inside its guard, in one transaction, and announce it.
 
         A failure is logged and confined to that account: the tick goes on with the others. With
-        ``retry`` the account is noted there until its work succeeds again.
+        ``retry`` the account is noted there until its work succeeds again. ``priced`` work is left to the next tick
+        when the mode has changed during this one: its prices may be of two kinds.
         """
         deps = self._deps
         try:
             async with deps.guard.account(account_id), deps.db.write_session() as session:
-                persisted = await work(session)
+                outdated = priced and self._mode_now() != self._mode
+                persisted = None if outdated else await work(session)
         except Exception:
             log.exception("live %s failed for account %s", what, account_id)
             if retry is not None:
                 retry.add(account_id)
             return None
         if retry is not None:
-            retry.discard(account_id)
+            (retry.add if outdated else retry.discard)(account_id)
         if persisted is not None:
             await announce(deps, persisted)
         return persisted
@@ -549,6 +571,7 @@ class LiveCycle:
                 .where(
                     Account.world_id == LIVE_WORLD_ID,
                     Account.status == "active",
+                    trades_at(self._mode),
                     or_(Account.last_bar_ts.is_(None), Account.last_bar_ts < day_start(last)),
                 )
                 .order_by(Account.id)
@@ -595,10 +618,12 @@ class LiveCycle:
         unquoted = held - marks.keys()
         if unquoted:
             marks.update(await market_for(deps, build_view(world, deps.market_data, now)).marks(unquoted))
+        silent = {symbol for symbol in held if not deps.market_data.answering(symbol)}
         prices: dict[date, dict[str, SessionClose]] = {}
         for day in days:
             prices[day] = {
-                symbol: SessionClose(marks.get(symbol), certain=True)
+                # The latest quote is not the close while the sources are silent: it may be hours older.
+                symbol: SessionClose(marks.get(symbol), certain=symbol not in silent)
                 if quote_is_of_session(own := self._calendar(hot, symbol), day, now)
                 else stored_close(bars[symbol], own, day)
                 for symbol in held
@@ -606,6 +631,7 @@ class LiveCycle:
 
         patient = self._price_missing_since is None or now - self._price_missing_since < _CLOSE_PATIENCE
         waiting: set[int] = set()
+        overdue = False
         failed: set[int] = set()
         blocked = False
         for account_id, sessions in missing.items():
@@ -619,8 +645,11 @@ class LiveCycle:
                     for symbol in sorted(hot.holdings.get(account_id, ()))
                     if symbol in prices[day] and not prices[day][symbol].certain
                 ]
-                if uncertain and patient:
+                # Patience is for a source that answers without having the price yet, not for its silence.
+                unheard = not silent.isdisjoint(uncertain)
+                if uncertain and (patient or unheard):
                     waiting.add(account_id)
+                    overdue = overdue or not unheard
                     break
                 if uncertain:
                     log.warning("account %s: no snapshot of %s, the close of %s is unknown", account_id, day, uncertain)
@@ -641,7 +670,7 @@ class LiveCycle:
                     break  # the following sessions build on this one
         if waiting and self._price_missing_since is None:
             log.warning("%d accounts wait for the closing prices of missed sessions", len(waiting))
-        self._price_missing_since = (self._price_missing_since or now) if waiting else None
+        self._price_missing_since = (self._price_missing_since or now) if overdue else None
         self._behind = frozenset(waiting | failed)
         self._closes_missing = blocked or bool(self._behind)
         return splits
@@ -736,6 +765,7 @@ class LiveCycle:
         if later is not None:
             await snapshots.restate_flows(session, account_id, close_ts, booked)
         if certain:
+            loaded.remember_prices(closes)
             await snapshots.write_snapshot(session, account, valuation, close_ts, later_flows=later)
         return persisted
 
@@ -743,7 +773,7 @@ class LiveCycle:
 
     async def _intraday(self, hot: _Hot, marks: Mapping[str, Decimal], now: datetime) -> int:
         """Every five minutes: value the accounts with positions in an open market, check margin and
-        record an intraday snapshot."""
+        record an intraday snapshot. An account with a holding whose sources are silent waits for its price."""
         if self._last_snapshot is not None and now - self._last_snapshot < self._snapshot_interval:
             return 0
         self._last_snapshot = now
@@ -763,14 +793,18 @@ class LiveCycle:
             due = self._liquidation_due(state.margin_call_since_ts, now, world_calendar)
             book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
             persisted = None if effects_empty(effects) else await persist(session, loaded, effects)
+            loaded.remember_prices(marks)
             await snapshots.write_snapshot(
                 session, loaded.account, book.valuation(state, marks), stamp, snapshots.KIND_INTRADAY
             )
             taken += 1
             return persisted
 
+        answering = {symbol for symbol in hot.position_symbols() if deps.market_data.answering(symbol)}
         for account_id in sorted(hot.holdings.keys() - self._behind - self._ended.keys()):
-            if any(self._calendar(hot, symbol).is_open(now) for symbol in hot.holdings[account_id]):
+            if hot.holdings[account_id] <= answering and any(
+                self._calendar(hot, symbol).is_open(now) for symbol in hot.holdings[account_id]
+            ):
                 await self._in_account(account_id, functools.partial(snapshot, account_id=account_id), "valuation")
         return taken
 
@@ -809,6 +843,13 @@ class LiveCycle:
         """Symbols whose due split is missing on the books of the account."""
         return {symbol for symbol, accounts in self._overdue.items() if accounts is None or account_id in accounts}
 
+    @staticmethod
+    def _takes_split(symbol: str, settings: Mapping[str, Any]) -> ColumnElement[bool]:
+        """The accounts that a split of ``symbol`` concerns: those that hold it at real prices, whether they stand
+        still or not. Generated prices know no splits."""
+        at_real_prices = [REAL] if held_kinds(settings).get(symbol) == GENERATED else [REAL, MIXED]
+        return Account.price_kind.in_(at_real_prices)
+
     async def apply_split(self, action: ActionData) -> int:
         """Apply a split to every live account with a position or open order in the instrument.
 
@@ -843,7 +884,11 @@ class LiveCycle:
         cached = deps.market_data.cached_quote(action.symbol)
         post_split_price = None if cached is None else book_price(cached, {action.symbol: basis})
         async with deps.db.read_session() as session:
-            live = (Account.world_id == LIVE_WORLD_ID, Account.status == "active")
+            live = (
+                Account.world_id == LIVE_WORLD_ID,
+                Account.status == "active",
+                self._takes_split(action.symbol, world),
+            )
             frozen = {
                 account_id
                 for account_id, end_at in (await ended_live_accounts(session, now)).items()
@@ -871,6 +916,7 @@ class LiveCycle:
             if await corporate.already_applied(session, account_id, corporate.SPLIT_REF_TYPE, [key]):
                 return None
             loaded = await load_state(session, account_id)
+            still = standstill(loaded.account.price_kind, self._mode_now())
             effects = Effects()
             changed = await corporate.apply_split(
                 session,
@@ -880,7 +926,7 @@ class LiveCycle:
                 new_basis=new_basis,
                 ts=now,
                 effects=effects,
-                cash_in_lieu_price=post_split_price,
+                cash_in_lieu_price=post_split_price if still is None else None,
             )
             return await persist(session, loaded, effects) if changed else None
 
@@ -888,7 +934,7 @@ class LiveCycle:
         failed: set[int] = set()
         for account_id in account_ids:
             work = functools.partial(adjust, account_id=account_id)
-            if await self._in_account(account_id, work, "split", retry=failed) is not None:
+            if await self._in_account(account_id, work, "split", retry=failed, priced=False) is not None:
                 adjusted += 1
         self._split_bases[action.symbol] = basis
         changes = split_bases_change(world, action.symbol, basis)

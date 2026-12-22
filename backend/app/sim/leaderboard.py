@@ -4,7 +4,7 @@ Accounts whose owner made them public are ranked by their time-weighted return o
 three months, the year to date or since inception. The figures come from the end-of-day equity snapshots
 and those taken at deposits and withdrawals (which neutralize them), so ranking never values an account or
 reads market data. An account must have completed :data:`MIN_SESSIONS` sessions since it was
-opened or last reset before it is ranked; a reset erases the snapshots, so "since inception" starts over
+opened or last reset before it is ranked, and one that stands still (:mod:`app.sim.price_kind`) is left out; a reset erases the snapshots, so "since inception" starts over
 and the number of resets is shown next to the result.
 
 Standings are cached per period for a short time; :meth:`Leaderboard.invalidate` drops the cache when an
@@ -20,13 +20,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final
 
-from sqlalchemy import select
+from sqlalchemy import select, true
 
 from app.core.clock import day_start, ensure_utc, utcnow
 from app.core.errors import ValidationFailed
 from app.db.models import User
 from app.db.models.sim import LIVE_WORLD_ID, Account, EquitySnapshot
 from app.db.session import Database
+from app.sim.price_kind import trades_at
 from app.sim.snapshots import KIND_EOD, PERFORMANCE_KINDS, compute_metrics, session_returns
 
 __all__ = [
@@ -150,12 +151,15 @@ class Leaderboard:
         clock: Callable[[], datetime] = utcnow,
         ttl_seconds: float = 60.0,
         max_accounts: int = 2000,
+        mode: Callable[[], str] | None = None,
     ) -> None:
+        """``mode`` tells the market data mode in effect: accounts that stand still in it are not ranked."""
         self._db = db
+        self._mode = mode
         self._clock = clock
         self._ttl = ttl_seconds
         self._max_accounts = max_accounts
-        self._cache: dict[str, tuple[float, int, Standings]] = {}
+        self._cache: dict[str, tuple[float, int, str, Standings]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._generation = 0
 
@@ -175,17 +179,20 @@ class Leaderboard:
             cached = self._fresh(period)
             if cached is not None:
                 return cached
-            generation = self._generation
+            generation, mode = self._generation, self._present_mode()
             result = await self._compute(period, start, now)
             if generation == self._generation:
-                self._cache[period] = (time.monotonic() + self._ttl, generation, result)
+                self._cache[period] = (time.monotonic() + self._ttl, generation, mode, result)
             return result
+
+    def _present_mode(self) -> str:
+        return "" if self._mode is None else self._mode()
 
     def _fresh(self, period: str) -> Standings | None:
         cached = self._cache.get(period)
-        if cached is None or cached[0] <= time.monotonic() or cached[1] != self._generation:
+        if cached is None or cached[0] <= time.monotonic():
             return None
-        return cached[2]
+        return cached[3] if cached[1:3] == (self._generation, self._present_mode()) else None
 
     async def _compute(self, period: str, start: datetime | None, now: datetime) -> Standings:
         async with self._db.read_session() as session:
@@ -201,6 +208,7 @@ class Leaderboard:
                         Account.status == "active",
                         Account.competition_id.is_(None),
                         User.status == "active",
+                        true() if self._mode is None else trades_at(self._mode()),
                     )
                     .order_by(Account.id)
                     .limit(self._max_accounts)
