@@ -26,17 +26,25 @@ from app.api.schemas.sim import (
     PerformanceOut,
     PositionOut,
     ResetIn,
+    StandstillOut,
     TradeStatsOut,
 )
 from app.db.models import User
 from app.sim.accounts import AccountCreate, AccountDetail, AccountUpdate
 from app.sim.habits import MIN_OBSERVATIONS
+from app.sim.price_kind import Standstill
 
-__all__ = ["account_detail_out", "account_out", "router"]
+__all__ = ["account_detail_out", "account_out", "router", "standstill_out"]
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
 EquityRange = Literal["1d", "1w", "1m", "3m", "6m", "ytd", "1y", "all"]
+
+
+def standstill_out(still: Standstill | None) -> StandstillOut | None:
+    if still is None:
+        return None
+    return StandstillOut(kind=still.kind, current=still.current, as_of_ts=still.as_of, message=still.message)
 
 
 def account_out(detail: AccountDetail) -> AccountOut:
@@ -79,6 +87,8 @@ def account_out(detail: AccountDetail) -> AccountOut:
         blown_up_count=account.blown_up_count,
         settings=detail.settings.to_dict(),
         automation=None if automation is None else AutomationOut(kind=automation.kind, ref_id=str(automation.ref_id)),
+        price_kind=account.price_kind,
+        standstill=standstill_out(detail.still),
         created_at=account.created_at,
     )
 

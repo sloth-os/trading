@@ -38,7 +38,9 @@ async def get_health(ctx: Context) -> HealthOut:
             await session.execute(text("SELECT 1"))
     except Exception as exc:
         raise ServiceUnavailable("The database is not reachable.", code="database_unavailable") from exc
-    return HealthOut(status="ok", database="ok", market_data=ctx.data_mode, time=utcnow())
+    return HealthOut(
+        status="ok", database="ok", market_data=ctx.data_mode, sources_answering=ctx.sources_answering, time=utcnow()
+    )
 
 
 @router.get("/meta", response_model=MetaOut)
@@ -55,6 +57,7 @@ async def get_meta(ctx: Context) -> MetaOut:
         version=product_version(),
         registration_mode=settings.registration_mode,
         data_mode=ctx.data_mode,
+        sources_answering=ctx.sources_answering,
         features=features,
         token_scopes=list(TOKEN_SCOPES),
         password_min_length=settings.password_min_length,

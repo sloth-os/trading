@@ -253,6 +253,22 @@
             "title": "Positions Count",
             "type": "integer"
           },
+          "price_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "real",
+                  "generated",
+                  "mixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Kind"
+          },
           "realized_pnl": {
             "examples": [
               "1250.00"
@@ -292,6 +308,16 @@
             },
             "title": "Stale Symbols",
             "type": "array"
+          },
+          "standstill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StandstillOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "starting_cash": {
             "examples": [
@@ -383,6 +409,8 @@
           "blown_up_count",
           "settings",
           "automation",
+          "price_kind",
+          "standstill",
           "created_at",
           "positions"
         ],
@@ -557,6 +585,22 @@
             "title": "Positions Count",
             "type": "integer"
           },
+          "price_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "real",
+                  "generated",
+                  "mixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Kind"
+          },
           "realized_pnl": {
             "examples": [
               "1250.00"
@@ -596,6 +640,16 @@
             },
             "title": "Stale Symbols",
             "type": "array"
+          },
+          "standstill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StandstillOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "starting_cash": {
             "examples": [
@@ -687,6 +741,8 @@
           "blown_up_count",
           "settings",
           "automation",
+          "price_kind",
+          "standstill",
           "created_at"
         ],
         "title": "AccountOut",
@@ -4854,6 +4910,16 @@
             "title": "Ranked By",
             "type": "string"
           },
+          "standstill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StandstillOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "enum": [
               "scheduled",
@@ -4872,7 +4938,8 @@
           "entries",
           "ranked_by",
           "benchmark",
-          "lines"
+          "lines",
+          "standstill"
         ],
         "title": "CompetitionStandingsOut",
         "type": "object"
@@ -5999,6 +6066,11 @@
             "title": "Market Data",
             "type": "string"
           },
+          "sources_answering": {
+            "description": "As in `GET /meta`. A server without an answer is healthy, too.",
+            "title": "Sources Answering",
+            "type": "boolean"
+          },
           "status": {
             "const": "ok",
             "title": "Status",
@@ -6014,6 +6086,7 @@
           "status",
           "database",
           "market_data",
+          "sources_answering",
           "time"
         ],
         "title": "HealthOut",
@@ -6994,6 +7067,61 @@
         "title": "ManyRoundTripsRemarkOut",
         "type": "object"
       },
+      "MarketPricesOut": {
+        "description": "Whether the installation runs on real or generated prices, why, and what a change would mean.",
+        "properties": {
+          "accounts_generated": {
+            "title": "Accounts Generated",
+            "type": "integer"
+          },
+          "accounts_real": {
+            "title": "Accounts Real",
+            "type": "integer"
+          },
+          "accounts_standing_still": {
+            "title": "Accounts Standing Still",
+            "type": "integer"
+          },
+          "configured_mode": {
+            "enum": [
+              "auto",
+              "live",
+              "hybrid",
+              "synthetic"
+            ],
+            "title": "Configured Mode",
+            "type": "string"
+          },
+          "data_mode": {
+            "title": "Data Mode",
+            "type": "string"
+          },
+          "real_prices_available": {
+            "title": "Real Prices Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "sources_answering": {
+            "title": "Sources Answering",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data_mode",
+          "configured_mode",
+          "reason",
+          "sources_answering",
+          "real_prices_available",
+          "accounts_real",
+          "accounts_generated",
+          "accounts_standing_still"
+        ],
+        "title": "MarketPricesOut",
+        "type": "object"
+      },
       "MarketSourceOut": {
         "description": "Health of one market data source, for administrators.",
         "properties": {
@@ -7135,6 +7263,11 @@
             "title": "Registration Mode",
             "type": "string"
           },
+          "sources_answering": {
+            "description": "`false` while no source of prices for US stocks answers: prices keep their last value, orders wait, and work goes on by itself when the sources answer again.",
+            "title": "Sources Answering",
+            "type": "boolean"
+          },
           "token_scopes": {
             "items": {
               "type": "string"
@@ -7152,6 +7285,7 @@
           "version",
           "registration_mode",
           "data_mode",
+          "sources_answering",
           "features",
           "token_scopes",
           "password_min_length",
@@ -13226,6 +13360,53 @@
         "title": "SpreadOut",
         "type": "object"
       },
+      "StandstillOut": {
+        "description": "The account trades at another kind of prices than the server has now. Nothing happens on it, and it is valued\nat the prices of its latest snapshot; its owner can read, close or reset it.",
+        "properties": {
+          "as_of_ts": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Ts"
+          },
+          "current": {
+            "enum": [
+              "real",
+              "generated",
+              "mixed"
+            ],
+            "title": "Current",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "real",
+              "generated",
+              "mixed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "current",
+          "as_of_ts",
+          "message"
+        ],
+        "title": "StandstillOut",
+        "type": "object"
+      },
       "StatsOut": {
         "properties": {
           "accounts": {
@@ -18941,6 +19122,48 @@
         ]
       }
     },
+    "/api/v1/admin/market/prices": {
+      "get": {
+        "description": "Whether the installation runs on real or generated prices, and what a change would mean.",
+        "operationId": "get_market_prices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketPricesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Get Market Prices",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/market/providers": {
       "get": {
         "description": "Health of every market data source, in the order they are asked; disabled ones last.",
@@ -19035,6 +19258,48 @@
           }
         },
         "summary": "Reset Market Source",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/market/real-prices": {
+      "post": {
+        "description": "Change from generated to real prices without a restart, for good. Accounts that trade at generated prices of\nreal symbols stand still from then on. Mode `auto` only (409 `market_mode_configured`), and only while the\nsources answer (409 `real_prices_unavailable`).",
+        "operationId": "use_real_prices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketPricesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Use Real Prices",
         "tags": [
           "admin"
         ]

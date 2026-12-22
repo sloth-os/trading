@@ -13,6 +13,7 @@ class HealthOut(ApiModel):
     status: Literal["ok"]
     database: Literal["ok"]
     market_data: str = Field(description="The data mode, as in `GET /meta`. `connecting` is healthy.")
+    sources_answering: bool = Field(description="As in `GET /meta`. A server without an answer is healthy, too.")
     time: UtcDateTime
 
 
@@ -23,10 +24,32 @@ class MetaOut(ApiModel):
     data_mode: str = Field(
         description="`live`, `hybrid` or `synthetic`; `connecting` while the server still waits for its data sources."
     )
+    sources_answering: bool = Field(
+        description="`false` while no source of prices for US stocks answers: prices keep their last value, orders "
+        "wait, and work goes on by itself when the sources answer again."
+    )
     features: dict[str, bool]
     token_scopes: list[str]
     password_min_length: int
     disclaimers: list[str]
+
+
+class MarketPricesOut(ApiModel):
+    """Whether the installation runs on real or generated prices, why, and what a change would mean."""
+
+    #: As in `GET /meta`.
+    data_mode: str
+    #: The setting `SQ_MARKET_DATA_MODE`; only `auto` decides by itself.
+    configured_mode: Literal["auto", "live", "hybrid", "synthetic"]
+    reason: str
+    sources_answering: bool
+    #: `auto` serves generated prices although real ones can be had: `POST /admin/market/real-prices` changes that.
+    real_prices_available: bool
+    #: Active accounts that trade at real and at generated prices of real symbols.
+    accounts_real: int
+    accounts_generated: int
+    #: Active accounts that stand still because their prices are of another kind than those of the server.
+    accounts_standing_still: int
 
 
 class UserStats(ApiModel):

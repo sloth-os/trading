@@ -907,6 +907,11 @@ class AgentService:
             await self._cancel_run(row.id)
             raise
 
+    @property
+    def market_mode(self) -> str:
+        """The market data mode in effect."""
+        return self._sim.market_data.mode
+
     async def _agent(self, agent_id: int) -> Agent:
         async with self._db.read_session() as session:
             row = await session.get(Agent, agent_id)
@@ -918,6 +923,7 @@ class AgentService:
         """Start a run in the background and return its stored row at once (status ``running``, or
         ``skipped`` when a run of this agent is still in flight)."""
         row = await self._agent(agent_id)
+        await self._sim.accounts.require_trading(row.account_id)
         if not self._reserve(agent_id):
             return await self._open_run(row, trigger, reserved=False)
         run, _task = await self._begin(row, trigger)
@@ -951,6 +957,7 @@ class AgentService:
         row = await self.get(user_id, agent_id)
         if row.status == "stopped":
             raise Conflict("The agent is stopped. Start it first.", code="agent_stopped")
+        await self._sim.accounts.require_trading(row.account_id)
         if not self._reserve(agent_id):
             raise Conflict("The agent is running right now.", code="agent_busy")
         try:

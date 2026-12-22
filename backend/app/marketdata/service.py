@@ -961,9 +961,9 @@ class MarketDataService:
             self._mode_reason = f"configured; {found}"
         return self.mode
 
-    async def _ask_sources(self) -> tuple[bool, str]:
-        """Probes the real sources once, all at the same time: a batch quote and a few daily bars of
-        well-known symbols.
+    async def _ask_sources(self, *, histories_wanted: bool = True) -> tuple[bool, str]:
+        """Probes the real sources once, all at the same time: a batch quote and, if ``histories_wanted``, a few
+        daily bars of well-known symbols.
 
         Passed as soon as one source has answered with quotes and one with a history, failed at the latest after
         the time limit. A source that has not answered by then counts as silent. Returns the result and a sentence
@@ -983,7 +983,7 @@ class MarketDataService:
         try:
             async with asyncio.timeout(self._self_test_timeout):
                 quote_source = await _first_name(quotes.values())
-                if quote_source or self._configured_mode != MODE_AUTO:
+                if histories_wanted and (quote_source or self._configured_mode != MODE_AUTO):
                     histories = {provider.name: self._spawn(history(provider), "marketdata:probe") for provider in real}
                     history_source = await _first_name(histories.values())
         except TimeoutError:
@@ -1000,10 +1000,13 @@ class MarketDataService:
         )
         return False, f"self-test failed: no {missing} source answered"
 
-    async def _keep_asking(self) -> None:
-        """Asks the sources again while they do not answer, and while ``auto`` serves generated prices."""
+    async def _keep_asking(self, *, at_once: bool) -> None:
+        """Asks the sources again while they do not answer, and while ``auto`` serves generated prices. ``at_once``:
+        the mode was decided without them, so the first question tells whether they answer at all."""
         first, longest = self._ask_again
         pause = first
+        if at_once:
+            await self._ask_again_now()
         while True:
             await asyncio.sleep(pause * random.uniform(0.9, 1.1))  # noqa: S311 - jitter, not a secret
             settled_for_generated = self._configured_mode == MODE_AUTO and self._mode == MODE_SYNTHETIC
@@ -1013,15 +1016,20 @@ class MarketDataService:
                 pause = first
                 continue
             pause = min(pause * 2, longest)
-            try:
-                answered, _ = await self._ask_sources()
-                if settled_for_generated and not (answered and await self._decide_again(True)):
-                    changed = answered != self._real_prices_available
-                    self._real_prices_available = answered
-                    if changed:
-                        await self._tell_mode()
-            except Exception:
-                logger.exception("asking the market data sources again failed")
+            await self._ask_again_now()
+
+    async def _ask_again_now(self) -> None:
+        try:
+            settled_for_generated = self._configured_mode == MODE_AUTO and self._mode == MODE_SYNTHETIC
+            # Only the change to real prices needs a history, too.
+            answered, _ = await self._ask_sources(histories_wanted=settled_for_generated)
+            if settled_for_generated and not (answered and await self._decide_again(True)):
+                changed = answered != self._real_prices_available
+                self._real_prices_available = answered
+                if changed:
+                    await self._tell_mode()
+        except Exception:
+            logger.exception("asking the market data sources again failed")
 
     async def _probe_quotes(self, provider: MarketDataProvider) -> str:
         """The name of the source when it has prices for the probes, otherwise empty."""
@@ -1066,12 +1074,13 @@ class MarketDataService:
         self._warn_about_calendar_data()
         if self._mode is None:
             await self._mode_rule(None, self._apply)
-        if self._mode is None:
+        decided = self._mode is not None
+        if not decided:
             self._spawn(self.ready(), "marketdata:connect")
         else:
             await self._warm_quotes()
         if self._configured_mode != MODE_SYNTHETIC:
-            self._spawn(self._keep_asking(), "marketdata:ask-again")
+            self._spawn(self._keep_asking(at_once=decided), "marketdata:ask-again")
         if self._settings.market_poller_enabled:
             self._poller = asyncio.create_task(self._poll_loop(), name="marketdata:poller")
             self._spawn(self._seed_quietly(), "marketdata:universe")

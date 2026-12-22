@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import Field, model_validator
 
 from app.api.schemas.common import ApiModel, DecimalStr, RequestModel, UtcDateTime
+from app.api.schemas.sim import StandstillOut
 
 __all__ = [
     "CompetitionCreateIn",
@@ -201,3 +202,5 @@ class CompetitionStandingsOut(ApiModel):
     benchmark: str
     #: Equity over time of the leaders and of the caller.
     lines: list[CompetitionLineOut]
+    #: Set while the accounts stand still: the figures are the last stored ones, and the end waits for real prices.
+    standstill: StandstillOut | None

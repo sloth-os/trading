@@ -609,6 +609,11 @@ class BotService:
                 return None  # a restarted step: this bar was evaluated already
             if not manual and not await self._owner_active(row):
                 return None  # disabled since the hook was called, the retry began or the process ended
+            still = await self._sim.accounts.standstill(row.account_id)
+            if still is not None:
+                if manual:
+                    raise still.refusal()
+                return None  # the bar is not evaluated: its prices are of another kind than those of the account
             started = utcnow()
             failed = False
             try:

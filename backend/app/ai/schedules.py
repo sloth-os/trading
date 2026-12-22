@@ -21,10 +21,11 @@ from sqlalchemy import select
 
 from app.core.clock import utcnow
 from app.core.errors import NotFound
-from app.db.models import Agent, User
+from app.db.models import Account, Agent, User
 from app.db.session import Database
 from app.marketdata.api import TradingCalendar
 from app.sim.automation import AutomationContext
+from app.sim.price_kind import trades_at
 
 if TYPE_CHECKING:
     from app.ai.agents import AgentService
@@ -180,7 +181,8 @@ class AgentAutomation:
         expire outdated trade proposals. Returns the ids of the runs started or recorded as skipped.
 
         The next due instant is stored before a run starts, so a failing run can never be re-triggered
-        in a loop; an agent that was due while the application was down runs once.
+        in a loop; an agent that was due while the application was down, or while its account stood still,
+        runs once.
         """
         moment = now or self._clock()
         async with self._db.read_session() as session:
@@ -188,9 +190,11 @@ class AgentAutomation:
                 await session.scalars(
                     select(Agent)
                     .join(User, User.id == Agent.user_id)
+                    .join(Account, Account.id == Agent.account_id)
                     .where(
                         Agent.status == "active",
                         User.status == "active",  # the agents of a disabled user rest
+                        trades_at(self._agents.market_mode),
                         Agent.next_run_at.is_not(None),
                         Agent.next_run_at <= moment,
                     )

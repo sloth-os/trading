@@ -309,8 +309,8 @@ async def test_run_data_is_keyed_by_the_spec_symbols(db: Database) -> None:
     missing_benchmark = await load_run_data(market, spec, config.model_copy(update={"benchmark": "NOPE"}))  # type: ignore[arg-type]
     assert missing_benchmark.benchmark is None and any("NOPE" in note for note in missing_benchmark.notes)
 
-    monkey_mode = type("Live", (FakeMarketData,), {"mode": property(lambda self: "live")})
-    live = monkey_mode(db, FakeClock(datetime(2024, 12, 2, 15, 0, tzinfo=UTC)))
+    live: Any = FakeMarketData(db, FakeClock(datetime(2024, 12, 2, 15, 0, tzinfo=UTC)))
+    assert live.mode == "live"
     with pytest.raises(ValidationFailed) as real:
         await load_run_data(live, spec, config.model_copy(update={"data_mode": "synthetic"}))
     assert real.value.code == "synthetic_symbols_only"

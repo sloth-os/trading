@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import Pagination, id_page, rate_limit_user, require_scope
+from app.api.routers.accounts import standstill_out
 from app.api.routers.worlds import Sim
 from app.api.schemas.common import Page
 from app.api.schemas.competitions import (
@@ -105,6 +106,7 @@ def _standings_out(standings: Standings, user_id: int) -> CompetitionStandingsOu
             )
             for line in standings.lines
         ],
+        standstill=standstill_out(standings.still),
     )
 
 

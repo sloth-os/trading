@@ -165,6 +165,22 @@ class PositionOut(ApiModel):
     opened_ts: UtcDateTime
 
 
+PriceKind = Literal["real", "generated", "mixed"]
+
+
+class StandstillOut(ApiModel):
+    """The account trades at another kind of prices than the server has now. Nothing happens on it, and it is valued
+    at the prices of its latest snapshot; its owner can read, close or reset it."""
+
+    kind: PriceKind
+    #: The kind that the server has now.
+    current: PriceKind
+    #: The time of the figures; `null` when it was never valued.
+    as_of_ts: UtcDateTime | None
+    #: The reason in one or two sentences.
+    message: str
+
+
 class AccountOut(ApiModel):
     id: int
     world_id: int
@@ -207,6 +223,10 @@ class AccountOut(ApiModel):
     #: The trading rules in effect (commission, slippage, shorting, margin rates, liquidity guard).
     settings: dict[str, Any]
     automation: AutomationOut | None
+    #: Kind of the prices of real symbols it trades at, set by its first order for one; `null` before that.
+    price_kind: PriceKind | None
+    #: Set while the account stands still.
+    standstill: StandstillOut | None
     created_at: UtcDateTime
 
 

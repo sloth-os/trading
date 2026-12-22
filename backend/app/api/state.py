@@ -101,6 +101,13 @@ class AppContext:
     services: dict[str, Any] = field(default_factory=dict)
 
     @property
+    def sources_answering(self) -> bool:
+        """Whether the sources of prices for US stocks answered when they were last asked. While they do not, prices
+        keep their last value and orders wait."""
+        market_data = self.market_data
+        return market_data.answering() if isinstance(market_data, MarketData) else True
+
+    @property
     def data_mode(self) -> str:
         """The market data mode in effect: ``live``, ``hybrid`` or ``synthetic``, and ``connecting`` while the
         sources have not answered yet."""

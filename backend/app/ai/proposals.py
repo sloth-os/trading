@@ -242,8 +242,10 @@ class ProposalService:
         submitted (idempotently) with the proposal's source; ``cancel`` entries cancel the order. The
         outcome of each entry is stored in ``result["entries"]``. The proposal ends as ``executed`` when
         at least one entry went through and as ``failed`` when none did. Once claimed, the approval runs to
-        its end even when the request is cancelled.
+        its end even when the request is cancelled. While the account stands still the proposal stays pending
+        (409 ``price_kind_mismatch``).
         """
+        await self._sim.accounts.require_trading((await self.get(user_id, proposal_id)).account_id)
         return await uninterrupted(self._approve(user_id, proposal_id))
 
     async def _approve(self, user_id: int, proposal_id: int) -> TradeProposal:

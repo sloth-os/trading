@@ -24,7 +24,7 @@ from app.api.deps import (
 from app.api.schemas.common import Page
 from app.api.schemas.jobs import AdminJobOut, JobStatus
 from app.api.schemas.market import MarketSourceOut
-from app.api.schemas.system import ModelUsageStats, StatsOut, UserStats
+from app.api.schemas.system import MarketPricesOut, ModelUsageStats, StatsOut, UserStats
 from app.api.state import AppContext
 from app.core.clock import utcnow
 from app.core.errors import NotFound, ServiceUnavailable
@@ -46,6 +46,8 @@ from app.identity.schemas import (
 )
 from app.marketdata.api import MarketData
 from app.sim.hidden import hidden_accounts
+from app.sim.price_kind import PriceKinds, PriceStatus
+from app.sim.service import Simulator
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -275,3 +277,39 @@ async def reset_market_source(name: str, admin: AdminUser, ctx: Context, ip: Cli
         if row.name == name:
             return MarketSourceOut.model_validate(row)
     raise NotFound("There is no market data source with this name.", code="unknown_provider")
+
+
+def _price_kinds(ctx: AppContext) -> PriceKinds:
+    simulator = ctx.simulator
+    if not isinstance(simulator, Simulator) or simulator.price_kinds is None:
+        raise ServiceUnavailable("Market data is not available.", code="market_data_unavailable")
+    return simulator.price_kinds
+
+
+def _prices_out(status: PriceStatus) -> MarketPricesOut:
+    return MarketPricesOut(
+        data_mode=status.mode,
+        configured_mode=status.configured,
+        reason=status.reason,
+        sources_answering=status.answering,
+        real_prices_available=status.real_prices_available,
+        accounts_real=status.in_use.real,
+        accounts_generated=status.in_use.generated,
+        accounts_standing_still=status.standing_still,
+    )
+
+
+@router.get("/market/prices", response_model=MarketPricesOut)
+async def get_market_prices(ctx: Context) -> MarketPricesOut:
+    """Whether the installation runs on real or generated prices, and what a change would mean."""
+    return _prices_out(await _price_kinds(ctx).status())
+
+
+@router.post("/market/real-prices", response_model=MarketPricesOut)
+async def use_real_prices(admin: AdminUser, ctx: Context, ip: ClientAddress) -> MarketPricesOut:
+    """Change from generated to real prices without a restart, for good. Accounts that trade at generated prices of
+    real symbols stand still from then on. Mode `auto` only (409 `market_mode_configured`), and only while the
+    sources answer (409 `real_prices_unavailable`)."""
+    status = await _price_kinds(ctx).use_real_prices()
+    await ctx.identity.audit("admin.real_prices_chosen", admin.id, "market", "prices", ip=ip)
+    return _prices_out(status)

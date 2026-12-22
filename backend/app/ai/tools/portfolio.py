@@ -76,6 +76,17 @@ def _summary(detail: AccountDetail) -> dict[str, Any]:
         "positions": len(detail.positions),
         "open_orders": detail.open_orders,
         "automation": None if detail.automation is None else detail.automation.kind,
+        **_standstill(detail),
+    }
+
+
+def _standstill(detail: AccountDetail) -> dict[str, Any]:
+    if detail.still is None:
+        return {}
+    as_of = detail.still.as_of
+    return {
+        "stands_still": detail.still.message,
+        "valued_at": None if as_of is None else as_of.isoformat(),
     }
 
 

@@ -35,7 +35,7 @@ from app.sim.mapping import (
     load_state,
     persist,
 )
-from app.sim.price_kind import Standstill
+from app.sim.price_kind import Standstill, standstill
 from app.sim.snapshots import KIND_EOD, KIND_INTRADAY, PERFORMANCE_KINDS, Flows, PerformanceReport
 from app.sim.worlds import WorldView, authorize_world
 
@@ -330,6 +330,18 @@ class AccountService:
         """The account row alone (no prices are read)."""
         async with self._deps.db.read_session() as session:
             return await account_row(session, user_id, account_id)
+
+    async def standstill(self, account_id: int) -> Standstill | None:
+        """Why the account stands still at present, if it does (see :mod:`app.sim.price_kind`)."""
+        async with self._deps.db.read_session() as session:
+            kind = (await account_row(session, None, account_id)).price_kind
+        return None if kind is None else standstill(kind, await self._deps.market_data.ready())
+
+    async def require_trading(self, account_id: int) -> None:
+        """``Conflict(code="price_kind_mismatch")`` for an account that stands still."""
+        still = await self.standstill(account_id)
+        if still is not None:
+            raise still.refusal()
 
     async def positions(self, user_id: int, account_id: int) -> list[PositionView]:
         return (await self.detail(user_id, account_id)).positions
