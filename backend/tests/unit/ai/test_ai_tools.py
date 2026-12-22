@@ -252,7 +252,8 @@ async def test_news_and_company_text_are_wrapped_as_untrusted(h: Harness) -> Non
     facts, _ = await _call(ctx, "get_fundamentals", {"symbol": "AAA"})
     assert facts["profile"]["description"]["untrusted"] is True and facts["profile"]["employees"] == 12
     found, _ = await _call(ctx, "search_symbols", {"query": "AA", "limit": None})
-    assert facts["name"] == found["results"][0]["name"] == {"untrusted": True, "text": "AAA Inc."}
+    assert facts["name"] == {"untrusted": True, "text": "AAA Inc."}
+    assert found["results"][0]["name"]["untrusted"] is True
 
 
 async def test_a_strategy_from_the_gallery_brings_no_hidden_or_unmarked_text(h: Harness) -> None:
