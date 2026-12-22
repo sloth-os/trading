@@ -48,6 +48,12 @@ describe('proposal entries', () => {
     expect(entryHeadline(notional)).toMatch(/^Sell .*500\.00 of SPY$/)
     expect(entryTerms(notional)).toContain('reduces a position only')
   })
+
+  it('shows a trailing distance as a percentage (the API sends a fraction)', () => {
+    const [trailing] = proposalEntries({ orders: [{ action: 'submit', symbol: 'SPY', side: 'sell', type: 'trailing_stop', qty: '5', trail_percent: '0.05', tif: 'gtc' }] })
+    if (!trailing) throw new Error('expected an entry')
+    expect(entryTerms(trailing)).toContain('trail 5.00%')
+  })
 })
 
 describe('ProposalsPage', () => {

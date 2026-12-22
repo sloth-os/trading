@@ -136,4 +136,57 @@ describe('OrderTicket', () => {
     // The typed order is kept so it can be corrected.
     expect(within(ticket).getByLabelText(/^Quantity/)).toHaveValue('10')
   })
+
+  it('repeats an unanswered submission under the same client order id, so it cannot be placed twice', async () => {
+    const replies: MockReply[] = [
+      { status: 504, body: null },
+      apiError(422, 'market_closed', 'The market is closed.'),
+      { status: 201, body: { id: 346, symbol: 'AAPL', side: 'buy', type: 'market' } },
+    ]
+    const { calls, user, ticket } = setup((call) => {
+      if (call.path === '/accounts/12/orders/preview') return { body: makePreview() }
+      if (call.path === '/accounts/12/orders') return replies.shift()
+      return undefined
+    })
+    const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+    const sent = () => calls.filter((call) => call.path === '/accounts/12/orders' && call.method === 'POST').map((call) => (call.body as { client_order_id: string }).client_order_id)
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+    await user.click(submit)
+    // The order may have been placed: the ticket must not claim a rejection.
+    const alert = await within(ticket).findByRole('alert')
+    expect(alert).toHaveTextContent('No answer from the simulator')
+    expect(alert).not.toHaveTextContent('rejected')
+
+    await waitFor(() => expect(submit).toBeEnabled())
+    await user.click(submit)
+    expect(await within(ticket).findByText(/Order rejected: market closed/)).toBeInTheDocument()
+    await waitFor(() => expect(submit).toBeEnabled())
+    await user.click(submit)
+    expect(await screen.findByText('Order submitted')).toBeInTheDocument()
+    const [first, second, third] = sent()
+    expect(second).toBe(first)
+    // A stored rejection is an answer: the next attempt is a new order.
+    expect(third).not.toBe(second)
+  })
+
+  it('gives a changed ticket its own client order id after an unanswered submission', async () => {
+    const { calls, user, ticket } = setup((call) => {
+      if (call.path === '/accounts/12/orders/preview') return { body: makePreview() }
+      if (call.path === '/accounts/12/orders') return { status: 503, body: null }
+      return undefined
+    })
+    const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+    const quantity = within(ticket).getByLabelText(/^Quantity/)
+    const sent = () => calls.filter((call) => call.path === '/accounts/12/orders' && call.method === 'POST').map((call) => (call.body as { client_order_id: string }).client_order_id)
+    await user.type(quantity, '1')
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+    await user.click(submit)
+    await within(ticket).findByRole('alert')
+    await user.type(quantity, '0')
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+    await user.click(submit)
+    await waitFor(() => expect(sent()).toHaveLength(2))
+    expect(sent()[1]).not.toBe(sent()[0])
+  })
 })

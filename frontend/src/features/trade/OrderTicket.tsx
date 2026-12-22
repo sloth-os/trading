@@ -56,6 +56,11 @@ function newClientOrderId(): string {
   return `web-${random}`
 }
 
+/** The request may have been carried out although no usable answer arrived (connection lost, server failure). */
+function isUnanswered(error: unknown): boolean {
+  return !isApiError(error) || error.isNetwork || error.status >= 500
+}
+
 /** The reason an order was refused, from the preview or from the error envelope. */
 function Rejection({ code, message, details, currency }: { code: string; message?: string; details: Record<string, unknown>; currency: string }) {
   const required = typeof details.required === 'string' ? details.required : null
@@ -112,7 +117,8 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
   const [touched, setTouched] = useState<Partial<Record<TicketField, boolean>>>({})
   const [showAll, setShowAll] = useState(false)
   const [rejection, setRejection] = useState<ApiError | null>(null)
-  const [clientOrderId, setClientOrderId] = useState(newClientOrderId)
+  /** The submission that got no answer. The order may have been placed, so repeating it must reuse its id. */
+  const [unanswered, setUnanswered] = useState<{ order: string; id: string } | null>(null)
   const formId = useId()
   const toast = useToast()
   const submit = useSubmitOrder(accountId)
@@ -161,19 +167,21 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
     setShowAll(true)
     if (!canSubmit || !request) return
     setRejection(null)
+    const order = `${accountId}:${requestKey}`
+    const id = unanswered?.order === order ? unanswered.id : newClientOrderId()
     submit.mutate(
-      { ...request, client_order_id: clientOrderId },
+      { ...request, client_order_id: id },
       {
         onSuccess: (order) => {
           toast.success('Order submitted', `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.symbol}, ${ORDER_TYPE_LABELS[order.type].toLowerCase()} order #${order.id}.`)
-          setClientOrderId(newClientOrderId())
+          setUnanswered(null)
           setState((current) => ({ ...current, qty: '', notional: '', note: '' }))
           setTouched({})
           setShowAll(false)
         },
         onError: (error) => {
-          // A rejected order was stored with its own id: the next attempt is a new order.
-          setClientOrderId(newClientOrderId())
+          // A refusal is an answer (a rejected order is stored with its id): the next attempt is a new order.
+          setUnanswered(isUnanswered(error) ? { order, id } : null)
           if (isApiError(error)) setRejection(error)
           else toast.error('Could not submit the order', error)
         },
@@ -366,7 +374,13 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
               )
             ) : null}
             {!valid && !showAll ? <p className="text-xs text-muted">Fill in the ticket to see the estimated cost, fees and buying-power effect.</p> : null}
-            {rejection ? <Rejection code={rejection.code} message={rejection.message} details={rejection.details} currency={currency} /> : null}
+            {rejection && isUnanswered(rejection) ? (
+              <Callout tone="danger" title="No answer from the simulator">
+                {rejection.message} The order may have been placed: check the order list. Submitting the same ticket again does not place it twice.
+              </Callout>
+            ) : rejection ? (
+              <Rejection code={rejection.code} message={rejection.message} details={rejection.details} currency={currency} />
+            ) : null}
           </div>
 
           <Button type="submit" variant="primary" size="lg" loading={submit.isPending} disabled={valid && !canSubmit && !submit.isPending}>

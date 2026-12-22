@@ -6,7 +6,7 @@
 import { Link } from 'react-router'
 
 import { useSelection } from '@/app/selection'
-import { formatQty, formatMoney, formatPrice } from '@/lib/format'
+import { formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { Badge, Button, Callout, Time, useToast, type Tone } from '@/ui'
 
 import { useProposalDecision, type Proposal, type ProposalStatus } from './api'
@@ -76,7 +76,7 @@ export function entryTerms(entry: ProposalEntry): string[] {
   const terms = [`${ORDER_TYPES[entry.type] ?? entry.type} order`]
   if (entry.limitPrice !== null) terms.push(`limit ${formatPrice(entry.limitPrice)}`)
   if (entry.stopPrice !== null) terms.push(`stop ${formatPrice(entry.stopPrice)}`)
-  if (entry.trailPercent !== null) terms.push(`trail ${entry.trailPercent}%`)
+  if (entry.trailPercent !== null) terms.push(`trail ${formatPercent(entry.trailPercent)}`)
   terms.push(TIFS[entry.tif] ?? entry.tif)
   if (entry.reduceOnly) terms.push('reduces a position only')
   return terms
