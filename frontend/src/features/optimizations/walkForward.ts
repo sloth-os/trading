@@ -1,6 +1,6 @@
 /** Reading a walk-forward report: chart series and the verdict in words. Pure functions. */
 import type { SeriesPoint } from '@/charts'
-import { formatNumber, formatPercent } from '@/lib/format'
+import { formatDecimal, formatPercent } from '@/lib/format'
 
 import type { WalkForwardFigures, WalkForwardReport, WalkForwardWindow } from './types'
 
@@ -53,7 +53,7 @@ export function verdictOf(figures: WalkForwardFigures): Verdict {
 export function movementOf(parameter: WalkForwardReport['parameters'][number]): string {
   const chosen = parameter.values.filter((value) => value !== null)
   if (chosen.length < 2) return 'Chosen fewer than two times.'
-  const between = `Searched from ${formatNumber(parameter.low)} to ${formatNumber(parameter.high)}.`
+  const between = `Searched from ${formatDecimal(parameter.low)} to ${formatDecimal(parameter.high)}.`
   if (parameter.changes === 0) return `${between} The same value every time.`
   return `${between} Changed ${parameter.changes} of ${chosen.length - 1} times.`
 }

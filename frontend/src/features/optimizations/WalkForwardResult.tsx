@@ -2,7 +2,7 @@
 import { useMemo, type ReactNode } from 'react'
 
 import { TimeSeriesChart } from '@/charts'
-import { formatNumber, formatPercent } from '@/lib/format'
+import { formatDecimal, formatNumber, formatPercent } from '@/lib/format'
 import { Badge, Button, Callout, Card, Change, DataTable, StatTile, type Column } from '@/ui'
 
 import { DrawdownSection } from '../backtests/ResultSections'
@@ -99,7 +99,7 @@ function ParameterPaths({ report }: { report: WalkForwardReport }) {
           title={`Path of ${parameter.name}`}
           description={`${movementOf(parameter)} A steady line means the best value depends little on the period; a jumping one that it follows chance.`}
           series={[{ id: parameter.name, name: parameter.name, data: parameterSteps(report.windows, parameter.name) }]}
-          formatValue={(value) => formatNumber(value, { maxDecimals: 4 })}
+          formatValue={(value) => formatDecimal(value, { maxDecimals: 4 })}
           height={180}
         />
       ))}
