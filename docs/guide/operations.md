@@ -17,7 +17,7 @@ background task, observability and capacity. This page has what an operator need
 ## Administration pages
 
 Administrators see **Admin** in the navigation: users (role, status, token allowance, password reset), invites, *Registration and limits* (settings that can
-change while the server runs), shared model providers, the state of the market-data sources,
+change while the server runs), shared model providers with their use per user, the state of the market-data sources,
 the job queue and the audit log.
 
 Disabling a user signs them out and ends their work in progress at once: jobs, agent runs, copilot answers and

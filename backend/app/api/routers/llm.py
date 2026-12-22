@@ -12,13 +12,16 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.ai.providers import ProbeOutcome, ProviderCreate, ProviderService, ProviderUpdate, presets
-from app.ai.usage import UsageMeter
+from app.ai.usage import MAX_REPORT_DAYS, UsageMeter
 from app.api.deps import (
     AdminUser,
     ClientAddress,
     Context,
     CurrentUser,
+    PageParams,
+    Pagination,
     get_context,
+    id_page,
     rate_limit_user,
     require_admin,
     require_scope,
@@ -33,13 +36,16 @@ from app.api.schemas.ai import (
     ProviderOut,
     ProviderPatch,
     QuotaOut,
+    SharedUsageOut,
+    SharedUsageRowOut,
+    SharedUsageTotalsOut,
     SystemProviderIn,
     SystemProviderPatch,
     UsageBucketOut,
     UsageOut,
 )
 from app.api.state import AppContext
-from app.core.errors import ServiceUnavailable
+from app.core.errors import AppError, ServiceUnavailable
 from app.db.models import User
 
 __all__ = ["Meter", "Providers", "admin_router", "ai_service", "router"]
@@ -233,6 +239,39 @@ async def get_llm_usage(
 
 
 # --- system providers (administrators) ----------------------------------------------------------------
+
+
+def _usage_position(page: PageParams) -> tuple[int, int] | None:
+    match page.position:
+        case None:
+            return None
+        case [int(tokens), int(user_id)] if 0 <= tokens < 2**63 and 0 <= user_id < 2**63:
+            return tokens, user_id
+        case _:
+            raise AppError("The cursor is not valid.", code="invalid_cursor")
+
+
+@admin_router.get("/usage", response_model=SharedUsageOut)
+async def get_shared_llm_usage(
+    meter: Meter,
+    page: Pagination,
+    days: Annotated[int, Query(ge=1, le=MAX_REPORT_DAYS, description="Calendar days (UTC), today included.")] = 30,
+) -> SharedUsageOut:
+    """Who used the shared system providers: requests and tokens per user, most tokens first, with today's use
+    against the daily allowance. Users' own providers and the demo model are not part of any number, and connection
+    tests by administrators are not metered."""
+    report = await meter.shared_report(days=days, limit=page.limit, after=_usage_position(page))
+    rows = id_page([SharedUsageRowOut.model_validate(row) for row in report.rows], report.next_position)
+    return SharedUsageOut(
+        items=rows.items,
+        next_cursor=rows.next_cursor,
+        days=report.days,
+        start=report.start,
+        end=report.end,
+        resets_at=report.resets_at,
+        users=report.users,
+        totals=SharedUsageTotalsOut.model_validate(report.totals),
+    )
 
 
 @admin_router.get("/providers", response_model=list[ProviderOut])

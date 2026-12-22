@@ -12,7 +12,7 @@ from pydantic import Field, SecretStr
 
 from app.ai.agents import MAX_INSTRUCTION_CHARS, AgentConfig
 from app.ai.copilot import MAX_MESSAGE_CHARS, ThreadContext
-from app.api.schemas.common import ApiModel, RequestModel, UtcDateTime
+from app.api.schemas.common import ApiModel, Page, RequestModel, UtcDateTime
 
 __all__ = [
     "AgentIn",
@@ -195,6 +195,40 @@ class UsageOut(ApiModel):
     totals: dict[str, int]
     buckets: list[UsageBucketOut]
     quota: QuotaOut
+
+
+class SharedUsageTotalsOut(ApiModel):
+    requests: int
+    failed_requests: int
+    #: Including tokens the provider read from or wrote to its cache.
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+
+
+class SharedUsageRowOut(SharedUsageTotalsOut):
+    user_id: int
+    username: str
+    display_name: str
+    status: Literal["active", "disabled"]
+    #: Tokens used today (UTC).
+    tokens_today: int
+    #: The daily allowance they count against; 0 = unlimited.
+    daily_limit: int
+
+
+class SharedUsageOut(Page[SharedUsageRowOut]):
+    """Use of the shared system providers, most tokens first. Users without a request are not listed."""
+
+    days: int
+    start: UtcDateTime
+    end: UtcDateTime
+    #: When today's allowances start anew.
+    resets_at: UtcDateTime
+    #: Number of users with at least one request, on all pages.
+    users: int
+    #: Sums over all of these users, on all pages.
+    totals: SharedUsageTotalsOut
 
 
 class StrategyBuildIn(RequestModel):

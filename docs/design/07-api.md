@@ -196,6 +196,7 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations |
 | `GET/PATCH /admin/settings` | registration mode, defaults, limits |
 | `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` · `POST /admin/llm/providers/{id}/test` | system-wide providers |
+| `GET /admin/llm/usage?days=` | who used the system-wide providers in the last 1 to 90 days (UTC): totals, and per user requests, failed requests, input and output tokens, today's tokens and the daily allowance; paged, most tokens first. Never use of the users' own providers, never content |
 | `GET /admin/market/providers` · `POST /admin/market/providers/{name}/reset` | data-provider health, cooldown reset |
 | `GET /admin/jobs` · `GET /admin/audit` | operations |
 

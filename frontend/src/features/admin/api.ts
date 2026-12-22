@@ -15,6 +15,8 @@ export type RuntimeSettingsChanges = Schemas['RuntimeSettingsUpdate']
 export type AdminJob = Schemas['AdminJobOut']
 export type AuditEntry = Schemas['AuditEntryOut']
 export type Stats = Schemas['StatsOut']
+export type SharedUsage = Schemas['SharedUsageOut']
+export type SharedUsageRow = Schemas['SharedUsageRowOut']
 export type MarketSource = Schemas['MarketSourceOut']
 export type RegistrationMode = RuntimeSettings['registration_mode']
 export type JobStatus = AdminJob['status']
@@ -120,6 +122,15 @@ export function useAudit(params: { action?: string; cursor?: string; limit?: num
   return useQuery({
     queryKey: adminKeys.scope('audit', params),
     queryFn: (): Promise<Paged<AuditEntry>> => unwrap(api.GET('/api/v1/admin/audit', { params: { query: { action: params.action || undefined, cursor: params.cursor, limit: params.limit ?? 50 } } })),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Who used the shared model providers in the last `days` days, most tokens first. */
+export function useSharedUsage(params: { days: number; cursor?: string; limit?: number }) {
+  return useQuery({
+    queryKey: adminKeys.scope('shared-usage', params),
+    queryFn: (): Promise<SharedUsage> => unwrap(api.GET('/api/v1/admin/llm/usage', { params: { query: { days: params.days, cursor: params.cursor, limit: params.limit ?? 50 } } })),
     placeholderData: keepPreviousData,
   })
 }

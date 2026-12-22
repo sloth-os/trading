@@ -64,6 +64,8 @@ node e2e/mock-llm/serve.mjs openai 8931
 Keys are encrypted in the database and never returned; you see the last characters only. Changing the host of a provider deletes its
 key, so that a stored key cannot be sent somewhere else. An administrator can add a **shared provider** that everyone may use. It is
 metered with a daily token allowance per user (300,000 by default); your own providers are not limited by it.
+Administrators see how many requests and tokens each user spends on the shared providers, but no text, and nothing about your own
+providers.
 
 A request uses the provider chosen for it, else your default, else a shared one, else the demo model.
 

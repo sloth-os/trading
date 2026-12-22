@@ -457,6 +457,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/llm/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Shared Llm Usage
+         * @description Who used the shared system providers: requests and tokens per user, most tokens first, with today's use
+         *     against the daily allowance. Users' own providers and the demo model are not part of any number, and connection
+         *     tests by administrators are not metered.
+         */
+        get: operations["get_shared_llm_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/market/providers": {
         parameters: {
             query?: never;
@@ -6446,6 +6468,77 @@ export interface components {
             /** User Agent */
             user_agent: string;
         };
+        /**
+         * SharedUsageOut
+         * @description Use of the shared system providers, most tokens first. Users without a request are not listed.
+         */
+        SharedUsageOut: {
+            /** Days */
+            days: number;
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            /** Items */
+            items: components["schemas"]["SharedUsageRowOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /**
+             * Resets At
+             * Format: date-time
+             */
+            resets_at: string;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            totals: components["schemas"]["SharedUsageTotalsOut"];
+            /** Users */
+            users: number;
+        };
+        /** SharedUsageRowOut */
+        SharedUsageRowOut: {
+            /** Daily Limit */
+            daily_limit: number;
+            /** Display Name */
+            display_name: string;
+            /** Failed Requests */
+            failed_requests: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Requests */
+            requests: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
+            /** Tokens Today */
+            tokens_today: number;
+            /** Total Tokens */
+            total_tokens: number;
+            /** User Id */
+            user_id: number;
+            /** Username */
+            username: string;
+        };
+        /** SharedUsageTotalsOut */
+        SharedUsageTotalsOut: {
+            /** Failed Requests */
+            failed_requests: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Requests */
+            requests: number;
+            /** Total Tokens */
+            total_tokens: number;
+        };
         /** SkippedSymbolOut */
         SkippedSymbolOut: {
             /** Message */
@@ -8699,6 +8792,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_shared_llm_usage: {
+        parameters: {
+            query?: {
+                /** @description Calendar days (UTC), today included. */
+                days?: number;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedUsageOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

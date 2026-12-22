@@ -129,6 +129,8 @@ version 1.
   telemetry anywhere.
 * Prompts — which may contain portfolio data and notes — are sent to the endpoint the user configured; the
   settings page says so, and shared system providers are disclosed as operator-provided.
+* Administrators see how many requests and tokens each user spent on the shared providers, because the operator pays for
+  them (`GET /admin/llm/usage`): no text, no model or feature, and nothing about users' own providers.
 * No user identifiers are sent to model providers or data sources.
 * Users can delete their account; deletion cascades to all tenant data. In the final standings of competitions the result remains for
   the other members, without the name.

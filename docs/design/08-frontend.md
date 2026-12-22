@@ -67,7 +67,7 @@ account) and a form library. Internationalization is **deferred**: all interface
 | Bots | deployments of a strategy version on an account: status, last signals, run log, pause/resume |
 | AI | copilot conversations (streaming text, visible tool calls, trade proposals to approve or reject), with an inbox for proposals; analyst reports (signal card with confidence and horizon, evidence, risks, the data pack used); trading agents (instructions, universe, schedule, autonomy level, risk limits, journal, run transcripts, pause) |
 | Settings | profile and password; **model providers** (presets, protocol, base URL with the effective request URL, key, model, connection test, capability check, default); API tokens; sessions; appearance |
-| Admin | users (role, status, token allowance, sessions, password reset) and invites, registration mode, shared model providers and quotas, market-data source status, jobs, audit log |
+| Admin | users (role, status, token allowance, sessions, password reset) and invites, registration mode, shared model providers, their use per user and quotas, market-data source status, jobs, audit log |
 
 Every long operation (backtest, optimization, analysis, agent run) is a job: the page shows progress from the
 event stream and stays usable; results are addressable by URL.

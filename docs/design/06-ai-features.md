@@ -27,7 +27,8 @@ Design stance, in order of priority:
 5. else `409 no_llm_provider`.
 
 Shared system providers are subject to a per-user daily token quota (`users.llm_daily_token_limit`, falling back
-to the app default); the user’s own providers are unmetered but still recorded in `llm_usage`. Concurrency is
+to the app default); the user’s own providers are unmetered but still recorded in `llm_usage`. Administrators
+see the use of the shared providers per user (`GET /admin/llm/usage`), never that of users’ own ones. Concurrency is
 capped per user (default 2 simultaneous model requests, agents included).
 
 ## 2. Tool surface

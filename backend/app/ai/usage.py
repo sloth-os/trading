@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 
 from app.core.clock import utcnow
 from app.core.config import Settings
@@ -26,7 +26,11 @@ from app.llm.types import Usage
 
 __all__ = [
     "FEATURES",
+    "MAX_REPORT_DAYS",
     "QuotaStatus",
+    "SharedUsageReport",
+    "SharedUsageRow",
+    "SharedUsageTotals",
     "UsageBucket",
     "UsageMeter",
     "UsageRecord",
@@ -113,11 +117,63 @@ class UsageReport:
         return out
 
 
+@dataclass(frozen=True, slots=True)
+class SharedUsageTotals:
+    """Requests and tokens on the shared system providers."""
+
+    requests: int
+    failed_requests: int
+    #: Everything sent, whether the provider read it from its cache or not.
+    input_tokens: int
+    output_tokens: int
+
+    @property
+    def total_tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+
+@dataclass(frozen=True, slots=True)
+class SharedUsageRow(SharedUsageTotals):
+    """What one user used of the shared system providers."""
+
+    user_id: int
+    username: str
+    display_name: str
+    status: str
+    #: Tokens used today (UTC) and the daily allowance they count against (0 = unlimited).
+    tokens_today: int
+    daily_limit: int
+
+
+@dataclass(frozen=True, slots=True)
+class SharedUsageReport:
+    days: int
+    start: datetime
+    end: datetime
+    resets_at: datetime
+    #: Of all users, whatever part of the rows this page holds.
+    users: int
+    totals: SharedUsageTotals
+    rows: list[SharedUsageRow]
+    #: ``(total tokens, user id)`` of the last row when more follow.
+    next_position: tuple[int, int] | None
+
+
 def _day_start(now: datetime) -> datetime:
     return now.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-_TOKENS = LLMUsage.input_tokens + LLMUsage.output_tokens + LLMUsage.cache_read_tokens + LLMUsage.cache_write_tokens
+_INPUT = LLMUsage.input_tokens + LLMUsage.cache_read_tokens + LLMUsage.cache_write_tokens
+_TOKENS = _INPUT + LLMUsage.output_tokens
+
+
+def _allowance(personal: int | None, default: int) -> int:
+    """The daily allowance of a user: their own, else the server's (0 = unlimited)."""
+    return max(0, int(personal if personal is not None else default))
+
+
+def _sum(expression: Any) -> Any:
+    return func.coalesce(func.sum(expression), 0)
 
 
 class UsageMeter:
@@ -200,8 +256,8 @@ class UsageMeter:
                     LLMUsage.user_id == user_id, LLMUsage.shared.is_(True), LLMUsage.ts >= start
                 )
             )
-        limit = personal if personal is not None else self._settings().llm_default_daily_token_limit
-        return QuotaStatus(limit=max(0, int(limit)), used=int(used or 0), resets_at=start + timedelta(days=1))
+        limit = _allowance(personal, self._settings().llm_default_daily_token_limit)
+        return QuotaStatus(limit=limit, used=int(used or 0), resets_at=start + timedelta(days=1))
 
     async def check_quota(self, user_id: int) -> QuotaStatus:
         """Raise 429 ``llm_quota_exceeded`` when today's allowance on shared providers is used up."""
@@ -300,3 +356,76 @@ class UsageMeter:
             UsageBucket(day=day, feature=feature, model=model, **values) for (day, feature, model), values in ordered
         ]
         return UsageReport(days=days, start=start, end=now, buckets=buckets, quota=await self.quota(user_id))
+
+    async def shared_report(
+        self, *, days: int = 30, limit: int = 50, after: tuple[int, int] | None = None
+    ) -> SharedUsageReport:
+        """Who used the shared system providers in the last ``days`` days (UTC): one row per user with at least
+        one request, most tokens first. Requests on users' own providers are not part of any number."""
+        days = max(1, min(days, MAX_REPORT_DAYS))
+        now = self._clock()
+        today = _day_start(now)
+        start = today - timedelta(days=days - 1)
+        sums = (
+            func.count().label("requests"),
+            _sum(case((LLMUsage.status == "error", 1), else_=0)).label("failed"),
+            _sum(_INPUT).label("input"),
+            _sum(LLMUsage.output_tokens).label("output"),
+        )
+        shared = and_(LLMUsage.shared.is_(True), LLMUsage.ts >= start)
+        used = (
+            select(LLMUsage.user_id, *sums, _sum(_TOKENS).label("total"))
+            .where(shared)
+            .group_by(LLMUsage.user_id)
+            .subquery()
+        )
+        page = select(User, used).join(used, used.c.user_id == User.id)
+        if after is not None:
+            tokens, user_id = after
+            page = page.where(or_(used.c.total < tokens, and_(used.c.total == tokens, User.id < user_id)))
+        async with self._db.read_session() as session:
+            everyone = (
+                await session.execute(select(func.count(LLMUsage.user_id.distinct()), *sums).where(shared))
+            ).one()
+            found = (await session.execute(page.order_by(used.c.total.desc(), User.id.desc()).limit(limit + 1))).all()
+            by_user = await session.execute(
+                select(LLMUsage.user_id, _sum(_TOKENS))
+                .where(
+                    LLMUsage.shared.is_(True),
+                    LLMUsage.ts >= today,
+                    LLMUsage.user_id.in_([row.User.id for row in found]),
+                )
+                .group_by(LLMUsage.user_id)
+            )
+            tokens_today = {user_id: int(tokens) for user_id, tokens in by_user}
+        default_limit = self._settings().llm_default_daily_token_limit
+        rows = [
+            SharedUsageRow(
+                requests=int(row.requests),
+                failed_requests=int(row.failed),
+                input_tokens=int(row.input),
+                output_tokens=int(row.output),
+                user_id=row.User.id,
+                username=row.User.username,
+                display_name=row.User.display_name,
+                status=row.User.status,
+                tokens_today=tokens_today.get(row.User.id, 0),
+                daily_limit=_allowance(row.User.llm_daily_token_limit, default_limit),
+            )
+            for row in found[:limit]
+        ]
+        return SharedUsageReport(
+            days=days,
+            start=start,
+            end=now,
+            resets_at=today + timedelta(days=1),
+            users=int(everyone[0]),
+            totals=SharedUsageTotals(
+                requests=int(everyone.requests),
+                failed_requests=int(everyone.failed),
+                input_tokens=int(everyone.input),
+                output_tokens=int(everyone.output),
+            ),
+            rows=rows,
+            next_position=(rows[-1].total_tokens, rows[-1].user_id) if len(found) > limit else None,
+        )

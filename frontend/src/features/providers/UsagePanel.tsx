@@ -8,6 +8,7 @@ import { BarList, TimeSeriesChart } from '@/charts'
 import { formatCompact, formatNumber } from '@/lib/format'
 import { Card, ErrorState, SegmentedControl, StatTile, Time } from '@/ui'
 
+import { AllowanceMeter } from './AllowanceMeter'
 import { useUsage, type UsageBucket, type UsageRange } from './api'
 
 export const FEATURE_LABELS: Record<string, string> = {
@@ -56,7 +57,6 @@ export function UsagePanel() {
   const byModel = useMemo(() => sumBy(data?.buckets ?? [], (bucket) => bucket.model || 'Unknown model'), [data])
   const quota = data?.quota
   const limited = quota !== undefined && quota.limit > 0
-  const share = limited ? Math.min(1, quota.used / quota.limit) : 0
 
   return (
     <Card
@@ -79,9 +79,7 @@ export function UsagePanel() {
               hint={
                 limited ? (
                   <span className="flex flex-col gap-1">
-                    <span role="meter" aria-label="Share of today’s allowance on shared providers that is used" aria-valuemin={0} aria-valuemax={quota.limit} aria-valuenow={quota.used} className="block h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
-                      <span className={share >= 1 ? 'block h-full bg-status-critical' : share >= 0.8 ? 'block h-full bg-status-warning' : 'block h-full bg-accent'} style={{ width: `${Math.round(share * 100)}%` }} />
-                    </span>
+                    <AllowanceMeter label="Share of today’s allowance on shared providers that is used" used={quota.used} limit={quota.limit} />
                     <span>
                       Resets <Time value={quota.resets_at} format="relative" />. Your own providers are not metered.
                     </span>
