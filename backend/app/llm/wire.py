@@ -138,6 +138,8 @@ class TurnRecord:
     native: Any = None
     model: str = ""
     fallback_model: str = ""
+    #: Tool calls that were streamed and then superseded within the turn: never part of its message.
+    void_tool_calls: frozenset[str] = frozenset()
 
 
 @dataclass(slots=True)
@@ -335,9 +337,10 @@ class WireClient[A: StreamAccumulator](ABC):
                 if inspect.isawaitable(outcome):
                     await outcome
         turn = state.turn
+        parts = builder.parts()
         message = Message(
             role="assistant",
-            parts=builder.parts(),
+            parts=[p for p in parts if not (isinstance(p, ToolCallPart) and p.id in turn.void_tool_calls)],
             native=NativeTurn(protocol=self.protocol, key=self.endpoint.key, payload=turn.native),
         )
         return LLMResult(

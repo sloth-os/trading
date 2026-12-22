@@ -430,3 +430,28 @@ async def test_http_errors_and_model_listing(settings: Settings) -> None:
             LLMRequest(messages=ASK.messages, tools=[QUOTE_TOOL])
         )
     assert unsupported.value.kind is LLMErrorKind.TOOLS_UNSUPPORTED
+
+
+@pytest.mark.parametrize("again", [True, False])
+async def test_tool_calls_of_a_model_that_was_replaced_are_not_executed(settings: Settings, again: bool) -> None:
+    """After a mid-output fallback the earlier model's tool calls are void: they must not be echoed, so an
+    order placed for one of them would be placed a second time by the model that took over."""
+    fallback = {"type": "fallback", "from": {"model": "claude-opus-5-5"}, "to": {"model": "claude-opus-4-8"}}
+    after = tool_block(3, "toolu_new", "get_quote", '{"symbol":"AAPL","limit":1}') if again else []
+    upstream = Upstream(
+        anthropic_sse(
+            [
+                message_start(model="claude-opus-5-5"),
+                *tool_block(0, "toolu_old", "get_quote", '{"symbol":"AAPL","limit":1}'),
+                {"type": "content_block_start", "index": 1, "content_block": fallback},
+                {"type": "content_block_stop", "index": 1},
+                *text_block(2, "Taking over."),
+                *after,
+                *message_end("tool_use" if again else "end_turn"),
+            ]
+        )
+    )
+    result = await client_for(settings, upstream, base_url=OFFICIAL, model="claude-opus-5-5").complete(ASK)
+    assert [call.id for call in result.message.tool_calls] == (["toolu_new"] if again else [])
+    assert result.stop_reason is (StopReason.TOOL_USE if again else StopReason.END)
+    assert result.text == "Taking over."

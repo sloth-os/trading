@@ -607,7 +607,8 @@ class AnthropicStreamAccumulator:
         events.extend(self._tool_end(index, truncated=True) for index in sorted(self._open_tools))
         self.saw_output = self.saw_output or bool(events)
         blocks = self.native_content()
-        has_tools = any(block.get("type") == "tool_use" for block in blocks)
+        void = self.void_tool_calls
+        has_tools = any(block.get("type") == "tool_use" and block.get("id") not in void for block in blocks)
         if not self._started or not (self._done or self._stop):
             reason, raw = StopReason.ERROR, RAW_REASON_TRUNCATED
         elif self._stop is None and not blocks:
@@ -628,6 +629,16 @@ class AnthropicStreamAccumulator:
     def native_content(self) -> list[dict[str, Any]]:
         """The content blocks exactly as received (thinking and unknown blocks included)."""
         return [copy.deepcopy(block) for block in self._content if block]
+
+    @property
+    def void_tool_calls(self) -> frozenset[str]:
+        """Ids of the tool calls a refused model made before another one took over the turn. They may not
+        be sent back (see ``sanitize_fallback_turn``), so they must not be executed either."""
+        kinds = [block.get("type") for block in self._content]
+        last = max((index for index, kind in enumerate(kinds) if kind == "fallback"), default=0)
+        return frozenset(
+            str(block.get("id") or "") for block in self._content[:last] if block.get("type") == "tool_use"
+        )
 
     @property
     def fallback_model(self) -> str:

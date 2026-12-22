@@ -323,7 +323,10 @@ class AnthropicMessagesClient(WireClient[AnthropicStreamAccumulator]):
 
     def _turn(self, accumulator: AnthropicStreamAccumulator) -> TurnRecord:
         return TurnRecord(
-            native=accumulator.native_content(), model=accumulator.model, fallback_model=accumulator.fallback_model
+            native=accumulator.native_content(),
+            model=accumulator.model,
+            fallback_model=accumulator.fallback_model,
+            void_tool_calls=accumulator.void_tool_calls,
         )
 
     def _degrade(self, param: str, plan: RequestPlan, error: ProviderError) -> dict[str, Any]:
