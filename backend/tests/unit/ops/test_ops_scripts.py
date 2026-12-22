@@ -18,6 +18,7 @@ from cryptography.fernet import Fernet
 
 from app.core.config import Settings, production_config_errors
 from app.main import create_app
+from app.quant.expr import CATALOG
 
 BACKEND_DIR = Path(__file__).resolve().parents[3]
 REPOSITORY_DIR = BACKEND_DIR.parent
@@ -122,6 +123,47 @@ async def test_a_deployment_that_still_has_the_former_settings_starts(
         transport = httpx2.ASGITransport(app=application)
         async with httpx2.AsyncClient(transport=transport, base_url="https://quant.example.test") as client:
             assert (await client.get("/api/v1/health")).status_code == 200
+
+
+# --- function catalogue of the guide ------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def strategy_reference() -> ModuleType:
+    return load_script("strategy_reference")
+
+
+def test_committed_function_catalogue_is_up_to_date(strategy_reference: ModuleType) -> None:
+    assert strategy_reference.main(["--check"]) == 0, "run `uv run python scripts/strategy_reference.py`"
+    text = strategy_reference.render()
+    documented = re.findall(r"^\| `(\w+)\(", text, flags=re.MULTILINE)
+    assert sorted(documented) == sorted(CATALOG)
+    assert "| `rsi(x, n)` | series | `n` bars |" in text
+    assert "`default` may be left out (default 0)." in text
+    # A bar in a description must not end the cell.
+    assert all(len(re.findall(r"(?<!\\)\|", line)) == 5 for line in text.splitlines() if line.startswith("|"))
+
+
+def test_function_catalogue_replaces_only_what_is_between_the_markers(
+    strategy_reference: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    begin, end = strategy_reference.BEGIN, strategy_reference.END
+    guide = tmp_path / "guide.md"
+    guide.write_text(f"# Before\n\n{begin}\n| old |\n{end}\n\nAfter\n", encoding="utf-8")
+    assert strategy_reference.main(["--check", str(guide)]) == 1
+    assert "is out of date: run scripts/strategy_reference.py" in capsys.readouterr().err
+    assert "| old |" in guide.read_text(encoding="utf-8")
+
+    assert strategy_reference.main([str(guide)]) == 0
+    written = guide.read_text(encoding="utf-8")
+    assert written == f"# Before\n\n{begin}\n\n{strategy_reference.render()}\n{end}\n\nAfter\n"
+    assert strategy_reference.main(["--check", str(guide)]) == 0
+
+    for broken in ("no markers", f"{end}\n{begin}", f"{begin}\n{begin}\n{end}"):
+        guide.write_text(broken, encoding="utf-8")
+        assert strategy_reference.main([str(guide)]) == 1
+        assert guide.read_text(encoding="utf-8") == broken
+    assert strategy_reference.main([str(tmp_path / "missing.md")]) == 1
 
 
 # --- backup and restore -------------------------------------------------------------------------------

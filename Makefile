@@ -42,11 +42,11 @@ lint: check-generated ## static checks: ruff, mypy, type check and lint of the w
 format: ## format the backend sources
 	cd $(BACKEND) && uv run ruff format app tests scripts && uv run ruff check --fix app tests scripts
 
-generate: ## regenerate backend/openapi.json and .env.example
-	cd $(BACKEND) && uv run python scripts/export_openapi.py && uv run python scripts/env_example.py
+generate: ## regenerate backend/openapi.json, .env.example and the function catalogue of the guide
+	cd $(BACKEND) && uv run python scripts/export_openapi.py && uv run python scripts/env_example.py && uv run python scripts/strategy_reference.py
 
-check-generated: ## fail when backend/openapi.json or .env.example is out of date
-	cd $(BACKEND) && uv run python scripts/export_openapi.py --check && uv run python scripts/env_example.py --check
+check-generated: ## fail when a generated file is out of date
+	cd $(BACKEND) && uv run python scripts/export_openapi.py --check && uv run python scripts/env_example.py --check && uv run python scripts/strategy_reference.py --check
 
 audit: ## look the locked dependencies up in the public vulnerability databases (needs the network)
 	cd $(BACKEND) && uv audit --frozen --preview-features audit-command

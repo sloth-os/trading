@@ -16,6 +16,7 @@ Run these in `backend/`; `make help` in the repository root lists shortcuts.
 | `uv run ruff format app tests scripts` / `uv run ruff check app tests scripts` / `uv run mypy app` | format, lint, strict types |
 | `uv run python scripts/export_openapi.py` | rewrite `openapi.json` after a change of the API; then `pnpm gen:api` in `frontend/` |
 | `uv run python scripts/env_example.py` | rewrite `../.env.example` after a change of the settings |
+| `uv run python scripts/strategy_reference.py` | rewrite the function catalogue in `../docs/guide/strategies.md` after a change of the expression language |
 | `uv run python scripts/gen_schema_doc.py` | rewrite the schema reference in the design documents after a change of the models |
 | `uv run alembic check` | tells whether the models have changes without a migration (needs a migrated database: start the server once) |
 | `uv run python scripts/backup.py create <directory>` | consistent backup of a running server |

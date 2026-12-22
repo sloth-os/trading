@@ -160,7 +160,8 @@ and `zscore` use the population deviation, `volatility` the sample deviation; th
 earlier values of the window only; `supertrend_dir` starts in an uptrend and is positive in one. Sources and test vectors:
 [`docs/research/03`](../research/03-simulator-backtest-engineering.md) sections 4 and 6. Each function has a reference implementation written
 as a plain loop in the tests. The catalogue (name, signature, description, warm-up) is a data structure:
-the validator, the documentation page, the editor’s autocomplete and the LLM prompt are generated from it.
+the validator, the documentation page, the function tables of the [guide](../guide/strategies.md#function-catalogue)
+(`backend/scripts/strategy_reference.py`), the editor’s autocomplete and the LLM prompt are generated from it.
 
 ## 3. Strategy runner
 
@@ -258,6 +259,14 @@ Computed from daily equity returns `r` with `A` periods per year (252 for exchan
 | exposure, turnover | mean gross exposure ÷ equity; traded notional (purchases plus sales) ÷ average equity per year |
 | versus benchmark | beta, annualized alpha, correlation, tracking error, information ratio, excess return |
 | statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for the number of trials). It is reported with the optimization and measures the in-sample Sharpe of the winner. Every trial counts as independent, which overstates the hurdle when neighbouring parameters behave alike |
+
+**Short histories.** Volatility, Sharpe, Sortino, Calmar, the comparison with the benchmark (beta, alpha, correlation,
+tracking error, information ratio) and the two confidence figures are given from 20 daily returns on
+(`MIN_RATIO_RETURNS` in `app.quant.metrics`); below that they are `null`. Over a handful of days they are large numbers
+without meaning. Returns, drawdown and counts are always given. The rule sits in the functions that compute the
+figures, so it is the same for backtests, optimization trials, the windows of a walk-forward analysis, paper accounts, the
+leaderboard and AI tools. A search whose objective is such a ratio finds no valid trial on a shorter sample. Reports
+and AI tools state the reason; the web client shows a dash with it.
 
 ## 6. Optimization and robustness
 

@@ -34,6 +34,7 @@ jobs:
       - run: uv run mypy app
       - run: uv run python scripts/export_openapi.py --check
       - run: uv run python scripts/env_example.py --check
+      - run: uv run python scripts/strategy_reference.py --check
       - run: uv run pytest -q -n auto --dist worksteal
 
   frontend:

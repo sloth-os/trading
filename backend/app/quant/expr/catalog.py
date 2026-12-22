@@ -765,6 +765,11 @@ def kind_label(kind: ParamKind) -> str:
     return _KIND_LABEL[kind]
 
 
+def returns_label(returns: Returns) -> str:
+    """Human-readable name of a result type, as used in documentation."""
+    return _RETURNS_LABEL[returns]
+
+
 def catalog_json() -> dict[str, Any]:
     """The language reference as a JSON-serializable document (documentation page, editor autocomplete)."""
     return {
@@ -816,6 +821,6 @@ def catalog_markdown() -> str:
             )
             if details:
                 description = f"{description} Arguments: {details}."
-            lines.append(f"| `{fn.signature}` | {_RETURNS_LABEL[fn.returns]} | `{fn.warmup}` | {description} |")
+            lines.append(f"| `{fn.signature}` | {returns_label(fn.returns)} | `{fn.warmup}` | {description} |")
     lines.append("")
     return "\n".join(lines)

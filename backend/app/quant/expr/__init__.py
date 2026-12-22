@@ -26,6 +26,7 @@ from app.quant.expr.catalog import (
     Returns,
     catalog_json,
     catalog_markdown,
+    returns_label,
 )
 from app.quant.expr.errors import EvaluationStopped, ExprError
 from app.quant.expr.evaluator import Bars, EvalContext, evaluate
@@ -71,6 +72,7 @@ __all__ = [
     "children",
     "evaluate",
     "parse_expression",
+    "returns_label",
     "unparse",
     "walk",
 ]
