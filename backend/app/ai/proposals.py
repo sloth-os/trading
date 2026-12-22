@@ -235,7 +235,7 @@ class ProposalService:
         self._announce(user_id, row.id, row.status)
         return row
 
-    async def approve(self, user_id: int, proposal_id: int) -> TradeProposal:
+    async def approve(self, user_id: int, proposal_id: int, *, by: str = "user") -> TradeProposal:
         """Approve a pending proposal and carry its entries out, in order.
 
         Every ``submit`` entry is previewed and risk-checked against the account as it is now, then
@@ -243,9 +243,10 @@ class ProposalService:
         outcome of each entry is stored in ``result["entries"]``. The proposal ends as ``executed`` when
         at least one entry went through and as ``failed`` when none did. Once claimed, the approval runs to
         its end even when the request is cancelled. While the account stands still the proposal stays pending
-        (409 ``price_kind_mismatch``).
+        (409 ``price_kind_mismatch``), and so it does when a script approves it (``by="api"``) in a competition
+        that does not let scripts trade.
         """
-        await self._sim.accounts.require_trading((await self.get(user_id, proposal_id)).account_id)
+        await self._sim.accounts.require_trading((await self.get(user_id, proposal_id)).account_id, source=by)
         return await uninterrupted(self._approve(user_id, proposal_id))
 
     async def _approve(self, user_id: int, proposal_id: int) -> TradeProposal:

@@ -196,6 +196,29 @@ def test_the_lowest_price_bars_what_opens_a_position() -> None:
     assert judge(account(), order(Side.BUY, "1"), rules, price="0.40", asset_class="crypto") is None
 
 
+def test_an_order_that_can_only_fill_below_the_lowest_price_is_refused_while_the_market_is_above_it() -> None:
+    rules = CompetitionRules(settings={}, min_price=D(5))
+    refused: list[tuple[Side, dict[str, Any]]] = [
+        (Side.BUY, {"type": OrderType.LIMIT, "limit_price": D("4.99")}),
+        (Side.BUY, {"type": OrderType.STOP_LIMIT, "stop_price": D(6), "limit_price": D("4.99")}),
+        (Side.SELL, {"type": OrderType.STOP, "stop_price": D("4.99")}),
+        (Side.SELL, {"type": OrderType.STOP_LIMIT, "stop_price": D("4.99"), "limit_price": D(4)}),
+    ]
+    for side, fields in refused:
+        limit = judge(account(), order(side, "1", **fields), rules, price="5.50")
+        assert limit is not None and limit.refusal is RejectReason.COMPETITION_PRICE, fields
+    for side, fields in (
+        (Side.BUY, {"type": OrderType.LIMIT, "limit_price": D(5)}),
+        (Side.SELL, {"type": OrderType.LIMIT, "limit_price": D(6)}),
+        (Side.SELL, {"type": OrderType.STOP, "stop_price": D(5)}),
+    ):
+        assert judge(account(), order(side, "1", **fields), rules, price="5.50") is None, fields
+    # A stop below the lowest price still protects a position.
+    protective = order(Side.SELL, "20", type=OrderType.STOP, stop_price=D(4))
+    limit = judge(account("9900", "20"), protective, rules, price="5.50")
+    assert limit is not None and limit.refusal is None and limit.reduce_only
+
+
 def test_an_account_without_equity_can_open_nothing() -> None:
     limit = judge(account("-100"), order(Side.BUY, "0.01"))
     assert limit is not None and limit.refusal is RejectReason.COMPETITION_POSITION and limit.max_value == 0

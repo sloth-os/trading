@@ -30,7 +30,7 @@ from app.engine.types import BracketLeg, OrderRequest, OrderType, Side, TimeInFo
 from app.identity.service import Principal
 from app.sim.orders import OrderReplace, OrderResult
 
-__all__ = ["order_out", "order_request", "router"]
+__all__ = ["order_out", "order_request", "order_source", "router"]
 
 router = APIRouter(prefix="/accounts/{account_id}", tags=["trading"])
 
@@ -84,7 +84,8 @@ def _order_out(order: Order, legs: list[Order]) -> OrderOut:
     )
 
 
-def _source(principal: Principal) -> str:
+def order_source(principal: Principal) -> str:
+    """Who trades: the user (browser), or a script with one of their API tokens."""
     return "api" if principal.method == "token" else "user"
 
 
@@ -102,7 +103,7 @@ def _offset(page: PageParams) -> int:
 
 @router.post("/orders/preview", response_model=OrderPreviewOut, dependencies=[Depends(rate_limit_user("write"))])
 async def preview_order(
-    account_id: int, body: OrderIn, user: Annotated[User, require_scope("read")], sim: Sim
+    account_id: int, body: OrderIn, principal: Annotated[Principal, principal_with_scope("read")], sim: Sim
 ) -> OrderPreviewOut:
     """Validate an order and estimate its price, fee and effect on cash and buying power. Nothing is stored.
 
@@ -110,8 +111,9 @@ async def preview_order(
     competition with a largest position, `position_limit` says what it leaves. `remarks` are facts about the account
     that bear on an acceptable order; the preference `order_remarks: false` switches them off.
     """
+    user = principal.user
     with_remarks = user.settings.get(REMARKS_PREFERENCE) is not False
-    request = order_request(body, source="user")
+    request = order_request(body, source=order_source(principal))
     preview = await sim.orders.preview(user.id, account_id, request, with_remarks=with_remarks)
     return OrderPreviewOut.model_validate(preview)
 
@@ -136,7 +138,7 @@ async def submit_order(
     rejected order answers 422 with the simulator's reject reason as `error.code` and is stored with
     status `rejected`. Repeating a `client_order_id` answers 200 with the original order.
     """
-    result = await sim.orders.submit(principal.user.id, account_id, order_request(body, source=_source(principal)))
+    result = await sim.orders.submit(principal.user.id, account_id, order_request(body, source=order_source(principal)))
     if result.duplicate:
         response.status_code = status.HTTP_200_OK
     return order_out(result)
@@ -187,12 +189,12 @@ async def replace_order(
     account_id: int,
     order_id: int,
     body: OrderReplaceIn,
-    user: Annotated[User, require_scope("trade")],
+    principal: Annotated[Principal, principal_with_scope("trade")],
     sim: Sim,
 ) -> OrderOut:
     """Change the quantity or prices of a working order. The order keeps its id."""
     row = await sim.orders.replace(
-        user.id,
+        principal.user.id,
         account_id,
         order_id,
         OrderReplace(
@@ -202,6 +204,7 @@ async def replace_order(
             trail_amount=body.trail_amount,
             trail_percent=body.trail_percent,
         ),
+        source=order_source(principal),
     )
     return _order_out(row, [])
 
@@ -239,7 +242,7 @@ async def close_position(
         account_id,
         symbol,
         qty=None if body is None else body.qty,
-        source=_source(principal),
+        source=order_source(principal),
         note="" if body is None else body.note,
     )
     return order_out(result)

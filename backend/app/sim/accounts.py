@@ -15,13 +15,14 @@ from app.core.clock import day_start
 from app.core.config import Settings
 from app.core.errors import Conflict, Forbidden, ValidationFailed
 from app.core.money import ZERO, D, money
-from app.db.models.sim import LIVE_WORLD_ID, Account, CashTransaction, EquitySnapshot, Fill, Position
+from app.db.models.sim import LIVE_WORLD_ID, Account, CashTransaction, Competition, EquitySnapshot, Fill, Position
 from app.db.models.sim import Order as OrderRow
 from app.engine import book
 from app.engine.types import AccountSettings, AccountState, Effects, Valuation
 from app.marketdata.types import CALENDAR_24X7
 from app.sim import corporate, snapshots
 from app.sim.access import AccountContext, account_row, announce, mutation, open_account, world_view
+from app.sim.competition_rules import automation_allowed, automation_refused
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.habits import Habits, habits, load_executions
@@ -337,8 +338,15 @@ class AccountService:
             kind = (await account_row(session, None, account_id)).price_kind
         return None if kind is None else standstill(kind, await self._deps.market_data.ready())
 
-    async def require_trading(self, account_id: int) -> None:
-        """``Conflict(code="price_kind_mismatch")`` for an account that stands still."""
+    async def require_trading(self, account_id: int, *, source: str = "user") -> None:
+        """``Conflict(code="price_kind_mismatch")`` for an account that stands still, and
+        ``Forbidden(code="competition_automation_not_allowed")`` where the rules of its competition do not let
+        ``source`` trade."""
+        async with self._deps.db.read_session() as session:
+            competition_id = (await account_row(session, None, account_id)).competition_id
+            competition = None if competition_id is None else await session.get(Competition, competition_id)
+        if competition is not None and not automation_allowed(competition, source):
+            raise automation_refused()
         still = await self.standstill(account_id)
         if still is not None:
             raise still.refusal()

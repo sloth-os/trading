@@ -204,6 +204,13 @@ class CompetitionClock:
             world = await session.get(World, competition.world_id)
             if row is None or world is None:
                 return
+            # Who deleted their account meanwhile is not part of the result, which nobody could correct any more.
+            left = set(
+                await session.scalars(
+                    select(CompetitionMember.account_id).where(CompetitionMember.competition_id == row.id)
+                )
+            )
+            books = [item for item in books if item.member.account_id in left]
             standings = rank(row, books, closing, benchmark)
             row.final_standings = [item.to_dict() for item in standings]
             row.status = "finished"

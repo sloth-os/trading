@@ -26235,7 +26235,7 @@
     },
     "/api/v1/proposals/{proposal_id}/approve": {
       "post": {
-        "description": "Approve a pending proposal. Its orders are checked again against the account as it is now (the\nsimulator's rules and the risk limits) and submitted in the proposal's world with source `copilot`\nor `agent`. The answer is the proposal in status `executed` (at least one order went through) or\n`failed`, with the outcome of every entry in `result.entries`. 409 `proposal_expired` /\n`proposal_not_pending` when it can no longer be decided.",
+        "description": "Approve a pending proposal. Its orders are checked again against the account as it is now (the\nsimulator's rules and the risk limits) and submitted in the proposal's world with source `copilot`\nor `agent`. The answer is the proposal in status `executed` (at least one order went through) or\n`failed`, with the outcome of every entry in `result.entries`. 409 `proposal_expired` /\n`proposal_not_pending` when it can no longer be decided; 403 `competition_automation_not_allowed` for an API\ntoken in a competition without bots.",
         "operationId": "approve_proposal",
         "parameters": [
           {

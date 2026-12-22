@@ -571,12 +571,15 @@ class OrderService:
             **values,
         )
 
-    async def replace(self, user_id: int, account_id: int, order_id: int, changes: OrderReplace) -> OrderRow:
+    async def replace(
+        self, user_id: int, account_id: int, order_id: int, changes: OrderReplace, *, source: str = "user"
+    ) -> OrderRow:
         """Change the quantity or prices of an open order, keeping its id.
 
         The change is validated as a cancel followed by a new submission (same checks, same buying
         power rules); when that would be rejected, :class:`OrderRejected` is raised and the order stays
-        as it was. A replaced order counts as accepted anew: earlier quotes can no longer fill it.
+        as it was. A replaced order counts as accepted anew: earlier quotes can no longer fill it. In a competition
+        both the source of the order and ``source``, which changes it, must be allowed to trade.
         """
         deps = self._deps
         if changes.empty:
@@ -591,7 +594,7 @@ class OrderService:
             self._check_owner_may_change(order)
             request = self._replacement_request(order, changes)
             view = context.world
-            barred = self._barred(context, order.symbol, order.source)
+            barred = self._barred(context, order.symbol, order.source) or self._barred(context, order.symbol, source)
             if barred is not None:
                 raise OrderRejected(barred.value, order_id=order_id)
             if order.status is OrderStatus.HELD:

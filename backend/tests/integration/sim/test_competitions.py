@@ -12,6 +12,7 @@ from typing import Any, Literal
 import pytest
 
 from app.core.errors import AppError, Conflict, Forbidden
+from app.db.models.identity import User
 from app.db.models.sim import Competition, EquitySnapshot
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.sim import competition_clock
@@ -351,6 +352,27 @@ async def test_an_interrupted_settlement_is_completed_at_the_same_prices(
     assert await results(h, competition) == final
     for account_id in (bob, alice):
         assert (await h.sim.accounts.detail(None, account_id)).account.status == "closed"  # type: ignore[arg-type]
+
+
+async def test_who_deletes_the_account_during_the_settlement_is_not_named_in_the_final_standings(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The final standings never change again: a name that gets into them after the deletion would stay for good."""
+    competition, _, _ = await held(h)
+    h.clock.set(END)
+    original = competition_clock.benchmark_returns
+
+    async def slow(*args: Any, **kwargs: Any) -> dict[int, float]:
+        async with h.db.write_session() as session:
+            await session.delete(await session.get_one(User, h.alice))
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(competition_clock, "benchmark_returns", slow)
+    await live_tick(h)
+    async with h.db.read_session() as session:
+        row = await session.get_one(Competition, competition)
+        assert row.status == "finished" and row.final_standings is not None
+        assert [(entry["user_id"], entry["rank"]) for entry in row.final_standings] == [(h.bob, 1)]
 
 
 async def test_a_replay_that_ended_without_its_settlement_is_settled_after_the_next_start(h: Harness) -> None:

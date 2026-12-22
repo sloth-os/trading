@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import ensure_utc
+from app.core.errors import Forbidden
 from app.core.money import ZERO, D, floor_to
 from app.db.models.sim import LIVE_WORLD_ID, Account, Competition
 from app.engine import book
@@ -31,6 +32,7 @@ __all__ = [
     "OrderLimit",
     "RankBy",
     "automation_allowed",
+    "automation_refused",
     "ended_live_accounts",
     "has_ended",
     "has_started",
@@ -124,6 +126,13 @@ def automation_allowed(competition: Competition, source: str) -> bool:
     return rules.allow_agents if source == _AGENT_SOURCE else True
 
 
+def automation_refused() -> Forbidden:
+    return Forbidden(
+        "The rules of the competition do not allow this automation to trade.",
+        code="competition_automation_not_allowed",
+    )
+
+
 def refusal(competition: Competition, view: WorldView, *, symbol: str, source: str) -> RejectReason | None:
     """Why an order of ``source`` for ``symbol`` is not accepted at ``view.now``, or ``None``."""
     if has_ended(competition, view):
@@ -182,6 +191,16 @@ def _fill_price(order: Order | OrderRequest, market: Decimal) -> Decimal:
     return max(market, order.limit_price or ZERO, order.stop_price or ZERO)
 
 
+def _best_price(request: OrderRequest, market: Decimal) -> Decimal:
+    """The best price the member can count on, as far as the order says so: the limit of a purchase, the stop of a
+    sale, or the present price if that is lower."""
+    named = request.limit_price if request.side is Side.BUY else request.stop_price
+    waits = (
+        (OrderType.LIMIT, OrderType.STOP_LIMIT) if request.side is Side.BUY else (OrderType.STOP, OrderType.STOP_LIMIT)
+    )
+    return min(market, named) if request.type in waits and named is not None and named > ZERO else market
+
+
 def _working(state: AccountState, symbol: str, side: Side, market: Decimal) -> _Working:
     total = _Working()
     groups: dict[str, Decimal] = {}
@@ -217,12 +236,14 @@ def order_limit(
     ``state`` is the account as it is when the order is booked (read under its guard, so that two orders sent at
     the same moment see each other). All working orders on the same side count as filled. An order that only
     reduces the position is always within the rules; one that goes through zero is judged by the position it opens
-    on the other side. Below the lowest price nothing may be opened. The unit price of a crypto pair says nothing
-    about its quality, so that rule leaves crypto out.
+    on the other side. Below the lowest price nothing may be opened, not by an order either that waits for
+    such a price. The unit price of a crypto pair says nothing about its quality, so that rule leaves crypto out.
     """
     if ref_price is None or ref_price <= ZERO or (request.qty is None and request.notional is None):
         return None  # the engine rejects it
-    cheap = rules.min_price is not None and not instrument.is_crypto and ref_price < rules.min_price
+    cheap = (
+        rules.min_price is not None and not instrument.is_crypto and _best_price(request, ref_price) < rules.min_price
+    )
     if rules.max_position_pct is None and not cheap:
         return None
     buy = request.side is Side.BUY

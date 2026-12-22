@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from sqlalchemy import select
 
 from app.api.state import AppContext
+from app.db.models.ai import TradeProposal
 from app.db.models.sim import Competition, World
 from tests.conftest import API, PASSWORD, ApiClient
 from tests.integration.api_sim.support import (
@@ -251,6 +252,39 @@ async def test_the_world_is_read_by_those_who_take_part_and_moved_by_its_manager
         for client in (user_client, other_client, withdrawn, outsider)
     ]
     assert [world_id in ids for ids in lists] == [True, True, True, False]
+
+
+async def test_a_script_cannot_trade_by_changing_orders_or_approving_proposals_where_bots_are_barred(
+    context: AppContext, user_client: ApiClient, client_factory: ClientFactory
+) -> None:
+    """What an API token sends counts as a bot, also when it changes an order placed by hand or approves one."""
+    created = await create_competition(user_client, allow_bots=False)
+    account_id = (await join(user_client, created["id"]))["account_id"]
+    await step(user_client, created["world_id"])
+    resting = await submit(user_client, account_id, type="limit", limit_price="1.00", tif="gtc")
+    entry = {"action": "submit", "symbol": SYMBOL, "side": "buy", "type": "market", "qty": "1", "tif": "day"}
+    async with context.db.write_session() as session:
+        proposal = TradeProposal(
+            user_id=user_client.user["id"], account_id=account_id, source_type="chat", source_id="1", orders=[entry]
+        )
+        session.add(proposal)
+    token = await user_client.post(
+        f"{API}/auth/tokens", json={"current_password": PASSWORD, "name": "script", "scopes": ["trade", "ai"]}
+    )
+    script = await client_factory(headers={"Authorization": f"Bearer {token.json()['token']}"})
+
+    order, approval = f"{API}/accounts/{account_id}/orders", f"{API}/proposals/{proposal.id}/approve"
+    assert await _refused(script, account_id) == "competition_automation_not_allowed"
+    preview = await script.post(f"{order}/preview", json=ORDER)
+    assert preview.json()["reject_reason"] == "competition_automation_not_allowed"
+    changed = await script.patch(f"{order}/{resting['id']}", json={"limit_price": "2.00"})
+    assert (changed.status_code, changed.json()["error"]["code"]) == (422, "competition_automation_not_allowed")
+    approved = await script.post(approval)
+    assert (approved.status_code, approved.json()["error"]["code"]) == (403, "competition_automation_not_allowed")
+
+    # The user themselves can do both; the refused approval has not used up the proposal.
+    assert (await user_client.patch(f"{order}/{resting['id']}", json={"limit_price": "2.00"})).status_code == 200
+    assert (await user_client.post(approval)).json()["status"] == "executed"
 
 
 async def test_competition_accounts_keep_their_terms(user_client: ApiClient, other_client: ApiClient) -> None:

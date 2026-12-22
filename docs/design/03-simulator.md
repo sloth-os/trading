@@ -440,8 +440,8 @@ source.
 an optional list of at most 50 symbols, whether bots may trade, whether AI agents may trade, whether one can join after the start,
 and four optional rules on positions and ranking (below). They can be read before joining: on the page of a public competition, and with the
 join code for a private one. The module `competition_rules` is the only place that applies them to orders. Submission, preview, replacement and closing a position ask it, for
-orders by hand, approved proposals of the copilot, bots, agents and API tokens. An order sent with an API token counts as a bot's order, an approved
-proposal as the user's own. A bot or agent whose kind is not allowed cannot be attached to the account either. The liquidity guard
+orders by hand, approved proposals of the copilot, bots, agents and API tokens. An order sent with an API token counts as a bot's order, and so does changing an
+order or approving a proposal with one; a proposal that the user approves in the browser counts as the user's own. A bot or agent whose kind is not allowed cannot be attached to the account either. The liquidity guard
 is always on in live competitions. Competition accounts take no deposits, withdrawals or resets, their settings are fixed,
 they are not on the global leaderboard, and they are closed by leaving or by the end, not by hand.
 
@@ -457,7 +457,8 @@ going to change, so that two orders at the same moment cannot pass together.
   position first, it is accepted as a *reduce-only* order. Only if other working sales already amount to more than the position and the limit
   together is a reduce-only order refused as well; canceling one of them helps.
 * An order that crosses zero is judged by the position on the other side.
-* *Lowest share price* (up to 10,000). Below it no position can be opened or enlarged (`competition_price_too_low`), but any can be closed. Coins are exempt, because
+* *Lowest share price* (up to 10,000). Below it no position can be opened or enlarged (`competition_price_too_low`), but any can be closed. That holds for the present price and for
+  the price an order names: a purchase with a lower limit and a short sale with a lower stop are refused, too. Coins are exempt, because
   the price of one coin says nothing about its liquidity.
 * Replacing an order is judged like a new one, without the order that is replaced. Splits, liquidations and the exits of a bracket are not orders of a member and are not judged.
 

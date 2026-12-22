@@ -24,13 +24,13 @@ from typing import Final, Literal, Protocol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import Conflict, Forbidden, NotFound
+from app.core.errors import Conflict, NotFound
 from app.db.models.identity import User
 from app.db.models.sim import Account, Competition
 from app.engine import book
 from app.engine.types import Effects
 from app.sim.access import account_row, announce, mutation
-from app.sim.competition_rules import automation_allowed
+from app.sim.competition_rules import automation_allowed, automation_refused
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.hidden import is_hidden_account
@@ -139,10 +139,7 @@ class AutomationService:
             if account.competition_id is not None:
                 competition = await session.get(Competition, account.competition_id)
                 if competition is not None and not automation_allowed(competition, kind):
-                    raise Forbidden(
-                        "The rules of the competition do not allow this automation to trade.",
-                        code="competition_automation_not_allowed",
-                    )
+                    raise automation_refused()
             if current is not None:
                 raise Conflict(
                     "Another automation is active on this account.",
