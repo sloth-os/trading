@@ -42,6 +42,7 @@ from app.ai.proposals import ProposalService
 from app.ai.risk import headroom
 from app.ai.schedules import AUTOMATION_KIND, Schedule, next_run_at
 from app.ai.service import LLMService
+from app.ai.settling import uninterrupted
 from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure
 from app.ai.tools.portfolio import order_row
 from app.ai.tools.registry import ToolExecutor, tools_for
@@ -49,7 +50,7 @@ from app.core.clock import iso_z, utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
 from app.core.events import Event, EventBus
-from app.db.models import Agent, AgentMemory, AgentRun
+from app.db.models import Agent, AgentMemory, AgentRun, Order
 from app.db.session import Database
 from app.llm.toolloop import LoopLimits, LoopResult, LoopStop, ToolCallRecord, ToolOutcome
 from app.llm.types import Message, ToolCallPart, ToolResultPart, part_to_dict
@@ -86,6 +87,8 @@ _TRANSCRIPT_RESULT_CHARS: Final = 4096
 _SUMMARY_CHARS: Final = 2000
 _HISTORY_WINDOW: Final = timedelta(days=60)
 _RUN_GRACE_SECONDS: Final = 20.0
+#: How the recorded reason of a drawdown pause begins.
+_DRAWDOWN_STOP: Final = "Drawdown stop"
 _REFERENCE: Final = re.compile(r"^agent:(\d+):run:(\d+)$")
 _TASK: Final = (
     "Review the situation below, decide, and act within your limits. Use the tools for anything you need "
@@ -464,6 +467,8 @@ class AgentService:
         #: Agents with a run in flight, and the background tasks of launched runs.
         self._running: set[int] = set()
         self._tasks: dict[int, asyncio.Task[AgentRun]] = {}
+        #: Held while an agent's status and its claim on the account's automation slot change together.
+        self._slots = asyncio.Lock()
 
     # ------------------------------------------------------------------ small helpers
 
@@ -613,10 +618,7 @@ class AgentService:
     async def delete(self, user_id: int, agent_id: int) -> None:
         """Delete an agent with its runs and journal; its run in flight is cancelled, its working
         orders are cancelled and the account's automation slot is given back."""
-        row = await self.get(user_id, agent_id)
-        await self._cancel_run(agent_id)
-        await self._sim.automation.release(row.account_id, AUTOMATION_KIND, agent_id)
-        await self._cancel_orders(row)
+        await self.stop(user_id, agent_id)
         async with self._db.write_session() as session:
             stored = await self._owned(session, user_id, agent_id)
             await session.execute(delete(AgentRun).where(AgentRun.agent_id == agent_id))
@@ -647,30 +649,36 @@ class AgentService:
 
     async def start(self, user_id: int, agent_id: int) -> Agent:
         """Activate the agent: it claims its account's automation slot (409 ``automation_active`` when a
-        bot or another agent trades the account) and, in the live world, gets its next run time."""
+        bot or another agent trades the account) and, in the live world, gets its next run time. After a
+        drawdown stop the equity peak starts anew, otherwise the agent would stop again at once."""
         row = await self.get(user_id, agent_id)
         if row.status == "stopped":
             await self._check_limit(user_id)
-        await self._sim.automation.claim(row.account_id, AUTOMATION_KIND, agent_id, user_id=user_id)
-        await self._set(agent_id, status="active", consecutive_failures=0, error="")
+        changes: dict[str, Any] = {"status": "active", "consecutive_failures": 0, "error": ""}
+        if row.error.startswith(_DRAWDOWN_STOP):
+            changes["peak_equity"] = None
+        async with self._slots:
+            await self._sim.automation.claim(row.account_id, AUTOMATION_KIND, agent_id, user_id=user_id)
+            await self._set(agent_id, **changes)
         await self.reschedule(agent_id)
         return await self.get(user_id, agent_id)
 
     async def pause(self, user_id: int, agent_id: int) -> Agent:
         """Stop scheduling runs and give the automation slot back; a run in flight finishes."""
         row = await self.get(user_id, agent_id)
-        await self._sim.automation.release(row.account_id, AUTOMATION_KIND, agent_id)
         await self._set(agent_id, status="paused", next_run_at=None)
+        await self._sim.automation.release(row.account_id, AUTOMATION_KIND, agent_id)
         return await self.get(user_id, agent_id)
 
     async def stop(self, user_id: int, agent_id: int) -> Agent:
         """Retire the agent: cancel its run in flight and its working orders, give the slot back. A
         stopped agent no longer counts against the owner's limit; it can be started again."""
         row = await self.get(user_id, agent_id)
+        # First the status: a trigger that is just opening a run sees it and does not trade.
+        await self._set(agent_id, status="stopped", next_run_at=None)
         await self._cancel_run(agent_id)
         await self._sim.automation.release(row.account_id, AUTOMATION_KIND, agent_id)
         await self._cancel_orders(row)
-        await self._set(agent_id, status="stopped", next_run_at=None)
         return await self.get(user_id, agent_id)
 
     async def reschedule(self, agent_id: int, *, after: datetime | None = None) -> None:
@@ -772,11 +780,18 @@ class AgentService:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def _open_run(self, row: Agent, trigger: RunTrigger) -> AgentRun:
+    def _reserve(self, agent_id: int) -> bool:
+        """Mark the agent as busy; False when it already is. Nothing is awaited between look and mark."""
+        if agent_id in self._running:
+            return False
+        self._running.add(agent_id)
+        return True
+
+    async def _open_run(self, row: Agent, trigger: RunTrigger, *, reserved: bool) -> AgentRun:
         """Store the run row: ``running``, or ``skipped`` when the agent is already at work."""
-        view = await self._world_of(row.user_id, row.account_id)
-        busy = row.id in self._running
+        status = "running" if reserved else "skipped"
         now = self._clock()
+        view = await self._world_of(row.user_id, row.account_id)
         async with self._db.write_session() as session:
             run = AgentRun(
                 agent_id=row.id,
@@ -784,18 +799,38 @@ class AgentService:
                 account_id=row.account_id,
                 trigger=trigger,
                 world_ts=view.now,
-                status="skipped" if busy else "running",
-                summary="Skipped: the previous run was still at work." if busy else "",
+                status=status,
+                summary="" if reserved else "Skipped: the previous run was still at work.",
                 started_at=now,
-                finished_at=now if busy else None,
+                finished_at=None if reserved else now,
             )
             session.add(run)
             await session.flush()
             run_id = run.id
-        if not busy:
-            self._running.add(row.id)
-        self._publish_run(row.user_id, row.id, run_id, "skipped" if busy else "running", 0)
+        self._publish_run(row.user_id, row.id, run_id, status, 0)
         return await self.run(row.user_id, row.id, run_id)
+
+    async def _begin(self, row: Agent, trigger: RunTrigger) -> tuple[AgentRun, asyncio.Task[AgentRun]]:
+        """Open a run of a reserved agent and start it in the background."""
+
+        async def opened() -> tuple[AgentRun, asyncio.Task[AgentRun]]:
+            try:
+                run = await self._open_run(row, trigger, reserved=True)
+            except BaseException:
+                self._running.discard(row.id)
+                raise
+            # Eager: the run is inside its own error handling before anything can cancel it.
+            task = asyncio.Task(self._guarded(row, run), loop=asyncio.get_running_loop(), eager_start=True)
+            if not task.done():
+                self._tasks[row.id] = task
+                task.add_done_callback(lambda done: self._forget(row.id, done))
+            return run, task
+
+        try:
+            return await uninterrupted(opened())
+        except asyncio.CancelledError:
+            await self._cancel_run(row.id)
+            raise
 
     async def _agent(self, agent_id: int) -> Agent:
         async with self._db.read_session() as session:
@@ -808,11 +843,9 @@ class AgentService:
         """Start a run in the background and return its stored row at once (status ``running``, or
         ``skipped`` when a run of this agent is still in flight)."""
         row = await self._agent(agent_id)
-        run = await self._open_run(row, trigger)
-        if run.status == "running":
-            task = asyncio.create_task(self._guarded(row, run, release_after=False))
-            self._tasks[agent_id] = task
-            task.add_done_callback(lambda done: self._forget(agent_id, done))
+        if not self._reserve(agent_id):
+            return await self._open_run(row, trigger, reserved=False)
+        run, _task = await self._begin(row, trigger)
         return run
 
     def _forget(self, agent_id: int, task: asyncio.Task[AgentRun]) -> None:
@@ -820,12 +853,19 @@ class AgentService:
             del self._tasks[agent_id]
 
     async def run_to_completion(self, agent_id: int, trigger: RunTrigger) -> AgentRun:
-        """Run now and return the finished run (replay worlds wait for their agents this way)."""
+        """Run now and return the finished run (replay worlds wait for their agents this way). A run that
+        its owner stops meanwhile is returned as it was closed."""
         row = await self._agent(agent_id)
-        run = await self._open_run(row, trigger)
-        if run.status != "running":
-            return run
-        return await self._guarded(row, run, release_after=False)
+        if not self._reserve(agent_id):
+            return await self._open_run(row, trigger, reserved=False)
+        run, task = await self._begin(row, trigger)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
+            return await self.run(row.user_id, agent_id, run.id)
 
     async def run_now(self, user_id: int, agent_id: int) -> AgentRun:
         """Run once, now, in the background (409 ``agent_stopped``, 409 ``agent_busy``).
@@ -836,25 +876,34 @@ class AgentService:
         row = await self.get(user_id, agent_id)
         if row.status == "stopped":
             raise Conflict("The agent is stopped. Start it first.", code="agent_stopped")
-        if agent_id in self._running:
+        if not self._reserve(agent_id):
             raise Conflict("The agent is running right now.", code="agent_busy")
-        borrowed = row.status != "active"
-        if borrowed:
-            await self._sim.automation.claim(row.account_id, AUTOMATION_KIND, agent_id, user_id=user_id)
         try:
-            run = await self._open_run(row, "manual")
+            if row.status != "active":
+                await self._sim.automation.claim(row.account_id, AUTOMATION_KIND, agent_id, user_id=user_id)
         except BaseException:
-            if borrowed:
-                await self._sim.automation.release(row.account_id, AUTOMATION_KIND, agent_id)
+            self._running.discard(agent_id)
+            await uninterrupted(self._return_slot(row))
             raise
-        task = asyncio.create_task(self._guarded(row, run, release_after=borrowed))
-        self._tasks[agent_id] = task
-        task.add_done_callback(lambda done: self._forget(agent_id, done))
+        try:
+            run, _task = await self._begin(row, "manual")
+        except BaseException:
+            await uninterrupted(self._return_slot(row))
+            raise
         return run
+
+    async def _return_slot(self, row: Agent) -> None:
+        """Give the automation slot back unless the agent is active: only an active agent keeps it between
+        its runs, whatever the agent's status was when the run began."""
+        async with self._slots:
+            async with self._db.read_session() as session:
+                status = await session.scalar(select(Agent.status).where(Agent.id == row.id))
+            if status != "active":
+                await self._sim.automation.release(row.account_id, AUTOMATION_KIND, row.id)
 
     # ------------------------------------------------------------------ the run
 
-    async def _guarded(self, row: Agent, run: AgentRun, *, release_after: bool) -> AgentRun:
+    async def _guarded(self, row: Agent, run: AgentRun) -> AgentRun:
         """Perform an opened run and always store how it ended."""
         config = self.config_of(row)
         outcome: _Outcome
@@ -863,9 +912,7 @@ class AgentService:
             async with asyncio.timeout(config.budgets.max_seconds + _RUN_GRACE_SECONDS):
                 outcome = await self._perform(row, run, config, record)
         except asyncio.CancelledError:
-            await asyncio.shield(
-                self._finish(row, run, _Outcome("canceled", error="The run was cancelled."), record, release_after)
-            )
+            await uninterrupted(self._finish(row, run, _Outcome("canceled", error="The run was cancelled."), record))
             raise
         except TimeoutError:
             outcome = _Outcome("failed", error=f"The run exceeded its time budget of {config.budgets.max_seconds} s.")
@@ -874,7 +921,7 @@ class AgentService:
         except Exception:
             log.exception("run %s of agent %s failed", run.id, row.id)
             outcome = _Outcome("failed", error="The run failed because of an internal error.")
-        return await self._finish(row, run, outcome, record, release_after)
+        return await uninterrupted(self._finish(row, run, outcome, record))
 
     async def _snapshot(
         self, row: Agent, config: AgentConfig, ctx: ToolContext, detail: AccountDetail, market: WorldMarket
@@ -919,6 +966,10 @@ class AgentService:
 
     async def _perform(self, row: Agent, run: AgentRun, config: AgentConfig, record: _Record) -> _Outcome:
         user_id = row.user_id
+        # Between the trigger and this moment the owner may have paused or stopped the agent.
+        status = (await self._agent(row.id)).status
+        if status != "active" and (run.trigger != "manual" or status == "stopped"):
+            return _Outcome("skipped", summary=f"Skipped: the agent was {status} before the run began.")
         detail = await self._sim.accounts.detail(user_id, row.account_id)
         market = self._sim.market(detail.world)
         limits = config.limits()
@@ -928,7 +979,7 @@ class AgentService:
         record.world_ts = detail.world.now
         if peak > 0 and equity <= peak * (1.0 - limits.max_drawdown_pct):
             reason = (
-                f"Drawdown stop: equity {equity:,.2f} is {1.0 - equity / peak:.1%} below the agent's peak of "
+                f"{_DRAWDOWN_STOP}: equity {equity:,.2f} is {1.0 - equity / peak:.1%} below the agent's peak of "
                 f"{peak:,.2f} (limit {limits.max_drawdown_pct:.0%})."
             )
             return _Outcome("skipped", summary=reason, pause_reason=reason)
@@ -1011,7 +1062,7 @@ class AgentService:
         }
         pause = ""
         if ctx.halted_reason == "max_drawdown":
-            pause = "Drawdown stop: an order was refused because equity fell below the agent's drawdown limit."
+            pause = f"{_DRAWDOWN_STOP}: an order was refused because equity fell below the agent's drawdown limit."
         if state.decision is not None:
             extras["stopped_by"] = "finish_run"
             decision = {**state.decision, **extras}
@@ -1045,12 +1096,10 @@ class AgentService:
             pause_reason=pause,
         )
 
-    async def _finish(
-        self, row: Agent, run: AgentRun, outcome: _Outcome, record: _Record, release_after: bool
-    ) -> AgentRun:
+    async def _finish(self, row: Agent, run: AgentRun, outcome: _Outcome, record: _Record) -> AgentRun:
         """Store the run's end, update the agent's counters and apply the pause rules."""
         agent_id, user_id = row.id, row.user_id
-        ctx, result = record.ctx, record.result
+        result = record.result
         now = self._clock()
         paused_reason = ""
         try:
@@ -1061,7 +1110,19 @@ class AgentService:
                     stored.summary = outcome.summary
                     stored.decision = outcome.decision
                     stored.error = outcome.error
-                    stored.order_ids = list(ctx.order_ids) if ctx is not None else []
+                    # From the book, not from the tools' memory: an interrupted call may have placed one.
+                    stored.order_ids = list(
+                        await session.scalars(
+                            select(Order.id)
+                            .where(
+                                Order.account_id == row.account_id,
+                                Order.source == "agent",
+                                Order.source_ref == run_reference(agent_id, run.id),
+                                Order.parent_order_id.is_(None),
+                            )
+                            .order_by(Order.id)
+                        )
+                    )
                     stored.steps = result.steps if result is not None else 0
                     stored.usage = dict(record.call_usage())
                     stored.finished_at = now
@@ -1090,8 +1151,7 @@ class AgentService:
                         agent.status, agent.error, agent.next_run_at = "error", paused_reason, None
         finally:
             self._running.discard(agent_id)
-        if paused_reason or release_after:
-            await self._sim.automation.release(row.account_id, AUTOMATION_KIND, agent_id)
+            await self._return_slot(row)
         self._publish_run(user_id, agent_id, run.id, outcome.status, result.steps if result is not None else 0)
         if paused_reason:
             try:

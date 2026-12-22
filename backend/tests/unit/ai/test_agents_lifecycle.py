@@ -1,0 +1,197 @@
+"""Agent runs under races and cancellation: one run at a time, nothing trades after a stop, and no run row,
+busy mark or automation slot is left behind."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+from app.core.config import Settings
+from app.core.errors import Conflict
+from app.db.models import Agent, AgentRun
+from app.db.session import Database
+from app.llm.demo import ScriptStep
+from app.llm.types import LLMRequest
+from tests.unit.ai.agents_support import Env, make_env, order_args
+
+FINISH = (
+    "finish_run",
+    {"summary": "Done.", "market_view": "Flat.", "actions": [], "confidence": None},
+)
+BUY = ScriptStep(tool_calls=[("place_order", order_args(quantity=2))])
+
+
+@pytest.fixture
+async def env(db: Database, settings: Settings) -> AsyncIterator[Env]:
+    environment = await make_env(db, settings)
+    await environment.stack.add_provider(environment.h.alice)
+    yield environment
+    await environment.agents.shutdown()
+    await environment.h.sim.stop()
+
+
+async def _agent(env: Env, **config: Any) -> tuple[Agent, int]:
+    world = await env.replay_world(env.h.alice)
+    account_id = await env.account(env.h.alice, world.id)
+    return await env.agent(env.h.alice, account_id, autonomy="execute", **config), account_id
+
+
+async def _runs(env: Env) -> list[AgentRun]:
+    async with env.h.db.read_session() as session:
+        return list(await session.scalars(select(AgentRun).order_by(AgentRun.id)))
+
+
+async def _assert_idle(env: Env, agent: Agent, account_id: int) -> None:
+    """Nothing is left behind: every run row is closed, the slot is free and the agent can run again."""
+    await env.agents.wait_idle()
+    assert all(run.status != "running" and run.finished_at is not None for run in await _runs(env))
+    assert await env.h.sim.automation.holder(account_id) is None
+    env.factory.steps.clear()
+    env.script(ScriptStep(tool_calls=[FINISH]))
+    again = await env.agents.run_now(env.h.alice, agent.id)
+    await env.agents.wait_idle()
+    assert (await env.agents.run(env.h.alice, agent.id, again.id)).status == "done"
+
+
+async def test_two_requests_at_once_start_one_run(env: Env) -> None:
+    agent, account_id = await _agent(env)
+    env.script(ScriptStep(tool_calls=[FINISH], delay_s=0.05))
+    answers = await asyncio.gather(
+        *(env.agents.run_now(env.h.alice, agent.id) for _ in range(3)), return_exceptions=True
+    )
+    started = [answer for answer in answers if isinstance(answer, AgentRun)]
+    refused = [answer.code for answer in answers if isinstance(answer, Conflict)]
+    assert len(started) == 1 and refused == ["agent_busy", "agent_busy"]
+    await env.agents.wait_idle()
+    assert [run.status for run in await _runs(env)] == ["done"]
+    await _assert_idle(env, agent, account_id)
+
+
+async def test_triggers_arriving_together_start_one_run(env: Env) -> None:
+    agent, _account_id = await _agent(env)
+    await env.agents.start(env.h.alice, agent.id)
+    env.script(ScriptStep(tool_calls=[FINISH], delay_s=0.05))
+    runs = await asyncio.gather(*(env.agents.launch(agent.id, "schedule") for _ in range(3)))
+    assert sorted(run.status for run in runs) == ["running", "skipped", "skipped"]
+    await env.agents.wait_idle()
+    assert sorted(run.status for run in await _runs(env)) == ["done", "skipped", "skipped"]
+
+
+async def test_starting_during_a_manual_run_keeps_the_automation_slot(env: Env) -> None:
+    agent, account_id = await _agent(env)
+    env.script(ScriptStep(tool_calls=[FINISH], delay_s=0.2))
+    await env.agents.run_now(env.h.alice, agent.id)
+    assert (await env.agents.start(env.h.alice, agent.id)).status == "active"
+    await env.agents.wait_idle()
+    holder = await env.h.sim.automation.holder(account_id)
+    assert holder is not None and holder.ref_id == str(agent.id)
+
+
+async def test_stop_ends_a_replay_run_in_flight(env: Env) -> None:
+    agent, account_id = await _agent(env)
+    await env.agents.start(env.h.alice, agent.id)
+    asked = asyncio.Event()
+
+    def answer_later(_request: LLMRequest) -> ScriptStep:
+        asked.set()
+        return ScriptStep(tool_calls=[("place_order", order_args(quantity=2))], delay_s=0.3)
+
+    env.script(answer_later, FINISH_STEP)
+    waiting = asyncio.create_task(env.agents.run_to_completion(agent.id, "replay"))
+    await asked.wait()
+    assert (await env.agents.stop(env.h.alice, agent.id)).status == "stopped"
+    # The replay waits for its agents: it gets the closed run, not a cancellation of its own.
+    run = await waiting
+    assert run.status == "canceled"
+    assert (await env.h.sim.orders.list(env.h.alice, account_id))[0] == []
+    await env.agents.start(env.h.alice, agent.id)
+    await env.agents.pause(env.h.alice, agent.id)
+    await _assert_idle(env, agent, account_id)
+
+
+@pytest.mark.parametrize("trigger", ["schedule", "replay"])
+@pytest.mark.parametrize("ending", ["stop", "pause"])
+async def test_a_trigger_that_loses_against_stop_or_pause_does_not_trade(env: Env, trigger: Any, ending: str) -> None:
+    """The scheduler reads the due agents first and starts them later, one after the other."""
+    agent, account_id = await _agent(env)
+    await env.agents.start(env.h.alice, agent.id)
+    await getattr(env.agents, ending)(env.h.alice, agent.id)
+    env.script(BUY, FINISH_STEP)
+    run = await env.agents.run_to_completion(agent.id, trigger)
+    assert run.status == "skipped" and env.factory.requests == []
+    assert (await env.h.sim.orders.list(env.h.alice, account_id))[0] == []
+
+
+async def test_a_run_cancelled_before_its_first_step_is_closed(env: Env) -> None:
+    agent, account_id = await _agent(env)
+    await env.agents.run_now(env.h.alice, agent.id)
+    await env.agents.shutdown()
+    assert [run.status for run in await _runs(env)] == ["canceled"]
+    await _assert_idle(env, agent, account_id)
+
+
+async def test_a_run_cancelled_while_its_end_is_stored_is_closed(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent, account_id = await _agent(env)
+    env.script(ScriptStep(tool_calls=[FINISH]))
+    storing = asyncio.Event()
+    finish = env.agents._finish
+
+    async def slow_finish(*args: Any) -> AgentRun:
+        storing.set()
+        await asyncio.sleep(0.02)
+        return await finish(*args)
+
+    monkeypatch.setattr(env.agents, "_finish", slow_finish)
+    await env.agents.run_now(env.h.alice, agent.id)
+    await storing.wait()
+    await env.agents.shutdown()
+    assert [run.status for run in await _runs(env)] == ["done"]
+    await _assert_idle(env, agent, account_id)
+
+
+async def test_an_agent_can_be_started_again_after_a_drawdown_stop(env: Env) -> None:
+    agent, _account_id = await _agent(env)
+    await env.agents.start(env.h.alice, agent.id)
+    async with env.h.db.write_session() as session:
+        stored = await session.get(Agent, agent.id)
+        assert stored is not None
+        stored.peak_equity = 14000.0
+    await env.agents.run_to_completion(agent.id, "replay")
+    assert (await env.agents.get(env.h.alice, agent.id)).status == "paused"
+    # The owner's decision to go on accepts today's equity as the new reference.
+    await env.agents.start(env.h.alice, agent.id)
+    env.script(FINISH_STEP)
+    assert (await env.agents.run_to_completion(agent.id, "replay")).status == "done"
+    after = await env.agents.get(env.h.alice, agent.id)
+    assert (after.status, after.peak_equity) == ("active", 10000.0)
+
+
+async def test_an_order_of_an_interrupted_tool_call_belongs_to_the_run(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The order is in the book although the tool call never returned: the record must name it."""
+    agent, account_id = await _agent(env)
+    env.script(BUY, FINISH_STEP)
+    placed = asyncio.Event()
+    submit = env.h.sim.orders.submit
+
+    async def slow_submit(*args: Any, **options: Any) -> Any:
+        result = await submit(*args, **options)
+        placed.set()
+        await asyncio.sleep(30)
+        return result
+
+    monkeypatch.setattr(env.h.sim.orders, "submit", slow_submit)
+    run = await env.agents.run_now(env.h.alice, agent.id)
+    await placed.wait()
+    await env.agents.shutdown()
+    (order,) = (await env.h.sim.orders.list(env.h.alice, account_id))[0]
+    run = await env.agents.run(env.h.alice, agent.id, run.id)
+    assert run.status == "canceled" and run.order_ids == [order.id]
+
+
+FINISH_STEP = ScriptStep(tool_calls=[FINISH])

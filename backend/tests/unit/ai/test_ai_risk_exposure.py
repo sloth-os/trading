@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
@@ -146,6 +147,25 @@ async def test_an_existing_position_is_valued_at_the_market(h: Harness) -> None:
     ctx = await _context(h, account)
     assert await _limit(ctx, quantity=100, order_type="limit", limit_price=5.0) is None
     assert await _limit(ctx, quantity=100, order_type="limit", limit_price=5.0) == "max_position_pct"
+
+
+async def test_an_order_whose_answer_was_lost_uses_the_order_budget(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model that repeats a call which seemed to time out must not get around the limit per run."""
+    ctx = await _context(h, await _account(h), RiskLimits(max_orders_per_run=1))
+    submit = h.sim.orders.submit
+
+    async def slow_submit(*args: Any, **options: Any) -> Any:
+        await submit(*args, **options)
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(h.sim.orders, "submit", slow_submit)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.5):
+            await _call(ctx, "place_order", quantity=1)
+    monkeypatch.undo()
+    assert await _limit(ctx, quantity=1) == "max_orders_per_run"
 
 
 @hypothesis_settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])

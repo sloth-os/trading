@@ -25,6 +25,7 @@ from app.ai.risk import RiskViolation, check_order
 from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure
 from app.ai.tools.portfolio import account_in_world, order_row
 from app.core.clock import utcnow
+from app.core.errors import AppError
 from app.db.models import TradeProposal
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.sim.accounts import AccountDetail
@@ -212,9 +213,18 @@ async def _propose(ctx: ToolContext, account_id: int, entries: list[dict[str, An
 async def _carry_out(ctx: ToolContext, account_id: int | None, request: OrderRequest, rationale: str) -> dict[str, Any]:
     _require_trading(ctx)
     detail, preview = await _vet(ctx, account_id, request)
+    # Counted before the write: when the call is interrupted or times out, the order may exist all the
+    # same, and a model that repeats the call must not get around the budget.
+    ctx.orders_placed += 1
+    try:
+        if ctx.permission is TradePermission.PROPOSE:
+            proposal_id = await _propose(ctx, detail.account.id, [order_entry(request)], rationale)
+        else:
+            result = await ctx.simulator.orders.submit(ctx.user_id, detail.account.id, request)
+    except AppError:
+        ctx.orders_placed -= 1
+        raise
     if ctx.permission is TradePermission.PROPOSE:
-        proposal_id = await _propose(ctx, detail.account.id, [order_entry(request)], rationale)
-        ctx.orders_placed += 1
         return {
             "result": "proposal_created",
             "proposal_id": proposal_id,
@@ -223,8 +233,6 @@ async def _carry_out(ctx: ToolContext, account_id: int | None, request: OrderReq
             "order": order_entry(request),
             "estimate": _estimate(preview),
         }
-    result = await ctx.simulator.orders.submit(ctx.user_id, detail.account.id, request)
-    ctx.orders_placed += 1
     ctx.order_ids.append(result.order.id)
     return {
         "result": "order_submitted",

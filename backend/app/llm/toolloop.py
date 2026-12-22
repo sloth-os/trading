@@ -629,6 +629,8 @@ class ToolLoop:
                     outcome = preset if preset is not None else await self._execute(call)
             except TimeoutError:
                 status, content, is_error = ToolStatus.TIMEOUT, f"The tool did not answer within {timeout:g} s.", True
+                if spec.effect == "write":
+                    content += " Its change may have been made all the same: look before you call it again."
             except AppError as error:
                 status, content, is_error = ToolStatus.FAILED, error.message, True
             except Exception:
