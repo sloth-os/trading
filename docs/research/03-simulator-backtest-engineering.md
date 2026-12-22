@@ -432,6 +432,42 @@ CAGR for a shorter period, because an optimization may rank by it, and carries a
 | Exposure | no standard found | mean of gross position value ÷ equity (`metrics.py:470`) | platform definition; guide |
 
 **Conventions that change the number.** A Sharpe ratio is comparable only when both sides use the same return interval, risk-free rate and
-denominator. Daily returns and a risk-free rate of 0, the default of a backtest, give higher figures than monthly returns over a bill rate.
-The account report uses the current bill rate, so the same strategy can show a lower ratio there.
+denominator. A backtest uses a risk-free rate of 0 unless one is entered; the account report subtracts the treasury bill rate of the world's date.
+The same strategy can therefore show a lower ratio in an account than in a backtest.
+
+## 4. Indicators of the strategy language
+
+### 4.1 Why the same indicator differs between programs
+
+Three choices explain nearly all differences. **The start:** a recursive average needs a first value. The usual one is the simple average of the first n values; some programs
+take the first price. **The deviation:** population (÷ n) or sample (÷ n − 1). **The empty case:** what to return when a denominator is
+zero. The effect of the start fades. StockCharts says it needs at least 250 data points for its RSI and about 150 periods for its ADX
+([RSI](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/relative-strength-index-rsi), [ADX](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/average-directional-index-adx)) [V].
+The platform goes further: it loads 12 windows for an EMA and 24 for a Wilder average before the first decision, after which less
+than 1e-10 of the start is left (design 04 §3).
+
+### 4.2 Comparison
+
+"SC" is the StockCharts ChartSchool page of the indicator, "TA" the TA-Lib page. All are [V] unless marked. Lines are in `functions.py`.
+
+| Indicator | What the source says | What the code does | Verdict |
+|---|---|---|---|
+| `ema` | smoothing 2 ÷ (n + 1), first value = simple average ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/moving-averages-simple-and-exponential), [TA](https://ta-lib.org/functions/ema.html); TA offers the first price as an option) | the same (:226) | same (I1) |
+| `rsi` | first average = simple mean of n gains or losses, then Wilder's (n − 1)/n smoothing; 100 when there was no loss ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/relative-strength-index-rsi), [TA](https://ta-lib.org/functions/rsi.html)) | the same (:290) | same (I2) |
+| `rsi` without any movement | TA returns 50, and returned 0 before version 0.8.1 | undefined, so no rule fires (:294) | deliberate; guide, design 04 §2 |
+| `true_range`, `atr` | first true range = high − low; first ATR = mean of n true ranges; then Wilder ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/average-true-range-atr-and-average-true-range-percent-atrp), [TA](https://ta-lib.org/functions/atr.html)) | the same (:355, :364) | same (I3) |
+| `plus_di`, `minus_di` | the larger of the two moves counts, if positive; sums over n, then Wilder ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/average-directional-index-adx)) | averages instead of sums, which gives the same ratio (:438). Two equal moves count as none | same (I4) |
+| `adx` | mean of the first n DX values, then Wilder ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/average-directional-index-adx), [TA](https://ta-lib.org/functions/adx.html)) | the same; a DX of 0 when neither side moved (:462) | same (I4) |
+| `macd` | EMA difference, and an EMA of it as signal ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/macd-moving-average-convergence-divergence-oscillator), [TA](https://ta-lib.org/functions/macd.html)). TA swaps the periods when fast is longer than slow | each average starts with its own simple mean (:297-307); periods are not swapped | same (I5); swapped periods give the negative line here |
+| `stoch_k`, `stoch_d` | (close − lowest low) ÷ (highest high − lowest low); "fast", "slow" and "full" differ in smoothing ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/stochastic-oscillator-fast-slow-and-full)) | the "full" form; `smooth = 1` is fast, `smooth = 3` slow (:310) | same (I6), also with the printed example 80 and 30 |
+| Bollinger bands, `stdev` | population deviation ([overview](https://en.wikipedia.org/wiki/Bollinger_Bands) [D], [TA](https://ta-lib.org/functions/stddev.html)) | population (:372-398) | same (I7) |
+| `zscore` | no single definition [I] | same mean and population deviation as the bands (:562) | platform definition; design 04 §2 |
+| `obv` | adds or subtracts the volume by the direction of the close; starts with the first volume ([TA](https://ta-lib.org/functions/obv.html)). Its level is "not relevant" ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/on-balance-volume-obv)) | starts at 0 (:521) | same shape, shifted by a constant; guide. Compare OBV only with itself |
+| `pct_rank` | four variants ([SciPy](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.percentileofscore.html)); "mean" counts ties half | "mean", among the n − 1 *earlier* values, without the current one (:570) | platform definition, 0 to 100 at the extremes; guide (I8) |
+| `supertrend_dir` | bands at the middle price ± k × ATR that only tighten; +1 up, −1 down; starts up; "published implementations differ" on the start, and TradingView uses the opposite signs ([TA](https://ta-lib.org/functions/supertrend.html)) | the same as TA (:477) | same (I9); start and sign are now in the guide |
+| `volatility` | × √252, no agreed deviation [I] | sample deviation of n returns (:602) | platform definition; guide. For round-the-clock instruments √365 would be right |
+
+**Two practical consequences.** First, a strategy copied from a TradingView script must reverse the sign of the Supertrend direction. Second,
+`volatility` always assumes 252 bars a year. For crypto it is about 17 % lower than with 365. Ranking and comparing are unaffected;
+a fixed threshold, such as "below 0.4", is not.
 
