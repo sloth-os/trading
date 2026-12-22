@@ -130,6 +130,30 @@ async def test_pausing_cancels_a_pending_retry_and_frees_the_account(bench: Benc
     assert (await bench.bots.get(h.alice, bot.id)).status == "paused"
 
 
+async def test_a_bot_rests_while_its_account_stands_still(bench: Bench) -> None:
+    """Also one that was already waiting for its bar when the prices changed their kind."""
+    h = bench.h
+    bot, days = await live_bot(bench)
+    await h.sim.orders.submit(h.alice, bot.account_id, OrderRequest("AAA", Side.BUY, qty=Decimal(1)))
+    view = await h.sim.worlds.view(None, 1)
+    await bench.bots.on_bar(AutomationContext(view, day_start(days[-1]), (bot.account_id,)))
+    h.market.mode = "synthetic"
+    h.market.set_bar("AAA", days[-1], 7.0)
+    await asyncio.sleep(0.05)
+    with pytest.raises(Conflict) as refused:
+        await bench.bots.run_now(h.alice, bot.id)
+    assert refused.value.code == "price_kind_mismatch"
+    assert (await bench.bots.runs(h.alice, bot.id))[0] == []
+    current = await bench.bots.get(h.alice, bot.id)
+    assert (current.status, current.consecutive_failures) == ("active", 0)
+
+    h.market.mode = "live"
+    h.market.set_bar("AAA", days[-1], 101.0)
+    await bench.bots.on_bar(AutomationContext(view, day_start(days[-1]), (bot.account_id,)))
+    (run,) = await wait_for_runs(bench, bot.id, 1)
+    assert run.status == "done" and run.world_ts == day_start(days[-1])
+
+
 ROTATION: dict[str, Any] = {
     "schema_version": 1,
     "name": "Rotation",

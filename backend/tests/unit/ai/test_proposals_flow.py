@@ -189,3 +189,27 @@ async def test_approvals_interrupted_by_a_restart_are_closed(env: Env) -> None:
     second = await env.proposals.get(alice, untouched)
     assert second.status == "failed" and second.result["entries"][0]["error"]["code"] == "interrupted"
     assert (await env.proposals.get(alice, waiting)).status == "pending"
+
+
+async def test_a_proposal_waits_while_its_account_stands_still(env: Env) -> None:
+    alice = env.h.alice
+    account_id = await env.account(alice)
+    await env.h.sim.orders.submit(alice, account_id, OrderRequest("AAA", Side.BUY, qty=Decimal(1)))
+    proposal_id = await _propose(env, alice, account_id)
+    env.h.market.mode = "synthetic"
+    with pytest.raises(Conflict) as refused:
+        await env.proposals.approve(alice, proposal_id)
+    assert refused.value.code == "price_kind_mismatch"
+    assert (await env.proposals.get(alice, proposal_id)).status == "pending"
+
+    ctx = await build_tool_context(
+        env.h.sim, env.h.db, alice, world_id=1, account_id=account_id, permission=TradePermission.PROPOSE
+    )
+    executor = ToolExecutor(ctx, tools_for("copilot", permission=TradePermission.PROPOSE))
+    account = json.loads((await executor(ToolCallPart(id="c1", name="get_account", args={"account_id": None}))).content)
+    assert account["stands_still"].startswith("This account trades at real prices")
+    order = await executor(ToolCallPart(id="c2", name="place_order", args=order_args()))
+    assert order.is_error and "price_kind_mismatch" in order.content
+
+    env.h.market.mode = "live"
+    assert (await env.proposals.approve(alice, proposal_id)).status == "executed"

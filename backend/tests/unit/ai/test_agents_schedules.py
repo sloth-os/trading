@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
@@ -12,8 +13,10 @@ from sqlalchemy import update
 from app.ai.agents import AgentConfig, AgentUpdate
 from app.ai.schedules import AFTER_CLOSE_GRACE, AUTOMATION_KIND, Schedule, bars_due, next_run_at
 from app.core.config import Settings
+from app.core.errors import Conflict
 from app.db.models import User
 from app.db.session import Database
+from app.engine.types import OrderRequest, Side
 from app.llm.demo import ScriptStep
 from app.marketdata.calendar import get_calendar
 from tests.unit.ai.agents_support import WALL_NOW, make_env, order_args
@@ -195,6 +198,38 @@ async def test_live_schedules_are_evaluated_on_the_clock(db: Database, settings:
         assert paused.next_run_at is None
         env.h.clock.set(CLOSE + timedelta(hours=1))
         assert await env.automation.tick() == []
+    finally:
+        await env.agents.shutdown()
+        await env.h.sim.stop()
+
+
+async def test_an_agent_rests_while_its_account_stands_still(db: Database, settings: Settings) -> None:
+    """Real prices are away: no run is started or billed, and the one that was due happens once afterwards."""
+    env = await make_env(db, settings)
+    try:
+        alice = env.h.alice
+        await env.stack.add_provider(alice)
+        account_id = await env.account(alice)
+        await env.h.sim.orders.submit(alice, account_id, OrderRequest("AAA", Side.BUY, qty=Decimal(1)))
+        agent = await env.agent(alice, account_id, schedule={"kind": "after_close"})
+        await env.agents.start(alice, agent.id)
+        env.h.clock.set(CLOSE + timedelta(hours=1))
+        env.h.market.mode = "synthetic"
+        assert await env.automation.tick() == [] and env.factory.requests == []
+        with pytest.raises(Conflict) as refused:
+            await env.agents.run_now(alice, agent.id)
+        assert refused.value.code == "price_kind_mismatch"
+        assert (await env.agents.runs(alice, agent.id))[0] == []
+
+        env.h.market.mode = "live"
+        env.script(ScriptStep(tool_calls=[FINISH]))
+        assert len(await env.automation.tick()) == 1
+        await env.agents.wait_idle()
+        assert [run.status for run in (await env.agents.runs(alice, agent.id))[0]] == ["done"]
+
+        env.h.market.mode = "synthetic"  # a still account can be freed of its agent
+        assert (await env.agents.stop(alice, agent.id)).status == "stopped"
+        assert await env.h.sim.automation.holder(account_id) is None
     finally:
         await env.agents.shutdown()
         await env.h.sim.stop()
