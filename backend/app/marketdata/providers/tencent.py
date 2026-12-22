@@ -134,7 +134,7 @@ _MIN_STEP: Final = math.log(1.04)
 #: Adjusted prices are rounded to cents.
 _CENT_ROUNDING: Final = 0.005
 
-#: How long downloaded daily rows are kept, so that bars, splits and dividends of one instrument, which
+#: How long downloaded rows are kept, so that bars, splits and dividends of one instrument, which
 #: the vendor delivers in the same response, do not cost three downloads.
 _REUSE: Final = timedelta(minutes=5)
 _REUSE_CODES: Final = 8
@@ -544,6 +544,15 @@ class _Download:
     rows: list[KlineRow]
 
 
+@dataclass(frozen=True, slots=True)
+class _Months:
+    """The two monthly series of one code: as traded and fully adjusted."""
+
+    at: datetime
+    raw: list[KlineRow]
+    total: list[KlineRow]
+
+
 class TencentProvider(BaseProvider):
     """US stocks, funds and indices from Tencent Finance; the platform's source of split history."""
 
@@ -574,6 +583,10 @@ class TencentProvider(BaseProvider):
         #: Bar symbols learned from quote answers (they do not change while a listing exists).
         self._codes: dict[str, str] = {}
         self._downloads: dict[str, _Download] = {}
+        self._months: dict[str, _Months] = {}
+        #: Pages of adjusted daily rows by code and last day: the splits of the newest bars and those of the
+        #: whole history look at the same days.
+        self._adjusted: dict[tuple[str, date], _Download] = {}
 
     def provider_symbol(self, instrument: InstrumentRef) -> str | None:
         return to_provider_symbol(instrument.symbol, instrument.asset_class)
@@ -591,10 +604,10 @@ class TencentProvider(BaseProvider):
         self._codes.update(parse_codes(text))
         return text
 
-    async def _action_code(self, instrument: InstrumentRef) -> str:
+    async def _action_code(self, instrument: InstrumentRef, priority: str = PRIORITY_BACKFILL) -> str:
         if instrument.asset_class == "index":
             raise NotSupportedError(f"{instrument.symbol} is an index: it has no corporate actions", provider=NAME)
-        return await self._code(instrument, PRIORITY_BACKFILL)
+        return await self._code(instrument, priority)
 
     async def _code(self, instrument: InstrumentRef, priority: str = PRIORITY_INTERACTIVE) -> str:
         symbol = self.provider_symbol(instrument)
@@ -639,57 +652,66 @@ class TencentProvider(BaseProvider):
         rows: list[KlineRow] = []
         last = end
         for _ in range(_MAX_PAGES):
-            page = await self._kline(url, code, "day", start, last, size, priority)
+            if url == TOTAL_URL:
+                page = await self._adjusted_page(code, start, last, priority)
+            else:
+                page = await self._kline(url, code, "day", start, last, size, priority)
             rows = [row for row in page if row.day <= last] + rows
             if len(page) < size or page[0].day <= start:
                 break
             last = page[0].day - timedelta(days=1)
         return [row for row in rows if start <= row.day <= end]
 
+    def _recent_downloads(self) -> dict[str, _Download]:
+        now = self._clock()
+        self._downloads = {key: item for key, item in self._downloads.items() if now - item.at < _REUSE}
+        return self._downloads
+
+    def _keep(self, code: str, download: _Download) -> None:
+        """Remembers the download unless a longer one of the same code is there."""
+        previous = self._downloads.get(code)
+        if previous is None or previous.end - previous.start <= download.end - download.start:
+            self._downloads.pop(code, None)
+            while len(self._downloads) >= _REUSE_CODES:
+                del self._downloads[next(iter(self._downloads))]
+            self._downloads[code] = download
+
+    def _until(self, end: date) -> date:
+        """Corporate actions are asked for up to today: the running session is downloaded along."""
+        today = self._today()
+        return today if timedelta(0) <= today - end <= _RECENT else end
+
     async def _daily(
         self, code: str, start: date, end: date, priority: str, *, not_before: datetime | None = None
     ) -> list[KlineRow]:
-        """As-traded daily rows, from the last download when that covers the range (and was not made
-        before ``not_before``)."""
+        """As-traded daily rows, as far as possible from the last download (unless that was made before
+        ``not_before``): only what is older than its first day is asked for."""
         start = max(start, _HISTORY_START)
-        now = self._clock()
-        self._downloads = {key: item for key, item in self._downloads.items() if now - item.at < _REUSE}
-        known = self._downloads.get(code)
-        if (
-            known is None
-            or known.start > start
-            or known.end < end
-            or (not_before is not None and known.at < not_before)
-        ):
-            today = self._today()
-            # Corporate actions are asked for up to today: the running session is downloaded along.
-            until = today if timedelta(0) <= today - end <= _RECENT else end
-            rows = await self._pages(RAW_URL, code, start, until, _RAW_PAGE, priority)
-            known = _Download(start, until, now, rows)
-            previous = self._downloads.get(code)
-            if previous is None or previous.end - previous.start <= until - start:
-                self._downloads.pop(code, None)
-                while len(self._downloads) >= _REUSE_CODES:
-                    del self._downloads[next(iter(self._downloads))]
-                self._downloads[code] = known
+        known = self._recent_downloads().get(code)
+        if known is not None and (known.end < end or (not_before is not None and known.at < not_before)):
+            known = None
+        if known is None or end < known.start:
+            until = self._until(end)
+            now = self._clock()
+            known = _Download(start, until, now, await self._pages(RAW_URL, code, start, until, _RAW_PAGE, priority))
+            self._keep(code, known)
+        elif start < known.start:
+            older = await self._pages(RAW_URL, code, start, known.start - timedelta(days=1), _RAW_PAGE, priority)
+            known = _Download(start, known.end, known.at, older + known.rows)
+            self._keep(code, known)
         return [row for row in known.rows if start <= row.day <= end]
 
-    async def daily_bars(
-        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
-    ) -> BarData:
-        """As-traded daily bars back to March 2007. The bar of the running session is left out until
-        shortly after the regular close."""
-        code = await self._code(instrument, priority)
-        now = self._clock()
-        local = now.astimezone(NEW_YORK)
-        final_day = local.date() if local.time() >= _SESSION_SETTLED else local.date() - timedelta(days=1)
-        last = min(end, final_day)
-        settled = datetime.combine(last, _SESSION_SETTLED, tzinfo=NEW_YORK)
-        rows = await self._daily(code, start, last, priority, not_before=settled) if start <= last else []
+    def _last_final(self, end: date) -> date:
+        """The last day up to ``end`` whose bar is final: the one of the running session is not until shortly
+        after the regular close."""
+        local = self._clock().astimezone(NEW_YORK)
+        return min(end, local.date() if local.time() >= _SESSION_SETTLED else local.date() - timedelta(days=1))
+
+    def _completed_bars(self, instrument: InstrumentRef, rows: Sequence[KlineRow], start: date, end: date) -> BarData:
         bars = build_bars(
             instrument.symbol,
             ((date_to_epoch(row.day), row.open, row.high, row.low, row.close, row.volume) for row in rows),
-            now=now,
+            now=self._clock(),
             source=NAME,
         )
         if len(bars) * 2 < len(rows):
@@ -697,6 +719,29 @@ class TencentProvider(BaseProvider):
         if bars.is_empty:
             raise NoDataError(f"k-line: no completed bars between {start} and {end}", provider=NAME)
         return bars
+
+    async def daily_bars(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
+    ) -> BarData:
+        """As-traded daily bars back to March 2007. The bar of the running session is left out until
+        shortly after the regular close."""
+        code = await self._code(instrument, priority)
+        last = self._last_final(end)
+        settled = datetime.combine(last, _SESSION_SETTLED, tzinfo=NEW_YORK)
+        rows = await self._daily(code, start, last, priority, not_before=settled) if start <= last else []
+        return self._completed_bars(instrument, rows, start, end)
+
+    async def newest_bars(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
+    ) -> BarData:
+        """The last 2,000 bars. It is the first request of :meth:`daily_bars`, which goes on from there."""
+        code = await self._code(instrument, priority)
+        first, last, until = max(start, _HISTORY_START), self._last_final(end), self._until(end)
+        now = self._clock()
+        page = await self._kline(RAW_URL, code, "day", first, until, _RAW_PAGE, priority)
+        rows = [row for row in page if first <= row.day <= until]
+        self._keep(code, _Download(first if len(page) < _RAW_PAGE else rows[0].day, until, now, rows))
+        return self._completed_bars(instrument, [row for row in rows if row.day <= last], start, end)
 
     async def intraday_bars(self, instrument: InstrumentRef, day: date | None = None) -> BarData:
         """The vendor's one-minute price line of the current session, or of the last one before the open.
@@ -745,45 +790,67 @@ class TencentProvider(BaseProvider):
 
     # ------------------------------------------------------------------ corporate actions
 
-    async def splits(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:
+    async def splits(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_BACKFILL
+    ) -> list[ActionData]:
         """Splits and spin-offs since March 2007 (a spin-off as the factor by which it changes the price
         basis). Long ranges are narrowed down with the monthly series (two requests); each month with an
         unexplained step costs one or two more."""
-        code = await self._action_code(instrument)
+        code = await self._action_code(instrument, priority)
         start, end = max(start, _HISTORY_START), min(end, self._today())
         found: dict[date, float] = {}
         if end - start <= _SHORT_RANGE:
-            found = await self._compare_days(code, start - timedelta(days=10), end)
+            found = await self._compare_days(code, start - timedelta(days=10), end, priority)
         else:
-            raw = await self._kline(RAW_URL, code, "month", None, None, _MONTHS, PRIORITY_BACKFILL)
-            if not raw:
-                raise NoDataError("k-line: no monthly bars", provider=NAME)
-            total = await self._kline(TOTAL_URL, code, "month", None, None, _MONTHS, PRIORITY_BACKFILL)
-            windows = step_windows(raw, total)
+            months = await self._monthly(code, priority)
+            windows = [window for window in step_windows(months.raw, months.total) if window.last >= start]
             if len(windows) > _MAX_STEP_WINDOWS:
-                found = await self._compare_days(code, start, end)
+                found = await self._compare_days(code, start, end, priority)
             else:
                 for window in windows:
-                    found |= await self._resolve(code, window, end)
+                    found |= await self._resolve(code, window, end, priority)
         return [
             ActionData(instrument.symbol, day, "split", ratio, NAME)
             for day, ratio in sorted(found.items())
             if start <= day <= end
         ]
 
-    async def _resolve(self, code: str, window: StepWindow, end: date) -> dict[date, float]:
+    async def _monthly(self, code: str, priority: str) -> _Months:
+        now = self._clock()
+        self._months = {key: item for key, item in self._months.items() if now - item.at < _REUSE}
+        known = self._months.get(code)
+        if known is None:
+            raw = await self._kline(RAW_URL, code, "month", None, None, _MONTHS, priority)
+            if not raw:
+                raise NoDataError("k-line: no monthly bars", provider=NAME)
+            known = _Months(now, raw, await self._kline(TOTAL_URL, code, "month", None, None, _MONTHS, priority))
+            self._months[code] = known
+        return known
+
+    async def _resolve(self, code: str, window: StepWindow, end: date, priority: str) -> dict[date, float]:
         margin = timedelta(days=12)
         first, last = window.first - margin, min(window.last + margin, end)
-        rows = await self._daily(code, first, last, PRIORITY_BACKFILL)
+        rows = await self._daily(code, first, last, priority)
         if window.explained_by(rows):
             return {row.day: row.split for row in rows if row.split is not None}
-        return await self._compare_days(code, first, last)
+        return await self._compare_days(code, first, last, priority)
 
-    async def _compare_days(self, code: str, first: date, last: date) -> dict[date, float]:
-        raw = await self._daily(code, first, last, PRIORITY_BACKFILL)
+    async def _adjusted_page(self, code: str, first: date, last: date, priority: str) -> list[KlineRow]:
+        """The last rows of ``[first, last]`` in the adjusted series, as many as one request brings."""
+        now = self._clock()
+        self._adjusted = {key: item for key, item in self._adjusted.items() if now - item.at < _REUSE}
+        known = self._adjusted.get((code, last))
+        # A full page is the same for every earlier first day.
+        if known is None or not (known.start == first or (len(known.rows) == _TOTAL_PAGE and first < known.start)):
+            rows = await self._kline(TOTAL_URL, code, "day", first, last, _TOTAL_PAGE, priority)
+            known = self._adjusted[code, last] = _Download(first, last, now, rows)
+        return known.rows
+
+    async def _compare_days(self, code: str, first: date, last: date, priority: str) -> dict[date, float]:
+        raw = await self._daily(code, first, last, priority)
         if not raw:
             return {}
-        return derive_splits(raw, await self._pages(TOTAL_URL, code, first, last, _TOTAL_PAGE, PRIORITY_BACKFILL))
+        return derive_splits(raw, await self._pages(TOTAL_URL, code, first, last, _TOTAL_PAGE, priority))
 
     async def dividends(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:
         """Cash dividends in US dollars per share, as paid."""

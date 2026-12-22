@@ -27,6 +27,7 @@ from app.marketdata.types import (
     TIMEFRAME_DAILY,
     ActionData,
     BarData,
+    ChartBars,
     InstrumentRef,
     NewsData,
     QuoteData,
@@ -197,6 +198,13 @@ class WorldMarket:
         return await self._prices.bars(
             instrument.symbol, start=start, end=upper, timeframe=timeframe, limit=limit, allow_fetch=allow_fetch
         )
+
+    async def chart_bars(self, symbol: str, *, end: date | None = None, limit: int | None = None) -> ChartBars:
+        """Daily bars for a chart (see :meth:`MarketData.chart_bars`): in the live world possibly ahead of their
+        split check. A replay shows checked bars only."""
+        if self.view.is_live and not self.view.synthetic_only:
+            return await self._md.chart_bars((await self.resolve(symbol)).symbol, end=end, limit=limit)
+        return ChartBars(await self.bars(symbol, end=end, limit=limit))
 
     async def bars_many(
         self,

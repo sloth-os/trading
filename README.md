@@ -126,7 +126,7 @@ Agents run on the platform's own tool loop with both protocols, not on a vendor'
 (generated data where the sources have none) or `synthetic` (no network).
 
 - The sources are public web endpoints without a contract. They can be **delayed**, change or refuse to answer. Check their terms for your use.
-- Requests are paced per host. The first use of a symbol downloads its history and can take 20 seconds; after that it is stored. The
+- Requests are paced per host. The first use of a symbol downloads its history: a chart shows the newest bars after a few seconds, everything that calculates waits up to 20 seconds for the checked history; after that it is stored. The
   instruments of the market overview are loaded in the background after start-up.
 - Prices are adjusted for splits and not for dividends; dividends are paid as cash.
 - **Generated data is labelled** wherever it appears: a *Synthetic data* badge, the source shown with a quote, and a warning in backtests. Known symbols such

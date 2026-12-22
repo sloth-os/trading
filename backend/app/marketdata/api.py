@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 from app.marketdata.types import (
     ActionData,
     BarData,
+    ChartBars,
     InstrumentRef,
     NewsData,
     ProviderStatus,
@@ -162,6 +163,14 @@ class MarketData(Protocol):
 
         Downloads and caches missing history on first use (``allow_fetch=False`` serves the cache only).
         Returns an empty series when nothing is available; raises ``NotFound`` only for unknown symbols.
+        """
+        ...
+
+    async def chart_bars(self, symbol: str, *, end: date | None = None, limit: int | None = None) -> ChartBars:
+        """Daily bars for a chart, for the eye only: at the first use of a symbol the newest ones as soon as they
+        are there, before their splits are checked and before the older history has arrived.
+
+        Nothing may be calculated, traded or stored from them; everything else uses :meth:`bars`, which waits.
         """
         ...
 

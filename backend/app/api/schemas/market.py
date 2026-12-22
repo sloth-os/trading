@@ -87,7 +87,7 @@ class InstrumentOut(ApiModel):
     #: True for generated instruments and for stand-in data of an installation in synthetic mode.
     synthetic: bool
     world_id: int
-    #: ``null`` when the history could not be loaded right now.
+    #: ``null`` while no history is stored: it is downloaded when bars are asked for.
     coverage: CoverageOut | None
 
 
@@ -134,6 +134,11 @@ class BarsOut(ApiModel):
     basis: Basis
     world_id: int
     source: str
+    preliminary: bool = Field(
+        description="The splits of these bars have not been checked: prices before a split may be too high. "
+        "Only with `preliminary=true`; for looking at, not for calculating."
+    )
+    loading: bool = Field(description="Checked or older bars are on their way: ask again in a few seconds.")
     bars: list[BarOut]
 
 

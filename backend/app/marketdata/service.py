@@ -91,6 +91,7 @@ from app.marketdata.types import (
     TIMEFRAMES,
     ActionData,
     BarData,
+    ChartBars,
     InstrumentRef,
     NewsData,
     ProviderStatus,
@@ -140,6 +141,10 @@ _RETRY_TTL: Final = 600.0
 #: How long a source that did not answer is asked after the others.
 _SILENT_SOURCE_TTL: Final = 300.0
 _BAR_RETRY_TTL: Final = 900.0
+#: How long the answer of a lookup serves other users who wait for the same one.
+_LISTING_REUSE_TTL: Final = 60.0
+#: How long a chart that asked for a history counts as waiting for it.
+_CHART_INTEREST_TTL: Final = 30.0
 _BAR_RETRY_SLOW_TTL: Final = 6 * 3600.0
 _ACTIONS_TTL: Final = timedelta(hours=24)
 _ACTIONS_LOOKAHEAD: Final = timedelta(days=60)
@@ -554,6 +559,13 @@ class MarketDataService:
         self._intraday_cache: _Expiring[tuple[int, date | None], BarData] = _Expiring(self._now, 500)
         self._news_checked: _Expiring[str, bool] = _Expiring(self._now)
         self._series: dict[int, SeriesCoverage | None] = {}
+        self._listings: _Expiring[str, _Listing] = _Expiring(self._now, 2_000)
+        #: The newest bars of instruments whose first download has not ended, for charts only.
+        self._newest: _Expiring[int, ChartBars] = _Expiring(self._now, 200)
+        #: Set when newest bars arrive, by instrument.
+        self._newest_arrivals: dict[int, asyncio.Event] = {}
+        #: Instruments whose chart somebody is looking at.
+        self._charted: _Expiring[int, bool] = _Expiring(self._now, 2_000)
         self._prev_close: dict[str, tuple[date, float | None]] = {}
 
         self._quotes: dict[str, QuoteData] = {}
@@ -770,6 +782,7 @@ class MarketDataService:
         self._unknown.clear()
         self._search_cache.clear()
         self._intraday_cache.clear()
+        self._newest.clear()
         self._prev_close.clear()
 
     def _kind_fits(self, symbol: str, source: str) -> bool:
@@ -1155,16 +1168,24 @@ class MarketDataService:
         def found(hit: SearchHit | None) -> bool:
             return hit is not None
 
+        async def ask() -> _Listing:
+            # A source may have fallen silent while this request waited for its turn.
+            answer = await self._first(Capability.LOOKUP, self._silent_last(real), call, symbol=symbol, usable=found)
+            name = "" if answer.provider is None else answer.provider.name
+            listing = _Listing(answer.value, name, answer.errors)
+            if not listing.errors:
+                self._listings.put(symbol, listing, _LISTING_REUSE_TTL)
+            return listing
+
         errors = 0
         if real:
             async with self._discover():
-                # A source may have fallen silent while this request waited for its turn.
-                answer = await self._first(
-                    Capability.LOOKUP, self._silent_last(real), call, symbol=symbol, usable=found
-                )
-            if answer.provider is not None:
-                return _Listing(answer.value, answer.provider.name, answer.errors)
-            errors = answer.errors
+                # Another user may have asked the same meanwhile, or be asking now.
+                known = self._listings.get(symbol)
+                listing = known if known is not None else await self._single(("lookup", symbol), ask)
+            if listing.hit is not None:
+                return listing
+            errors = listing.errors
         if generated and (not real or errors):
             answer = await self._first(Capability.LOOKUP, generated, call, symbol=symbol, usable=found)
             errors += answer.errors
@@ -1431,6 +1452,7 @@ class MarketDataService:
 
     def _series_changed(self, instrument: InstrumentRef, series: SeriesCoverage | None) -> None:
         self._series[instrument.id] = series
+        self._newest.discard(instrument.id)
         self._prev_close.pop(instrument.symbol, None)
         quote = self._quotes.get(instrument.symbol)
         if quote is not None and self._is_misplaced(instrument, quote, series):
@@ -1496,9 +1518,18 @@ class MarketDataService:
             await self._extend_back(instrument, series, want_start)
 
     async def _fetch_daily(
-        self, instrument: InstrumentRef, chain: Sequence[MarketDataProvider], start: date, end: date, priority: str
+        self,
+        instrument: InstrumentRef,
+        chain: Sequence[MarketDataProvider],
+        start: date,
+        end: date,
+        priority: str,
+        *,
+        newest_first: bool = False,
     ) -> _Answer[BarData]:
         async def call(provider: MarketDataProvider) -> BarData:
+            if newest_first:
+                await self._load_newest(instrument, provider, start, end)
             raw = await provider.daily_bars(instrument, start, end, priority=priority)
             bars = clean_bars(raw, symbol=instrument.symbol, source=provider.name, first=start, last=end)
             if provider.bar_basis == BASIS_RAW and not bars.is_empty:
@@ -1513,6 +1544,53 @@ class MarketDataService:
             scope=start,
             usable=lambda bars: not bars.is_empty,
         )
+
+    async def _load_newest(
+        self, instrument: InstrumentRef, provider: MarketDataProvider, start: date, end: date
+    ) -> None:
+        """Shows charts the newest bars before the older history is downloaded: as they came, then with their
+        splits checked. They stay in memory; what is stored and served to everybody else is the whole series."""
+
+        def priority() -> str:
+            return PRIORITY_INTERACTIVE if self._charted.has(instrument.id) else PRIORITY_BACKFILL
+
+        raw = await provider.newest_bars(instrument, start, end, priority=priority())
+        if raw is None:
+            return
+        page = clean_bars(raw, symbol=instrument.symbol, source=provider.name, first=start, last=end)
+        if page.is_empty:
+            return
+        if provider.bar_basis == BASIS_RAW and instrument.asset_class != "index":
+            self._show_newest(instrument, ChartBars(page, preliminary=True))
+            splits = await self._splits_within(instrument, page, priority())
+            if splits is None:
+                return  # the whole series asks once more and decides
+            page = adjust_for_splits(page, splits)
+        self._show_newest(instrument, ChartBars(page))
+
+    def _show_newest(self, instrument: InstrumentRef, newest: ChartBars) -> None:
+        self._newest.put(instrument.id, newest, _BAR_RETRY_TTL)
+        arrival = self._newest_arrivals.pop(instrument.id, None)
+        if arrival is not None:
+            arrival.set()
+
+    async def _splits_within(
+        self, instrument: InstrumentRef, page: BarData, priority: str
+    ) -> Sequence[ActionData] | None:
+        """The effective splits since the first bar of ``page``; ``None`` when no source could tell."""
+        first, last = cast(date, page.first_date), cast(date, page.last_date)
+        checked = self._history_mark(instrument, _SPLIT_HISTORY)[1]
+        if checked is not None and checked >= self._close_of(instrument, last):
+            return await self._effective_splits(instrument)
+        today = self._local_today(instrument)
+        answer = await self._first(
+            Capability.SPLITS,
+            [item for item in self._chain(Capability.SPLITS, instrument) if item.complete_split_history],
+            lambda provider: provider.splits(instrument, first, today, priority=priority),
+            symbol=instrument.symbol,
+            scope="newest",
+        )
+        return answer.value
 
     async def _known_splits(self, instrument: InstrumentRef, through: date) -> list[ActionData]:
         """Effective splits for adjusting as-traded bars up to the session ``through``.
@@ -1580,7 +1658,7 @@ class MarketDataService:
         if want_start is not None and want_start < start:
             start = want_start
         chain = self._bar_chain(instrument, generated=False if upgrade else None)
-        answer = await self._fetch_daily(instrument, chain, start, last, PRIORITY_BACKFILL)
+        answer = await self._fetch_daily(instrument, chain, start, last, PRIORITY_BACKFILL, newest_first=not upgrade)
         if answer.provider is not None and answer.value is not None:
             await self._store_series(instrument, answer.provider, answer.value, start, last)
             return
@@ -1752,6 +1830,34 @@ class MarketDataService:
         upper = last if end is None else min(end, last)
         return await self._store.read_bars(
             instrument.id, instrument.symbol, start=start, end=upper, limit=limit, source=series.source
+        )
+
+    async def chart_bars(self, symbol: str, *, end: date | None = None, limit: int | None = None) -> ChartBars:
+        instrument = await self.resolve(symbol)
+        last = self.calendar_for(instrument).last_completed_session(self._now())
+        if last is None or await self._series_of(instrument) is not None:
+            return ChartBars(await self.bars(symbol, end=end, limit=limit))
+        self._charted.put(instrument.id, True, _CHART_INTEREST_TTL)
+        # Joins the download when there is one; its end does not depend on this request.
+        download = self._spawn(self._ensure_daily(instrument, last, None), "marketdata:chart")
+        if self._newest.get(instrument.id) is None:
+            arrival = self._newest_arrivals.setdefault(instrument.id, asyncio.Event())
+            waiting = self._spawn(arrival.wait(), "marketdata:chart")
+            try:
+                await asyncio.wait({download, waiting}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                waiting.cancel()
+        if download.done():
+            self._newest_arrivals.pop(instrument.id, None)
+            await download  # its failure is this request's failure
+        newest = self._newest.get(instrument.id)
+        if newest is None or await self._series_of(instrument) is not None:
+            return ChartBars(await self.bars(symbol, end=end, limit=limit))
+        bars = newest.bars.window(None, end)
+        return ChartBars(
+            _copy_bars(bars if limit is None else bars.tail(max(0, limit))),
+            preliminary=newest.preliminary,
+            loading=self._plan(instrument, None, last, None) is not None,
         )
 
     async def bars_many(

@@ -208,6 +208,17 @@ class BarData:
 
 
 @dataclass(frozen=True, slots=True)
+class ChartBars:
+    """Daily bars to look at, which may be ahead of what may be calculated with."""
+
+    bars: BarData
+    #: Bars from before a split may still be on the old price level: the splits have not been checked.
+    preliminary: bool = False
+    #: Checked bars or older ones are on their way: ask again.
+    loading: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class QuoteData:
     """The latest known price of an instrument.
 

@@ -146,8 +146,25 @@ symbols stop costing upstream requests. The number of hot symbols is capped (`SQ
 and the main crypto pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`) are loaded in the background. Start-up does not wait for
 it; a user's request waits for at most the one request that is already out. `synthetic` mode and a server without the
 poller load nothing ahead. While first prices are on their way, `GET /market/overview` counts them in `loading`, and the
-page says so and asks again every three seconds. The first chart of any other symbol still takes as long as its paced
-downloads: about 17 seconds for a stock listed since 2007 that comes from Tencent (six requests, three seconds apart).
+page says so and asks again every three seconds. The first use of any other symbol takes as long as its paced downloads:
+about 17 seconds for a stock listed since 2007 that comes from Tencent (six requests, three seconds apart).
+
+**The first chart.** A chart needs the last few hundred bars only, so it does not wait for all of that. A source whose
+history comes in pages delivers the newest page first (`newest_bars`), then the splits since the first bar of that page,
+then the older history; it is the same number of requests in another order, and pages, monthly series and adjusted
+days are not asked for twice. `chart_bars` (`GET /market/bars?preliminary=true`) serves the best that is there:
+
+1. the newest page as it came, marked `preliminary` when its prices are as traded: before an unknown split they may be
+   on the old price level;
+2. the newest page with its splits applied: these values do not change any more;
+3. the whole series, which is stored and removes the page from memory.
+
+Until step 3 the answer says `loading`, and the client asks again. The page lives in memory only and only `chart_bars`
+reads it: it is never stored, and valuations, fills, indicators, strategies, backtests, the screener, bots, the AI tools
+and replay worlds use `bars`, which waits for the whole checked series. The requests of steps 1 and 2 are `interactive`
+while somebody looks at the chart, otherwise `backfill`. When the splits cannot be checked, the page stays visible and
+marked as preliminary, and the download is tried again after 15 minutes. All readers of a symbol share one download,
+and all users who look up the same new symbol share one lookup.
 
 **Quote batches.** When a source rejects a batch because of a symbol, the batch is halved until the culprit is found,
 and the culprit is not asked for again for a day. When every part is rejected although its symbols are accepted alone,

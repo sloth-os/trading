@@ -138,7 +138,8 @@ async def test_too_many_waiting_lookups_are_refused_not_reported_as_unknown(cloc
 
 
 async def test_the_lookups_of_one_user_do_not_keep_others_waiting(clock: FakeClock, build: Build) -> None:
-    """Whoever fills the queue, on purpose or not, waits alone: users take turns."""
+    """Whoever fills the queue, on purpose or not, waits alone: users take turns. One answer serves all who wait for
+    the same symbol."""
     source = FakeProvider("one", ALL, clock=clock)
     service = build([source])
     await service.resolve("AAPL")
@@ -159,7 +160,7 @@ async def test_the_lookups_of_one_user_do_not_keep_others_waiting(clock: FakeClo
     source.gate.set()
     assert await asyncio.gather(*others) == [names[-1], names[-1], "MSFT"]
     order = source.calls["lookup"][2:]  # after AAPL and the one that was running
-    assert {"MSFT", names[-1]} <= set(order[:6]) and order[:6].count(names[-1]) == 2
+    assert {"MSFT", names[-1]} <= set(order[:6]) and order.count(names[-1]) == 1
     await asyncio.gather(*crowd)
 
 

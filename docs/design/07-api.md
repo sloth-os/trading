@@ -89,9 +89,9 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | Method & path | Purpose |
 |---|---|
 | `GET /market/search?q=` | instrument search (local catalogue, then providers) |
-| `GET /market/instruments/{symbol}` | instrument details and data coverage |
+| `GET /market/instruments/{symbol}` | instrument details and data coverage (`null` while no history is stored; it does not wait for a download) |
 | `GET /market/quotes?symbols=` | latest quotes (max 50 symbols) |
-| `GET /market/bars?symbol=&timeframe=&start=&end=&limit=&basis=` | OHLCV bars; `basis` = `split` (default) or `total` (dividend-adjusted) |
+| `GET /market/bars?symbol=&timeframe=&start=&end=&limit=&basis=` | OHLCV bars; `basis` = `split` (default) or `total` (dividend-adjusted). `preliminary=true` (charts only): at the first use of a symbol the newest bars at once, with `preliminary` (splits not checked) and `loading` (ask again) in the answer; without it the answer waits for the checked history ([02](02-market-data.md) section 3) |
 | `POST /market/indicators` | evaluate strategy-language expressions for chart overlays |
 | `GET /market/news?symbol=` · `GET /market/fundamentals/{symbol}` | headlines; key figures with their source, and `missing`: what no answering source offers |
 | `GET /market/overview` · `GET /market/clock` | the main indices, broad index funds and the symbols of the caller’s watchlists with their change, and `loading`: how many first prices are still on their way; session state and next open/close |

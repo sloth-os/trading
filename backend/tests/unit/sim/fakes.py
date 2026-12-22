@@ -24,6 +24,7 @@ from app.marketdata.calendar import get_calendar
 from app.marketdata.types import (
     ActionData,
     BarData,
+    ChartBars,
     InstrumentRef,
     NewsData,
     ProviderStatus,
@@ -219,6 +220,9 @@ class FakeMarketData:
         ]
         series = BarData.from_rows(ref.symbol, rows, source="fake")
         return series if limit is None else series.tail(limit)
+
+    async def chart_bars(self, symbol: str, *, end: date | None = None, limit: int | None = None) -> ChartBars:
+        return ChartBars(await self.bars(symbol, end=end, limit=limit))
 
     async def bars_many(
         self,

@@ -12,7 +12,8 @@ from app.api.routers.market import dividend_adjusted
 from app.api.routers.worlds import get_simulator
 from app.api.state import AppContext
 from app.core.caller import caller_id_var
-from app.marketdata.types import ActionData, BarData
+from app.marketdata.service import MarketDataService
+from app.marketdata.types import ActionData, BarData, ChartBars
 from tests.conftest import API, ApiClient
 from tests.integration.api_sim.support import SYMBOL, create_world, step
 
@@ -41,6 +42,21 @@ async def test_search_and_instrument_detail_follow_the_world(user_client: ApiCli
 
     outside = await user_client.get(f"{MARKET}/instruments/AAPL", params=params)
     assert outside.status_code == 404 and outside.json()["error"]["code"] == "unknown_symbol"
+
+
+async def test_a_replay_shows_checked_bars_only(user_client: ApiClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def newest(*args: Any, **kwargs: Any) -> ChartBars:
+        return ChartBars(BarData(SYMBOL), preliminary=True, loading=True)
+
+    monkeypatch.setattr(MarketDataService, "chart_bars", newest)
+    world = await create_world(user_client)
+    params = {"symbol": SYMBOL, "preliminary": True}
+    live = (await user_client.get(f"{MARKET}/bars", params=params)).json()
+    assert live["preliminary"] and live["loading"] and live["bars"] == []
+    # Not in a replay, not on request for dividend-adjusted bars or a window, and not without asking for it.
+    for other in ({"world_id": world["id"]}, {"basis": "total"}, {"start": "2023-01-03"}, {"preliminary": False}):
+        body = (await user_client.get(f"{MARKET}/bars", params={**params, **other})).json()
+        assert not body["preliminary"] and not body["loading"] and len(body["bars"]) > 20
 
 
 async def test_quotes_report_missing_symbols_and_cap_the_request(user_client: ApiClient) -> None:

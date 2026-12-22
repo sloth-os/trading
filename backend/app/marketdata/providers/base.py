@@ -160,6 +160,13 @@ class MarketDataProvider(Protocol):
         """Completed daily bars with session date in ``[start, end]`` on :attr:`bar_basis`."""
         ...
 
+    async def newest_bars(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
+    ) -> BarData | None:
+        """The last part of :meth:`daily_bars`, as much as one request brings; ``None`` when one request
+        brings all of it anyway. Asking for the whole range afterwards must not repeat the request."""
+        ...
+
     async def intraday_bars(self, instrument: InstrumentRef, day: date | None = None) -> BarData:
         """Intraday bars of one session (the latest when ``day`` is ``None``)."""
         ...
@@ -179,7 +186,9 @@ class MarketDataProvider(Protocol):
         """The source's full listing (used to seed the local instrument table)."""
         ...
 
-    async def splits(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]: ...
+    async def splits(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_BACKFILL
+    ) -> list[ActionData]: ...
 
     async def dividends(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:
         """Cash dividends per share **as paid** on the ex-date; the service restates them for later splits."""
@@ -225,6 +234,11 @@ class BaseProvider:
     ) -> BarData:
         raise self._unsupported("daily bars")
 
+    async def newest_bars(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
+    ) -> BarData | None:
+        return None
+
     async def intraday_bars(self, instrument: InstrumentRef, day: date | None = None) -> BarData:
         raise self._unsupported("intraday bars")
 
@@ -240,7 +254,9 @@ class BaseProvider:
     async def universe(self) -> list[SearchHit]:
         raise self._unsupported("a universe listing")
 
-    async def splits(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:
+    async def splits(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_BACKFILL
+    ) -> list[ActionData]:
         raise self._unsupported("splits")
 
     async def dividends(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:

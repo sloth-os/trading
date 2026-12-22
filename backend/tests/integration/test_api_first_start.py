@@ -74,6 +74,22 @@ async def test_the_server_answers_while_the_sources_are_silent(settings: Setting
         assert (await client.get("/health")).json()["market_data"] == "live"
 
 
+async def test_the_symbol_page_does_not_wait_for_the_history(settings: Settings, silent: FakeProvider) -> None:
+    settings = settings.model_copy(update={"market_data_mode": "live"})
+    async with running(settings) as (_application, client):
+        account = {"username": "early", "password": "correct horse battery staple"}
+        assert (await client.post("/auth/register", json=account)).status_code == 201
+        assert silent.gate is not None
+        silent.gate.set()
+        detail = (await client.get("/market/instruments/AAPL")).json()
+        assert detail["name"] == "AAPL Inc" and detail["tradable"] and detail["coverage"] is None
+        assert not detail["synthetic"] and silent.count("daily_bars") == 0
+        params = {"symbol": "AAPL", "limit": 5, "preliminary": True}
+        chart = (await client.get("/market/bars", params=params)).json()
+        assert (chart["preliminary"], chart["loading"], len(chart["bars"])) == (False, False, 5)
+        assert (await client.get("/market/instruments/AAPL")).json()["coverage"]["bars"] > 200
+
+
 async def test_the_server_can_be_stopped_while_the_sources_are_silent(settings: Settings, silent: FakeProvider) -> None:
     async with running(settings) as (application, _client):
         jobs = application.state.context.jobs

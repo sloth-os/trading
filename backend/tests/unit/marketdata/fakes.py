@@ -10,6 +10,7 @@ from typing import Any
 from app.marketdata.calendar import get_calendar
 from app.marketdata.providers.base import (
     BASIS_SPLIT,
+    PRIORITY_BACKFILL,
     PRIORITY_INTERACTIVE,
     PRIORITY_POLLING,
     BaseProvider,
@@ -252,7 +253,9 @@ class FakeProvider(BaseProvider):
         await self._enter("universe", None)
         return [SearchHit(symbol=s, name=f"{s} Inc", exchange="XNAS") for s in sorted(self.known or [])]
 
-    async def splits(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:
+    async def splits(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_BACKFILL
+    ) -> list[ActionData]:
         await self._enter("splits", (instrument.symbol, start, end))
         return [a for a in self.split_list if a.symbol == instrument.symbol and start <= a.ex_date <= end]
 

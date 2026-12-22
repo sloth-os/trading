@@ -58,6 +58,7 @@ from app.marketdata.types import (
     TIMEFRAME_DAILY,
     ActionData,
     BarData,
+    ChartBars,
     InstrumentRef,
     QuoteData,
     date_to_epoch,
@@ -244,12 +245,14 @@ async def search_instruments(
 
 
 @router.get("/instruments/{symbol}", response_model=InstrumentOut, dependencies=[_market_limit()])
-async def get_instrument(symbol: str, market: Market) -> InstrumentOut:
-    """Instrument details and the daily history visible in the world."""
+async def get_instrument(symbol: str, market: Market, ctx: Context) -> InstrumentOut:
+    """Instrument details and the daily history visible in the world. Does not wait for the download of a history."""
     instrument = await market.resolve(symbol[:64])
     coverage: CoverageOut | None
     try:
-        bars = await market.bars(instrument.symbol)
+        # Generated histories are there at once, and whether an instrument has one is part of the answer.
+        fetch = ctx.data_mode != "live" or instrument.is_synthetic
+        bars = await market.bars(instrument.symbol, allow_fetch=fetch)
     except AppError as exc:
         if exc.status_code < 500:
             raise
@@ -258,6 +261,8 @@ async def get_instrument(symbol: str, market: Market) -> InstrumentOut:
         coverage = CoverageOut(
             timeframe="1d", first_date=bars.first_date, last_date=bars.last_date, bars=len(bars), source=bars.source
         )
+        if bars.is_empty and not fetch:
+            coverage = None
     return InstrumentOut(
         symbol=instrument.symbol,
         name=instrument.name,
@@ -313,6 +318,13 @@ async def get_bars(
     ] = None,
     limit: Annotated[int | None, Query(ge=1, le=MAX_BARS, description="Return the last `limit` bars.")] = None,
     basis: Annotated[Basis, Query(description="`split`: split-adjusted prices; `total`: also dividends.")] = "split",
+    preliminary: Annotated[
+        bool,
+        Query(
+            description="Daily `split` bars without `start` only: at the first use of a symbol, answer with the newest "
+            "bars before their splits are checked and before the older history has arrived. For charts."
+        ),
+    ] = False,
 ) -> BarsOut:
     """Completed OHLCV bars, oldest first, never later than the world's clock.
 
@@ -322,6 +334,7 @@ async def get_bars(
         raise _invalid("query.start", "start must not be after end.", "invalid_range")
     if limit is None and start is None:
         limit = _DEFAULT_BARS
+    chart: ChartBars | None = None
     if basis == "total":
         if timeframe != TIMEFRAME_DAILY:
             raise _invalid("query.basis", "Dividend-adjusted prices exist for daily bars only.", "invalid_basis")
@@ -329,6 +342,9 @@ async def get_bars(
         history = await market.bars(symbol, start=start)
         dividends = await market.actions(history.symbol, start=start, kinds=("dividend",))
         bars = dividend_adjusted(history, dividends).window(None, end)
+    elif preliminary and start is None and timeframe == TIMEFRAME_DAILY:
+        chart = await market.chart_bars(symbol, end=end, limit=limit)
+        bars = chart.bars
     else:
         bars = await market.bars(symbol, start=start, end=end, timeframe=timeframe, limit=limit)
     bars = bars.tail(min(limit or MAX_BARS, MAX_BARS))
@@ -338,6 +354,8 @@ async def get_bars(
         basis=basis,
         world_id=market.view.id,
         source=bars.source,
+        preliminary=chart is not None and chart.preliminary,
+        loading=chart is not None and chart.loading,
         bars=[BarOut.model_validate(row) for row in bars.rows()],
     )
 

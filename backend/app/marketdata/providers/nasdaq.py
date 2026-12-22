@@ -23,6 +23,7 @@ from app.core.clock import utcnow
 from app.core.config import Settings
 from app.marketdata.providers.base import (
     BASIS_SPLIT,
+    PRIORITY_BACKFILL,
     PRIORITY_INTERACTIVE,
     PRIORITY_POLLING,
     BaseProvider,
@@ -814,7 +815,9 @@ class NasdaqProvider(BaseProvider):
 
     # ------------------------------------------------------------------ corporate actions
 
-    async def splits(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:
+    async def splits(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_BACKFILL
+    ) -> list[ActionData]:
         """Splits of the instrument from the market-wide calendar.
 
         The calendar is a rolling window of roughly the past six months plus announced splits; older
@@ -823,7 +826,10 @@ class NasdaqProvider(BaseProvider):
         symbol = self._target(instrument, classes=("equity", "etf"))
         today = self._clock().astimezone(NEW_YORK).date()
         data = await self._get(
-            "/calendar/splits", what="splits calendar", params={"date": min(start, today).isoformat()}
+            "/calendar/splits",
+            what="splits calendar",
+            params={"date": min(start, today).isoformat()},
+            priority=priority,
         )
         return parse_splits_calendar(data, symbol, instrument.symbol, start, end)
 

@@ -1963,7 +1963,7 @@ export interface paths {
         };
         /**
          * Get Instrument
-         * @description Instrument details and the daily history visible in the world.
+         * @description Instrument details and the daily history visible in the world. Does not wait for the download of a history.
          */
         get: operations["get_instrument"];
         put?: never;
@@ -3733,6 +3733,16 @@ export interface components {
              * @enum {string}
              */
             basis: "split" | "total";
+            /**
+             * Loading
+             * @description Checked or older bars are on their way: ask again in a few seconds.
+             */
+            loading: boolean;
+            /**
+             * Preliminary
+             * @description The splits of these bars have not been checked: prices before a split may be too high. Only with `preliminary=true`; for looking at, not for calculating.
+             */
+            preliminary: boolean;
             /** Source */
             source: string;
             /** Symbol */
@@ -12652,6 +12662,8 @@ export interface operations {
                 limit?: number | null;
                 /** @description `split`: split-adjusted prices; `total`: also dividends. */
                 basis?: "split" | "total";
+                /** @description Daily `split` bars without `start` only: at the first use of a symbol, answer with the newest bars before their splits are checked and before the older history has arrived. For charts. */
+                preliminary?: boolean;
                 /** @description The world whose clock applies (default: the live world). */
                 world_id?: number;
             };

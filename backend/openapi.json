@@ -2418,6 +2418,16 @@
             "title": "Basis",
             "type": "string"
           },
+          "loading": {
+            "description": "Checked or older bars are on their way: ask again in a few seconds.",
+            "title": "Loading",
+            "type": "boolean"
+          },
+          "preliminary": {
+            "description": "The splits of these bars have not been checked: prices before a split may be too high. Only with `preliminary=true`; for looking at, not for calculating.",
+            "title": "Preliminary",
+            "type": "boolean"
+          },
           "source": {
             "title": "Source",
             "type": "string"
@@ -2446,6 +2456,8 @@
           "basis",
           "world_id",
           "source",
+          "preliminary",
+          "loading",
           "bars"
         ],
         "title": "BarsOut",
@@ -21343,6 +21355,18 @@
             }
           },
           {
+            "description": "Daily `split` bars without `start` only: at the first use of a symbol, answer with the newest bars before their splits are checked and before the older history has arrived. For charts.",
+            "in": "query",
+            "name": "preliminary",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Daily `split` bars without `start` only: at the first use of a symbol, answer with the newest bars before their splits are checked and before the older history has arrived. For charts.",
+              "title": "Preliminary",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "The world whose clock applies (default: the live world).",
             "in": "query",
             "name": "world_id",
@@ -21568,7 +21592,7 @@
     },
     "/api/v1/market/instruments/{symbol}": {
       "get": {
-        "description": "Instrument details and the daily history visible in the world.",
+        "description": "Instrument details and the daily history visible in the world. Does not wait for the download of a history.",
         "operationId": "get_instrument",
         "parameters": [
           {

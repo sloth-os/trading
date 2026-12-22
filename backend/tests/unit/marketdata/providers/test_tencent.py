@@ -399,6 +399,52 @@ async def test_long_ranges_are_read_backwards_and_reused() -> None:
     assert len(vendor.params()) == 3
 
 
+async def test_the_newest_page_is_the_first_part_of_the_whole_download() -> None:
+    days = weekdays(date(2010, 1, 4), 4300)
+    vendor = Vendor()
+    vendor.rows["raw", "usAAPL.OQ", "day"] = generated([(day, 50.0) for day in days])
+    provider = make(vendor)
+    page = await provider.newest_bars(AAPL, date(2009, 1, 1), days[-1])
+    assert (page.first_date, page.last_date, len(page)) == (days[2300], days[-1], 2000)
+    assert [call[2] for call in vendor.calls] == ["interactive", "interactive"]  # exchange, newest page
+    bars = await provider.daily_bars(AAPL, date(2009, 1, 1), days[-1], priority=PRIORITY_BACKFILL)
+    assert len(bars) == 4300 and bool((np.diff(bars.ts) > 0).all())
+    assert vendor.params() == [
+        f"usAAPL.OQ,day,2009-01-01,{days[-1]},2000",
+        f"usAAPL.OQ,day,2009-01-01,{days[2300] - timedelta(days=1)},2000",
+        f"usAAPL.OQ,day,2009-01-01,{days[300] - timedelta(days=1)},2000",
+    ]
+
+    # A short history is complete with one request, and the running session is left out of the answer only.
+    vendor = Vendor()
+    vendor.rows["raw", "usAAPL.OQ", "day"] = generated([(day, 50.0) for day in days[-30:]])
+    noon = datetime.combine(days[-1], datetime.min.time(), tzinfo=UTC) + timedelta(hours=17)
+    provider = make(vendor, noon)
+    page = await provider.newest_bars(AAPL, date(2009, 1, 1), days[-1])
+    assert (page.last_date, len(page)) == (days[-2], 29)
+    assert len(await provider.daily_bars(AAPL, date(2009, 1, 1), days[-1])) == 29
+    assert len(vendor.params()) == 1
+
+
+async def test_the_splits_of_the_newest_page_cost_the_whole_history_nothing_twice() -> None:
+    vendor = Vendor()
+    for basis in ("raw", "total"):
+        vendor.rows[basis, "usAAPL.OQ", "month"] = rows_of(f"tencent_{basis}_month_AAPL.json")
+        vendor.rows[basis, "usAAPL.OQ", "day"] = rows_of(f"tencent_{basis}_day_AAPL_2014.json")
+    vendor.rows["raw", "usAAPL.OQ", "day"] += rows_of("tencent_raw_day_AAPL_2020.json")
+    provider = make(vendor)
+    recent = await provider.splits(AAPL, date(2018, 1, 1), date(2027, 2, 1), priority=PRIORITY_INTERACTIVE)
+    assert [split.ex_date for split in recent] == [date(2020, 8, 31)]
+    # Two monthly series and the days around the split of 2020; the one of 2014 is not looked at.
+    assert len(vendor.params()) == 3 and {call[2] for call in vendor.calls} == {"interactive"}
+    first = await provider.splits(AAPL, date(2014, 1, 1), date(2027, 2, 1))
+    assert [split.ex_date for split in first] == [date(2014, 6, 9), date(2020, 8, 31)]
+    asked = len(vendor.params())
+    assert asked <= 6
+    assert await provider.splits(AAPL, date(1980, 1, 1), date(2027, 2, 1)) == first
+    assert len([param for param in vendor.params()[asked:] if "month" in param or "qfq" in param]) == 0
+
+
 async def test_bars_and_actions_of_one_instrument_share_a_download() -> None:
     days = weekdays(date(2026, 12, 1), 16)  # through Tuesday the 22nd, today
     vendor = Vendor()
