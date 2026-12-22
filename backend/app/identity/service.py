@@ -38,6 +38,7 @@ from app.db.models import (
     Competition,
     CompetitionMember,
     Invite,
+    InviteUse,
     KnownBrowser,
     Notification,
     User,
@@ -226,8 +227,7 @@ class IdentityService:
         try:
             async with self._db.write_session() as session:
                 # The invitation first: without a valid one nobody learns which names are taken.
-                if mode == "invite":
-                    await self._consume_invite(session, data.invite_code or "")
+                invite = await self._consume_invite(session, data.invite_code or "") if mode == "invite" else None
                 await self._ensure_unique(session, data.username, data.email)
                 is_first_user = settings.env != "prod" and await session.scalar(select(User.id).limit(1)) is None
                 user = User(
@@ -240,6 +240,8 @@ class IdentityService:
                 )
                 session.add(user)
                 await session.flush()
+                if invite is not None:
+                    session.add(InviteUse(invite_id=invite.id, user_id=user.id))
                 auth_session, tokens, ended = await self._begin_session(
                     session, user.id, ip, user_agent, browser_token=browser_token, session_token=session_token
                 )
@@ -463,7 +465,9 @@ class IdentityService:
         if await session.scalar(select(User.id).where(or_(*clauses)).limit(1)) is not None:
             raise Conflict("That user name or e-mail address is already taken.", code="already_exists")
 
-    async def _consume_invite(self, session: AsyncSession, code: str) -> None:
+    async def _consume_invite(self, session: AsyncSession, code: str) -> Invite:
+        """Count one more account for the invitation. The write transaction (its row lock on PostgreSQL) makes
+        registrations with the same code wait for each other, so it never counts beyond its number."""
         invite = await session.scalar(
             select(Invite).where(Invite.code_hash == hash_token(code.strip())).with_for_update()
         )
@@ -476,6 +480,7 @@ class IdentityService:
         ):
             raise Forbidden("The invitation code is not valid or was already used.", code="invalid_invite")
         invite.uses += 1
+        return invite
 
     # --- authentication of requests -------------------------------------------------------------
 
@@ -1015,25 +1020,43 @@ class IdentityService:
             closed_streams=self._bus.end_user(user_id),
         )
 
-    async def create_invite(self, admin_id: int, note: str = "", expires_in_hours: int = 168) -> tuple[Invite, str]:
-        """Create a single-use invitation. Returns the row and the code, which is never stored."""
+    async def create_invite(
+        self, admin_id: int, note: str = "", expires_in_hours: int = 168, max_uses: int = 1
+    ) -> tuple[Invite, str]:
+        """Create an invitation for ``max_uses`` accounts. Returns the row and the code, which is never stored."""
         code = new_token(nbytes=18)
         async with self._db.write_session() as session:
             invite = Invite(
                 code_hash=hash_token(code),
                 note=note,
                 created_by=admin_id,
-                max_uses=1,
+                max_uses=max_uses,
                 expires_at=utcnow() + timedelta(hours=expires_in_hours),
             )
             session.add(invite)
             await session.flush()
-            self._audit(session, "admin.invite_create", admin_id, "invite", str(invite.id))
+            self._audit(session, "admin.invite_create", admin_id, "invite", str(invite.id), meta={"accounts": max_uses})
         return invite, code
 
     async def list_invites(self, *, limit: int, before_id: int | None = None) -> tuple[Sequence[Invite], int | None]:
         async with self._db.read_session() as session:
             return await _page(session, select(Invite), Invite.id, limit, before_id)
+
+    async def list_invite_uses(
+        self, invite_id: int, *, limit: int, before_id: int | None = None
+    ) -> tuple[Sequence[tuple[InviteUse, User]], int | None]:
+        """The accounts made with an invitation, newest first, without those deleted since."""
+        statement = (
+            select(InviteUse, User).join(User, User.id == InviteUse.user_id).where(InviteUse.invite_id == invite_id)
+        )
+        if before_id is not None:
+            statement = statement.where(InviteUse.id < before_id)
+        async with self._db.read_session() as session:
+            if await session.get(Invite, invite_id) is None:
+                raise NotFound("Invitation not found.")
+            rows = (await session.execute(statement.order_by(InviteUse.id.desc()).limit(limit + 1))).all()
+        page = [(use, user) for use, user in rows[:limit]]
+        return page, page[-1][0].id if len(rows) > limit else None
 
     async def revoke_invite(self, admin_id: int, invite_id: int) -> None:
         async with self._db.write_session() as session:

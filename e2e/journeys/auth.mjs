@@ -467,6 +467,7 @@ export async function run(h) {
     await page.getByRole('button', { name: 'New invitation' }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('Note').fill('for Dana')
+    checkEqual(await dialog.getByLabel('For how many accounts?').inputValue(), '1', 'accounts of a new invitation')
     await dialog.getByRole('button', { name: 'Create invitation' }).click()
     await dialog.getByText('Copy the code now').waitFor()
     inviteCode = await dialog.getByLabel('Invitation code').inputValue()
@@ -488,8 +489,14 @@ export async function run(h) {
     checkEqual(reused.status, 403, 'a second registration with the same invitation')
     checkEqual(reused.body.error.code, 'invalid_invite', 'error code of a used invitation')
     await page.reload()
-    await page.getByRole('table', { name: 'Invitations' }).getByText('Used').waitFor()
+    const invitation = page.getByRole('table', { name: 'Invitations' }).getByRole('row').filter({ hasText: 'for Dana' })
+    await invitation.getByText('Used up', { exact: true }).waitFor()
     await admin.shot('invite-used')
+    await invitation.getByRole('button').click()
+    await page.getByRole('menuitem', { name: 'Who used it' }).click()
+    await page.getByRole('dialog', { name: 'Who used this invitation' }).getByRole('row').filter({ hasText: 'dana' }).waitFor()
+    await admin.shot('invite-users')
+    await page.keyboard.press('Escape')
   })
 
   await h.step('account deletion needs the password and removes the user', async () => {

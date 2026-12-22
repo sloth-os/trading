@@ -6409,6 +6409,14 @@
             "title": "Expires In Hours",
             "type": "integer"
           },
+          "max_uses": {
+            "default": 1,
+            "description": "For how many accounts the code is good.",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Max Uses",
+            "type": "integer"
+          },
           "note": {
             "default": "",
             "maxLength": 200,
@@ -6552,6 +6560,36 @@
           "state"
         ],
         "title": "InviteOut",
+        "type": "object"
+      },
+      "InviteUseOut": {
+        "description": "An account that was made with an invitation.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "display_name",
+          "created_at"
+        ],
+        "title": "InviteUseOut",
         "type": "object"
       },
       "IssueOut": {
@@ -10001,6 +10039,33 @@
           "items"
         ],
         "title": "Page[InviteOut]",
+        "type": "object"
+      },
+      "Page_InviteUseOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InviteUseOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[InviteUseOut]",
         "type": "object"
       },
       "Page_JobOut_": {
@@ -18550,7 +18615,7 @@
         ]
       },
       "post": {
-        "description": "Create a single-use invitation code. The code is part of this response only.",
+        "description": "Create an invitation code for one or more accounts. The code is part of this response only.",
         "operationId": "create_invite",
         "requestBody": {
           "content": {
@@ -18640,6 +18705,92 @@
           }
         },
         "summary": "Revoke Invite",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/invites/{invite_id}/uses": {
+      "get": {
+        "description": "The accounts made with an invitation, newest first. Accounts deleted since are missing, as are those made\nbefore the server kept this list; `uses` of the invitation counts them all.",
+        "operationId": "list_invite_uses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invite_id",
+            "required": true,
+            "schema": {
+              "title": "Invite Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_InviteUseOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "List Invite Uses",
         "tags": [
           "admin"
         ]

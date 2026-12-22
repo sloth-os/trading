@@ -35,6 +35,13 @@ the job queue and the audit log.
 Disabling a user signs them out and ends their work in progress at once: jobs, agent runs, copilot answers and
 strategy builds. Their data is kept, their bots and agents rest and go on when you enable the user again.
 
+## Inviting people
+
+With `SQ_REGISTRATION_MODE=invite` (or *Registration and limits*) nobody registers without a code. **Admin → Invites → New invitation**
+makes one: say for how many accounts it is good (1 to 500) and for how long. The code and a link that fills it in are shown only once. For a class or a team
+make one invitation for all of them and hand out the same link. The list shows how many accounts were made with each invitation, and *Who used it* in
+the menu of its row names them. Revoking an invitation stops further registrations; accounts that exist stay.
+
 ## When somebody forgets their password
 
 There is no reset by e-mail: users ask you. Make sure that the request really comes from that user, then:

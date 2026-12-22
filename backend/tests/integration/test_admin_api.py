@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 import pytest
@@ -52,6 +53,51 @@ async def test_invite_flow(admin_client: ApiClient, client_factory: ClientFactor
     assert (await admin_client.delete(f"{API}/admin/invites/{revocable['id']}")).status_code == 204
     assert (await (await client_factory()).register("erin", invite_code=revocable["code"])).status_code == 403
     assert (await admin_client.delete(f"{API}/admin/invites/424242")).status_code == 404
+
+
+@pytest.mark.settings(registration_mode="invite")
+async def test_an_invitation_for_a_class(admin_client: ApiClient, client_factory: ClientFactory) -> None:
+    for wrong in (0, 501, "3 pupils"):
+        assert (await admin_client.post(f"{API}/admin/invites", json={"max_uses": wrong})).status_code == 422
+    created = (await admin_client.post(f"{API}/admin/invites", json={"note": "class 9b", "max_uses": 3})).json()
+    uses = f"{API}/admin/invites/{created['id']}/uses"
+    assert (created["max_uses"], created["uses"], created["state"]) == (3, 0, "active")
+    assert (await admin_client.get(uses)).json() == {"items": [], "next_cursor": None}
+
+    # A refused name costs nothing.
+    pupils = [await client_factory() for _ in range(6)]
+    assert (await pupils[0].register(ADMIN_NAME, invite_code=created["code"])).status_code == 409
+    # Six at the same moment: three get in, whoever they are.
+    answers = await asyncio.gather(
+        *(pupil.register(f"pupil{number}", invite_code=created["code"]) for number, pupil in enumerate(pupils))
+    )
+    assert sorted(answer.status_code for answer in answers) == [201] * 3 + [403] * 3
+    assert {answer.json()["error"]["code"] for answer in answers if answer.status_code == 403} == {"invalid_invite"}
+    names = {answer.json()["user"]["username"] for answer in answers if answer.status_code == 201}
+
+    (listed,) = (await admin_client.get(f"{API}/admin/invites")).json()["items"]
+    assert (listed["uses"], listed["max_uses"], listed["state"]) == (3, 3, "used")
+    first = (await admin_client.get(uses, params={"limit": 2})).json()
+    second = (await admin_client.get(uses, params={"limit": 2, "cursor": first["next_cursor"]})).json()
+    assert [len(first["items"]), len(second["items"]), second["next_cursor"]] == [2, 1, None]
+    assert {row["username"] for row in first["items"] + second["items"]} == names
+
+    # An account that is gone since still counts.
+    leaver = next(pupil for pupil, answer in zip(pupils, answers, strict=True) if answer.status_code == 201)
+    assert (await leaver.request("DELETE", f"{API}/auth/me", json={"password": leaver.password})).status_code in (
+        200,
+        204,
+    )
+    assert len((await admin_client.get(uses)).json()["items"]) == 2
+    assert (await admin_client.get(f"{API}/admin/invites")).json()["items"][0]["uses"] == 3
+    assert (await admin_client.get(f"{API}/admin/invites/424242/uses")).status_code == 404
+
+    # Revoked or expired with places left: the same answer as a code that never existed.
+    other = (await admin_client.post(f"{API}/admin/invites", json={"max_uses": 2})).json()
+    assert (await (await client_factory()).register("early", invite_code=other["code"])).status_code == 201
+    await admin_client.delete(f"{API}/admin/invites/{other['id']}")
+    late = await (await client_factory()).register("late", invite_code=other["code"])
+    assert late.status_code == 403 and late.json()["error"]["code"] == "invalid_invite"
 
 
 async def test_admin_manages_users(admin_client: ApiClient, user_client: ApiClient, other_client: ApiClient) -> None:

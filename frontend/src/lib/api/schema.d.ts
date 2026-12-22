@@ -375,7 +375,7 @@ export interface paths {
         put?: never;
         /**
          * Create Invite
-         * @description Create a single-use invitation code. The code is part of this response only.
+         * @description Create an invitation code for one or more accounts. The code is part of this response only.
          */
         post: operations["create_invite"];
         delete?: never;
@@ -396,6 +396,27 @@ export interface paths {
         post?: never;
         /** Revoke Invite */
         delete: operations["revoke_invite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invites/{invite_id}/uses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invite Uses
+         * @description The accounts made with an invitation, newest first. Accounts deleted since are missing, as are those made
+         *     before the server kept this list; `uses` of the invitation counts them all.
+         */
+        get: operations["list_invite_uses"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5326,6 +5347,12 @@ export interface components {
              */
             expires_in_hours: number;
             /**
+             * Max Uses
+             * @description For how many accounts the code is good.
+             * @default 1
+             */
+            max_uses: number;
+            /**
              * Note
              * @default
              */
@@ -5376,6 +5403,23 @@ export interface components {
             state: string;
             /** Uses */
             uses: number;
+        };
+        /**
+         * InviteUseOut
+         * @description An account that was made with an invitation.
+         */
+        InviteUseOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Display Name */
+            display_name: string;
+            /** User Id */
+            user_id: number;
+            /** Username */
+            username: string;
         };
         /** IssueOut */
         IssueOut: {
@@ -6481,6 +6525,13 @@ export interface components {
         Page_InviteOut_: {
             /** Items */
             items: components["schemas"]["InviteOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[InviteUseOut] */
+        Page_InviteUseOut_: {
+            /** Items */
+            items: components["schemas"]["InviteUseOut"][];
             /** Next Cursor */
             next_cursor?: string | null;
         };
@@ -10025,6 +10076,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_invite_uses: {
+        parameters: {
+            query?: {
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                invite_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_InviteUseOut_"];
+                };
             };
             /** @description The request was rejected; see `error.code`. */
             "4XX": {

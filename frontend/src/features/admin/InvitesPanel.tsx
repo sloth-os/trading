@@ -1,11 +1,14 @@
-/** Invitations: create a single-use code (shown once), see who used which, revoke the unused ones. */
+/** Invitations: create a code for one or more accounts (shown once), see who used which, revoke the open ones. */
 import { useState, type FormEvent } from 'react'
 
 import { useMeta } from '@/app/meta'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
+import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, NumberInput, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
-import { useInviteMutations, useInvites, type CreatedInvite, type Invite } from './api'
+import { useInviteMutations, useInvites, useInviteUses, type CreatedInvite, type Invite, type InviteUse } from './api'
+
+/** The most accounts one invitation can be for (a rule of the server). */
+const MAX_ACCOUNTS = 500
 
 const EXPIRY_OPTIONS = [
   { value: '24', label: '1 day' },
@@ -24,7 +27,7 @@ function stateBadge(invite: Invite) {
     case 'active':
       return <Badge tone="success">Open</Badge>
     case 'used':
-      return <Badge tone="info">Used</Badge>
+      return <Badge tone="info">Used up</Badge>
     case 'revoked':
       return <Badge tone="danger">Revoked</Badge>
     case 'expired':
@@ -38,11 +41,15 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const { create } = useInviteMutations()
   const toast = useToast()
   const [note, setNote] = useState('')
+  const [accounts, setAccounts] = useState('1')
   const [hours, setHours] = useState<(typeof EXPIRY_OPTIONS)[number]['value']>('168')
   const [created, setCreated] = useState<CreatedInvite | null>(null)
+  const count = Number(accounts)
+  const countError = accounts === '' || !Number.isInteger(count) || count < 1 || count > MAX_ACCOUNTS ? `Enter a whole number from 1 to ${MAX_ACCOUNTS}.` : undefined
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    announce(create.mutateAsync({ note: note.trim(), expires_in_hours: Number(hours) }), { onSuccess: setCreated, onError: (error) => toast.error('Could not create the invitation', error) })
+    if (countError) return
+    announce(create.mutateAsync({ note: note.trim(), expires_in_hours: Number(hours), max_uses: count }), { onSuccess: setCreated, onError: (error) => toast.error('Could not create the invitation', error) })
   }
   return (
     <Dialog
@@ -52,7 +59,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
       }}
       size="md"
       title={created ? 'Invitation created' : 'New invitation'}
-      description={created ? undefined : 'An invitation lets one person register while registration is by invitation.'}
+      description={created ? undefined : 'With an invitation people can register while registration is by invitation.'}
       footer={
         created ? (
           <Button variant="primary" onClick={onClose}>
@@ -61,7 +68,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <Button onClick={onClose}>Cancel</Button>
-            <Button type="submit" form="new-invite" variant="primary" loading={create.isPending}>
+            <Button type="submit" form="new-invite" variant="primary" loading={create.isPending} disabled={countError !== undefined}>
               Create invitation
             </Button>
           </>
@@ -72,6 +79,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
         <div className="flex flex-col gap-3">
           <Callout tone="warning" title="Copy the code now">
             It is shown only this once. If it is lost, revoke the invitation and create a new one.
+            {created.max_uses > 1 ? ` Give the same code or link to everybody: ${created.max_uses} accounts can be made with it.` : null}
           </Callout>
           <Field label="Invitation code">
             <Input readOnly value={created.code} className="font-mono" onFocus={(event) => event.target.select()} />
@@ -89,11 +97,60 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
           <Field label="Note" labelAside="optional" hint="For you: who the invitation is for.">
             <Input value={note} maxLength={200} autoFocus onChange={(event) => setNote(event.target.value)} />
           </Field>
+          <Field label="For how many accounts?" hint="A whole class can register with the same code." error={countError}>
+            <NumberInput value={accounts} onValueChange={setAccounts} maxDecimals={0} step="1" min="1" max={String(MAX_ACCOUNTS)} />
+          </Field>
           <Field label="Valid for">
             <Select options={EXPIRY_OPTIONS} value={hours} onValueChange={setHours} />
           </Field>
         </form>
       )}
+    </Dialog>
+  )
+}
+
+const nameOf = (invite: Invite) => invite.note || `invitation ${invite.id}`
+
+function UsesDialog({ invite, onClose }: { invite: Invite; onClose: () => void }) {
+  const pager = useCursorPagination(50)
+  const uses = useInviteUses(invite.id, { cursor: pager.cursor, limit: pager.limit })
+  const everything = uses.data !== undefined && pager.cursor === undefined && !uses.data.next_cursor
+  const missing = everything ? invite.uses - uses.data.items.length : 0
+  const columns: Column<InviteUse>[] = [
+    { id: 'user', header: 'User', cell: (row) => <span className="font-medium">{row.username}</span> },
+    { id: 'name', header: 'Display name', hideBelow: 'md', cell: (row) => row.display_name },
+    { id: 'created', header: 'Registered', nowrap: true, times: true, cell: (row) => <Time value={row.created_at} /> },
+  ]
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      size="lg"
+      title="Who used this invitation"
+      description={`${nameOf(invite)}: ${invite.uses} of ${invite.max_uses} ${invite.max_uses === 1 ? 'account' : 'accounts'} made.`}
+      footer={<Button onClick={onClose}>Close</Button>}
+    >
+      <div className="flex flex-col gap-3">
+        <DataTable
+          caption="Accounts made with this invitation"
+          columns={columns}
+          rows={uses.data?.items}
+          rowKey={(row) => row.user_id}
+          loading={uses.isPending}
+          refreshing={uses.isFetching && !uses.isPending}
+          error={uses.error}
+          onRetry={() => void uses.refetch()}
+          empty={<EmptyState compact title="Nobody to show" />}
+          pagination={pager.bind(uses.data, uses.isFetching)}
+        />
+        {missing > 0 ? (
+          <p className="text-xs text-muted">
+            {missing === 1 ? 'One account is' : `${missing} accounts are`} not in the list: deleted since, or made before the server kept it.
+          </p>
+        ) : null}
+      </div>
     </Dialog>
   )
 }
@@ -106,6 +163,7 @@ export function InvitesPanel() {
   const confirm = useConfirm()
   const toast = useToast()
   const [creating, setCreating] = useState(false)
+  const [shown, setShown] = useState<Invite | null>(null)
 
   const onRevoke = async (invite: Invite) => {
     const ok = await confirm({ title: 'Revoke this invitation?', description: invite.note ? `“${invite.note}” can no longer be used to register.` : 'The code can no longer be used to register.', confirmLabel: 'Revoke invitation', tone: 'danger' })
@@ -116,7 +174,7 @@ export function InvitesPanel() {
   const columns: Column<Invite>[] = [
     { id: 'note', header: 'Note', cell: (row) => (row.note ? row.note : <span className="text-muted">No note</span>) },
     { id: 'state', header: 'State', cell: stateBadge },
-    { id: 'uses', header: 'Used', align: 'right', cell: (row) => `${row.uses} of ${row.max_uses}` },
+    { id: 'uses', header: 'Used', align: 'right', nowrap: true, cell: (row) => `${row.uses} of ${row.max_uses}` },
     { id: 'created', header: 'Created', nowrap: true, hideBelow: 'md', cell: (row) => <Time value={row.created_at} format="date" /> },
     { id: 'expires', header: 'Expires', nowrap: true, times: true, cell: (row) => (row.expires_at ? <Time value={row.expires_at} /> : <span className="text-muted">Never</span>) },
   ]
@@ -130,7 +188,7 @@ export function InvitesPanel() {
       ) : null}
       <Card
         title="Invitations"
-        description="Each code registers one person. Codes are stored hashed and cannot be shown again."
+        description="Each code is good for the number of accounts it was made for. Codes are stored hashed and cannot be shown again."
         actions={
           <Button size="sm" variant="primary" leftIcon={<PlusIcon size={14} />} onClick={() => setCreating(true)}>
             New invitation
@@ -148,12 +206,16 @@ export function InvitesPanel() {
           error={invites.error}
           onRetry={() => void invites.refetch()}
           empty={<EmptyState compact title="No invitations yet" description="Create one to let someone register." />}
-          rowLabel={(row) => row.note || `invitation ${row.id}`}
-          rowActions={(row) => (row.state === 'active' ? [{ label: 'Revoke', tone: 'danger' as const, onSelect: () => void onRevoke(row) }] : [])}
+          rowLabel={nameOf}
+          rowActions={(row) => [
+            ...(row.uses > 0 ? [{ label: 'Who used it', onSelect: () => setShown(row) }] : []),
+            ...(row.state === 'active' ? [{ label: 'Revoke', tone: 'danger' as const, onSelect: () => void onRevoke(row) }] : []),
+          ]}
           pagination={pager.bind(invites.data, invites.isFetching)}
         />
       </Card>
       {creating ? <CreateDialog onClose={() => setCreating(false)} /> : null}
+      {shown ? <UsesDialog invite={shown} onClose={() => setShown(null)} /> : null}
     </div>
   )
 }

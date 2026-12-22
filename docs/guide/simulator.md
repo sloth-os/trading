@@ -244,6 +244,16 @@ In a competition everybody starts with the same simulated cash in the same marke
 Name and description can be changed until the end, the window of a live competition until its start. You can delete a competition before it starts, and later only
 while nobody else has played.
 
+### With a class
+
+1. An administrator makes **one invitation for the whole class** under *Admin > Invites* (*For how many accounts?*) and hands out the link. Everybody
+   registers with it, also at the same moment. See [Inviting people](operations.md#inviting-people).
+2. You make a private competition on a **generated market**: nobody can look prices up, and ten sessions fit into one lesson. Rules that suit a class: a
+   *largest position* of 25 % and a few *trades needed for a rank*. Bots and AI agents can be forbidden.
+3. Hand out the **join code**. Everybody enters it under *Simulator > Competitions > Join with a code* and sees the rules before joining.
+4. When all of them are in the standings, move the clock with *Step 1 day*, and tell the class before every step.
+5. After the last session the standings are final. Everybody finds the own orders and performance through the competition's page.
+
 ### Take part
 
 Join a public competition from the list, or enter a code with *Join with a code*. You see the rules before you join. *Trade* selects your account and opens the trading page. Orders

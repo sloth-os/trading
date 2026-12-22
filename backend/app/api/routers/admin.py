@@ -37,6 +37,7 @@ from app.identity.schemas import (
     InviteCreate,
     InviteCreated,
     InviteOut,
+    InviteUseOut,
     PasswordConfirmation,
     PasswordResetOut,
     RevokedSessions,
@@ -184,9 +185,21 @@ async def list_invites(ctx: Context, page: Pagination) -> Page[InviteOut]:
 
 @router.post("/invites", response_model=InviteCreated, status_code=status.HTTP_201_CREATED)
 async def create_invite(body: InviteCreate, admin: AdminUser, ctx: Context) -> InviteCreated:
-    """Create a single-use invitation code. The code is part of this response only."""
-    invite, code = await ctx.identity.create_invite(admin.id, body.note, body.expires_in_hours)
+    """Create an invitation code for one or more accounts. The code is part of this response only."""
+    invite, code = await ctx.identity.create_invite(admin.id, body.note, body.expires_in_hours, body.max_uses)
     return InviteCreated(**_invite_out(invite).model_dump(), code=code)
+
+
+@router.get("/invites/{invite_id}/uses", response_model=Page[InviteUseOut])
+async def list_invite_uses(invite_id: int, ctx: Context, page: Pagination) -> Page[InviteUseOut]:
+    """The accounts made with an invitation, newest first. Accounts deleted since are missing, as are those made
+    before the server kept this list; `uses` of the invitation counts them all."""
+    rows, next_id = await ctx.identity.list_invite_uses(invite_id, limit=page.limit, before_id=page.before_id)
+    items = [
+        InviteUseOut(user_id=user.id, username=user.username, display_name=user.display_name, created_at=use.created_at)
+        for use, user in rows
+    ]
+    return id_page(items, next_id)
 
 
 @router.delete("/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)

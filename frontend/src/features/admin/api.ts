@@ -10,6 +10,7 @@ export type AdminUser = Schemas['AdminUserOut']
 export type PasswordReset = Schemas['PasswordResetOut']
 export type Invite = Schemas['InviteOut']
 export type CreatedInvite = Schemas['InviteCreated']
+export type InviteUse = Schemas['InviteUseOut']
 export type RuntimeSettings = Schemas['RuntimeSettingsOut']
 export type RuntimeSettingsChanges = Schemas['RuntimeSettingsUpdate']
 export type AdminJob = Schemas['AdminJobOut']
@@ -82,11 +83,20 @@ export function useInvites(params: { cursor?: string; limit?: number }) {
   })
 }
 
+/** The accounts made with an invitation, newest first. */
+export function useInviteUses(inviteId: number, params: { cursor?: string; limit?: number }) {
+  return useQuery({
+    queryKey: adminKeys.scope('invites', 'uses', inviteId, params),
+    queryFn: (): Promise<Paged<InviteUse>> => unwrap(api.GET('/api/v1/admin/invites/{invite_id}/uses', { params: { path: { invite_id: inviteId }, query: { cursor: params.cursor, limit: params.limit ?? 50 } } })),
+    placeholderData: keepPreviousData,
+  })
+}
+
 export function useInviteMutations() {
   const queryClient = useQueryClient()
   const refresh = () => void queryClient.invalidateQueries({ queryKey: adminKeys.scope('invites') })
   const create = useMutation({
-    mutationFn: (input: { note: string; expires_in_hours: number }): Promise<CreatedInvite> => unwrap(api.POST('/api/v1/admin/invites', { body: input })),
+    mutationFn: (input: { note: string; expires_in_hours: number; max_uses: number }): Promise<CreatedInvite> => unwrap(api.POST('/api/v1/admin/invites', { body: input })),
     onSuccess: refresh,
   })
   const revoke = useMutation({

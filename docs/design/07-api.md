@@ -205,7 +205,8 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | `GET /admin/stats` | users, accounts, orders, jobs, model usage |
 | `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas; giving the role `admin` needs `current_password`, the administrator's own; disabling a user also cancels what is in progress for them (jobs, agent runs, model requests, event streams) |
 | `POST /admin/users/{id}/reset-password` | replaces a forgotten password by a temporary one (body: `current_password`, the administrator's own): `{temporary_password, expires_at, revoked_sessions, revoked_tokens, closed_streams}`. The password is part of this answer only. The administrator's own account answers `409 cannot_modify_self` |
-| `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations |
+| `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations; `max_uses` (1 to 500, default 1) says for how many accounts one is good, `uses` how many were made with it. A code that is used up, expired, revoked or wrong answers `403 invalid_invite` |
+| `GET /admin/invites/{id}/uses` | the accounts made with it, newest first; those deleted since are missing |
 | `GET/PATCH /admin/settings` | registration mode, defaults, limits |
 | `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` · `POST /admin/llm/providers/{id}/test` | system-wide providers |
 | `GET /admin/llm/usage?days=` | who used the system-wide providers in the last 1 to 90 days (UTC): totals, and per user requests, failed requests, input and output tokens, today's tokens and the daily allowance; paged, most tokens first. Never use of the users' own providers, never content |

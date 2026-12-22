@@ -155,6 +155,7 @@ class AdminUserUpdate(RequestModel):
 class InviteCreate(RequestModel):
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
     expires_in_hours: Annotated[int, Field(ge=1, le=24 * 365)] = 24 * 7
+    max_uses: Annotated[int, Field(ge=1, le=500, description="For how many accounts the code is good.")] = 1
 
 
 class RuntimeSettingsUpdate(RequestModel):
@@ -279,6 +280,7 @@ class PasswordResetOut(ApiModel):
 class InviteOut(ApiModel):
     id: int
     note: str
+    #: For how many accounts it is good, and how many were made with it, those deleted since included.
     max_uses: int
     uses: int
     created_at: UtcDateTime
@@ -286,6 +288,15 @@ class InviteOut(ApiModel):
     revoked_at: UtcDateTime | None
     #: ``active``, ``used``, ``expired`` or ``revoked``.
     state: str
+
+
+class InviteUseOut(ApiModel):
+    """An account that was made with an invitation."""
+
+    user_id: int
+    username: str
+    display_name: str
+    created_at: UtcDateTime
 
 
 class InviteCreated(InviteOut):
