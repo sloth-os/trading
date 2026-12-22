@@ -28,6 +28,8 @@ export interface HeatmapGridProps {
   /** Names of the two dimensions, used in headers, labels and the table. */
   rowLabel?: string
   columnLabel?: string
+  /** Write the two names along the grid: needed where the row and column labels do not explain themselves (numbers). */
+  axisNames?: boolean
   /** What a cell measures, for the legend: "Monthly return", "Sharpe ratio". */
   valueLabel?: string
   formatValue?: (value: number) => string
@@ -90,6 +92,7 @@ export function HeatmapGrid({
   values,
   rowLabel = 'Row',
   columnLabel = 'Column',
+  axisNames = false,
   valueLabel = 'Value',
   formatValue,
   showValues,
@@ -117,7 +120,7 @@ export function HeatmapGrid({
   const withValues = showValues ?? columns.length <= 12
 
   const table: ChartTable = {
-    caption: `${valueLabel} by ${rowLabel.toLowerCase()} and ${columnLabel.toLowerCase()}`,
+    caption: axisNames ? `${valueLabel} by ${rowLabel} and ${columnLabel}` : `${valueLabel} by ${rowLabel.toLowerCase()} and ${columnLabel.toLowerCase()}`,
     columns: [rowLabel, ...columns],
     rows: rows.map((label, rowIndex) => [label, ...columns.map((_, columnIndex) => {
       const value = cell(rowIndex, columnIndex)
@@ -137,7 +140,7 @@ export function HeatmapGrid({
       onRetry={onRetry}
       empty={flat.length === 0}
       emptyState={emptyState}
-      height={Math.max(120, rows.length * 30 + 28)}
+      height={Math.max(120, rows.length * 30 + (axisNames ? 46 : 28))}
       plotAccessible
       className={className}
       footer={
@@ -167,9 +170,20 @@ export function HeatmapGrid({
           className="grid min-w-max gap-0.5 text-xs"
           style={{ gridTemplateColumns: `max-content repeat(${columns.length}, minmax(2.25rem, 1fr))` }}
         >
+          {axisNames ? (
+            <div aria-hidden="true" className="px-1 text-center text-2xs font-medium text-fg" style={{ gridColumn: '2 / -1' }}>
+              {columnLabel} {'\u2192'}
+            </div>
+          ) : null}
           <div role="row" className="contents">
-            <div role="columnheader" className="px-1 text-left text-2xs text-subtle">
-              <span className="sr-only">{rowLabel}</span>
+            <div role="columnheader" className={cn('text-left text-2xs', axisNames ? 'pr-2 font-medium text-fg' : 'px-1')}>
+              {axisNames ? (
+                <>
+                  {rowLabel} <span aria-hidden="true">{'\u2193'}</span>
+                </>
+              ) : (
+                <span className="sr-only">{rowLabel}</span>
+              )}
             </div>
             {columns.map((column) => (
               <div key={column} role="columnheader" className="px-1 pb-0.5 text-center text-2xs text-muted">
@@ -186,7 +200,7 @@ export function HeatmapGrid({
                 const value = cell(rowIndex, columnIndex)
                 const fill = value === null ? null : scale.color(value)
                 const isHighlighted = highlight?.row === rowIndex && highlight.column === columnIndex
-                const label = `${rowLabel} ${rowName}, ${columnLabel.toLowerCase()} ${columnName}: ${value === null ? 'no data' : format(value)}`
+                const label = `${rowLabel} ${rowName}, ${axisNames ? columnLabel : columnLabel.toLowerCase()} ${columnName}: ${value === null ? 'no data' : format(value)}`
                 return (
                   <div
                     key={columnName}
@@ -226,7 +240,7 @@ export function HeatmapGrid({
         {active ? (
           <>
             <span className="font-medium text-fg">
-              {rows[active.row]} · {columns[active.column]}
+              {axisNames ? `${rowLabel} ${rows[active.row]} · ${columnLabel} ${columns[active.column]}` : `${rows[active.row]} · ${columns[active.column]}`}
             </span>{' '}
             {valueLabel.toLowerCase()} <span className="tnum font-medium text-fg">{activeValue === null ? 'no data' : format(activeValue)}</span>
           </>

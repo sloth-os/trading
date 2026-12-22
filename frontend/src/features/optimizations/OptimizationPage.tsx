@@ -112,6 +112,7 @@ function SurfaceSection({ summary }: { summary: OptimizationSummary }) {
       values={surface.z}
       rowLabel={surface.y}
       columnLabel={surface.x}
+      axisNames
       valueLabel={objectiveLabel(summary.objective)}
       formatValue={(value) => (percent ? formatPercent(value, { decimals: 1 }) : formatNumber(value, { decimals: 2 }))}
       highlight={row >= 0 && column >= 0 ? { row, column } : null}

@@ -124,6 +124,17 @@ describe('HeatmapGrid', () => {
     expect(screen.getByTestId('heatmap-tooltip')).toHaveTextContent('2025 · Jan return +2.1%')
   })
 
+  it('names the axes where the labels are only numbers', async () => {
+    const grid = { ...props, rows: ['10', '15'], columns: ['2', '4', '6'], rowLabel: 'oversold', columnLabel: 'RSI_len', valueLabel: 'Sharpe ratio' }
+    const { rerender } = render(<HeatmapGrid variant="sequential" {...grid} axisNames />)
+    expect(screen.getByText('RSI_len \u2192')).toBeVisible()
+    expect(screen.getByRole('columnheader', { name: 'oversold' })).toHaveTextContent('oversold \u2193')
+    await userEvent.setup().hover(screen.getByRole('gridcell', { name: /^oversold 15, RSI_len 2:/ }))
+    expect(screen.getByTestId('heatmap-tooltip')).toHaveTextContent('oversold 15 · RSI_len 2 sharpe ratio')
+    rerender(<HeatmapGrid variant="sequential" {...grid} />)
+    expect(screen.queryByText(/\u2192|\u2193/)).not.toBeInTheDocument()
+  })
+
   it('offers the grid as a table', async () => {
     render(<HeatmapGrid variant="sequential" {...props} />)
     const table = await openTable(/Return by year and month/)
