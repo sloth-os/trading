@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
@@ -13,12 +14,14 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
+from starlette.requests import ClientDisconnect
 
-from app.api.routers.stream import MAX_STREAMS_PER_USER
+from app.api.routers.stream import MAX_STREAMS_PER_USER, event_stream
 from app.api.state import AppContext
 from app.core import security
 from app.core.clock import utcnow
 from app.core.config import Settings
+from app.core.errors import RateLimited
 from app.db.models import AuthSession, Job, User
 from app.jobs.runner import JobContext
 from app.main import create_app
@@ -279,6 +282,25 @@ async def test_a_new_user_never_inherits_what_was_open_for_a_deleted_one(
 
 
 # --- requests ---------------------------------------------------------------------------------------
+
+
+async def test_a_stream_counts_from_the_moment_it_is_granted(context: AppContext, user_client: ApiClient) -> None:
+    """No request gets in between the check of the limit and the subscription."""
+    principal = await context.identity.authenticate_session(_cookie(user_client)["Cookie"].partition("=")[2])
+    granted = [await event_stream(principal, context) for _ in range(MAX_STREAMS_PER_USER)]
+    with pytest.raises(RateLimited):
+        await event_stream(principal, context)
+
+    async def disconnected() -> dict[str, Any]:
+        return {"type": "http.disconnect"}
+
+    async def closed(_message: Any) -> None:
+        raise OSError("the client is gone")
+
+    for response in granted:
+        with contextlib.suppress(OSError, ClientDisconnect):
+            await response({"type": "http", "asgi": {"spec_version": "2.4"}}, disconnected, closed)
+    assert context.bus.subscriber_count(principal.user.id) == 0
 
 
 async def test_parallel_requests_cannot_open_more_streams_than_allowed(app: FastAPI, user_client: ApiClient) -> None:

@@ -14,11 +14,12 @@ from typing import Annotated, Final
 
 from fastapi import APIRouter
 from starlette.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from app.api.deps import Context, principal_with_scope
 from app.api.state import AppContext
 from app.core.errors import RateLimited
-from app.core.events import Event
+from app.core.events import Event, Subscription
 from app.identity.service import Principal
 
 router = APIRouter(tags=["events"])
@@ -34,32 +35,49 @@ def format_event(event: Event) -> bytes:
     return f"event: {event.kind}\ndata: {data}\n\n".encode()
 
 
-async def _events(ctx: AppContext, principal: Principal) -> AsyncIterator[bytes]:
-    user_id = principal.user.id
-
-    def accepts_broadcast(event: Event) -> bool:
-        return all(accepts(user_id, event) for accepts in ctx.broadcast_filters)
-
-    subscription = ctx.bus.subscribe(user_id, accepts_broadcast)
+async def _events(ctx: AppContext, principal: Principal, subscription: Subscription) -> AsyncIterator[bytes]:
     loop = asyncio.get_running_loop()
     next_check = loop.time() + REVALIDATE_SECONDS
-    try:
-        yield b": connected\n\n"
-        while True:
-            try:
-                event = await asyncio.wait_for(subscription.queue.get(), ctx.stream_heartbeat_seconds)
-            except TimeoutError:
-                yield b": ping\n\n"
-            except asyncio.QueueShutDown:
-                return  # the server is stopping
-            else:
-                yield format_event(event)
-            if loop.time() >= next_check:
-                next_check = loop.time() + REVALIDATE_SECONDS
-                if not await ctx.identity.is_principal_valid(principal):
-                    return
-    finally:
-        ctx.bus.unsubscribe(subscription)
+    yield b": connected\n\n"
+    while True:
+        try:
+            event = await asyncio.wait_for(subscription.queue.get(), ctx.stream_heartbeat_seconds)
+        except TimeoutError:
+            yield b": ping\n\n"
+        except asyncio.QueueShutDown:
+            return  # the server is stopping
+        else:
+            yield format_event(event)
+        if loop.time() >= next_check:
+            next_check = loop.time() + REVALIDATE_SECONDS
+            if not await ctx.identity.is_principal_valid(principal):
+                return
+
+
+class EventStreamResponse(StreamingResponse):
+    """Subscribes when it is created, so that the stream counts towards the user's limit at once and not only
+    when its first bytes are sent; the subscription ends with the response, however that ends."""
+
+    media_type = "text/event-stream"
+
+    def __init__(self, ctx: AppContext, principal: Principal) -> None:
+        user_id = principal.user.id
+
+        def accepts_broadcast(event: Event) -> bool:
+            return all(accepts(user_id, event) for accepts in ctx.broadcast_filters)
+
+        self._bus = ctx.bus
+        self._subscription = ctx.bus.subscribe(user_id, accepts_broadcast)
+        super().__init__(
+            _events(ctx, principal, self._subscription),
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._bus.unsubscribe(self._subscription)
 
 
 @router.get(
@@ -78,8 +96,4 @@ async def event_stream(
             code="too_many_streams",
             retry_after=5,
         )
-    return StreamingResponse(
-        _events(ctx, principal),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
-    )
+    return EventStreamResponse(ctx, principal)
