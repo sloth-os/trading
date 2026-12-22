@@ -70,6 +70,25 @@ async def build(tmp_path: Path, clock: FakeClock) -> AsyncIterator[Build]:
 # ------------------------------------------------------------------------------------------ loading ahead
 
 
+async def test_instruments_come_in_the_order_asked_for_not_in_the_order_they_were_found(
+    clock: FakeClock, build: Build, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = FakeProvider("stocks", PRICES, clock=clock, asset_classes=CLASSES)
+    service = build([source])
+    resolve, others_found = service.resolve, asyncio.Event()
+
+    async def first_is_slowest(symbol: str) -> InstrumentRef:
+        if symbol == "SPY":
+            await others_found.wait()
+        found = await resolve(symbol)
+        others_found.set()
+        return found
+
+    monkeypatch.setattr(service, "resolve", first_is_slowest)
+    assert list(await service.quotes(["SPY", "^SPX"])) == ["SPY", "^SPX"]
+    assert source.calls["quotes"] == [["SPY", "^SPX"]]
+
+
 async def test_the_first_pages_are_loaded_before_anybody_asks(clock: FakeClock, build: Build) -> None:
     stocks = FakeProvider("stocks", PRICES, clock=clock, asset_classes=CLASSES)
     crypto = FakeProvider("crypto", PRICES, clock=clock, asset_classes=("crypto",))

@@ -1295,7 +1295,9 @@ class MarketDataService:
                 refused = exc
 
         await asyncio.gather(*(one(given) for given in canonical))
-        return found, refused
+        # In the order asked for: the lookups finish in any order, and batches are built from this.
+        names = [given.strip().upper() for given in canonical]
+        return {name: found[name] for name in names if name in found}, refused
 
     async def instruments_by_id(self, ids: Iterable[int]) -> dict[int, InstrumentRef]:
         wanted = set(ids)
