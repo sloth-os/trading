@@ -14,9 +14,11 @@ from sqlalchemy import func, select
 from app.api.deps import AdminUser, ClientAddress, Context, CurrentPrincipal, Pagination, id_page, require_admin
 from app.api.schemas.common import Page
 from app.api.schemas.jobs import AdminJobOut, JobStatus
+from app.api.schemas.market import MarketSourceOut
 from app.api.schemas.system import ModelUsageStats, StatsOut, UserStats
 from app.api.state import AppContext
 from app.core.clock import utcnow
+from app.core.errors import NotFound, ServiceUnavailable
 from app.db.models import Account, Invite, Job, LLMUsage, Order, User
 from app.identity.runtime_settings import EDITABLE_SETTINGS
 from app.identity.schemas import (
@@ -31,6 +33,7 @@ from app.identity.schemas import (
     RuntimeSettingsUpdate,
     invite_state,
 )
+from app.marketdata.api import MarketData
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -203,3 +206,32 @@ async def list_audit(
         limit=page.limit, before_id=page.before_id, user_id=user_id, action=action
     )
     return id_page([AuditEntryOut.model_validate(row) for row in rows], next_id)
+
+
+# --- market data sources ----------------------------------------------------------------------------
+
+
+def _market_data(ctx: AppContext) -> MarketData:
+    market_data = ctx.market_data
+    if market_data is None:
+        raise ServiceUnavailable("Market data is not available.", code="market_data_unavailable")
+    facade: MarketData = market_data
+    return facade
+
+
+@router.get("/market/providers", response_model=list[MarketSourceOut])
+async def list_market_sources(ctx: Context) -> list[MarketSourceOut]:
+    """Health of every market data source, in the order they are asked; disabled ones last."""
+    return [MarketSourceOut.model_validate(row) for row in await _market_data(ctx).status()]
+
+
+@router.post("/market/providers/{name}/reset", response_model=MarketSourceOut)
+async def reset_market_source(name: str, admin: AdminUser, ctx: Context, ip: ClientAddress) -> MarketSourceOut:
+    """End a source's cool-down: its circuit breakers are closed and it is asked again at once."""
+    market_data = _market_data(ctx)
+    market_data.reset_provider(name)
+    await ctx.identity.audit("admin.market_provider_reset", admin.id, "market_provider", name, ip=ip)
+    for row in await market_data.status():
+        if row.name == name:
+            return MarketSourceOut.model_validate(row)
+    raise NotFound("There is no market data source with this name.", code="unknown_provider")

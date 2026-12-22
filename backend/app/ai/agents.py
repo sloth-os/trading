@@ -58,6 +58,7 @@ from app.sim.accounts import AccountDetail
 from app.sim.market_view import WorldMarket
 from app.sim.service import Simulator
 from app.sim.worlds import WorldView
+from app.workbench.screen import Screener
 
 __all__ = [
     "MAX_CONSECUTIVE_FAILURES",
@@ -448,6 +449,7 @@ class AgentService:
         settings_provider: Callable[[], Settings],
         notify: Notify,
         *,
+        screener: Screener | None = None,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._db = db
@@ -457,6 +459,7 @@ class AgentService:
         self._bus = bus
         self._settings = settings_provider
         self._notify = notify
+        self._screener = screener
         self._clock = clock
         #: Agents with a run in flight, and the background tasks of launched runs.
         self._running: set[int] = set()
@@ -939,6 +942,7 @@ class AgentService:
             source="agent",
             source_ref=run_reference(row.id, run.id),
             risk=limits,
+            screener=self._screener,
             peak_equity=peak,
         )
         record.ctx = ctx

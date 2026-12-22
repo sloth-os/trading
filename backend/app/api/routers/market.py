@@ -38,18 +38,34 @@ from app.api.schemas.market import (
     OverviewOut,
     QuoteOut,
     QuotesOut,
+    ScreenExpressionOut,
+    ScreenIn,
+    ScreenOut,
+    ScreenRowOut,
     SearchHitOut,
+    SkippedSymbolOut,
+    SymbolsUniverseIn,
     Timeframe,
+    WatchlistUniverseIn,
 )
 from app.api.state import AppContext
-from app.core.errors import AppError, NotFound, ValidationFailed
+from app.core.errors import AppError, NotFound, ServiceUnavailable, ValidationFailed
 from app.db.models import User
 from app.marketdata.symbols import is_synthetic_symbol
 from app.marketdata.types import TIMEFRAME_DAILY, ActionData, BarData, QuoteData, date_to_epoch
 from app.quant.expr import EvalContext, ExprError, evaluate, parse_expression
 from app.sim.market_view import WorldMarket
+from app.workbench.screen import (
+    INDEX_PROXIES,
+    SYNTHETIC_PROXIES,
+    ExpressionReport,
+    ScreenColumn,
+    Screener,
+    ScreenQuery,
+    Universe,
+)
 
-__all__ = ["INDEX_PROXIES", "MAX_QUOTE_SYMBOLS", "SYNTHETIC_PROXIES", "dividend_adjusted", "router"]
+__all__ = ["MAX_QUOTE_SYMBOLS", "dividend_adjusted", "router"]
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -60,26 +76,6 @@ _DEFAULT_BARS: Final = 500
 _MAX_EVAL_BARS: Final = 8000
 _MAX_MOVERS: Final = 20
 _RATE_BUCKET: Final = "market"
-
-#: Broad-market proxies shown on the overview of worlds with real instruments.
-INDEX_PROXIES: Final[tuple[tuple[str, str], ...]] = (
-    ("SPY", "S&P 500"),
-    ("QQQ", "Nasdaq 100"),
-    ("DIA", "Dow Jones Industrial Average"),
-    ("IWM", "Russell 2000"),
-    ("TLT", "Long-term Treasuries"),
-    ("GLD", "Gold"),
-    ("BTC-USD", "Bitcoin"),
-)
-#: The same for replay worlds that only know generated instruments.
-SYNTHETIC_PROXIES: Final[tuple[tuple[str, str], ...]] = (
-    ("SYN-MKTX", "Synthetic Total Market"),
-    ("SYN-INDX", "Synthetic Composite Index"),
-    ("SYN-TECX", "Synthetic Technology Sector"),
-    ("SYN-SMLX", "Synthetic Small Cap"),
-    ("SYN-LOWV", "Synthetic Low Volatility"),
-    ("SYN-COIN", "Synthcoin"),
-)
 
 
 # --- dependencies -----------------------------------------------------------------------------------
@@ -361,6 +357,75 @@ async def evaluate_indicators(body: IndicatorsIn, user: ReadUser, sim: Sim) -> I
         world_id=market.view.id,
         t=[int(ts) for ts in history.ts[lo:hi]],
         series=[_evaluate_indicator(item, context, lo, hi) for item in body.expressions],
+    )
+
+
+# --- screener ---------------------------------------------------------------------------------------
+
+
+def _screener(ctx: Context) -> Screener:
+    screener = ctx.services.get("screener")
+    if not isinstance(screener, Screener):
+        raise ServiceUnavailable("The screener is not running.", code="workbench_unavailable")
+    return screener
+
+
+def _screen_expression(report: ExpressionReport) -> ScreenExpressionOut:
+    return ScreenExpressionOut(
+        role=report.role,
+        label=report.label,
+        expr=report.expr,
+        ok=report.ok,
+        type=report.type,
+        warmup=report.warmup,
+        error=None if report.ok else ExpressionErrorOut(message=report.message, position=report.position),
+    )
+
+
+@router.post("/screen", response_model=ScreenOut, dependencies=[Depends(rate_limit_user("expensive"))])
+async def screen_market(
+    body: ScreenIn, user: ReadUser, sim: Sim, screener: Annotated[Screener, Depends(_screener)]
+) -> ScreenOut:
+    """Filter and rank up to 200 symbols with strategy-language expressions on their last completed daily bar.
+
+    Expression errors are reported per expression, like those of `POST /market/indicators`: with an invalid
+    filter or rank nothing is evaluated, an invalid column stays empty. Symbols that could not be evaluated
+    are listed in `skipped` with the reason. History that is not stored yet is fetched in the background:
+    while `loading` is not 0, asking again returns more complete results.
+    """
+    market = await sim.market_for(user.id, body.world_id)
+    wanted = body.universe
+    if isinstance(wanted, SymbolsUniverseIn):
+        universe = Universe(symbols=tuple(wanted.symbols))
+    elif isinstance(wanted, WatchlistUniverseIn):
+        universe = Universe(watchlist_id=wanted.watchlist_id)
+    else:
+        universe = Universe(preset=wanted.preset)
+    result = await screener.screen(
+        user.id,
+        market,
+        ScreenQuery(
+            universe=universe,
+            filter=body.filter,
+            rank=body.rank,
+            descending=body.direction == "desc",
+            columns=tuple(ScreenColumn(column.label, column.expr) for column in body.columns),
+            limit=body.limit,
+        ),
+    )
+    return ScreenOut(
+        world_id=result.world_id,
+        as_of_ts=result.as_of,
+        last_session=result.last_session,
+        universe=result.universe,
+        requested=result.requested,
+        evaluated=result.evaluated,
+        passed=result.passed,
+        loading=result.loading,
+        sources=list(result.sources),
+        expressions=[_screen_expression(report) for report in result.expressions],
+        rows=[ScreenRowOut.model_validate(row) for row in result.rows],
+        skipped=[SkippedSymbolOut.model_validate(item) for item in result.skipped],
     )
 
 

@@ -12,7 +12,7 @@ from tests.conftest import ADMIN_NAME, API, OTHER_NAME, PASSWORD, USER_NAME, Api
 
 ClientFactory = Callable[..., Awaitable[ApiClient]]
 
-ADMIN_GETS = ("stats", "users", "invites", "settings", "jobs", "audit")
+ADMIN_GETS = ("stats", "users", "invites", "settings", "jobs", "audit", "market/providers")
 
 
 async def test_admin_routes_are_closed_to_everyone_else(
@@ -130,3 +130,49 @@ async def test_stats_and_job_overview(admin_client: ApiClient, user_client: ApiC
     jobs = (await admin_client.get(f"{API}/admin/jobs", params={"status": "done"})).json()["items"]
     assert [(row["id"], row["user_id"], row["kind"]) for row in jobs] == [(job.id, user_client.user["id"], "noop")]
     assert (await admin_client.get(f"{API}/admin/jobs", params={"user_id": 424242})).json()["items"] == []
+
+
+async def test_market_sources_are_listed_and_reset(admin_client: ApiClient, context: AppContext) -> None:
+    providers = f"{API}/admin/market/providers"
+    pacer = context.market_data._pacer
+    pacer.record_blocked("api.nasdaq.com", "HTTP 403")
+    pacer.record_blocked("api.exchange.coinbase.com", "HTTP 403")
+
+    sources = {row["name"]: row for row in (await admin_client.get(providers)).json()}
+    assert sources["synthetic"]["enabled"] and sources["synthetic"]["cooldown_until"] is None
+    assert "daily_bars" in sources["nasdaq"]["capabilities"]
+    assert sources["nasdaq"]["cooldown_until"].endswith("Z") and "api.nasdaq.com: blocked" in sources["nasdaq"]["note"]
+
+    reset = await admin_client.post(f"{providers}/nasdaq/reset")
+    assert reset.status_code == 200 and reset.json()["name"] == "nasdaq" and reset.json()["cooldown_until"] is None
+    assert not pacer.is_open("api.nasdaq.com") and pacer.is_open("api.exchange.coinbase.com")
+    audit = (await admin_client.get(f"{API}/admin/audit", params={"action": "admin.market_provider_reset"})).json()
+    assert [(row["target_type"], row["target_id"], row["user_id"]) for row in audit["items"]] == [
+        ("market_provider", "nasdaq", admin_client.user["id"])
+    ]
+
+    unknown = await admin_client.post(f"{providers}/yahoo/reset")
+    assert unknown.status_code == 404 and unknown.json()["error"]["code"] == "unknown_provider"
+    audit = (await admin_client.get(f"{API}/admin/audit", params={"action": "admin.market_provider_reset"})).json()
+    assert len(audit["items"]) == 1
+
+
+async def test_market_source_routes_refuse_users_and_api_tokens(
+    admin_client: ApiClient, user_client: ApiClient, client: ApiClient
+) -> None:
+    reset = f"{API}/admin/market/providers/nasdaq/reset"
+    assert (await user_client.post(reset)).status_code == 403
+    created = await admin_client.post(f"{API}/auth/tokens", json={"name": "script", "scopes": ["read", "trade"]})
+    headers = {"Authorization": f"Bearer {created.json()['token']}"}
+    for method, url in (("GET", f"{API}/admin/market/providers"), ("POST", reset)):
+        refused = await client.request(method, url, headers=headers)
+        assert refused.status_code == 403 and refused.json()["error"]["code"] == "token_not_allowed", url
+
+
+@pytest.mark.settings(market_providers_disabled=["coinbase"])
+async def test_a_disabled_market_source_is_listed_with_its_reason(admin_client: ApiClient) -> None:
+    sources = (await admin_client.get(f"{API}/admin/market/providers")).json()
+    disabled = next(row for row in sources if row["name"] == "coinbase")
+    assert not disabled["enabled"] and disabled["note"] == "disabled by configuration"
+    reset = await admin_client.post(f"{API}/admin/market/providers/coinbase/reset")
+    assert reset.status_code == 200 and reset.json() == disabled

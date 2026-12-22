@@ -21,6 +21,7 @@ from app.sim.worlds import WorldView
 
 if TYPE_CHECKING:
     from app.sim.service import Simulator
+    from app.workbench.screen import Screener
     from app.workbench.strategies import StrategyService
 
 __all__ = [
@@ -84,6 +85,7 @@ class ToolContext:
     source_ref: str = ""
     risk: RiskLimits = field(default_factory=RiskLimits)
     strategies: StrategyService | None = None
+    screener: Screener | None = None
     #: Highest equity the automation has seen (drawdown stop); ``None`` = not tracked.
     peak_equity: float | None = None
     max_result_bytes: int = MAX_RESULT_BYTES
@@ -118,6 +120,7 @@ async def build_tool_context(
     source_ref: str = "",
     risk: RiskLimits | None = None,
     strategies: StrategyService | None = None,
+    screener: Screener | None = None,
     peak_equity: float | None = None,
 ) -> ToolContext:
     """A context for ``user_id`` in a world they may use (404 otherwise).
@@ -145,5 +148,6 @@ async def build_tool_context(
         source_ref=source_ref,
         risk=risk or RiskLimits(),
         strategies=strategies,
+        screener=screener,
         peak_equity=peak_equity,
     )

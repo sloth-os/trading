@@ -161,6 +161,9 @@ class FakeMarketData:
     async def status(self) -> list[ProviderStatus]:
         return []
 
+    def reset_provider(self, name: str) -> None:
+        raise NotFound("There is no market data source with this name.", code="unknown_provider")
+
     def calendar(self, name: str = "XNYS") -> TradingCalendar:
         return get_calendar(name)
 

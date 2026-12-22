@@ -23,6 +23,7 @@ from app.llm.schema import check_portable, is_valid_tool_name
 from app.llm.types import ToolCallPart
 from app.sim.accounts import AccountCreate
 from app.sim.worlds import WorldCreate
+from app.workbench.screen import Screener
 from app.workbench.strategies import StrategyService
 from tests.unit.sim.fakes import Harness, make_harness
 from tests.unit.workbench.workbench_support import ALWAYS_LONG, TREND
@@ -60,7 +61,7 @@ async def _account(h: Harness, user_id: int, world_id: int = 1, cash: str = "100
 
 async def _context(h: Harness, user_id: int, **options: Any) -> ToolContext:
     strategies = StrategyService(h.db, h.market, lambda: h.settings)  # type: ignore[arg-type]
-    return await build_tool_context(h.sim, h.db, user_id, strategies=strategies, **options)
+    return await build_tool_context(h.sim, h.db, user_id, strategies=strategies, screener=Screener(h.db), **options)
 
 
 async def _call(
@@ -111,7 +112,7 @@ def test_every_tool_has_a_valid_name_and_a_portable_schema() -> None:
 def test_features_get_least_privilege_tool_sets() -> None:
     assert tools_for("strategy") == [] and tools_for("analysis") == []
     chat = {tool.name for tool in tools_for("copilot")}
-    assert {"get_quotes", "get_account", "run_backtest"} <= chat
+    assert {"get_quotes", "screen_symbols", "get_account", "run_backtest"} <= chat
     assert not {"place_order", "cancel_order", "preview_order", "close_position"} & chat
     proposing = {tool.name for tool in tools_for("copilot", permission=TradePermission.PROPOSE)}
     assert {"place_order", "cancel_order", "preview_order", "close_position"} <= proposing
@@ -200,6 +201,41 @@ async def test_market_tools_report_computed_summaries(h: Harness) -> None:
     assert quotes["quotes"][0]["price"] == pytest.approx(_price(SESSIONS - 1)) and quotes["unavailable"] == ["NOPE"]
     found, _ = await _call(ctx, "search_symbols", {"query": "AA", "limit": None})
     assert [hit["symbol"] for hit in found["results"]] == ["AAA"]
+
+
+async def test_screen_symbols_returns_compact_matches(h: Harness) -> None:
+    h.market.set_bars("BBB", HISTORY_START, [_price(SESSIONS - i) for i in range(SESSIONS)])
+    ctx = await _context(h, h.alice)
+    request = {
+        "expression": "close > sma(close, 50)",
+        "universe": "AAA, bbb, SPY, NOPE",
+        "rank": "roc(close, 20)",
+        "direction": "asc",
+        "limit": 1,
+    }
+    result, is_error = await _call(ctx, "screen_symbols", request)
+    assert not is_error and result["as_of"] == WALL_NOW.isoformat() and result["source"] == "computed"
+    assert (result["symbols"], result["evaluated"], result["matched"]) == (4, 3, 2)
+    growth = (_price(SESSIONS - 1) / _price(SESSIONS - 21) - 1) * 100
+    assert result["columns"] == ["symbol", "name", "bar_date", "close", "change_pct", "rank"]
+    assert result["matches"] == [
+        [
+            "AAA",
+            "AAA Inc.",
+            "2024-11-27",
+            _price(SESSIONS - 1),
+            pytest.approx(0.0016, abs=1e-4),
+            pytest.approx(growth, abs=1e-4),
+        ]
+    ]
+    assert result["skipped"] == {"unknown_symbol": {"count": 1, "symbols": ["NOPE"]}}
+
+    broken, is_error = await _call(ctx, "screen_symbols", {**request, "expression": "close > smaa(close, 50)"})
+    assert is_error and broken["error"]["code"] == "invalid_expression"
+    problem = broken["error"]["details"]["problems"][0]
+    assert problem["role"] == "filter" and problem["position"] == 8 and "sma" in problem["message"]
+    nothing, is_error = await _call(ctx, "screen_symbols", {**request, "expression": None, "rank": None})
+    assert is_error and nothing["error"]["code"] == "invalid_arguments"
 
 
 async def test_news_and_company_text_are_wrapped_as_untrusted(h: Harness) -> None:

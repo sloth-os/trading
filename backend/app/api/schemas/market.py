@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.api.schemas.common import ApiModel, RequestModel, UtcDateTime
 
@@ -25,15 +25,25 @@ __all__ = [
     "IndicatorsIn",
     "IndicatorsOut",
     "InstrumentOut",
+    "MarketSourceOut",
     "MoverOut",
     "NewsOut",
     "OverviewOut",
+    "PresetUniverseIn",
     "QuoteOut",
     "QuotesOut",
+    "ScreenColumnIn",
+    "ScreenExpressionOut",
+    "ScreenIn",
+    "ScreenOut",
+    "ScreenRowOut",
     "SearchHitOut",
+    "SkippedSymbolOut",
+    "SymbolsUniverseIn",
     "WatchlistCreateIn",
     "WatchlistItemOut",
     "WatchlistOut",
+    "WatchlistUniverseIn",
     "WatchlistUpdateIn",
 ]
 
@@ -173,6 +183,118 @@ class IndicatorsOut(ApiModel):
     series: list[IndicatorOut]
 
 
+# --- screener ---------------------------------------------------------------------------------------
+
+
+class SymbolsUniverseIn(RequestModel):
+    kind: Literal["symbols"]
+    symbols: Annotated[list[SymbolText], Field(min_length=1, max_length=200)]
+
+
+class WatchlistUniverseIn(RequestModel):
+    """One of the caller's watchlists."""
+
+    kind: Literal["watchlist"]
+    watchlist_id: int
+
+
+class PresetUniverseIn(RequestModel):
+    """``broad_market``: index, bond, gold and bitcoin proxies (generated ones in a synthetic world);
+    ``sector_funds``: the US sector funds; ``synthetic``: the instruments of the built-in synthetic market;
+    ``watchlists``: every symbol on the caller's watchlists."""
+
+    kind: Literal["preset"]
+    preset: Literal["broad_market", "sector_funds", "synthetic", "watchlists"]
+
+
+ExpressionText = Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class ScreenColumnIn(RequestModel):
+    #: Heading echoed in the response.
+    label: Annotated[str, Field(min_length=1, max_length=40)]
+    #: A numeric strategy-language expression.
+    expr: ExpressionText
+
+
+class ScreenIn(RequestModel):
+    """A filter, a rank or both are required."""
+
+    world_id: int = 1
+    universe: Annotated[SymbolsUniverseIn | WatchlistUniverseIn | PresetUniverseIn, Field(discriminator="kind")]
+    #: A condition, for example ``close > sma(close, 200)``: only symbols for which it holds are returned.
+    filter: ExpressionText | None = None
+    #: A number to order the rows by, for example ``roc(close, 126)``.
+    rank: ExpressionText | None = None
+    direction: Literal["asc", "desc"] = "desc"
+    columns: Annotated[list[ScreenColumnIn], Field(max_length=6)] = Field(default_factory=list)
+    limit: Annotated[int, Field(ge=1, le=200)] = 50
+
+    @model_validator(mode="after")
+    def _has_an_expression(self) -> ScreenIn:
+        if self.filter is None and self.rank is None:
+            raise ValueError("give a filter, a rank or both")
+        return self
+
+
+class ScreenExpressionOut(ApiModel):
+    """How one expression of the request was understood."""
+
+    role: Literal["filter", "rank", "column"]
+    label: str
+    expr: str
+    ok: bool
+    type: Literal["series", "bool", "number"] | None = None
+    #: Bars the expression needs before its first value.
+    warmup: int | None = None
+    error: ExpressionErrorOut | None = None
+
+
+class ScreenRowOut(ApiModel):
+    symbol: str
+    name: str
+    asset_class: str
+    #: The daily bar the row was computed on: the last completed one visible in the world.
+    bar_date: date
+    close: float
+    change: float | None
+    #: A fraction: 0.012 = +1.2 %.
+    change_pct: float | None
+    rank: float | None
+    #: One value per requested column; ``null`` where it is undefined.
+    values: list[float | None]
+    source: str
+
+
+class SkippedSymbolOut(ApiModel):
+    symbol: str
+    reason: Literal["unknown_symbol", "not_loaded", "no_data", "insufficient_history", "evaluation_error", "time_limit"]
+    message: str
+
+
+class ScreenOut(ApiModel):
+    world_id: int
+    #: The world's present; no bar after it was used.
+    as_of_ts: UtcDateTime
+    last_session: date | None
+    #: Name of the universe.
+    universe: str
+    #: Symbols in the universe.
+    requested: int
+    #: Symbols the filter and the rank were computed for.
+    evaluated: int
+    #: Symbols that passed the filter; ``rows`` holds at most ``limit`` of them.
+    passed: int
+    #: Symbols whose history is still being fetched in the background: ask again for complete results.
+    loading: int
+    #: Data source labels of the evaluated bars, for example ``nasdaq`` or ``synthetic``.
+    sources: list[str]
+    #: Filter, rank and columns in this order. With an invalid filter or rank nothing is evaluated.
+    expressions: list[ScreenExpressionOut]
+    rows: list[ScreenRowOut]
+    skipped: list[SkippedSymbolOut]
+
+
 class NewsOut(ApiModel):
     """A headline from an external source; the text is untrusted and must be rendered as plain text."""
 
@@ -223,6 +345,23 @@ class ClockOut(ApiModel):
     status: Literal["running", "paused", "finished"]
     phase: str
     calendar: str
+
+
+class MarketSourceOut(ApiModel):
+    """Health of one market data source, for administrators."""
+
+    name: str
+    enabled: bool
+    capabilities: list[str]
+    ok_count: int
+    error_count: int
+    last_ok_at: UtcDateTime | None
+    last_error_at: UtcDateTime | None
+    last_error: str
+    #: Set while the source is not asked after failures, a rate limit or a block.
+    cooldown_until: UtcDateTime | None
+    requires_key: bool
+    note: str
 
 
 # --- watchlists -------------------------------------------------------------------------------------

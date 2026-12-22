@@ -1,7 +1,7 @@
 """Plugs the workbench into the application: services, job handlers and the bot runner.
 
 Listed in ``app.main.PLUGIN_MODULES`` after the simulator, which it needs. The services are reachable
-as ``ctx.services["strategies" | "backtests" | "optimizations" | "bots"]``.
+as ``ctx.services["strategies" | "backtests" | "optimizations" | "bots" | "screener"]``.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from app.workbench import backtests, optimizations
 from app.workbench.backtests import BacktestService
 from app.workbench.bots import AUTOMATION_KIND, BotService
 from app.workbench.optimizations import OptimizationService
+from app.workbench.screen import Screener
 from app.workbench.strategies import StrategyService
 
 __all__ = ["register"]
@@ -38,6 +39,7 @@ async def _start(ctx: AppContext) -> None:
     ctx.services["backtests"] = BacktestService(ctx.db, ctx.jobs, ctx.processes, ctx.market_data, strategies, settings)
     ctx.services["optimizations"] = OptimizationService(ctx.db, ctx.jobs, ctx.market_data, strategies, settings)
     ctx.services["bots"] = bots
+    ctx.services["screener"] = Screener(ctx.db)
     simulator.automation.register(AUTOMATION_KIND, bots)
     ctx.features["quant"] = True
 
@@ -46,6 +48,9 @@ async def _stop(ctx: AppContext) -> None:
     bots = ctx.services.get("bots")
     if isinstance(bots, BotService):
         await bots.stop()
+    screener = ctx.services.get("screener")
+    if isinstance(screener, Screener):
+        await screener.stop()
 
 
 async def _run_backtest(job: JobContext) -> dict[str, Any] | None:

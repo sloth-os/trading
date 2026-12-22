@@ -63,6 +63,7 @@ from app.llm.types import (
 from app.sim.service import Simulator
 
 if TYPE_CHECKING:
+    from app.workbench.screen import Screener
     from app.workbench.strategies import StrategyService
 
 __all__ = [
@@ -314,6 +315,7 @@ class ChatService:
         proposals: ProposalService,
         *,
         strategies: StrategyService | None = None,
+        screener: Screener | None = None,
         clock: Callable[[], datetime] = utcnow,
         limits: LoopLimits | None = None,
         context_budget_tokens: int = 40_000,
@@ -324,6 +326,7 @@ class ChatService:
         self._sim = simulator
         self._proposals = proposals
         self._strategies = strategies
+        self._screener = screener
         self._clock = clock
         self._limits = limits or LoopLimits(max_steps=8)
         self._context_budget = context_budget_tokens
@@ -380,6 +383,7 @@ class ChatService:
             source="copilot",
             source_ref=f"thread:{thread_id}",
             strategies=self._strategies,
+            screener=self._screener,
         )
 
     @staticmethod

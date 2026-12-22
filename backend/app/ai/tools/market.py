@@ -1,4 +1,4 @@
-"""Market tools: symbols, quotes, price history, indicators, news, fundamentals.
+"""Market tools: symbols, quotes, price history, indicators, the screener, news, fundamentals.
 
 Every read goes through the context's :class:`~app.sim.market_view.WorldMarket`, which clips data to the
 world's clock: in a replay world a tool cannot see a bar, headline or figure from after the world's
@@ -7,19 +7,25 @@ present. Results are summaries computed by code, not raw dumps.
 
 from __future__ import annotations
 
-from typing import Any, Final
+from collections import Counter
+from typing import Any, Final, Literal
 
 from pydantic import Field
 
 from app.ai.context import ToolContext
 from app.ai.datapack import evaluate_expressions, price_summary, recent_rows, rounded
-from app.ai.tools.base import UNTRUSTED_NOTICE, ToolArgs, ToolDef, untrusted
+from app.ai.tools.base import UNTRUSTED_NOTICE, ToolArgs, ToolDef, ToolFailure, untrusted
+from app.workbench.screen import MAX_SYMBOLS, PRESETS, Preset, ScreenQuery, Universe
 
 __all__ = ["MARKET_TOOLS", "scalar_figures"]
 
 _INDICATOR_HISTORY_BARS: Final = 750
 _MAX_FIELD_CHARS: Final = 300
 _MAX_FIGURES: Final = 60
+_DEFAULT_SCREEN_ROWS: Final = 10
+_MAX_SCREEN_ROWS: Final = 25
+#: Skipped symbols listed by name per reason.
+_MAX_SKIPPED_NAMES: Final = 5
 
 Symbol = Field(min_length=1, max_length=32, description="Ticker symbol, for example AAPL or BTC-USD.")
 
@@ -131,6 +137,100 @@ async def get_indicators(ctx: ToolContext, args: GetIndicatorsArgs) -> dict[str,
     }
 
 
+class ScreenSymbolsArgs(ToolArgs):
+    expression: str | None = Field(
+        max_length=2000,
+        description=(
+            "Condition of the strategy language that a symbol must meet on its last daily bar, for example "
+            "'rsi(close, 14) < 30 and close > sma(close, 200)'; null to rank without a filter."
+        ),
+    )
+    universe: str = Field(
+        min_length=1,
+        max_length=4000,
+        description=(
+            "What to screen: 'watchlists' (every symbol on the user's watchlists), 'broad_market' (index, bond, "
+            "gold and bitcoin funds), 'sector_funds' (US sector funds), 'synthetic' (the generated SYN- "
+            f"instruments), or up to {MAX_SYMBOLS} ticker symbols separated by commas."
+        ),
+    )
+    rank: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Numeric expression to order the matches by, for example 'roc(close, 126)'; null for none.",
+    )
+    direction: Literal["asc", "desc"] | None = Field(default=None, description="Order of the rank (default desc).")
+    limit: int | None = Field(
+        default=None, ge=1, le=_MAX_SCREEN_ROWS, description=f"Maximum matches (default {_DEFAULT_SCREEN_ROWS})."
+    )
+
+
+def _universe(text: str) -> Universe:
+    name = text.strip().lower()
+    preset: Preset | None = next((key for key in PRESETS if key == name), None)
+    if preset is not None:
+        return Universe(preset=preset)
+    return Universe(symbols=tuple(text.split(",") if "," in text else text.split()))
+
+
+async def screen_symbols(ctx: ToolContext, args: ScreenSymbolsArgs) -> dict[str, Any]:
+    if ctx.screener is None:
+        raise ToolFailure("The screener is not available.", code="screener_unavailable")
+    if not args.expression and not args.rank:
+        raise ToolFailure("Give an expression, a rank or both.", code="invalid_arguments")
+    result = await ctx.screener.screen(
+        ctx.user_id,
+        ctx.market,
+        ScreenQuery(
+            universe=_universe(args.universe),
+            filter=args.expression or None,
+            rank=args.rank or None,
+            descending=args.direction != "asc",
+            limit=args.limit or _DEFAULT_SCREEN_ROWS,
+        ),
+    )
+    if result.problems:
+        raise ToolFailure(
+            "The screen has an invalid expression.",
+            code="invalid_expression",
+            details={
+                "problems": [
+                    {"role": item.role, "expression": item.expr, "message": item.message, "position": item.position}
+                    for item in result.problems
+                ]
+            },
+        )
+    reasons = Counter(item.reason for item in result.skipped)
+    return {
+        "universe": result.universe,
+        "timeframe": "1d",
+        "data_sources": list(result.sources),
+        "symbols": result.requested,
+        "evaluated": result.evaluated,
+        "matched": result.passed,
+        "columns": ["symbol", "name", "bar_date", "close", "change_pct", "rank"],
+        "matches": [
+            [
+                row.symbol,
+                row.name[:40],
+                row.bar_date.isoformat(),
+                rounded(row.close),
+                rounded(row.change_pct),
+                rounded(row.rank),
+            ]
+            for row in result.rows
+        ],
+        "skipped": {
+            reason: {
+                "count": count,
+                "symbols": [item.symbol for item in result.skipped if item.reason == reason][:_MAX_SKIPPED_NAMES],
+            }
+            for reason, count in reasons.items()
+        },
+        "still_loading": result.loading,
+    }
+
+
 class GetNewsArgs(ToolArgs):
     symbol: str | None = Field(default=None, max_length=32, description="Ticker symbol; null for general market news.")
     limit: int | None = Field(default=None, ge=1, le=10, description="Maximum number of headlines (default 6).")
@@ -228,6 +328,16 @@ MARKET_TOOLS: Final[tuple[ToolDef, ...]] = (
         get_indicators,
         "market",
         source="computed",
+    ),
+    ToolDef(
+        "screen_symbols",
+        "Find the symbols of a bounded universe that meet a strategy-language condition on their last daily bar, "
+        "optionally ordered by a numeric expression.",
+        ScreenSymbolsArgs,
+        screen_symbols,
+        "market",
+        source="computed",
+        timeout_s=30.0,
     ),
     ToolDef(
         "get_news",
