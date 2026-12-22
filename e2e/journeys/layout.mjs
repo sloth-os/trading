@@ -1,0 +1,120 @@
+// Layout: every page of the navigation and the main detail pages, filled with data, on a phone, a tablet and a
+// small desktop screen in both themes. Nothing is wider than the window, the controls of the header do not
+// cover each other, and no page reports an error.
+
+import { checkEqual, until } from '../harness.mjs'
+
+export const env = { SQ_LIVE_TICK_SECONDS: '1' }
+
+const SYMBOL = 'SYN-ALFA'
+const OTHER_SYMBOL = 'SYN-BYTE'
+const LIVE_SYMBOL = 'SYN-COIN'
+/** Long names are what breaks a narrow layout. */
+const WORLD = 'The years after the great interest rate turn'
+const ACCOUNT = 'Long-term savings for the time after the last working day'
+const PHONE = { width: 390, height: 844 }
+const SIZES = [{ width: 1280, height: 800 }, { width: 820, height: 1180 }, PHONE]
+const THEMES = ['light', 'dark']
+const BACKTEST = { start: '2023-01-03', end: '2023-12-29', data_mode: 'synthetic', symbols: [SYMBOL], benchmark: null }
+
+export async function run(h) {
+  const user = await h.actor('lena')
+  const page = user.page
+  const ids = {}
+
+  const finished = (path) =>
+    until(async () => {
+      const item = await user.get(path)
+      return ['queued', 'running'].includes(item.status) ? null : item
+    }, `${path} to finish`, { timeoutMs: 60_000 })
+  /** The page has loaded its data: no placeholder is left. */
+  const settled = async (path) => {
+    await page.locator('main h1').first().waitFor()
+    await until(
+      () => page.evaluate(() => document.querySelectorAll('main [role=status][aria-label^=Loading], main .animate-pulse-soft, main [aria-busy=true]').length === 0),
+      `${path} to show its data`,
+      { intervalMs: 50 },
+    )
+  }
+  const checkPages = async (paths) => {
+    for (const path of paths) {
+      await user.goto(path)
+      await settled(path)
+      for (const viewport of SIZES) {
+        await page.setViewportSize(viewport)
+        for (const colorScheme of THEMES) {
+          await page.emulateMedia({ colorScheme })
+          for (const problem of await user.layoutProblems()) h.problems.record('layout', `${path} at ${viewport.width} px (${colorScheme}): ${problem}`)
+        }
+      }
+      await user.shot(`${path === '/' ? 'dashboard' : path} phone`)
+      await page.setViewportSize(SIZES[0])
+    }
+  }
+
+  await h.step('a user with something on every page', async () => {
+    await user.register({ username: 'lena', displayName: 'Lena Layout-Schwarzenberger' })
+    const world = await user.call('POST', '/worlds', { name: WORLD, start: '2024-03-01', data_mode: 'synthetic' })
+    const account = await user.call('POST', '/accounts', { name: ACCOUNT, world_id: world.id, starting_cash: '1000000000' })
+    const live = await user.call('POST', '/accounts', { name: 'Live account', world_id: 1, is_public: true })
+    const agents = await user.call('POST', '/accounts', { name: 'Agent account', world_id: world.id })
+    const order = (target, body) => user.call('POST', `/accounts/${target.id}/orders`, body)
+    await order(account, { symbol: SYMBOL, side: 'buy', type: 'market', qty: '1200' })
+    await order(account, { symbol: OTHER_SYMBOL, side: 'buy', type: 'market', qty: '800' })
+    await user.stepWorld(world.id, 2)
+    await order(account, { symbol: SYMBOL, side: 'sell', type: 'market', qty: '300' })
+    await order(account, { symbol: SYMBOL, side: 'sell', type: 'limit', qty: '100', limit_price: '900', tif: 'gtc' })
+    await user.stepWorld(world.id, 2)
+    await order(live, { symbol: LIVE_SYMBOL, side: 'buy', type: 'market', notional: '1000' })
+    await user.call('POST', '/watchlists', { name: 'Everything that could become interesting', symbols: [SYMBOL, OTHER_SYMBOL, LIVE_SYMBOL] })
+
+    const strategy = await user.call('POST', '/strategies', { template: 'rsi_mean_reversion' })
+    const backtest = await user.call('POST', '/backtests', { strategy_id: strategy.id, config: BACKTEST })
+    const search = await user.call('POST', '/optimizations', { strategy_id: strategy.id, config: { backtest: BACKTEST, max_trials: 12, min_trades: 1 } })
+    const bot = await user.call('POST', '/deployments', { name: 'Reversion bot', strategy_id: strategy.id, account_id: account.id, symbols: [SYMBOL] })
+    const analysis = await user.call('POST', '/ai/analyses', { symbol: SYMBOL, world_id: world.id })
+    const agent = await user.call('POST', '/agents', { name: 'Momentum agent', account_id: agents.id, instructions: 'Follow the momentum.', config: { universe: { symbols: [SYMBOL, OTHER_SYMBOL] } } })
+    const started = await user.call('POST', `/agents/${agent.id}/run`)
+    const thread = await user.call('POST', '/chat/threads', { title: 'A conversation about nothing in particular' })
+    for (const path of [`/backtests/${backtest.id}`, `/optimizations/${search.id}`]) checkEqual((await finished(path)).status, 'done', `status of ${path}`)
+    await finished(`/ai/analyses/${analysis.id}`)
+    const [run] = await until(async () => {
+      const runs = await user.list(`/agents/${agent.id}/runs`)
+      return runs.length > 0 && runs[0].status !== 'running' ? runs : null
+    }, `the agent run ${JSON.stringify(started)} to finish`)
+    await user.stepWorld(world.id, 1)
+    Object.assign(ids, { strategy: strategy.id, backtest: backtest.id, search: search.id, bot: bot.id, analysis: analysis.id, agent: agent.id, run: run.id, thread: thread.id })
+
+    await user.goto('/')
+    for (const [kind, name] of [['World', WORLD], ['Account', ACCOUNT]]) {
+      await page.getByRole('button', { name: new RegExp(`^${kind}: `) }).click()
+      await page.getByRole('menuitemradio', { name }).or(page.getByRole('menuitem', { name })).first().click()
+      await page.getByRole('button', { name: `${kind}: ${name}` }).waitFor()
+    }
+  })
+
+  await h.step('dashboard, markets and trading', () =>
+    checkPages(['/', '/markets', '/markets/screener', `/markets/${SYMBOL}`, `/trade?symbol=${SYMBOL}`, ...['orders', 'fills', 'ledger', 'trades'].map((tab) => `/trade?symbol=${SYMBOL}&tab=${tab}`)]),
+  )
+  await h.step('simulator', () => checkPages(['accounts', 'worlds', 'performance', 'leaderboard'].map((name) => `/simulator/${name}`)))
+  await h.step('strategies, backtests, optimizations and bots', () =>
+    checkPages([
+      '/strategies',
+      `/strategies/${ids.strategy}`,
+      '/backtests',
+      `/backtests/new?strategy=${ids.strategy}`,
+      `/backtests/${ids.backtest}`,
+      '/backtests/optimizations',
+      `/backtests/optimizations/new?strategy=${ids.strategy}`,
+      `/backtests/optimizations/${ids.search}`,
+      '/bots',
+      `/bots/${ids.bot}`,
+    ]),
+  )
+  await h.step('copilot, analyst and agents', () =>
+    checkPages(['/ai/copilot', `/ai/copilot/${ids.thread}`, '/ai/proposals', '/ai/analyst', `/ai/analyst/${ids.analysis}`, '/ai/agents', '/ai/agents/new', `/ai/agents/${ids.agent}`, `/ai/agents/${ids.agent}/runs/${ids.run}`]),
+  )
+  await h.step('settings, administration and notifications', () =>
+    checkPages([...['profile', 'appearance', 'providers', 'security', 'tokens', 'account'].map((name) => `/settings/${name}`), ...['users', 'invites', 'settings', 'providers', 'market-data', 'jobs', 'audit'].map((name) => `/admin/${name}`), '/notifications']),
+  )
+}

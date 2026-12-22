@@ -2,6 +2,7 @@ import { resolveDefaultProvider } from '@/features/providers/ProviderPicker'
 import { useProviders } from '@/features/providers/api'
 import { useEventStreamStatus } from '@/lib/hooks/useEventStream'
 import type { Meta } from '@/lib/api/types'
+import { cn } from '@/lib/cn'
 import { Badge, Tooltip } from '@/ui'
 
 import { useMeta } from '../meta'
@@ -36,15 +37,15 @@ export function dataBadges(meta: Pick<Meta, 'data_mode'> | undefined, demoAi: bo
   return badges
 }
 
-/** Header labels that say what kind of data and AI the user is looking at, plus the stream state when it is down. */
-export function DataModeBadges() {
+/** Labels (in the header, on a narrow screen above the page) that say what kind of data and AI the user is looking at, plus the stream state when it is down. */
+export function DataModeBadges({ className }: { className?: string }) {
   const meta = useMeta()
   const stream = useEventStreamStatus()
   const providers = useProviders()
   const badges = dataBadges(meta.data, resolveDefaultProvider(providers.data ?? [])?.demo === true)
   if (badges.length === 0 && stream !== 'reconnecting') return null
   return (
-    <ul aria-label="Data sources" className="hidden shrink-0 items-center gap-1.5 md:flex">
+    <ul aria-label="Data sources" className={cn('flex shrink-0 items-center gap-1.5', className)}>
       {badges.map((badge) => (
         <li key={badge.id}>
           <Tooltip content={badge.help} side="bottom">

@@ -1,5 +1,5 @@
 /** Static display pieces: Badge, Card, StatTile, Skeleton, EmptyState, ErrorState, KeyValueList, Change, Time. */
-import type { HTMLAttributes, ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
@@ -113,6 +113,35 @@ export interface StatTileProps {
   className?: string
 }
 
+/** Type sizes of a headline figure in rem, from the usual one down to body text. */
+const FIGURE_SIZES = [1.5, 1.25, 1.125, 1, 0.875, 0.75]
+
+/** A figure on one line in the largest size that shows all of it; an amount is never cut off. */
+function Figure({ children }: { children: ReactNode }) {
+  const element = useRef<HTMLDivElement>(null)
+  const fit = () => {
+    const box = element.current
+    if (!box) return
+    for (const size of FIGURE_SIZES) {
+      box.style.fontSize = `${size}rem`
+      if (box.scrollWidth <= box.clientWidth) return
+    }
+  }
+  useLayoutEffect(fit)
+  useEffect(() => {
+    const box = element.current
+    if (!box) return
+    const observer = new ResizeObserver(fit)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div ref={element} className="min-w-0 flex-1 overflow-x-auto text-2xl leading-7 font-semibold whitespace-nowrap text-fg">
+      {children}
+    </div>
+  )
+}
+
 /** A headline number: label, value, optional change and trend. Proportional figures, same sans as the rest. */
 export function StatTile({ label, value, delta, deltaLabel, trend, hint, loading = false, className }: StatTileProps) {
   return (
@@ -122,7 +151,7 @@ export function StatTile({ label, value, delta, deltaLabel, trend, hint, loading
         <Skeleton className="h-7 w-28" />
       ) : (
         <div className="flex items-end justify-between gap-3">
-          <div className="min-w-0 truncate text-2xl leading-7 font-semibold text-fg">{value}</div>
+          <Figure>{value}</Figure>
           {trend ? <div className="shrink-0">{trend}</div> : null}
         </div>
       )}

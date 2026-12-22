@@ -1,9 +1,10 @@
+import { cn } from '@/lib/cn'
 import { Button, ChevronDownIcon, DropdownMenu, GlobeIcon, WalletIcon, type MenuItem } from '@/ui'
 
 import { useSelection } from '../selection'
 
 /** World and account pickers of the header. Hidden while the server has no simulator routes. */
-export function WorldAccountSelectors() {
+export function WorldAccountSelectors({ className }: { className?: string }) {
   const selection = useSelection()
   if (!selection.available) return null
 
@@ -30,10 +31,10 @@ export function WorldAccountSelectors() {
       : [{ type: 'label', label: 'This world has no account yet. Create one under Simulator.' }]
 
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
+    <div className={cn('flex min-w-0 items-center gap-1.5', className)}>
       <DropdownMenu
         trigger={
-          <Button size="sm" leftIcon={<GlobeIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`World: ${selection.world?.name ?? 'none'}`} className="max-w-40 min-w-0 !shrink">
+          <Button size="sm" leftIcon={<GlobeIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`World: ${selection.world?.name ?? 'none'}`} className="min-w-0 !shrink max-sm:flex-1 max-sm:justify-between sm:max-w-40">
             <span className="truncate">{selection.world?.name ?? 'World'}</span>
           </Button>
         }
@@ -41,7 +42,7 @@ export function WorldAccountSelectors() {
       />
       <DropdownMenu
         trigger={
-          <Button size="sm" leftIcon={<WalletIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`Account: ${selection.account?.name ?? 'none'}`} className="max-w-44 min-w-0 !shrink">
+          <Button size="sm" leftIcon={<WalletIcon size={14} />} rightIcon={<ChevronDownIcon size={14} />} aria-label={`Account: ${selection.account?.name ?? 'none'}`} className="min-w-0 !shrink max-sm:flex-1 max-sm:justify-between sm:max-w-44">
             <span className="truncate">{selection.account?.name ?? 'No account'}</span>
           </Button>
         }

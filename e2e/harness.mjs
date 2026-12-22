@@ -449,19 +449,26 @@ export class Actor {
     return this.harness.shot(this.page, name)
   }
 
-  /** Nothing may be cut off sideways: neither the page nor a control of the header nor, on a desktop screen, a table inside its card. */
-  async checkLayout(what) {
-    const cut = await this.page.evaluate(() => {
+  /** What is cut off sideways: the page, a control of the header or, on a desktop screen, a table inside its card. */
+  async layoutProblems() {
+    return this.page.evaluate(async () => {
+      // After a change of the window size the page needs a frame to notice and one to draw.
+      for (let frame = 0; frame < 2; frame += 1) await new Promise(requestAnimationFrame)
       const wider = (element) => element.scrollWidth - element.clientWidth
       const found = []
       for (const element of [document.documentElement, ...document.querySelectorAll('main')]) if (wider(element) > 0) found.push(`the page by ${wider(element)} px`)
-      const header = [...(document.querySelector('header')?.querySelectorAll('button, input, li') ?? [])].filter((element) => element.checkVisibility())
-      const boxes = header.map((element) => ({ name: element.getAttribute('aria-label') ?? element.textContent, box: element.getBoundingClientRect() })).sort((a, b) => a.box.left - b.box.left)
-      boxes.forEach(({ name, box }, index) => {
-        const next = boxes[index + 1]
-        if (next && box.right > next.box.left + 1) found.push(`"${name}" of the header covers "${next.name}"`)
-        if (box.right > window.innerWidth) found.push(`"${name}" of the header is outside the window`)
+      const header = [...(document.querySelector('header')?.querySelectorAll('a, button, input, li') ?? [])].filter((element) => element.checkVisibility())
+      const boxes = header.map((element) => ({ element, name: element.getAttribute('aria-label') ?? element.textContent, box: element.getBoundingClientRect() }))
+      boxes.forEach(({ element, name, box }, index) => {
+        for (const other of boxes.slice(index + 1)) {
+          const nested = element.contains(other.element) || other.element.contains(element)
+          const across = Math.min(box.right, other.box.right) - Math.max(box.left, other.box.left)
+          const down = Math.min(box.bottom, other.box.bottom) - Math.max(box.top, other.box.top)
+          if (!nested && across > 1 && down > 1) found.push(`"${name}" of the header covers "${other.name}"`)
+        }
+        if (box.left < 0 || box.right > window.innerWidth) found.push(`"${name}" of the header is outside the window`)
       })
+      for (const button of header) if (button.matches('button') && wider(button) > 0) found.push(`the content of "${button.getAttribute('aria-label') ?? button.textContent}" of the header sticks out by ${wider(button)} px`)
       if (window.innerWidth < 1280) return found
       for (const table of document.querySelectorAll('table')) {
         const by = wider(table.parentElement)
@@ -469,6 +476,10 @@ export class Actor {
       }
       return found
     })
+  }
+
+  async checkLayout(what) {
+    const cut = await this.layoutProblems()
     check(cut.length === 0, `${what} does not fit its width: ${cut.join('; ')}`)
   }
 

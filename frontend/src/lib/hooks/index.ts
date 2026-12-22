@@ -1,6 +1,7 @@
 export { useDebounce } from './useDebounce'
 export { useLocalSetting, settingKey } from './useLocalSetting'
 export { useEventStream, useEventStreamStatus } from './useEventStream'
+export { useMediaQuery, WIDE_SCREEN } from './useMediaQuery'
 export { useSession, useUser } from '../session'
 export { usePreferences } from '../preferences'
 export { useFormatters } from './useFormatters'

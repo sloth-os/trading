@@ -8,6 +8,7 @@ import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router'
 import { NotificationBell } from '@/features/notifications'
 import { cn } from '@/lib/cn'
 import { useLocalSetting } from '@/lib/hooks/useLocalSetting'
+import { useMediaQuery, WIDE_SCREEN } from '@/lib/hooks/useMediaQuery'
 import { useSession } from '@/lib/session'
 import { CloseIcon, Drawer, IconButton, LogoMark, MenuIcon, SkeletonText, SymbolInput } from '@/ui'
 
@@ -26,7 +27,7 @@ function HeaderSearch({ symbolPath }: { symbolPath: (symbol: string) => string }
   const navigate = useNavigate()
   const { worldId } = useSelection()
   return (
-    <div role="search" className="hidden min-w-24 flex-1 sm:block sm:max-w-xs">
+    <div role="search" className="min-w-0 flex-1 sm:min-w-24 sm:max-w-xs">
       <SymbolInput
         aria-label="Search symbols"
         placeholder="Search symbols"
@@ -46,6 +47,7 @@ export function AppShell({ registry }: { registry: Registry }) {
   const [navOpen, setNavOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useLocalSetting<boolean>('sidePanel.open', false, { userId: user?.id })
   const main = useRef<HTMLElement>(null)
+  const wide = useMediaQuery(WIDE_SCREEN)
   // The panel would only repeat its own full page (and cover it on a small screen).
   const panelPage = registry.sidePanel?.page
   const panel = panelPage && matchPath(`${panelPage}/*`, location.pathname) ? null : registry.sidePanel
@@ -64,16 +66,17 @@ export function AppShell({ registry }: { registry: Registry }) {
           <a href="#main" className="sr-only-focusable fixed top-2 left-2 z-[70] rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg">
             Skip to content
           </a>
-          <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-2 sm:gap-3 sm:px-3">
+          <header className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line bg-surface px-2 py-1.5 sm:h-12 sm:flex-nowrap sm:gap-x-3 sm:px-3 sm:py-0">
             <IconButton label="Open navigation" icon={<MenuIcon size={18} />} className="md:hidden" onClick={() => setNavOpen(true)} />
             <Link to="/" className="flex shrink-0 items-center gap-2 rounded-md px-1 text-sm font-semibold text-fg" aria-label="SlothQuant, start page">
               <LogoMark size={22} />
               <span className="hidden lg:inline">SlothQuant</span>
             </Link>
             {registry.symbolPath ? <HeaderSearch symbolPath={registry.symbolPath} /> : null}
-            <div className="min-w-0 flex-1" />
-            <DataModeBadges />
-            <WorldAccountSelectors />
+            <div className={cn('min-w-0 flex-1', registry.symbolPath && 'max-sm:hidden')} />
+            {wide ? <DataModeBadges /> : null}
+            {/* A phone has no room for them beside the other controls: they get the second line. */}
+            <WorldAccountSelectors className="max-sm:order-last max-sm:w-full" />
             {panel && PanelIcon ? (
               <IconButton
                 label={panelOpen ? `Close ${panel.title}` : `Open ${panel.title}`}
@@ -92,6 +95,7 @@ export function AppShell({ registry }: { registry: Registry }) {
               <SidebarNav entries={registry.nav} variant="rail" />
             </aside>
             <main id="main" ref={main} tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col overflow-y-auto outline-none">
+              {wide ? null : <DataModeBadges className="px-4 pt-3" />}
               <div className="mx-auto w-full max-w-[90rem] flex-1 p-4 lg:p-6">
                 <ErrorBoundary resetKey={location.key}>
                   <Outlet />
