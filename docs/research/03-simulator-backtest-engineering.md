@@ -16,8 +16,8 @@ in [`03-simulator.md`](../design/03-simulator.md) and [`04-quant.md`](../design/
 3. **The rule on pattern day trading is gone.** Since 4 June 2026 the 25,000 dollar minimum and the count of day trades no longer exist.
    An intraday margin requirement replaces them; brokers may phase it in until 20 October 2027. The documentation still named the old rule and was corrected.
 4. **Some simplifications favour the trader and were not written down.** The important ones are the low margin on
-   cheap short positions, the missing settlement delay in cash accounts and the borrow fee on the plain market value. They are now stated in the
-   design document and the user guide.
+   cheap short positions, the borrow fee on the plain market value and the missing regulatory fees on sales. They are now stated in the
+   design document or the user guide. The missing settlement delay was already documented.
 5. **The Deflated Sharpe Ratio is a strict test here, not a complete one.** It treats all parameter sets as independent, which makes it
    harder to pass, but it only knows the tries of one optimization. The probability of backtest overfitting is not computed.
 
