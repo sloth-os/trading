@@ -28,7 +28,7 @@ export function WorldAccountSelectors({ className }: { className?: string }) {
             onSelect: () => selection.setAccount(account.id),
           })),
         ]
-      : [{ type: 'label', label: selection.world?.competition_id != null ? 'You have no account in this competition.' : 'This world has no account yet. Create one under Simulator.' }]
+      : [{ type: 'label', label: selection.world?.competition_id != null ? 'You have no open account in this competition.' : 'This world has no account yet. Create one under Simulator.' }]
 
   return (
     <div className={cn('flex min-w-0 items-center gap-1.5', className)}>

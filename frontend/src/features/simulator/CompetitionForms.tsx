@@ -120,7 +120,7 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
                 value={calendar ?? 'XNYS'}
                 onValueChange={setCalendar}
                 options={[
-                  { value: 'XNYS', label: 'New York Stock Exchange sessions' },
+                  { value: 'XNYS', label: 'NYSE sessions' },
                   { value: '24x7', label: 'Every day (crypto)' },
                 ]}
               />

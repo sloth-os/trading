@@ -65,6 +65,11 @@ export async function run(h) {
     await order(account, { symbol: SYMBOL, side: 'sell', type: 'market', qty: '300' })
     await order(account, { symbol: SYMBOL, side: 'sell', type: 'limit', qty: '100', limit_price: '900', tif: 'gtc' })
     await user.stepWorld(world.id, 2)
+    const game = await user.call('POST', '/competitions', { name: 'The great spring competition of the savings club', description: 'For everybody who wants to find out how it feels.', market: 'generated', visibility: 'private', start: '2024-03-01', end: '2024-03-28', symbols: [SYMBOL, OTHER_SYMBOL, 'SYN-MKTX'] })
+    const entry = await user.call('POST', `/competitions/${game.id}/join`)
+    await user.stepWorld(game.world_id, 1)
+    await order({ id: entry.account_id }, { symbol: SYMBOL, side: 'buy', type: 'market', qty: '300' })
+    await user.stepWorld(game.world_id, 2)
     await order(live, { symbol: LIVE_SYMBOL, side: 'buy', type: 'market', notional: '1000' })
     await user.call('POST', '/watchlists', { name: 'Everything that could become interesting', symbols: [SYMBOL, OTHER_SYMBOL, LIVE_SYMBOL] })
 
@@ -84,7 +89,7 @@ export async function run(h) {
       return runs.length > 0 && runs[0].status !== 'running' ? runs : null
     }, `the agent run ${JSON.stringify(started)} to finish`)
     await user.stepWorld(world.id, 1)
-    Object.assign(ids, { strategy: strategy.id, backtest: backtest.id, search: search.id, windows: windows.id, bot: bot.id, analysis: analysis.id, agent: agent.id, run: run.id, thread: thread.id })
+    Object.assign(ids, { game: game.id, strategy: strategy.id, backtest: backtest.id, search: search.id, windows: windows.id, bot: bot.id, analysis: analysis.id, agent: agent.id, run: run.id, thread: thread.id })
 
     await user.goto('/')
     for (const [kind, name] of [['World', WORLD], ['Account', ACCOUNT]]) {
@@ -97,7 +102,7 @@ export async function run(h) {
   await h.step('dashboard, markets and trading', () =>
     checkPages(['/', '/markets', '/markets/screener', `/markets/${SYMBOL}`, `/trade?symbol=${SYMBOL}`, ...['orders', 'fills', 'ledger', 'trades'].map((tab) => `/trade?symbol=${SYMBOL}&tab=${tab}`)]),
   )
-  await h.step('simulator', () => checkPages(['accounts', 'worlds', 'performance', 'leaderboard'].map((name) => `/simulator/${name}`)))
+  await h.step('simulator', () => checkPages(['accounts', 'worlds', 'competitions', `competitions/${ids.game}`, 'performance', 'leaderboard'].map((name) => `/simulator/${name}`)))
   await h.step('strategies, backtests, optimizations and bots', () =>
     checkPages([
       '/strategies',
