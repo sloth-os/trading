@@ -52,6 +52,9 @@ make backup BACKUP_DIR=/var/backups/slothquant
 It reads the same settings as the server, so run it with the same `SQ_DATA_DIR`. If you set `SQ_SECRET_KEY`, keep the key with your deployment
 configuration, **apart from the backups**. Without it the stored model keys cannot be decrypted; everything else remains usable.
 
+To change that key, put the new one in front of the old one, separated by a comma, and restart. The new key encrypts from then on.
+Keys stored earlier still need the old one, so leave it there until the users have entered their model keys again.
+
 To restore, stop the server and restore into a data directory that has no database:
 
 ```bash

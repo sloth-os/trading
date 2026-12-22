@@ -4,8 +4,9 @@ SlothQuant is multi-user software that stores credentials for third-party model 
 to user-chosen URLs and lets language models trigger actions. No real money moves, but accounts, API keys and
 the host's network are real assets. This document lists the threats considered and the control for each.
 
-> Scope note: this design was written without a dedicated external security review. `10-operations.md` lists
-> the hardening an operator should add around the application (TLS termination, egress firewall, backups).
+> Scope note: nobody independent has reviewed or attacked the platform. [Report 05](../research/05-security.md) compares it with
+> OWASP, NIST and vendor guidance, requirement by requirement. `10-operations.md` lists the hardening an operator should add
+> around the application (TLS termination, egress firewall, backups).
 
 ## 1. Assets and actors
 
@@ -26,11 +27,11 @@ they return (untrusted), and models themselves (their output is untrusted input)
 
 | Control | Detail |
 |---|---|
-| Passwords | Argon2id with library defaults, transparent re-hash on parameter changes; minimum length 10, maximum 256 bytes; verification runs against a dummy hash for unknown users so timing does not reveal accounts |
-| Brute force | per-account lockout after repeated failures (`SQ_LOGIN_MAX_FAILURES`, `SQ_LOGIN_LOCK_MINUTES`) plus per-IP token buckets on every authentication route |
+| Passwords | Argon2id (64 MiB, 3 passes, 4 lanes), transparent re-hash on parameter changes; minimum length 10, maximum 256 bytes; verification runs against a dummy hash for unknown users so timing does not reveal accounts. The only refused passwords are too short ones and the user name (see section 10) |
+| Brute force | per-account lockout after 8 failures for 15 minutes (`SQ_LOGIN_MAX_FAILURES`, `SQ_LOGIN_LOCK_MINUTES`), after which counting starts again, plus per-IP token buckets on every authentication route |
 | Sessions | opaque random tokens; only a SHA-256 hash is stored; cookie `sq_session` is `HttpOnly`, `SameSite=Lax`, `Secure` under TLS, host-only; sliding expiry (7 days) and absolute expiry (30 days); password change revokes other sessions; users can list and revoke sessions; disabling a user ends their sessions and jobs and suspends their bots, agents and playing replay worlds |
 | CSRF | every cookie-authenticated unsafe request needs the per-session `X-CSRF-Token` header **and** passes an `Origin` check against the configured public origin; bearer-authenticated requests are exempt because browsers never attach them automatically |
-| API tokens | `sqt_…` secrets shown once, stored hashed, scoped (`read`, `trade`, `quant`, `ai`), revocable; they can never reach credential, session, token, LLM-key or admin routes |
+| API tokens | `sqt_…` secrets shown once, stored hashed, scoped (`read`, `trade`, `quant`, `ai`), revocable, with an optional end date; they can never reach credential, session, token, LLM-key or admin routes |
 | Password reset | an administrator (cookie session and CSRF token, rate limited, never for their own account) or the operator's command line replaces a forgotten password by a random temporary one: 99 bits, shown once, only its hash stored, valid for 72 hours, never logged or audited. The reset clears the lock and the failure counter, ends every session and event stream of the user and revokes their API tokens; it is recorded in the audit log and leaves data, bots and agents alone. Until the user has chosen a new password, the central dependency (`current_principal` in `app/api/deps.py`) refuses every operation except reading `/auth/me`, changing the password and signing out. That the temporary password has expired is said only to a caller who presented the right one |
 | Registration | `open`, `invite` or `closed`; invite codes are single-use and expire |
 | Administrator bootstrap | from environment variables at start-up (`SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD`); there is no default password. If the name already belongs to an ordinary user, that account is promoted only when the configured password is its own; otherwise the server refuses to start. Outside production the first registered user becomes the administrator, so that a local trial needs no configuration; in production registering never grants the role |
@@ -72,32 +73,36 @@ version 1.
   Changing a provider's host clears the key.
 * Keys are write-only over the API (reads return `has_key` and a four-character hint), decrypted only for the
   duration of a call and never cached, logged, streamed or exported. `repr()` of endpoint objects omits them.
+* The data directory (0700) and a new SQLite database file (0600) are readable by the server's user only. Apart from the model keys,
+  passwords and tokens, their content is not encrypted: disk encryption is the operator's choice.
 * Logs pass through redaction (bearer values, key-like tokens, sensitive headers); provider error text is
   additionally scrubbed of the exact key in use, truncated and escaped before display.
+  Control characters are escaped too, so that text in a message cannot forge a log line.
 
 ## 6. Language-model risks
 
 | Risk | Control |
 |---|---|
-| Prompt injection through news, filings, shared strategies or tool output | untrusted text enters conversations only as tool results or delimited data, labelled as untrusted in the system prompt; it never gains authority. The real boundary is server-side: **tools are the security boundary** |
-| Excessive agency | a small, typed tool surface; every tool validates its arguments with a schema and re-checks ownership; write tools pass a trade-permission gate (`none` / `propose` / `execute`) chosen by the user per thread or agent |
+| Prompt injection through news, filings, shared strategies or tool output | untrusted text enters conversations only as tool results or delimited data, labelled as untrusted in the system prompt; it never gains authority. Invisible characters, which can hide instructions from people, are removed. The real boundary is server-side: **tools are the security boundary** |
+| Excessive agency | a small, typed tool surface; every tool validates its arguments with a schema and re-checks ownership; write tools pass a trade-permission gate (`none` / `propose` / `execute`) chosen by the user per thread or agent. A model cannot publish: saving to a strategy that is already public is refused |
 | Runaway or harmful trading by agents | hard server-side limits evaluated in code before any order: allowed symbols, maximum order and position size, maximum orders per run and per day, maximum daily loss and drawdown stop, no shorting or margin unless enabled; an agent can never raise its own limits |
 | Fabricated numbers | prices, quantities and P&L shown to users come from platform code; model text never becomes a ledger number without passing a schema and the simulator's validation |
 | Unbounded consumption | per-user concurrency, step, token and time budgets; daily allowance on shared providers; automations pause after repeated failures or refusals |
-| Improper output handling | model output is rendered as sanitized Markdown (no raw HTML), never interpolated into SQL, shell or code; strategies are data in a whitelisted expression language that is parsed, never executed |
+| Improper output handling | model output is rendered as sanitized Markdown (no raw HTML, no images; a link shows the host it leads to), never interpolated into SQL, shell or code; strategies are data in a whitelisted expression language that is parsed, never executed |
 | System prompt leakage | prompts contain no secrets; nothing sensitive depends on them staying private |
 | Look-ahead in replay worlds | tools answer as of the world's clock; the UI states that a model may know history from its training data, so AI results on past periods are not evidence |
 
 ## 7. Web application
 
 * Strict Content-Security-Policy for the bundled single-page app (self-hosted scripts and styles, no inline
-  script, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, a restrictive referrer policy, and
-  `Cache-Control: no-store` on API responses.
+  script, `base-uri 'none'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, a restrictive referrer policy, opener and
+  resource policies `same-origin`, and `Cache-Control: no-store` on API responses. The interactive API documentation needs scripts from a
+  CDN and has a looser policy of its own; in production it is off unless `SQ_DOCS_ENABLED=true`.
 * Request bodies are size-limited; unknown fields are rejected; all input is validated by typed schemas.
-* The ORM binds every parameter; there is no string-built SQL.
+* The ORM binds every parameter; no SQL is built from input.
 * Errors use one envelope and never include stack traces or internal identifiers; unexpected errors are logged
   with a request id.
-* Dependencies are pinned through lock files.
+* Dependencies are pinned through lock files; `make audit` looks them up in the public vulnerability databases.
 
 ## 8. Simulation integrity
 
@@ -120,8 +125,21 @@ version 1.
 
 ## 10. Known limitations
 
-* A locked or disabled account answers with its own error code at sign-in, which reveals that the name exists.
-* Changing the password does not revoke personal API tokens; revoke them separately.
+* Common passwords (for example `1234567890`) are accepted: there is no list of known passwords.
+* The lock after failed sign-ins applies to everybody, so somebody who knows a user name can keep that user out. It never becomes
+  permanent: about 768 guesses per account and day remain possible.
+* A single failed sign-in and a refused request are not recorded; only the lock is in the audit log.
+* A locked account answers with its own error code at sign-in, which reveals that the name exists; a disabled account does so to a
+  caller who knows its password. Open registration says that a name is taken.
+* Creating an API token and changing the e-mail address do not ask for the password again. Tokens have no end date unless the user
+  sets one, and changing the password does not revoke them; revoke them separately.
+* The session cookie has no `__Host-` prefix, so a neighbouring subdomain under foreign control could plant one.
+* An agent with the permission `execute` reads untrusted text, sees its owner's account and acts without approval. This is accepted
+  because the money is simulated, the agent has no way to send anything out, and the limits of section 6 hold in code. It would
+  not be acceptable with real money.
+* Stored keys are not encrypted again when the master key changes: an old key has to stay in `SQ_SECRET_KEY`, after the new one,
+  until the users have entered their model keys again.
+* Audit entries, which contain network addresses, and notifications are kept without a time limit.
 * No second factor and no e-mail in v1: no verification of addresses and no password reset by the users themselves.
   A user who forgets the password asks an administrator, who learns the temporary password and has to pass it on
   over a channel of their own; an administrator could therefore sign in as any user, which ends that user's
