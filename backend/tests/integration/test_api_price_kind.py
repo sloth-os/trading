@@ -266,6 +266,7 @@ async def wait_for_notice(client: httpx2.AsyncClient) -> None:
         found = [item for item in items if item["kind"] == "real_prices_available"]
         if found:
             assert len(found) == 1
+            assert found[0]["ref_type"] == "market_data"  # it leads to the page where the kind is chosen
             return
         await asyncio.sleep(0.02)
     raise AssertionError("no administrator was told")

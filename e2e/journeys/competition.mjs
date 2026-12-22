@@ -228,6 +228,26 @@ export async function run(h) {
     checkEqual(refused.body.error.code, 'competition_ended', 'reason for refusing an order after the end')
   })
 
+  await h.step('a member reads the closed account: from the notice to the competition, and on to the own orders', async () => {
+    const { page } = ben
+    checkEqual(await clockOf(mia).getByText('The organizer of the competition moves this clock.').count(), 0, 'words about moving a clock that has stopped')
+    await page.getByRole('button', { name: /^Notifications/ }).click()
+    await page.getByRole('link', { name: `Competition ended: ${NAME}` }).click()
+    await page.getByRole('link', { name: 'Your orders and performance' }).click()
+    await page.getByText('This account is closed.', { exact: false }).waitFor()
+    checkEqual(new URL(page.url()).pathname, `/simulator/accounts/${accounts.ben}`, 'address of the account')
+    checkEqual(await page.locator('main').getByRole('button', { name: /^(Trade|Close|Cancel)/ }).count(), 0, 'actions on a closed account')
+    await page.getByRole('tab', { name: 'Orders' }).click()
+    await page.getByRole('table', { name: 'Orders' }).getByText('Canceled').first().waitFor()
+    await page.getByRole('tab', { name: 'Performance' }).click()
+    await page.getByText('Growth of 100').waitFor()
+    await ben.shot('closed-account')
+    await ben.checkLayout('the page of a closed account')
+    await ben.goto('/simulator/accounts')
+    await page.getByRole('checkbox', { name: 'Show closed' }).click()
+    await page.getByRole('link', { name: NAME, exact: true }).waitFor()
+  })
+
   await h.step('the final standings survive a restart and never change', async () => {
     const before = JSON.stringify(await mia.get(competitionPath('/standings')))
     const details = { Mia: await mia.get(`/accounts/${accounts.mia}`), Ben: await ben.get(`/accounts/${accounts.ben}`) }

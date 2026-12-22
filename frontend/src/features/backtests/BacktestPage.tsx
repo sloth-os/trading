@@ -2,9 +2,10 @@
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
+import { isApiError } from '@/lib/api'
 import { formatMoney, formatPercent } from '@/lib/format'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Card, DropdownMenu, ErrorState, KeyValueList, MoreIcon, PageHeader, RefreshFailed, Skeleton, Time, useConfirm, useToast, type MenuItem } from '@/ui'
+import { Badge, Button, Card, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, PageHeader, RefreshFailed, Skeleton, Time, useConfirm, useToast, type MenuItem } from '@/ui'
 
 import { useArtifacts, useBacktest, useBacktestMutations } from './api'
 import { periodOf } from './BacktestsPage'
@@ -95,6 +96,9 @@ export function BacktestPage() {
         <Skeleton className="h-72 w-full" />
       </div>
     )
+  }
+  if (isApiError(backtest.error) && backtest.error.status === 404) {
+    return <EmptyState title="This backtest does not exist" description="It may have been deleted." action={<Button asChild><Link to="/backtests">Back to the backtests</Link></Button>} />
   }
   if (!data) return <ErrorState error={backtest.error} title="Could not load the backtest" onRetry={() => void backtest.refetch()} />
 

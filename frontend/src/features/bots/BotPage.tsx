@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
+import { isApiError } from '@/lib/api'
 import { formatMoney, formatPrice, formatQty } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, PageHeader, PauseIcon, PlayIcon, RefreshFailed, RefreshIcon, Skeleton, Time, useCursorPagination, useToast, type Column, type MenuItem, type Tone } from '@/ui'
@@ -214,6 +215,9 @@ function BotView({ id }: { id: number }) {
         <Skeleton className="h-72 w-full" />
       </div>
     )
+  }
+  if (isApiError(bot.error) && bot.error.status === 404) {
+    return <EmptyState title="This bot does not exist" description="It may have been deleted." action={<Button asChild><Link to="/bots">Back to the bots</Link></Button>} />
   }
   if (!data) return <ErrorState error={bot.error} title="Could not load the bot" onRetry={() => void bot.refetch()} />
 

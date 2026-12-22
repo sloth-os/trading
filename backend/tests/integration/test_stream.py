@@ -118,6 +118,8 @@ async def test_stream_delivers_only_the_users_own_events(
         "id": notification.id,
         "kind": "info",
         "title": "Line one\nLine two",
+        "ref_type": "",
+        "ref_id": "",
     }
     assert "MSFT" not in first + second and "Bob" not in first + second
     assert context.bus.subscriber_count() == 0  # the subscription ends with the connection

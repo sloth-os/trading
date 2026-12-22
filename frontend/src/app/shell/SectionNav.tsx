@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
 
 import { cn } from '@/lib/cn'
+import { useCurrentInView } from '@/lib/hooks/useCurrentInView'
 
 export interface SectionLink {
   to: string
@@ -20,14 +21,7 @@ export interface SectionNavProps {
 export function SectionNav({ links, className, ...rest }: SectionNavProps) {
   const nav = useRef<HTMLElement>(null)
   const { pathname } = useLocation()
-  useEffect(() => {
-    const bar = nav.current
-    const current = bar?.querySelector<HTMLElement>('[aria-current=page]')
-    if (!bar || !current) return
-    const [outer, inner] = [bar.getBoundingClientRect(), current.getBoundingClientRect()]
-    if (inner.left < outer.left) bar.scrollLeft += inner.left - outer.left
-    else if (inner.right > outer.right) bar.scrollLeft += inner.right - outer.right
-  }, [pathname])
+  useCurrentInView(nav, '[aria-current=page]', pathname)
   return (
     <nav ref={nav} aria-label={rest['aria-label']} className={cn('-mb-px flex gap-1 overflow-x-auto border-b border-line', className)}>
       {links.map((link) => (

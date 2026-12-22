@@ -199,7 +199,7 @@ export function WorldsPage() {
     { id: 'data', header: 'Data', hideBelow: 'md', cell: (row) => (row.data_mode === 'synthetic' ? 'Synthetic market' : 'Real history') },
     { id: 'now', header: 'World time', nowrap: true, times: true, cell: (row) => <Time value={row.now_ts} world={row.kind === 'replay'} /> },
     { id: 'window', header: 'Window', hideBelow: 'lg', nowrap: true, cell: (row) => (row.kind === 'live' ? 'Follows the real clock' : `${row.start ?? '—'} to ${row.end ?? 'the present'}`) },
-    { id: 'status', header: 'Status', cell: (row) => <Badge tone={row.status === 'running' ? 'info' : row.status === 'finished' ? 'warning' : 'neutral'}>{row.kind === 'live' ? 'Live' : row.status === 'running' ? 'Playing' : row.status === 'finished' ? 'Finished' : 'Paused'}</Badge> },
+    { id: 'status', header: 'Status', cell: (row) => <Badge tone={row.status === 'running' ? 'info' : row.status === 'finished' ? 'success' : 'neutral'}>{row.kind === 'live' ? 'Live' : row.status === 'running' ? 'Playing' : row.status === 'finished' ? 'Finished' : 'Paused'}</Badge> },
     { id: 'accounts', header: 'Accounts', align: 'right', hideBelow: 'md', cell: (row) => accountCount(row.id) },
   ]
 

@@ -19,7 +19,7 @@ export interface ServerEventMap {
   job: { job_id: number; kind: string; status: string; progress: number | null; ref_type: string; ref_id: string | number }
   agent_run: { agent_id: number; run_id: number; status: string; step: number | null }
   proposal: { proposal_id: number; status: string }
-  notification: { id: number; kind: string; title: string }
+  notification: { id: number; kind: string; title: string; ref_type: string; ref_id: string }
   /** The server changed between real and generated prices, or learned that real ones can be had. */
   market_mode: { data_mode: string }
 }

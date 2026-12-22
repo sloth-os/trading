@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { HeatmapGrid } from '@/charts'
+import { isApiError } from '@/lib/api'
 import { formatNumber, formatPercent, MISSING_RATIO_REASON } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, NotGiven, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
@@ -221,6 +222,9 @@ export function OptimizationPage() {
         <Skeleton className="h-72 w-full" />
       </div>
     )
+  }
+  if (isApiError(optimization.error) && optimization.error.status === 404) {
+    return <EmptyState title="This optimization does not exist" description="It may have been deleted." action={<Button asChild><Link to="/backtests/optimizations">Back to the optimizations</Link></Button>} />
   }
   if (!data) return <ErrorState error={optimization.error} title="Could not load the optimization" onRetry={() => void optimization.refetch()} />
 

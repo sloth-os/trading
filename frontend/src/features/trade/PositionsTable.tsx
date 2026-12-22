@@ -14,11 +14,13 @@ export interface PositionsTableProps {
   currency?: string
   /** Fewer columns, no sorting controls (dashboard). */
   compact?: boolean
+  /** Without the actions of an account that trades. */
+  readOnly?: boolean
   /** Called when the user wants to trade a symbol (fills the ticket). */
   onTrade?: (symbol: string) => void
 }
 
-export function PositionsTable({ accountId, currency = 'USD', compact = false, onTrade }: PositionsTableProps) {
+export function PositionsTable({ accountId, currency = 'USD', compact = false, readOnly = false, onTrade }: PositionsTableProps) {
   const positions = usePositions(accountId)
   const close = useClosePosition(accountId)
   const confirm = useConfirm()
@@ -91,10 +93,11 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, o
         ),
       },
     ]
-    return compact ? all.filter((column) => !['avg_cost', 'realized'].includes(column.id)).map((column) => ({ ...column, sortValue: undefined })) : all
+    const shown = readOnly ? all.filter((column) => column.id !== 'actions') : all
+    return compact ? shown.filter((column) => !['avg_cost', 'realized'].includes(column.id)).map((column) => ({ ...column, sortValue: undefined })) : shown
     // closePosition changes every render; the columns only depend on what it closes over through `close`.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [currency, compact, onTrade, close.isPending])
+  }, [currency, compact, readOnly, onTrade, close.isPending])
 
   return (
     <DataTable
@@ -108,7 +111,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, o
       onRetry={() => void positions.refetch()}
       dense={compact}
       defaultSort={compact ? undefined : { columnId: 'value', direction: 'desc' }}
-      empty={<EmptyState compact title="No open positions" description="Positions appear here when an order fills." />}
+      empty={<EmptyState compact title="No open positions" description={readOnly ? undefined : 'Positions appear here when an order fills.'} />}
     />
   )
 }

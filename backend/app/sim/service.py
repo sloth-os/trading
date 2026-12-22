@@ -167,7 +167,7 @@ async def _start(ctx: AppContext) -> None:
                 query = select(User.id).where(User.role == "admin", User.status == "active").order_by(User.id)
                 administrators = list(await session.scalars(query))
             for user_id in administrators:
-                await ctx.identity.notify(user_id, "real_prices_available", title, body)
+                await ctx.identity.notify(user_id, "real_prices_available", title, body, ref_type="market_data")
 
         kinds = simulator.follow_mode(ctx.market_data)
         kinds.tell_administrators = tell_administrators

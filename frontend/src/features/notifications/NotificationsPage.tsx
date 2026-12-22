@@ -1,14 +1,16 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 
 import type { Notification } from '@/lib/api/types'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, DataTable, EmptyState, InboxIcon, PageHeader, SegmentedControl, Time, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { useMarkNotificationsRead, useNotifications, useUnreadNotifications } from './api'
+import { subjectPath } from './subject'
 
 type Filter = 'all' | 'unread'
 
-const COLUMNS: Column<Notification>[] = [
+const columns = (onFollow: (row: Notification) => void): Column<Notification>[] => [
   {
     id: 'state',
     header: 'State',
@@ -18,12 +20,23 @@ const COLUMNS: Column<Notification>[] = [
   {
     id: 'title',
     header: 'Notification',
-    cell: (row) => (
-      <div className="min-w-0">
-        <p className="font-medium break-words text-fg">{row.title}</p>
-        {row.body ? <p className="text-xs break-words whitespace-pre-line text-muted">{row.body}</p> : null}
-      </div>
-    ),
+    cell: (row) => {
+      const path = subjectPath(row)
+      return (
+        <div className="min-w-0">
+          <p className="font-medium break-words text-fg">
+            {path ? (
+              <Link to={path} onClick={() => onFollow(row)} className="rounded-xs text-accent-text underline-offset-2 hover:underline">
+                {row.title}
+              </Link>
+            ) : (
+              row.title
+            )}
+          </p>
+          {row.body ? <p className="text-xs break-words whitespace-pre-line text-muted">{row.body}</p> : null}
+        </div>
+      )
+    },
   },
   { id: 'kind', header: 'Kind', hideBelow: 'md', nowrap: true, cell: (row) => <span className="text-muted">{row.kind.replaceAll('_', ' ').replaceAll('.', ' · ')}</span> },
   { id: 'created', header: 'Received', nowrap: true, times: true, align: 'right', cell: (row) => <Time value={row.created_at} /> },
@@ -67,7 +80,9 @@ export function NotificationsPage() {
         </div>
         <DataTable
           caption="Notifications"
-          columns={COLUMNS}
+          columns={columns((row) => {
+            if (!row.read_at) markRead.mutate([row.id])
+          })}
           rows={query.data?.items}
           rowKey={(row) => row.id}
           loading={query.isPending}

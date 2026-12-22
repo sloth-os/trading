@@ -1,6 +1,6 @@
 /** Paper accounts: create, trading rules, deposit or withdraw, reset, close. */
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 
 import { useSelection } from '@/app/selection'
 import { formatMoney } from '@/lib/format'
@@ -185,6 +185,7 @@ export function AccountsPage() {
   const toast = useToast()
   const [dialog, setDialog] = useState<DialogState>(null)
   const selectAccount = useSelect()
+  const navigate = useNavigate()
   const worldById = new Map((worlds.data ?? []).map((world) => [world.id, world]))
 
   const select = (account: Account) => selectAccount(account.world_id, account.id)
@@ -196,10 +197,12 @@ export function AccountsPage() {
       sortValue: (row) => row.name,
       cell: (row) => (
         <span className="flex flex-wrap items-center gap-1.5">
-          <span className="font-medium">{row.name}</span>
+          <Link to={`/simulator/accounts/${row.id}`} className="rounded-sm font-medium text-accent-text hover:underline">
+            {row.name}
+          </Link>
           {row.id === selection.accountId ? <Badge tone="accent">Selected</Badge> : null}
           {row.status === 'closed' ? <Badge>Closed</Badge> : null}
-          {row.standstill ? (
+          {row.standstill && row.status === 'active' ? (
             <Badge tone="warning" title={row.standstill.message}>
               Stands still
             </Badge>
@@ -249,17 +252,18 @@ export function AccountsPage() {
           error={accounts.error ?? undefined}
           onRetry={() => void accounts.refetch()}
           rowLabel={(row) => row.name}
-          rowActions={(row) =>
-            row.status === 'closed'
-              ? []
-              : [
-                  { label: 'Use this account', onSelect: () => select(row), disabled: row.id === selection.accountId },
-                  { label: 'Settings and rules', onSelect: () => setDialog({ kind: 'settings', account: row }), disabled: row.standstill !== null },
-                  { label: 'Deposit or withdraw', onSelect: () => setDialog({ kind: 'cash', account: row }), disabled: row.competition_id !== null || row.standstill !== null },
-                  { label: 'Reset', tone: 'danger', onSelect: () => setDialog({ kind: 'reset', account: row }), disabled: row.competition_id !== null },
-                  { label: 'Close account', tone: 'danger', onSelect: () => setDialog({ kind: 'close', account: row }), disabled: row.competition_id !== null },
-                ]
-          }
+          rowActions={(row) => {
+            const history = { label: 'Orders and performance', onSelect: () => void navigate(`/simulator/accounts/${row.id}`) }
+            if (row.status === 'closed') return [history]
+            return [
+              { label: 'Use this account', onSelect: () => select(row), disabled: row.id === selection.accountId },
+              history,
+              { label: 'Settings and rules', onSelect: () => setDialog({ kind: 'settings', account: row }), disabled: row.standstill !== null },
+              { label: 'Deposit or withdraw', onSelect: () => setDialog({ kind: 'cash', account: row }), disabled: row.competition_id !== null || row.standstill !== null },
+              { label: 'Reset', tone: 'danger', onSelect: () => setDialog({ kind: 'reset', account: row }), disabled: row.competition_id !== null },
+              { label: 'Close account', tone: 'danger', onSelect: () => setDialog({ kind: 'close', account: row }), disabled: row.competition_id !== null },
+            ]
+          }}
           empty={
             <EmptyState
               title="No paper account yet"

@@ -1095,7 +1095,13 @@ class IdentityService:
             )
             session.add(notification)
             await session.flush()
-        data = {"id": notification.id, "kind": notification.kind, "title": notification.title}
+        data = {
+            "id": notification.id,
+            "kind": notification.kind,
+            "title": notification.title,
+            "ref_type": notification.ref_type,
+            "ref_id": notification.ref_id,
+        }
         self._bus.publish(Event(kind="notification", data=data, user_id=user_id))
         return notification
 

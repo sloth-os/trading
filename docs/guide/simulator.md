@@ -272,7 +272,9 @@ If you leave before the start, your account is removed and you can join again. I
 
 When the last session is over, or the end of a live competition has come, open orders are canceled, every account is valued at the
 closing prices and closed, and the standings are final. In a live competition this can take some minutes when prices are late. If the server was off,
-it is done at the next start with the prices of the session of the end. *Show closed* under *Accounts* lists your account afterwards.
+it is done at the next start with the prices of the session of the end. You get a notification that leads to
+the competition; *Your orders and performance* on its page opens everything your account did. The same page opens from *Accounts* with *Show closed*,
+for every closed account.
 
 ## What is not modelled
 

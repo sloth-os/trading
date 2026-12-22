@@ -113,9 +113,16 @@ describe('WorldClockControls', () => {
     worldServer(makeWorld({ status: 'finished', end: '2024-01-03' }))
     const finished = renderWithProviders(<WorldClockControls worldId={2} />)
     expect(await screen.findByText(/This world reached its end/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Step 1 day' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    // The end is no warning: the badge wears the check mark of something that is complete.
+    expect(screen.getByText('Finished')).toHaveClass('text-success')
     finished.unmount()
+
+    worldServer(makeWorld({ status: 'finished', end: '2024-01-03', owned: false, can_control: false, competition_id: 5 }))
+    const over = renderWithProviders(<WorldClockControls worldId={2} />)
+    expect(await screen.findByText(/The competition is over\./)).toBeInTheDocument()
+    expect(screen.queryByText('The organizer of the competition moves this clock.')).not.toBeInTheDocument()
+    over.unmount()
 
     worldServer(makeWorld({ owned: false, can_control: false }))
     renderWithProviders(<WorldClockControls worldId={2} />)

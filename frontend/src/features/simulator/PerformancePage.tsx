@@ -1,4 +1,4 @@
-/** Performance report of the selected account against the world's benchmark. */
+/** Performance report of an account against the world's benchmark; the page shows that of the selected one. */
 import { useMemo } from 'react'
 import { Link } from 'react-router'
 
@@ -32,30 +32,23 @@ export function drawdownSeries(report: Performance): SeriesPoint[] {
 
 const ratio = (value: number | null | undefined) => (value === null || value === undefined ? '—' : formatNumber(value, { decimals: 2 }))
 
-export function PerformancePage() {
-  const { accountId, account, world, isReplay, loading } = useSelection()
+export interface PerformanceReportProps {
+  accountId: number | null
+  name: string | undefined
+  worldName: string | undefined
+  /** Times are simulated (replay world). */
+  worldTime: boolean
+}
+
+export function PerformanceReport({ accountId, name, worldName, worldTime }: PerformanceReportProps) {
   const report = usePerformance(accountId)
   const detail = useAccountDetail(accountId).data
   const data = report.data
-  const currency = account?.currency ?? 'USD'
-  const series = useMemo(() => (data ? performanceSeries(data, account?.name ?? 'Account') : []), [data, account?.name])
+  const currency = detail?.currency ?? 'USD'
+  const closed = detail?.status === 'closed'
+  const series = useMemo(() => (data ? performanceSeries(data, name ?? 'Account') : []), [data, name])
   const drawdown = useMemo(() => (data ? drawdownSeries(data) : []), [data])
 
-  if (accountId === null && !loading) {
-    return (
-      <Card>
-        <EmptyState
-          title="No account selected"
-          description="The performance report describes one paper account. Create or select an account first."
-          action={
-            <Button asChild variant="primary">
-              <Link to="/simulator/accounts">Go to accounts</Link>
-            </Button>
-          }
-        />
-      </Card>
-    )
-  }
   if (report.error && !data) return <ErrorState error={report.error} title="Could not load the performance report" onRetry={() => void report.refetch()} />
 
   const pending = report.isPending
@@ -69,12 +62,12 @@ export function PerformancePage() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        {account ? (
+        {name ? (
           <>
-            <span className="font-medium text-fg">{account.name}</span> in {world?.name ?? 'its world'}
+            <span className="font-medium text-fg">{name}</span> in {worldName ?? 'its world'}
             {data?.start_ts ? (
               <>
-                , from <Time value={data.start_ts} format="date" world={isReplay} /> to <Time value={data.end_ts} format="date" world={isReplay} />
+                , from <Time value={data.start_ts} format="date" world={worldTime} /> to <Time value={data.end_ts} format="date" world={worldTime} />
               </>
             ) : null}
             . Returns are time-weighted: deposits and withdrawals do not count as performance.
@@ -82,10 +75,10 @@ export function PerformancePage() {
         ) : null}
       </p>
       <RefreshFailed queries={[report]} />
-      <StandstillNotice standstill={detail?.standstill} competitionId={detail?.competition_id} />
       {short ? (
         <Callout tone="info" title="Not enough history yet">
-          The report needs at least two end-of-day snapshots. {isReplay ? 'Step the world forward to build a track record.' : 'Figures appear after the next market close.'}
+          The report needs at least two end-of-day snapshots.{' '}
+          {closed ? 'The account was closed before there were two.' : worldTime ? 'Step the world forward to build a track record.' : 'Figures appear after the next market close.'}
         </Callout>
       ) : null}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -166,8 +159,34 @@ export function PerformancePage() {
             <p className="text-sm text-muted">{pending ? 'Loading…' : 'No benchmark data is available for this period.'}</p>
           )}
         </Card>
-        <HabitsCard accountId={accountId} currency={currency} worldTime={isReplay} />
+        <HabitsCard accountId={accountId} currency={currency} worldTime={worldTime} />
       </div>
+    </div>
+  )
+}
+
+export function PerformancePage() {
+  const { accountId, account, world, isReplay, loading } = useSelection()
+  const detail = useAccountDetail(accountId).data
+  if (accountId === null && !loading) {
+    return (
+      <Card>
+        <EmptyState
+          title="No account selected"
+          description="The performance report describes one paper account. Create or select an account first."
+          action={
+            <Button asChild variant="primary">
+              <Link to="/simulator/accounts">Go to accounts</Link>
+            </Button>
+          }
+        />
+      </Card>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      <StandstillNotice standstill={detail?.standstill} competitionId={detail?.competition_id} />
+      <PerformanceReport accountId={accountId} name={account?.name} worldName={world?.name} worldTime={isReplay} />
     </div>
   )
 }

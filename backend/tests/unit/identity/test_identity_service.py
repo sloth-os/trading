@@ -384,7 +384,13 @@ async def test_notifications_are_listed_marked_and_announced(identity: IdentityS
 
     event = alice_events.queue.get_nowait()
     assert (event.kind, event.user_id) == ("notification", alice.id)
-    assert event.data == {"id": first.id, "kind": "order", "title": "Order filled"}
+    assert event.data == {
+        "id": first.id,
+        "kind": "order",
+        "title": "Order filled",
+        "ref_type": "order",
+        "ref_id": "5",
+    }
     assert alice_events.queue.qsize() == 1 and bob_events.queue.qsize() == 1
 
     page, next_id = await identity.list_notifications(alice.id, limit=1)

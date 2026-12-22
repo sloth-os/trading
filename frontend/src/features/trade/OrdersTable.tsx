@@ -146,7 +146,7 @@ function eventText(data: Record<string, unknown>): string {
     .join(' · ')
 }
 
-function OrderDetailDrawer({ accountId, orderId, currency, worldTime, onClose, onReplace, onCancel }: { accountId: number; orderId: number; currency: string; worldTime: boolean; onClose: () => void; onReplace: (order: Order | OrderLeg) => void; onCancel: (order: Order | OrderLeg) => void }) {
+function OrderDetailDrawer({ accountId, orderId, currency, worldTime, readOnly, onClose, onReplace, onCancel }: { accountId: number; orderId: number; currency: string; worldTime: boolean; readOnly: boolean; onClose: () => void; onReplace: (order: Order | OrderLeg) => void; onCancel: (order: Order | OrderLeg) => void }) {
   const detail = useOrderDetail(accountId, orderId)
   const order = detail.data
   return (
@@ -158,7 +158,7 @@ function OrderDetailDrawer({ accountId, orderId, currency, worldTime, onClose, o
           <RefreshFailed queries={[detail]} />
           <div className="flex flex-wrap items-center gap-2">
             <OrderStatusBadge status={order.status} />
-            {isWorking(order) ? (
+            {isWorking(order) && !readOnly ? (
               <>
                 <Button size="sm" onClick={() => onReplace(order)}>
                   Replace
@@ -245,7 +245,7 @@ function OrderDetailDrawer({ accountId, orderId, currency, worldTime, onClose, o
                     </span>
                     <span className="flex items-center gap-1">
                       <OrderStatusBadge status={leg.status} />
-                      {leg.status === 'new' ? (
+                      {leg.status === 'new' && !readOnly ? (
                         <Button size="sm" variant="ghost" onClick={() => onReplace(leg)} aria-label={`Replace order ${leg.id}`}>
                           Replace
                         </Button>
@@ -271,12 +271,14 @@ export interface OrdersTableProps {
   worldTime?: boolean
   /** Dashboard variant: open orders only, fewer columns, no filter. */
   compact?: boolean
+  /** All orders with their history, without the actions of an account that trades. */
+  readOnly?: boolean
 }
 
 type StatusFilter = 'open' | 'closed' | 'all'
 
-export function OrdersTable({ accountId, currency = 'USD', worldTime = false, compact = false }: OrdersTableProps) {
-  const [status, setStatus] = useState<StatusFilter>('open')
+export function OrdersTable({ accountId, currency = 'USD', worldTime = false, compact = false, readOnly = false }: OrdersTableProps) {
+  const [status, setStatus] = useState<StatusFilter>(readOnly ? 'all' : 'open')
   const pager = useCursorPagination(compact ? 10 : 25)
   const orders = useOrders(accountId, { status: compact ? 'open' : status, cursor: pager.cursor, limit: pager.limit })
   const cancel = useCancelOrder(accountId)
@@ -363,9 +365,11 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
               { value: 'all', label: 'All' },
             ]}
           />
-          <Button size="sm" variant="danger-ghost" onClick={() => void cancelEverything()} disabled={!hasWorking} loading={cancelAll.isPending}>
-            Cancel all
-          </Button>
+          {readOnly ? null : (
+            <Button size="sm" variant="danger-ghost" onClick={() => void cancelEverything()} disabled={!hasWorking} loading={cancelAll.isPending}>
+              Cancel all
+            </Button>
+          )}
         </div>
       )}
       <DataTable
@@ -382,14 +386,14 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
         rowLabel={(row) => `order ${row.id}, ${row.side} ${row.symbol}`}
         rowActions={(row) => [
           { label: 'Details and timeline', onSelect: () => setDetailId(row.id) },
-          ...(isWorking(row) ? [{ label: 'Replace', onSelect: () => setReplacing(row), disabled: row.status === 'held' }, { label: 'Cancel order', tone: 'danger' as const, onSelect: () => void cancelOrder(row) }] : []),
+          ...(isWorking(row) && !readOnly ? [{ label: 'Replace', onSelect: () => setReplacing(row), disabled: row.status === 'held' }, { label: 'Cancel order', tone: 'danger' as const, onSelect: () => void cancelOrder(row) }] : []),
         ]}
         pagination={compact ? undefined : pager.bind(orders.data, orders.isFetching)}
         empty={
           <EmptyState
             compact
             title={compact || status === 'open' ? 'No working orders' : 'No orders yet'}
-            description={compact || status === 'open' ? 'Orders that wait for a fill appear here.' : 'Orders you place with the ticket appear here, including rejected ones.'}
+            description={readOnly ? undefined : compact || status === 'open' ? 'Orders that wait for a fill appear here.' : 'Orders you place with the ticket appear here, including rejected ones.'}
           />
         }
       />
@@ -399,6 +403,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
           orderId={detailId}
           currency={currency}
           worldTime={worldTime}
+          readOnly={readOnly}
           onClose={() => setDetailId(null)}
           onReplace={(order) => setReplacing(order)}
           onCancel={(order) => void cancelOrder(order)}

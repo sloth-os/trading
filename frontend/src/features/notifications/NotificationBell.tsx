@@ -1,13 +1,14 @@
 /** The header's bell: unread count, the latest notifications in a popover and a link to the full list. */
 import { Popover } from 'radix-ui'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 
 import { useEventStream } from '@/lib/hooks/useEventStream'
 import { announce } from '@/lib/mutations'
 import { BellIcon, Button, EmptyState, ErrorState, IconButton, SkeletonText, Time, useToast } from '@/ui'
 
 import { useMarkNotificationsRead, useNotifications, useUnreadNotifications } from './api'
+import { subjectPath } from './subject'
 
 export function unreadLabel(count: number, more: boolean): string {
   if (count === 0) return 'Notifications'
@@ -16,6 +17,7 @@ export function unreadLabel(count: number, more: boolean): string {
 
 export function NotificationBell() {
   const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
   const toast = useToast()
   const unread = useUnreadNotifications()
   const latest = useNotifications({ limit: 8 }, open)
@@ -25,7 +27,19 @@ export function NotificationBell() {
 
   // The stream invalidates the queries (see providers); the toast makes the arrival visible.
   useEventStream('notification', (event) => {
-    toast.info(event.title)
+    const path = subjectPath(event)
+    toast.toast({
+      title: event.title,
+      action: path
+        ? {
+            label: 'Open',
+            onClick: () => {
+              markRead.mutate([event.id])
+              void navigate(path)
+            },
+          }
+        : undefined,
+    })
   })
 
   return (
@@ -65,21 +79,37 @@ export function NotificationBell() {
               <EmptyState compact title="No notifications yet" description="Margin calls, forced liquidations and paused bots or agents will show up here." />
             ) : (
               <ul>
-                {latest.data.items.map((item) => (
-                  <li key={item.id} className="flex gap-2 border-b border-line px-3 py-2 last:border-b-0">
-                    <span aria-hidden="true" className={item.read_at ? 'mt-1.5 h-2 w-2 shrink-0' : 'mt-1.5 h-2 w-2 shrink-0 rounded-full bg-accent'} />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium break-words text-fg">
-                        {item.read_at ? null : <span className="sr-only">Unread: </span>}
-                        {item.title}
-                      </p>
-                      {item.body ? <p className="line-clamp-2 text-xs break-words text-muted">{item.body}</p> : null}
-                      <p className="mt-0.5 text-xs text-subtle">
-                        <Time value={item.created_at} format="relative" />
-                      </p>
-                    </div>
-                  </li>
-                ))}
+                {latest.data.items.map((item) => {
+                  const path = subjectPath(item)
+                  return (
+                    <li key={item.id} className="flex gap-2 border-b border-line px-3 py-2 last:border-b-0">
+                      <span aria-hidden="true" className={item.read_at ? 'mt-1.5 h-2 w-2 shrink-0' : 'mt-1.5 h-2 w-2 shrink-0 rounded-full bg-accent'} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium break-words text-fg">
+                          {item.read_at ? null : <span className="sr-only">Unread: </span>}
+                          {path ? (
+                            <Link
+                              to={path}
+                              onClick={() => {
+                                setOpen(false)
+                                if (!item.read_at) markRead.mutate([item.id])
+                              }}
+                              className="rounded-xs text-accent-text underline-offset-2 hover:underline"
+                            >
+                              {item.title}
+                            </Link>
+                          ) : (
+                            item.title
+                          )}
+                        </p>
+                        {item.body ? <p className="line-clamp-2 text-xs break-words text-muted">{item.body}</p> : null}
+                        <p className="mt-0.5 text-xs text-subtle">
+                          <Time value={item.created_at} format="relative" />
+                        </p>
+                      </div>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </div>

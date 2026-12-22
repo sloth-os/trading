@@ -20,10 +20,11 @@ export function AccountSummary({ accountId, dayChange, narrow = false, className
   const account = detail.data
   const loading = detail.isPending && accountId !== null
   const currency = account?.currency ?? 'USD'
+  const closed = account?.status === 'closed'
   if (detail.error && !account) return <ErrorState error={detail.error} title="Could not load the account" onRetry={() => void detail.refetch()} compact className={className} />
   return (
     <div className={className}>
-      <StandstillNotice standstill={account?.standstill} competitionId={account?.competition_id} className="mb-3" />
+      <StandstillNotice standstill={closed ? null : account?.standstill} competitionId={account?.competition_id} className="mb-3" />
       <div className={cn('grid grid-cols-2 gap-3', narrow ? '2xl:grid-cols-4' : 'lg:grid-cols-4')}>
         <StatTile
           label="Equity"
@@ -46,7 +47,11 @@ export function AccountSummary({ accountId, dayChange, narrow = false, className
           deltaLabel={dayChange ? 'since the previous close' : 'since inception'}
         />
         <StatTile label="Cash" loading={loading} value={formatMoney(account?.cash, { currency })} hint={account && !dec.isZero(account.reserved) ? `${formatMoney(account.reserved, { currency })} reserved for orders` : undefined} />
-        <StatTile label="Buying power" loading={loading} value={formatMoney(account?.buying_power, { currency })} hint={account ? (account.kind === 'margin' ? 'Margin account' : 'Cash account') : undefined} />
+        {closed ? (
+          <StatTile label="Return" value={<Change value={account.total_return} kind="percent" />} hint="On the money paid in" />
+        ) : (
+          <StatTile label="Buying power" loading={loading} value={formatMoney(account?.buying_power, { currency })} hint={account ? (account.kind === 'margin' ? 'Margin account' : 'Cash account') : undefined} />
+        )}
         <StatTile
           label="Unrealized P&L"
           loading={loading}
@@ -55,7 +60,7 @@ export function AccountSummary({ accountId, dayChange, narrow = false, className
         />
       </div>
       <RefreshFailed queries={[detail]} className="mt-3" />
-      {account?.margin_call ? (
+      {account?.margin_call && !closed ? (
         <Callout tone="danger" title="Margin call" className="mt-3">
           Equity is below the maintenance requirement of {formatMoney(account.maintenance_requirement, { currency })}. Only orders that reduce risk are accepted, and positions are liquidated if the deficit
           persists.

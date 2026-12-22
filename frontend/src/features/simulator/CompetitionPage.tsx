@@ -1,10 +1,10 @@
 /** One competition: what is played, its clock, the standings, and what a member or the organizer can do. */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
-import { useSelection } from '@/app/selection'
+import { isApiError } from '@/lib/api'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, ConfirmDialog, DropdownMenu, ErrorState, KeyValueList, MoreIcon, RefreshFailed, Skeleton, Time, useToast, type MenuItem } from '@/ui'
+import { Badge, Button, Callout, Card, ConfirmDialog, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, RefreshFailed, Skeleton, Time, useToast, type MenuItem } from '@/ui'
 
 import type { Competition } from '../trade/types'
 import { useWorld } from './api'
@@ -13,7 +13,7 @@ import { EditCompetitionDialog } from './CompetitionForms'
 import { CompetitionStandingsView } from './CompetitionStandings'
 import { competitionRules, CompetitionState, CompetitionWindow, fairness, joinState, MARKET_LABEL } from './competitionText'
 import { JoinCodeDialog } from './JoinCode'
-import { useSelect } from './useSelect'
+import { TradeButton } from './TradeButton'
 import { WorldClockControls } from './WorldClockControls'
 
 function Phase({ competition }: { competition: Competition }) {
@@ -36,30 +36,6 @@ function Phase({ competition }: { competition: Competition }) {
   if (competition.state === 'settling') return <Callout tone="info" title="The competition is over">Orders are no longer accepted. The final standings are being made.</Callout>
   if (competition.state === 'finished') return <Callout tone="success" title="The competition is over">The standings below are final.</Callout>
   return null
-}
-
-/** Selects the competition's account everywhere, then opens the trading page. */
-function TradeButton({ worldId, accountId }: { worldId: number; accountId: number }) {
-  const selection = useSelection()
-  const select = useSelect()
-  const navigate = useNavigate()
-  const [going, setGoing] = useState(false)
-  const ready = selection.worldId === worldId && selection.accountId === accountId
-  useEffect(() => {
-    if (going && ready) void navigate('/trade')
-  }, [going, ready, navigate])
-  return (
-    <Button
-      variant="primary"
-      loading={going}
-      onClick={() => {
-        setGoing(true)
-        select(worldId, accountId)
-      }}
-    >
-      Trade
-    </Button>
-  )
 }
 
 type DialogState = { kind: 'edit' | 'leave' | 'delete' | 'renew' } | { kind: 'code'; code: string } | null
@@ -98,7 +74,7 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-muted">
             <CompetitionState state={competition.state} />
             {competition.visibility === 'private' ? <Badge>Private</Badge> : null}
-            {competition.is_member ? <Badge tone="accent">{competition.withdrawn ? 'You have withdrawn' : 'You take part'}</Badge> : null}
+            {competition.is_member ? <Badge tone="accent">{competition.withdrawn ? 'You have withdrawn' : over ? 'You took part' : 'You take part'}</Badge> : null}
             <span>
               {MARKET_LABEL[competition.market]}, <CompetitionWindow competition={competition} />
             </span>
@@ -122,6 +98,11 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
             </Button>
           ) : null}
           {active && competition.account_id !== null ? <TradeButton worldId={competition.world_id} accountId={competition.account_id} /> : null}
+          {!active && competition.account_id !== null ? (
+            <Button asChild variant="primary">
+              <Link to={`/simulator/accounts/${competition.account_id}`}>Your orders and performance</Link>
+            </Button>
+          ) : null}
           {menu.length > 0 ? <DropdownMenu trigger={<Button leftIcon={<MoreIcon size={14} />}>Manage</Button>} items={menu} /> : null}
         </div>
       </div>
@@ -207,6 +188,9 @@ export function CompetitionPage() {
   const id = Number(competitionId)
   const query = useCompetition(id)
   if (query.isPending) return <Skeleton className="h-64 w-full" />
+  if (isApiError(query.error) && query.error.status === 404) {
+    return <EmptyState title="This competition does not exist" description="It may have been deleted, or it is private and you do not take part." action={<Button asChild><Link to="/simulator/competitions">Back to the competitions</Link></Button>} />
+  }
   if (!query.data) return <ErrorState title="Could not open the competition" error={query.error} onRetry={() => void query.refetch()} />
   return <Detail key={id} competition={query.data} refreshFailed={<RefreshFailed queries={[query]} />} />
 }

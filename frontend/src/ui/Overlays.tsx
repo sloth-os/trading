@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 
 import { errorMessage } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
+import { useCurrentInView } from '@/lib/hooks/useCurrentInView'
 
 import { Button, IconButton } from './Button'
 import { Callout } from './Display'
@@ -350,9 +351,11 @@ export interface TabsProps<V extends string = string> {
 /** Tabs with panels. Arrow keys move between tabs; each panel is labelled by its tab. */
 export function Tabs<V extends string = string>({ tabs, value, defaultValue, onValueChange, className, keepMounted = false, ...rest }: TabsProps<V>) {
   const fallback = useMemo(() => defaultValue ?? tabs[0]?.value, [defaultValue, tabs])
+  const list = useRef<HTMLDivElement>(null)
+  useCurrentInView(list, '[data-state=active]', value)
   return (
     <RTabs.Root value={value} defaultValue={value === undefined ? fallback : undefined} onValueChange={(next) => onValueChange?.(next as V)} className={cn('flex min-w-0 flex-col gap-4', className)}>
-      <RTabs.List aria-label={rest['aria-label']} className="flex gap-1 overflow-x-auto border-b border-line">
+      <RTabs.List ref={list} aria-label={rest['aria-label']} className="flex gap-1 overflow-x-auto border-b border-line">
         {tabs.map((tab) => (
           <RTabs.Trigger
             key={tab.value}

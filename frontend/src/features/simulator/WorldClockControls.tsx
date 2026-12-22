@@ -22,7 +22,7 @@ export const SPEED_OPTIONS = [
 const STATUS: Record<World['status'], { label: string; tone: Tone }> = {
   paused: { label: 'Paused', tone: 'neutral' },
   running: { label: 'Playing', tone: 'info' },
-  finished: { label: 'Finished', tone: 'warning' },
+  finished: { label: 'Finished', tone: 'success' },
 }
 
 export const MAX_STEPS = 260
@@ -68,7 +68,6 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
   const busy = clock.step.isPending || clock.play.isPending || clock.pause.isPending || clock.runTo.isPending
   const running = world.status === 'running'
   const finished = world.status === 'finished'
-  const locked = !world.can_control || finished
   const stepCount = Number.parseInt(steps, 10)
   const stepsValid = Number.isInteger(stepCount) && stepCount >= 1 && stepCount <= MAX_STEPS
   const today = world.last_session ?? world.now_ts.slice(0, 10)
@@ -99,16 +98,16 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
           </div>
         </div>
 
-        {world.can_control ? (
+        {finished ? null : world.can_control ? (
           <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
             <div className="flex items-end gap-1.5">
-              <Button onClick={() => (reset(), clock.step.mutate(1))} disabled={locked || running || busy} loading={clock.step.isPending && clock.step.variables === 1}>
+              <Button onClick={() => (reset(), clock.step.mutate(1))} disabled={running || busy} loading={clock.step.isPending && clock.step.variables === 1}>
                 Step 1 day
               </Button>
               <Field label="Days" hideLabel className="w-16">
-                <NumberInput value={steps} onValueChange={setSteps} maxDecimals={0} min="1" max={String(MAX_STEPS)} step="1" numeric disabled={locked || running} aria-label="Number of days to step" />
+                <NumberInput value={steps} onValueChange={setSteps} maxDecimals={0} min="1" max={String(MAX_STEPS)} step="1" numeric disabled={running} aria-label="Number of days to step" />
               </Field>
-              <Button onClick={() => (reset(), clock.step.mutate(stepCount))} disabled={locked || running || busy || !stepsValid} loading={clock.step.isPending && clock.step.variables !== 1}>
+              <Button onClick={() => (reset(), clock.step.mutate(stepCount))} disabled={running || busy || !stepsValid} loading={clock.step.isPending && clock.step.variables !== 1}>
                 Step {stepsValid ? stepCount : ''} days
               </Button>
             </div>
@@ -123,15 +122,14 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
                     if (running) clock.play.mutate(Number(next))
                   }}
                   options={SPEED_OPTIONS}
-                  disabled={locked}
                 />
               </Field>
               {running ? (
-                <Button variant="primary" leftIcon={<PauseIcon size={14} />} onClick={() => (reset(), clock.pause.mutate())} loading={clock.pause.isPending} disabled={!world.can_control}>
+                <Button variant="primary" leftIcon={<PauseIcon size={14} />} onClick={() => (reset(), clock.pause.mutate())} loading={clock.pause.isPending}>
                   Pause
                 </Button>
               ) : (
-                <Button variant="primary" leftIcon={<PlayIcon size={14} />} onClick={() => (reset(), clock.play.mutate(Number(selectedSpeed)))} loading={clock.play.isPending} disabled={locked || busy}>
+                <Button variant="primary" leftIcon={<PlayIcon size={14} />} onClick={() => (reset(), clock.play.mutate(Number(selectedSpeed)))} loading={clock.play.isPending} disabled={busy}>
                   Play
                 </Button>
               )}
@@ -139,9 +137,9 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
 
             <div className="flex items-end gap-1.5">
               <Field label="Run to date" hideLabel className="w-36">
-                <DateInput aria-label="Run to date" value={target} onValueChange={setTarget} min={today} max={world.end ?? undefined} disabled={locked || running} />
+                <DateInput aria-label="Run to date" value={target} onValueChange={setTarget} min={today} max={world.end ?? undefined} disabled={running} />
               </Field>
-              <Button onClick={() => (reset(), clock.runTo.mutate(target))} disabled={locked || running || busy || !targetValid} loading={clock.runTo.isPending}>
+              <Button onClick={() => (reset(), clock.runTo.mutate(target))} disabled={running || busy || !targetValid} loading={clock.runTo.isPending}>
                 Run to date
               </Button>
             </div>

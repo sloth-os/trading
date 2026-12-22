@@ -233,7 +233,7 @@ reconnection needs no replay.
 | `job` | `{job_id, kind, status, progress, ref_type, ref_id}` | the job owner |
 | `agent_run` | `{agent_id, run_id, status, step}` | the agent owner |
 | `proposal` | `{proposal_id, status}` | the proposal owner |
-| `notification` | `{id, kind, title}` | the addressed user |
+| `notification` | `{id, kind, title, ref_type, ref_id}` | the addressed user |
 | `market_mode` | `{data_mode}` | everybody; the kind of the prices has changed, so every price and valuation is outdated |
 
 A comment line is sent every 15 seconds as a heartbeat. Each user may hold at most 5 concurrent streams.
