@@ -91,7 +91,10 @@ because one response carries bars, splits and dividends that the service asks fo
 **Pacing.** Conservative defaults per host group (for example one request per two seconds for Nasdaq, three for
 each Tencent host), priorities `interactive > polling > backfill` (backfill only takes a token from a
 bucket that is at least half full), a global concurrency cap, jitter on periodic work, and `Retry-After` always
-wins. Circuits: open on rate limiting with exponential cool-down, six hours on a block, half-open probes after
+wins. A request takes its token only when it can go out, so requests that queue behind a slow answer do not leave as
+a burst, and after three requests that overtook one of a lower priority the oldest of those goes first. First-use
+lookups and searches go to the real sources one at a time; at most 200 may wait, further ones are answered with
+503 `lookup_busy`. Circuits: open on rate limiting with exponential cool-down, six hours on a block, half-open probes after
 ordinary failures.
 
 **Caching and refresh.**
@@ -108,6 +111,10 @@ ordinary failures.
 A symbol becomes hot or warm through `watch(symbols, tier, ttl)`; interest expires unless renewed, so abandoned
 symbols stop costing upstream requests. The number of hot symbols is capped (`SQ_MARKET_MAX_HOT_SYMBOLS`).
 
+"No data" is remembered per question (source, capability, symbol and query, day or range), so an empty answer to one
+caller never hides data from another. Daily history is not asked for before 1980, and a series that has already been
+extended once is extended to all there is, so ever earlier start dates cost one more download at most.
+
 ## 5. Data hygiene
 
 * Validation before anything is stored: positive prices, `high ≥ max(open, close)`, `low ≤ min(open, close)`, no
@@ -118,6 +125,8 @@ symbols stop costing upstream requests. The number of hot symbols is capped (`SQ
   trigger prices accordingly.
   The ex-date comes from the split history when it explains the ratio; otherwise it is the first session after the
   stored series, and the same split reported later under its true date is not recorded a second time.
+  History that a source rewrites for a split of the running session, or up to seven days ahead of an announced one,
+  is recorded under the reported ex-date.
 * **Raw basis.** As-traded bars are divided by the ratios of all later effective splits before they are stored. They
   are refused while no source has delivered the split history, or when it was read before the close of their last
   session: the first bar after an unnoticed split would look like a crash. Dividend-adjusted series are never used
@@ -130,8 +139,10 @@ symbols stop costing upstream requests. The number of hot symbols is capped (`SQ
   ratio are snapped to it.
 * A source that delivered the whole split or dividend history of an instrument is asked for the last thirty days
   afterwards (`Instrument.meta`: `split_history`, `dividend_history`).
-* A quote replaces the cached one only when it is newer; `prev_close` comes from our own bars when a source's
-  value is unreliable outside regular hours.
+* A quote replaces the cached one only when it is newer; `prev_close` comes from our own bar of the previous session
+  when a source does not give it, and stays empty when that bar is not stored.
+* In `hybrid` mode a generated quote is never served for a symbol that has real bars or had a real quote: the two are
+  on different price levels, and orders would fill at the wrong one.
 
 ## 6. Synthetic market
 
