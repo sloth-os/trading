@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import math
 import multiprocessing
+import threading
 import time
 from concurrent.futures import Future
 from datetime import UTC, date, datetime
@@ -33,7 +34,7 @@ from app.quant import (
 from app.quant.compiler import require_spec
 from app.workbench import workers
 from app.workbench.backtests import describe_remote_error, resolve_run_spec
-from app.workbench.common import InvalidStrategy, check_spec, json_safe, reconcile_with_job
+from app.workbench.common import InvalidStrategy, check_spec, check_spec_in_thread, json_safe, reconcile_with_job
 from app.workbench.data import RunData, check_window, history_start, load_run_data
 from app.workbench.optimizations import _with_params
 from app.workbench.strategies import normalize_tags
@@ -337,3 +338,15 @@ async def test_a_cancelled_search_ends_at_once_and_leaves_no_worker_behind() -> 
     for worker in set(multiprocessing.active_children()) - before:
         worker.join(5)
         assert not worker.is_alive()
+
+
+async def test_strategies_are_checked_outside_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+
+    def recorded(*args: Any, **kwargs: Any) -> list[Issue]:
+        seen.append(threading.get_ident())
+        return []
+
+    monkeypatch.setattr("app.workbench.common.validate_spec", recorded)
+    await check_spec_in_thread(TREND)
+    assert seen and threading.get_ident() not in seen

@@ -208,7 +208,8 @@ for each bar date t:
 * **Mixed calendars** (exchange-traded and 24×7 instruments in one universe): on a weekend or exchange holiday only
   the 24×7 instruments have a bar. Orders of the others wait for their next session (a `day` order does not expire
   on such a bar), and a rebalance is postponed to the next bar on which every market is open: a holding is never
-  sold because its market is closed. Holding periods count the symbol’s own bars.
+  sold because its market is closed. A holding whose own bar is missing on a rebalance date (a halt) keeps its place
+  until the next one, and the others share the rest of the equity. Holding periods count the symbol’s own bars.
 * **Inside a bar** market orders fill first, at the open; stop, limit and bracket levels are reached afterwards.
   An exit decided at the close of *t* is therefore filled at the open of *t+1* even when that bar later touches the
   position’s take-profit.

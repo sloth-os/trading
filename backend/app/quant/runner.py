@@ -570,13 +570,23 @@ class StrategyRunner:
 
         # (symbol, held quantity, closing price, target value − current value)
         gaps: list[tuple[str, float, float, float]] = []
+        kept = {
+            symbol: position.qty * float(prepared.data[symbol].mark[index])
+            for symbol, position in portfolio.positions.items()
+            if symbol in prepared.data and position.qty > 0 and not prepared.data[symbol].has_bar[index]
+        }
+        if kept:  # the others share what is left of the invested part
+            targets = sum(weight for symbol, weight in weights.items() if symbol not in kept)
+            room = max(0.0, 1.0 - rebalance.cash_buffer - sum(kept.values()) / equity)
+            if targets > room:
+                weights = {symbol: weight * room / targets for symbol, weight in weights.items()}
         for symbol in prepared.traded:
             mark = float(prepared.data[symbol].mark[index])
             position = portfolio.positions.get(symbol)
             held = position.qty if position is not None else 0.0
             if held < 0:
                 decision.notes.append(f"{symbol}: short position left alone (rebalance mode is long-only)")
-            elif held > 0 and not prepared.data[symbol].has_bar[index]:
+            elif symbol in kept:
                 decision.notes.append(f"{symbol}: no bar on this date, the position is left for the next rebalance")
             elif math.isfinite(mark) and mark > 0:
                 gaps.append((symbol, held, mark, equity * weights.get(symbol, 0.0) - held * mark))

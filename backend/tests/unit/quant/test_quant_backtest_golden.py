@@ -383,3 +383,24 @@ def test_financing_is_charged_for_the_nights_a_position_is_held():
     shares = result.fills[0].qty
     nights = [100.0, 100.0, 100.0, 103.0]
     assert result.metrics.financing == pytest.approx(-sum(shares * close * 0.001 for close in nights), abs=0.03)
+
+
+@pytest.mark.parametrize("kind", ["cash", "margin"])
+@pytest.mark.parametrize("weighting", ["equal", "score"])
+def test_a_holding_without_a_bar_on_the_rebalance_date_is_left_alone(kind, weighting):
+    # BBB is halted on day 4 (the exchange is open: AAA trades), which is a rebalance date. AAA does not get
+    # the weight of BBB either: on a margin account that would leave the account invested by 150 %.
+    bars = {"AAA": flat("AAA", [100.0] * 13), "BBB": flat("BBB", [50.0] * 12, skip=[4])}
+    spec = {
+        "name": "pair",
+        "mode": "rebalance",
+        "universe": ["AAA", "BBB"],
+        "rebalance": {
+            "schedule": "every_n_bars",
+            "every_n_bars": 4,
+            "weighting": weighting,
+            "rank_by": "close * 0 + 1",
+        },
+    }
+    result = run_backtest(spec, config(account_kind=kind), bars)
+    assert [(o.symbol, o.side) for o in result.orders] == [("AAA", "buy"), ("BBB", "buy")]
