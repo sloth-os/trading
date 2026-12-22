@@ -1,4 +1,5 @@
-// Accounts and access: registration, sign-in, lockout, settings, API tokens, invitation-only mode, deletion.
+// Accounts and access: registration, sign-in, lockout, settings, API tokens, password reset, invitation-only mode,
+// deletion.
 
 import { check, checkEqual, PASSWORD, until } from '../harness.mjs'
 
@@ -6,6 +7,7 @@ import { check, checkEqual, PASSWORD, until } from '../harness.mjs'
 export const env = { SQ_LOGIN_MAX_FAILURES: '3' }
 
 const NEW_PASSWORD = 'staple-battery-horse'
+const PASSWORD_AFTER_RESET = 'horse-staple-battery'
 
 async function openSettings(actor, section) {
   await actor.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click()
@@ -273,6 +275,89 @@ export async function run(h) {
     await page.getByText('Token revoked').first().waitFor()
     await page.getByText('No API tokens yet').waitFor()
     checkEqual((await ben.api('GET', '/accounts', undefined, { token: tokenSecret })).status, 401, 'GET /accounts with the revoked token')
+  })
+
+  let temporaryPassword = ''
+  await h.step('the administrator resets a forgotten password: the old sessions and tokens end', async () => {
+    const token = await ben.call('POST', '/auth/tokens', { name: 'forgotten script', scopes: ['read'] })
+    checkEqual((await ben.api('GET', '/accounts', undefined, { token: token.token })).status, 200, 'GET /accounts with the token before the reset')
+    await ben.goto('/')
+    await ben.page.getByRole('heading', { name: 'Dashboard' }).waitFor()
+
+    const page = admin.page
+    await admin.goto('/admin/users')
+    const row = page.getByRole('table', { name: 'Users' }).locator('tbody tr').filter({ hasText: 'ben@example.org' })
+    await row.getByRole('button', { name: /^Actions/ }).click()
+    await page.getByRole('menuitem', { name: 'Reset password' }).click()
+    const question = page.getByRole('alertdialog')
+    await question.getByText('Reset the password of ben?').waitFor()
+    await admin.shot('reset-password-question')
+    await question.getByRole('button', { name: 'Reset password' }).click()
+    const dialog = page.getByRole('dialog')
+    temporaryPassword = await dialog.getByLabel('Temporary password').inputValue()
+    check(/^[a-z2-9]{5}(-[a-z2-9]{5}){3}$/.test(temporaryPassword), `the temporary password has an unexpected form (${temporaryPassword.length} characters)`)
+    await dialog.getByRole('button', { name: 'Copy password' }).waitFor()
+    await dialog.getByText(/^Valid until/).waitFor()
+    await dialog.getByText('and 1 API token.').waitFor()
+    await admin.shot('reset-password-done')
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await row.getByText('Temporary password until').waitFor()
+    checkEqual((await page.content()).includes(temporaryPassword), false, 'the temporary password on the page after closing the dialog')
+    const recorded = await admin.get('/admin/audit', { action: 'admin.password_reset' })
+    checkEqual(recorded.items.length, 1, 'audit entries of the reset')
+    check(!JSON.stringify(recorded).includes(temporaryPassword), 'the audit log contains the temporary password')
+
+    // Ben's open page notices without being touched: the server ended its event stream.
+    await ben.page.getByRole('form', { name: 'Sign in' }).waitFor()
+    checkEqual((await ben.api('GET', '/auth/me')).status, 401, 'GET /auth/me with the session from before the reset')
+    checkEqual((await ben.api('GET', '/accounts', undefined, { token: token.token })).status, 401, 'GET /accounts with the token after the reset')
+    const own = await admin.api('POST', `/admin/users/${(await admin.get('/auth/me')).user.id}/reset-password`)
+    checkEqual(own.status, 409, 'an administrator resetting their own password')
+  })
+
+  await h.step('the temporary password opens nothing but the page that replaces it', async () => {
+    const page = ben.page
+    await page.getByText('Forgot your password? Ask the administrator of this server for a temporary one.').waitFor()
+    await ben.expectingStatus(401, '/auth/login', async () => {
+      await ben.submitSignIn('ben', NEW_PASSWORD)
+      await page.getByText('The user name or password is not correct.').waitFor()
+    })
+    await ben.submitSignIn('ben', temporaryPassword)
+    const form = page.getByRole('form', { name: 'Choose a new password' })
+    await form.waitFor()
+    ben.csrf = null
+    for (const path of ['/accounts', '/stream', '/auth/sessions']) {
+      const refused = await ben.api('GET', path)
+      checkEqual(refused.status, 403, `GET ${path} with a temporary password`)
+      checkEqual(refused.body.error.code, 'password_change_required', `error code of GET ${path} with a temporary password`)
+    }
+    await ben.goto('/settings/profile')
+    await form.waitFor()
+    checkEqual(new URL(page.url()).pathname, '/new-password', 'where another page leads')
+    checkEqual(await page.getByRole('navigation', { name: 'Main' }).count(), 0, 'navigation on the page for the new password')
+
+    const fill = async (password) => {
+      await form.getByLabel('Temporary password').fill(temporaryPassword)
+      await form.locator('input[name=new_password]').fill(password)
+      await form.getByLabel('Repeat new password').fill(password)
+      await form.getByRole('button', { name: 'Save new password' }).click()
+    }
+    await fill(temporaryPassword)
+    await form.getByText('Choose a password that differs from the temporary one.').waitFor()
+    await ben.shot('choose-new-password')
+    await fill(PASSWORD_AFTER_RESET)
+    await page.getByRole('heading', { name: 'Dashboard' }).waitFor()
+    await ben.shot('after-password-reset')
+    ben.csrf = null
+    checkEqual((await ben.list('/accounts')).map((account) => account.name).join(), 'Token target', 'accounts after the reset')
+    for (const password of [NEW_PASSWORD, temporaryPassword]) {
+      const refused = await other.api('POST', '/auth/login', { username: 'ben', password })
+      checkEqual(refused.status, 401, 'sign-in with an earlier password')
+      checkEqual(refused.body.error.code, 'invalid_credentials', 'error code for an earlier password')
+    }
+    await ben.signOut()
+    await ben.submitSignIn('ben', PASSWORD_AFTER_RESET)
+    await page.getByRole('navigation', { name: 'Main' }).waitFor()
   })
 
   let inviteCode = ''
