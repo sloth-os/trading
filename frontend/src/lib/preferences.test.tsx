@@ -13,10 +13,11 @@ afterEach(() => {
 })
 
 function Probe() {
-  const { theme, colorConvention } = usePreferences()
+  const { theme, colorConvention, orderRemarks } = usePreferences()
   return (
     <p>
       {theme}, {colorConvention}
+      {orderRemarks ? '' : ', no remarks'}
     </p>
   )
 }
@@ -52,4 +53,12 @@ it('also when the next user signs in on the same page, without a reload', async 
   rerender(page(null))
   rerender(page(makeUser({ id: 2, settings: {} })))
   expect(await screen.findByText('system, green_up')).toBeInTheDocument()
+})
+
+it('shows remarks in the ticket unless the profile says otherwise', async () => {
+  const first = render(signedInAs({}, 3))
+  expect(await screen.findByText('system, green_up')).toBeInTheDocument()
+  first.unmount()
+  render(signedInAs({ order_remarks: false }, 3))
+  expect(await screen.findByText('system, green_up, no remarks')).toBeInTheDocument()
 })

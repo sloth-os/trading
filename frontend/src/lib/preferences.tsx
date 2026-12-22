@@ -1,6 +1,6 @@
 /**
- * Appearance and locale preferences: theme, the up / down colour convention and the display time zone.
- * They live in the user's profile; a copy in local storage keeps the sign-in page and the first paint in the
+ * Preferences of the user: theme, the up / down colour convention, the display time zone, and whether the order
+ * ticket shows remarks. They live in the user's profile; a copy of the appearance in local storage keeps the sign-in page and the first paint in the
  * chosen theme. The provider stamps `data-theme` and `data-updown` on <html>, which is what the tokens read.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -22,9 +22,12 @@ export interface PreferencesValue {
   timeZone: string
   /** The stored preference; null follows the browser. */
   timeZonePreference: string | null
+  /** Whether the preview of an order may state facts about the account that bear on it. */
+  orderRemarks: boolean
   setTheme: (theme: ThemeChoice) => Promise<void>
   setColorConvention: (convention: ColorConvention) => Promise<void>
   setTimeZone: (zone: string | null) => Promise<void>
+  setOrderRemarks: (shown: boolean) => Promise<void>
 }
 
 interface StoredPrefs {
@@ -135,11 +138,15 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       colorConvention: stored.color_convention,
       timeZone: resolveTimeZone(stored.timezone),
       timeZonePreference: stored.timezone,
+      orderRemarks: serverPrefs?.order_remarks ?? true,
       setTheme: (theme) => save({ theme }),
       setColorConvention: (color_convention) => save({ color_convention }),
       setTimeZone: (timezone) => save({ timezone }),
+      setOrderRemarks: async (shown) => {
+        await updateProfile({ settings: { order_remarks: shown } })
+      },
     }),
-    [stored, resolvedTheme, save],
+    [stored, resolvedTheme, serverPrefs?.order_remarks, save, updateProfile],
   )
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>
@@ -151,9 +158,11 @@ const FALLBACK: PreferencesValue = {
   colorConvention: 'green_up',
   timeZone: resolveTimeZone(null),
   timeZonePreference: null,
+  orderRemarks: true,
   setTheme: async () => {},
   setColorConvention: async () => {},
   setTimeZone: async () => {},
+  setOrderRemarks: async () => {},
 }
 
 /** Preferences in effect. Outside a provider (isolated component tests) the defaults apply. */

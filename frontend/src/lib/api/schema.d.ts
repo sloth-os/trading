@@ -5020,8 +5020,6 @@ export interface components {
             round_trips: number;
             /** Sessions */
             sessions: number;
-            /** Symbol */
-            symbol: null;
         };
         /**
          * MarketSourceOut

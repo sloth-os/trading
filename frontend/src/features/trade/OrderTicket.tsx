@@ -7,13 +7,16 @@ import { useQuery } from '@tanstack/react-query'
 import { useId, useMemo, useState, type FormEvent } from 'react'
 
 import { isApiError, type ApiError } from '@/lib/api'
-import { formatMoney, formatPrice, formatQty } from '@/lib/format'
+import { dec, formatMoney, formatPrice, formatQty, tryDecimal } from '@/lib/format'
 import { useDebounce } from '@/lib/hooks'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Card, Change, Checkbox, Field, Input, KeyValueList, NumberInput, SegmentedControl, Select, Spinner, Switch, SymbolInput, useToast, type KeyValueItem } from '@/ui'
 
 import { useQuote } from '../markets/api'
+import { useCompetition } from '../simulator/competitionApi'
+import { positionRule } from '../simulator/competitionText'
 import { previewOrder, tradeKeys, useSubmitOrder } from './api'
+import { RemarkNote, useRemark } from './remarks'
 import {
   allowsImmediate,
   allowsNotional,
@@ -37,6 +40,8 @@ export interface OrderTicketProps {
   accountId: number | null
   worldId: number | null
   currency?: string
+  /** The competition the account belongs to: its rules for orders are named in the ticket. */
+  competitionId?: number | null
   /** The symbol to trade; the ticket follows it when it changes. */
   symbol?: string
   onSymbolChange?: (symbol: string) => void
@@ -57,6 +62,7 @@ const TYPE_OPTIONS = (Object.keys(ORDER_TYPE_LABELS) as OrderType[]).map((value)
 function Rejection({ code, message, details, currency }: { code: string; message?: string; details: Record<string, unknown>; currency: string }) {
   const required = typeof details.required === 'string' ? details.required : null
   const available = typeof details.available === 'string' ? details.available : null
+  const largest = typeof details.max_qty === 'string' ? tryDecimal(details.max_qty) : null
   return (
     <Callout tone="danger" title={`Order rejected: ${humanizeCode(code).toLowerCase()}`}>
       <p>{message ?? REJECT_HINTS[code] ?? 'The simulator refused this order.'}</p>
@@ -65,6 +71,7 @@ function Rejection({ code, message, details, currency }: { code: string; message
           Needed {formatMoney(required, { currency })}, available {formatMoney(available, { currency })}.
         </p>
       ) : null}
+      {code === 'competition_position_too_large' && largest !== null ? <p className="tnum mt-1">{dec.sign(largest) > 0 ? `The largest quantity you can order now is ${formatQty(largest)}.` : 'Nothing more can be ordered in this direction now.'}</p> : null}
       <p className="mt-1 text-xs text-muted">
         Code: <code>{code}</code>
       </p>
@@ -73,6 +80,7 @@ function Rejection({ code, message, details, currency }: { code: string; message
 }
 
 function PreviewPanel({ preview, currency }: { preview: OrderPreview; currency: string }) {
+  const limit = preview.position_limit
   const items: KeyValueItem[] = [
     { label: 'Estimated price', value: <span className="tnum">{formatPrice(preview.est_price, { currency })}</span> },
     { label: 'Estimated quantity', value: <span className="tnum">{formatQty(preview.est_qty)}</span> },
@@ -89,6 +97,15 @@ function PreviewPanel({ preview, currency }: { preview: OrderPreview; currency: 
       ),
     },
     { label: 'Executes', value: EXECUTES[preview.executes] ?? preview.executes },
+    ...(limit
+      ? [
+          {
+            label: 'Largest quantity allowed',
+            value: <span className="tnum">{formatQty(limit.max_qty)}</span>,
+            hint: `Rule of the competition: ${positionRule(limit.max_position_pct).toLowerCase()}, now ${formatMoney(limit.max_value, { currency })}.`,
+          },
+        ]
+      : []),
   ]
   return (
     <section aria-label="Order preview" className="flex flex-col gap-2 rounded-md border border-line bg-surface-2 p-3">
@@ -104,7 +121,25 @@ function PreviewPanel({ preview, currency }: { preview: OrderPreview; currency: 
   )
 }
 
-export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSymbolChange, positions, className }: OrderTicketProps) {
+/** What the rules of the competition say about every order, before there is one to preview. */
+function CompetitionRules({ competitionId, currency }: { competitionId: number; currency: string }) {
+  const rules = useCompetition(competitionId).data?.rules
+  if (!rules || (rules.max_position_pct === null && rules.min_price === null)) return null
+  return (
+    <p className="text-xs text-muted">
+      Rules of the competition:{' '}
+      {[
+        rules.max_position_pct === null ? null : positionRule(rules.max_position_pct).toLowerCase(),
+        rules.min_price === null ? null : `no purchase or short sale below ${formatPrice(rules.min_price, { currency })}`,
+      ]
+        .filter(Boolean)
+        .join('; ')}
+      .
+    </p>
+  )
+}
+
+export function OrderTicket({ accountId, worldId, currency = 'USD', competitionId = null, symbol, onSymbolChange, positions, className }: OrderTicketProps) {
   const [state, setState] = useState<TicketState>({ ...EMPTY_TICKET, symbol: symbol ?? '' })
   const [touched, setTouched] = useState<Partial<Record<TicketField, boolean>>>({})
   const [showAll, setShowAll] = useState(false)
@@ -152,6 +187,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
   const previewData = previewCurrent ? preview.data : undefined
   const previewError = previewCurrent && preview.error ? preview.error : null
   const previewing = requestKey !== '' && (!previewCurrent || preview.isFetching)
+  const remark = useRemark(accountId, previewData?.remarks)
   const canSubmit = accountId !== null && valid && previewData?.accepted === true && !previewing
 
   const onSubmit = (event: FormEvent) => {
@@ -163,6 +199,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
       setState((current) => ({ ...current, qty: '', notional: '', note: '' }))
       setTouched({})
       setShowAll(false)
+      remark.nextOrder()
     }
     announce(submit.mutateAsync(request, { onSuccess: clear, onError: (error) => isApiError(error) && setRefused({ accountId, error }) }), {
       onSuccess: ({ order, repeated }) => {
@@ -218,6 +255,8 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
               ) : null}
             </p>
           ) : null}
+
+          {competitionId !== null ? <CompetitionRules competitionId={competitionId} currency={currency} /> : null}
 
           <Field label="Side">
             <SegmentedControl
@@ -352,6 +391,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', symbol, onSy
               </p>
             ) : null}
             {previewData ? <PreviewPanel preview={previewData} currency={currency} /> : null}
+            {remark.shown ? <RemarkNote remark={remark.shown} currency={currency} /> : null}
             {previewError ? (
               isApiError(previewError) ? (
                 <Rejection code={previewError.code} message={previewError.message} details={previewError.details} currency={currency} />

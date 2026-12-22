@@ -169,5 +169,7 @@ export const REJECT_HINTS: Record<string, string> = {
   competition_not_started: 'The competition has not started yet. Orders are accepted from its start.',
   competition_ended: 'The competition is over, or you have left it. Its accounts no longer trade.',
   competition_symbol_not_allowed: 'This competition is played with other instruments. Its page lists the allowed symbols.',
+  competition_position_too_large: 'With this order, and the ones that still wait, the position would be larger than the rules of the competition allow. An order that only reduces a position is always possible.',
+  competition_price_too_low: 'The price is below the lowest one at which the rules of the competition let you buy or sell short. A position you hold can still be sold.',
   competition_automation_not_allowed: 'The rules of this competition do not allow orders from bots or AI agents.',
 }

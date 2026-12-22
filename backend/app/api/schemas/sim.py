@@ -437,7 +437,6 @@ class ManyRoundTripsRemarkOut(ApiModel):
     """The account has completed many round trips lately, whatever the symbol of this order."""
 
     kind: Literal["many_round_trips"]
-    symbol: None
     sessions: int
     round_trips: int
     #: There were more executions than are looked at: the figures are lower bounds.

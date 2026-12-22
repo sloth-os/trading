@@ -5913,15 +5913,10 @@
           "sessions": {
             "title": "Sessions",
             "type": "integer"
-          },
-          "symbol": {
-            "title": "Symbol",
-            "type": "null"
           }
         },
         "required": [
           "kind",
-          "symbol",
           "sessions",
           "round_trips",
           "at_least",

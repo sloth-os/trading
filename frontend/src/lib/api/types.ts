@@ -44,6 +44,8 @@ export interface Preferences {
   color_convention?: 'green_up' | 'red_up'
   /** IANA zone, or null to follow the browser. */
   timezone?: string | null
+  /** Remarks in the preview of an order. On unless it is false. */
+  order_remarks?: boolean
 }
 
 /** The API's pagination envelope: newest first, `next_cursor` is null on the last page. */

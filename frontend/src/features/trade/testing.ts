@@ -108,6 +108,8 @@ export function makePreview(overrides: Partial<OrderPreview> = {}): OrderPreview
     buying_power_after: '98069.77',
     executes: 'next_quote',
     warnings: [],
+    position_limit: null,
+    remarks: [],
     ...overrides,
   }
 }
@@ -128,7 +130,7 @@ export function makeCompetition(overrides: Partial<Competition> = {}): Competiti
     market: 'generated',
     visibility: 'private',
     state: 'running',
-    rules: { account_kind: 'cash', starting_cash: '100000.00', settings: {}, symbols: null, allow_bots: true, allow_agents: true, late_join: false },
+    rules: { account_kind: 'cash', starting_cash: '100000.00', settings: {}, symbols: null, allow_bots: true, allow_agents: true, late_join: false, max_position_pct: null, min_price: null, min_trades: 0, rank_by: 'return' },
     world_id: 2,
     now_ts: '2024-01-03T21:00:00Z',
     start_at: null,

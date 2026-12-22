@@ -69,6 +69,10 @@ export function useCompetitionMutations() {
     mutationFn: (competitionId: number): Promise<Competition> => unwrap(api.POST('/api/v1/competitions/{competition_id}/join', path(competitionId))),
     onSuccess,
   })
+  const findWithCode = useMutation({
+    mutationFn: (code: string): Promise<Competition> => unwrap(api.POST('/api/v1/competitions/find', { body: { code } })),
+    gcTime: 0,
+  })
   const joinWithCode = useMutation({
     mutationFn: (code: string): Promise<Competition> => unwrap(api.POST('/api/v1/competitions/join', { body: { code } })),
     onSuccess,
@@ -86,5 +90,5 @@ export function useCompetitionMutations() {
     mutationFn: (competitionId: number) => unwrap(api.POST('/api/v1/competitions/{competition_id}/join-code', path(competitionId))),
     gcTime: 0,
   })
-  return { create, update, join, joinWithCode, leave, remove, renewCode }
+  return { create, update, join, findWithCode, joinWithCode, leave, remove, renewCode }
 }

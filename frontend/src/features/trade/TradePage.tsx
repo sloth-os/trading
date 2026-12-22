@@ -47,7 +47,7 @@ export function TradePage() {
         <div className="flex flex-col gap-4">
           <AccountSummary accountId={accountId} />
           <div className="grid items-start gap-4 xl:grid-cols-[20rem_minmax(0,1fr)] 2xl:grid-cols-[22rem_minmax(0,1fr)]">
-            <OrderTicket accountId={accountId} worldId={worldId} currency={currency} symbol={symbol} onSymbolChange={(next) => setParam('symbol', next)} positions={positions.data} />
+            <OrderTicket accountId={accountId} worldId={worldId} currency={currency} competitionId={account?.competition_id ?? null} symbol={symbol} onSymbolChange={(next) => setParam('symbol', next)} positions={positions.data} />
             {/* Keyed by account: pages, filters and an open order belong to the account they were chosen in. */}
             <Card key={accountId} flush className="min-w-0">
               <Tabs

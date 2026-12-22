@@ -65,13 +65,14 @@ export function normalizeMe(raw: unknown): Me | null {
   return { user, csrf_token: typeof raw.csrf_token === 'string' ? raw.csrf_token : '' }
 }
 
-/** The appearance preferences stored in the profile's free-form `settings`. */
+/** The preferences stored in the profile's free-form `settings`. */
 export function preferencesOf(user: User | null | undefined): Preferences {
   const source = user?.settings ?? {}
   const preferences: Preferences = {}
   if (source.theme === 'light' || source.theme === 'dark' || source.theme === 'system') preferences.theme = source.theme
   if (source.color_convention === 'green_up' || source.color_convention === 'red_up') preferences.color_convention = source.color_convention
   if (typeof source.timezone === 'string') preferences.timezone = source.timezone
+  if (typeof source.order_remarks === 'boolean') preferences.order_remarks = source.order_remarks
   return preferences
 }
 

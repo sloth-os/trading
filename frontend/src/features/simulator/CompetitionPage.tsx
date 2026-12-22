@@ -140,7 +140,7 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
       {replay && access ? <WorldClockControls worldId={competition.world_id} /> : null}
       {access ? <CompetitionStandingsView competition={competition} query={standings} /> : <Callout tone="info">The standings are visible to those who take part.</Callout>}
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Rules" description="The same for every account. They cannot be changed.">
+        <Card title="Rules" description={joining.offered ? 'Read them before you join. They are the same for every account and cannot be changed.' : 'The same for every account. They cannot be changed.'}>
           <KeyValueList items={competitionRules(competition)} />
         </Card>
         <Card title="About">

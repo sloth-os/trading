@@ -5,7 +5,7 @@ import { StaticSelectionProvider } from '@/app/selection'
 import { renderRoutes } from '@/test/render'
 
 import { makeAccount, mockApi } from '../trade/testing'
-import type { LeaderboardEntry, Performance } from '../trade/types'
+import type { Habits, LeaderboardEntry, Performance } from '../trade/types'
 import { LeaderboardPage } from './LeaderboardPage'
 import { PerformancePage } from './PerformancePage'
 
@@ -16,6 +16,39 @@ const entry = (overrides: Partial<LeaderboardEntry>): LeaderboardEntry => ({
 })
 
 const METRICS = { periods: 14, total_return: 0.03, cagr: null, volatility: null, sharpe: null, sortino: null, max_drawdown: -0.01, best_period: 0.01, worst_period: -0.01 }
+
+const HABITS: Habits = {
+  account_id: 12, minimum: 20, since_ts: '2026-01-05T15:00:00Z', complete: true, executions: 7, closed: 3, winners: 2, losers: 1, open_winners: 0, open_losers: 1, largest: { symbol: 'AAPL', value: '2500.00', share: 0.25 },
+  traded_value: '12000.00', costs: '6.00', turnover: null, costs_pct: null, winners_held_days: null, losers_held_days: null, gains_realized: null, losses_realized: null,
+}
+
+async function openHabits(habits: Habits): Promise<(label: string) => HTMLElement> {
+  const account = makeAccount()
+  mockApi((call) => (call.path === `/accounts/${account.id}/habits` ? { body: habits } : call.path === `/accounts/${account.id}/performance` ? { body: { account_id: 12, start_ts: null, end_ts: null, start_equity: null, end_equity: null, net_flow: 0, metrics: METRICS, trades: { closed: 0, open: 0, wins: 0, losses: 0, win_rate: null, profit_factor: null, average_win: null, average_loss: null, average_holding_days: null }, benchmark: null, timestamps: [], curve: [] } } : undefined))
+  renderRoutes([{ path: '/simulator/performance', element: <StaticSelectionProvider value={{ accountId: account.id, account }}><PerformancePage /></StaticSelectionProvider> }], { path: '/simulator/performance' })
+  await screen.findByText('Largest position now')
+  return (label) => screen.getByText(label).closest('div') as HTMLElement
+}
+
+describe('habits', () => {
+  it('are counts and sums below twenty closed round trips, with the reason for each dash', async () => {
+    const row = await openHabits(HABITS)
+    expect(row('Largest position now')).toHaveTextContent('AAPL, $2,500.00 (25.0% of equity)')
+    expect(row('Closed round trips')).toHaveTextContent('3: 2 with a gain, 1 with a loss')
+    expect(row('Commissions and slippage')).toHaveTextContent('$6.00')
+    expect(screen.getAllByTitle('Given from 20 closed round trips on; there are 3 so far.')).toHaveLength(6)
+  })
+
+  it('give the figures from twenty on, but no share that rests on fewer winners or losers', async () => {
+    const row = await openHabits({ ...HABITS, complete: false, executions: 5000, closed: 30, winners: 25, losers: 5, turnover: 3.21, costs_pct: 0.0123, winners_held_days: 0.25, losers_held_days: 12, gains_realized: 0.875 })
+    expect(row('Turnover')).toHaveTextContent('3.2 times')
+    expect(row('Winners held for')).toHaveTextContent('6.0 hours')
+    expect(row('Losers held for')).toHaveTextContent('12.0 days')
+    expect(row('Share of gains realized')).toHaveTextContent('87.5%')
+    expect(within(row('Share of losses realized')).getByTitle('Given from 20 losers on; there are 6 so far.')).toBeInTheDocument()
+    expect(screen.getByText(/Measured from the newest 5,000 fills/)).toBeInTheDocument()
+  })
+})
 
 describe('ratios of a short history', () => {
   it('shows a dash with the reason in the leaderboard, and the rule under the table', async () => {

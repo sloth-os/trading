@@ -1,29 +1,48 @@
-/** The join code of a private competition: entering one, and showing a new one (once). */
+/** The join code of a private competition: entering one and reading the rules it leads to, and showing a new one (once). */
 import { useState } from 'react'
 
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Button, Callout, CopyButton, Dialog, Field, Input, useToast } from '@/ui'
+import { Button, Callout, CopyButton, Dialog, Field, Input, KeyValueList, useToast } from '@/ui'
 
 import type { Competition } from '../trade/types'
 import { useCompetitionMutations } from './competitionApi'
+import { competitionRules, CompetitionWindow, fairness, MARKET_LABEL } from './competitionText'
 import { Failure, FormDialog } from './forms'
 
 export function JoinWithCodeDialog({ onClose, onJoined }: { onClose: () => void; onJoined: (competition: Competition) => void }) {
-  const { joinWithCode } = useCompetitionMutations()
+  const { findWithCode, joinWithCode } = useCompetitionMutations()
   const [code, setCode] = useState('')
+  const [found, setFound] = useState<Competition | null>(null)
   const toast = useToast()
   const whenGone = useWhenGone()
-  const submit = () =>
+  const join = () =>
     announce(joinWithCode.mutateAsync(code.trim(), { onSuccess: onJoined }), {
       onSuccess: (competition) => toast.success('Joined', `Your account in ${competition.name} is open.`),
       onError: whenGone((error) => toast.error('Could not join', error)),
     })
+  const find = () =>
+    findWithCode.mutate(code.trim(), {
+      // Whoever takes part already gets to the competition.
+      onSuccess: (competition) => (competition.is_member ? onJoined(competition) : setFound(competition)),
+    })
+  if (found) {
+    return (
+      <FormDialog title={`Join ${found.name}?`} description="Joining opens an account in the competition. These rules are the same for everybody and cannot be changed." formId="join-with-code" submitLabel="Join" pending={joinWithCode.isPending} disabled={false} onClose={onClose} onSubmit={join}>
+        {found.description ? <p className="text-sm break-words whitespace-pre-line">{found.description}</p> : null}
+        <p className="text-sm">
+          {MARKET_LABEL[found.market]}, <CompetitionWindow competition={found} />. {fairness(found.market)}
+        </p>
+        <KeyValueList items={competitionRules(found)} />
+        <Failure error={joinWithCode.error} title="You have not joined" />
+      </FormDialog>
+    )
+  }
   return (
-    <FormDialog title="Join a private competition" description="The organizer has the code. Joining opens an account in the competition." formId="join-with-code" submitLabel="Join" pending={joinWithCode.isPending} disabled={!code.trim()} onClose={onClose} onSubmit={submit} size="sm">
+    <FormDialog title="Join a private competition" description="The organizer has the code. You see the rules before you join." formId="find-with-code" submitLabel="Show the rules" pending={findWithCode.isPending} disabled={!code.trim()} onClose={onClose} onSubmit={find} size="sm">
       <Field label="Join code" required>
         <Input value={code} onChange={(event) => setCode(event.target.value)} maxLength={64} autoFocus autoComplete="off" spellCheck={false} className="font-mono" />
       </Field>
-      <Failure error={joinWithCode.error} title="You have not joined" />
+      <Failure error={findWithCode.error} title="No competition was opened" />
     </FormDialog>
   )
 }

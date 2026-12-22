@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import { usePreferences, type ColorConvention, type ThemeChoice } from '@/lib/preferences'
-import { Card, Change, Field, RadioGroup, Select, useToast } from '@/ui'
+import { Card, Change, Field, RadioGroup, Select, Switch, useToast } from '@/ui'
 
 const BROWSER_ZONE = '__browser__'
 
@@ -72,6 +72,14 @@ export function AppearanceSection() {
             options={zones}
           />
         </Field>
+      </Card>
+      <Card title="Order ticket" description="The preview of an order can state a fact about your account that bears on it, with your own figures. It never holds an order back, and nobody else sees it.">
+        <Switch
+          checked={preferences.orderRemarks}
+          onCheckedChange={(shown) => void preferences.setOrderRemarks(shown).catch(onError)}
+          label="Remarks in the order ticket"
+          description="For example the share of the account that one symbol would make up. One at a time, and each at most once a day for a symbol."
+        />
       </Card>
     </div>
   )

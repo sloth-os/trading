@@ -119,7 +119,6 @@ class ManyRoundTrips:
     costs: Decimal
     #: Costs relative to the present equity.
     costs_pct: float
-    symbol: None = None
     kind: Literal["many_round_trips"] = "many_round_trips"
 
 

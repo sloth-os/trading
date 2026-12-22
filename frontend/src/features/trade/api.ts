@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { api, unwrap } from '@/lib/api/client'
 import { accountKeys, keepPreviousWithin } from '@/lib/query'
 
-import type { AccountDetail, EquityCurve, EquityRange, Fill, LedgerEntry, Order, OrderDetail, OrderPreview, OrderReplace, OrderRequest, Page, Performance, Position, RoundTrip } from './types'
+import type { AccountDetail, EquityCurve, EquityRange, Fill, Habits, LedgerEntry, Order, OrderDetail, OrderPreview, OrderReplace, OrderRequest, Page, Performance, Position, RoundTrip } from './types'
 import { forgetOrder, isDecision, rememberOrder } from './unanswered'
 
 /**
@@ -22,6 +22,7 @@ export const tradeKeys = {
   trades: (accountId: number, params?: object) => accountKeys.scope('of', accountId, 'trades', params ?? {}),
   equity: (accountId: number, range: EquityRange) => accountKeys.scope('of', accountId, 'equity', range),
   performance: (accountId: number) => accountKeys.scope('of', accountId, 'performance'),
+  habits: (accountId: number) => accountKeys.scope('of', accountId, 'habits'),
 }
 
 export function invalidateAccount(queryClient: QueryClient, accountId: number): void {
@@ -114,6 +115,16 @@ export function usePerformance(accountId: number | null) {
   return useQuery({
     queryKey: tradeKeys.performance(accountId ?? 0),
     queryFn: (): Promise<Performance> => unwrap(api.GET('/api/v1/accounts/{account_id}/performance', { params: { path: path(accountId as number) } })),
+    enabled: accountId !== null,
+    staleTime: 60_000,
+  })
+}
+
+/** How the account trades. Only its owner gets it. */
+export function useHabits(accountId: number | null) {
+  return useQuery({
+    queryKey: tradeKeys.habits(accountId ?? 0),
+    queryFn: (): Promise<Habits> => unwrap(api.GET('/api/v1/accounts/{account_id}/habits', { params: { path: path(accountId as number) } })),
     enabled: accountId !== null,
     staleTime: 60_000,
   })

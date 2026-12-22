@@ -17,11 +17,13 @@ afterEach(() => vi.unstubAllGlobals())
 const STANDINGS: CompetitionStandings = {
   state: 'running',
   final: false,
+  ranked_by: 'return',
+  benchmark: 'SYN-MKTX',
   as_of_ts: '2024-01-03T21:00:00Z',
   entries: [
-    { rank: 1, name: 'Mia', is_me: false, withdrawn: false, equity: '101500.00', return_pct: 0.015, max_drawdown: -0.01, trades: 3 },
-    { rank: 2, name: 'Alice', is_me: true, withdrawn: false, equity: '99000.00', return_pct: -0.01, max_drawdown: -0.02, trades: 1 },
-    { rank: null, name: 'Zoe', is_me: false, withdrawn: true, equity: '100000.00', return_pct: 0, max_drawdown: 0, trades: 0 },
+    { rank: 1, name: 'Mia', is_me: false, withdrawn: false, equity: '101500.00', return_pct: 0.015, max_drawdown: -0.01, trades: 3, unranked: null, trades_missing: 0, excess_return: 0.005 },
+    { rank: 2, name: 'Alice', is_me: true, withdrawn: false, equity: '99000.00', return_pct: -0.01, max_drawdown: -0.02, trades: 1, unranked: null, trades_missing: 0, excess_return: -0.02 },
+    { rank: null, name: 'Zoe', is_me: false, withdrawn: true, equity: '100000.00', return_pct: 0, max_drawdown: 0, trades: 0, unranked: 'withdrawn', trades_missing: 0, excess_return: null },
   ],
   lines: [
     { entry: 0, points: [{ ts: '2024-01-02T21:00:00Z', equity: 100000 }, { ts: '2024-01-03T21:00:00Z', equity: 101500 }] },
@@ -129,22 +131,56 @@ describe('one competition', () => {
   })
 })
 
+describe('the rules', () => {
+  const RULES = { ...makeCompetition().rules, late_join: true, max_position_pct: 0.25, min_price: '5.00', min_trades: 3, rank_by: 'excess_return' as const }
+
+  it('are all named on the page before joining', async () => {
+    server(makeCompetition({ visibility: 'public', state: 'scheduled', is_member: false, account_id: null, rules: RULES }))
+    openPage()
+    expect(await screen.findByText('At most 25% of the equity in one instrument')).toBeInTheDocument()
+    expect(screen.getByText('Lowest share price').closest('div')).toHaveTextContent('5.00')
+    expect(screen.getByText('Trades needed for a rank').closest('div')).toHaveTextContent('3')
+    expect(screen.getByText('Difference to the benchmark since joining')).toBeInTheDocument()
+    expect(screen.getByText(/Read them before you join/)).toBeInTheDocument()
+  })
+
+  it('list a member with too few trades last, without a rank and with the number that is missing', async () => {
+    const standings: CompetitionStandings = {
+      ...STANDINGS,
+      ranked_by: 'excess_return',
+      entries: [STANDINGS.entries[0]!, { ...STANDINGS.entries[1]!, rank: null, unranked: 'too_few_trades', trades_missing: 2 }, STANDINGS.entries[2]!],
+    }
+    server(makeCompetition({ rules: RULES }), (call) => (call.path === '/competitions/5/standings' ? { body: standings } : undefined))
+    openPage()
+    const table = await screen.findByRole('table', { name: 'Standings' })
+    const mine = (await within(table).findByText('You')).closest('tr') as HTMLElement
+    expect(mine).toHaveTextContent('2 more trades needed for a rank')
+    expect(mine).toHaveTextContent('\u22122.00%')
+    expect(within(table).getByTitle('Not given for members who have withdrawn.')).toBeInTheDocument()
+    expect(screen.getByText(/Ranked by the difference to the benchmark\. The benchmark is SYN-MKTX/)).toBeInTheDocument()
+  })
+})
+
 describe('the list', () => {
-  it('joins with a code, and says no more than that a wrong one is not valid', async () => {
-    const competition = makeCompetition()
+  it('shows the rules behind a code before joining, and says no more than that a wrong one is not valid', async () => {
+    const competition = makeCompetition({ rules: { ...makeCompetition().rules, max_position_pct: 0.3333 } })
     const calls = server(competition, (call) => {
-      if (call.path !== '/competitions/join') return undefined
-      return (call.body as { code: string }).code === 'GOOD' ? { body: competition } : apiError(404, 'invalid_join_code', 'This join code is not valid.')
+      if (call.path !== '/competitions/join' && call.path !== '/competitions/find') return undefined
+      const found = { ...competition, is_member: call.path === '/competitions/join' }
+      return (call.body as { code: string }).code === 'GOOD' ? { body: found } : apiError(404, 'invalid_join_code', 'This join code is not valid.')
     })
     const { router } = openPage('/simulator/competitions')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Join with a code' }))
     const field = await screen.findByLabelText(/^Join code/)
     await user.type(field, 'WRONG')
-    await user.click(screen.getByRole('button', { name: 'Join' }))
+    await user.click(screen.getByRole('button', { name: 'Show the rules' }))
     expect(await screen.findByText(/This join code is not valid/)).toBeInTheDocument()
     await user.clear(field)
     await user.type(field, ' GOOD ')
+    await user.click(screen.getByRole('button', { name: 'Show the rules' }))
+    expect(await screen.findByRole('dialog', { name: 'Join Spring cup?' })).toHaveTextContent('At most 33.33% of the equity in one instrument')
+    expect(calls.some((call) => call.path === '/competitions/join')).toBe(false)
     await user.click(screen.getByRole('button', { name: 'Join' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/simulator/competitions/5'))
     expect(calls.filter((call) => call.path === '/competitions/join').at(-1)?.body).toEqual({ code: 'GOOD' })
@@ -163,6 +199,15 @@ describe('the list', () => {
     await user.type(screen.getByLabelText(/^Last day/), '2024-03-28')
     await user.type(screen.getByLabelText(/^Allowed symbols/), 'syn-alfa, SYN-BYTE syn-alfa')
     await user.click(screen.getByLabelText('AI agents may trade'))
+    // Ranking by the difference to the benchmark is offered only where members can join later.
+    expect(screen.queryByRole('radio', { name: 'Difference to the benchmark' })).not.toBeInTheDocument()
+    await user.click(screen.getByLabelText('Joining is possible after the start'))
+    await user.click(screen.getByRole('radio', { name: 'Difference to the benchmark' }))
+    await user.type(screen.getByLabelText(/^Largest position/), '4')
+    expect(submit).toBeDisabled()
+    await user.type(screen.getByLabelText(/^Largest position/), '0')
+    await user.type(screen.getByLabelText(/^Lowest share price/), '2.5')
+    await user.type(screen.getByLabelText(/^Trades needed for a rank/), '5')
     await user.click(submit)
     expect(await screen.findByTestId('join-code')).toHaveTextContent('ABCD-EFGH-JKMN-PQRS')
     expect(calls.find((call) => call.path === '/competitions' && call.method === 'POST')?.body).toMatchObject({
@@ -174,6 +219,11 @@ describe('the list', () => {
       symbols: ['SYN-ALFA', 'SYN-BYTE'],
       allow_bots: true,
       allow_agents: false,
+      late_join: true,
+      max_position_pct: '0.4',
+      min_price: '2.5',
+      min_trades: 5,
+      rank_by: 'excess_return',
     })
     await user.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/simulator/competitions/5'))

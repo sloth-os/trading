@@ -1,5 +1,5 @@
 /** How competitions are described: their state, market, window and rules. */
-import { formatMoney } from '@/lib/format'
+import { formatMoney, formatPrice, formatQty } from '@/lib/format'
 import { Badge, Time, type KeyValueItem, type Tone } from '@/ui'
 
 import type { Competition } from '../trade/types'
@@ -46,6 +46,11 @@ function commission(rules: RulesState): string {
   return `${formatMoney(rules.commissionRate)} per ${rules.commissionKind === 'flat' ? 'order' : 'share'}${minimum}`
 }
 
+/** What an order in the competition has to keep to, in words. Shown in the ticket and among the rules. */
+export function positionRule(share: number): string {
+  return `At most ${formatQty(share * 100, { maxDecimals: 2 })}% of the equity in one instrument`
+}
+
 /** The rules every account of the competition trades under. */
 export function competitionRules(competition: Competition): KeyValueItem[] {
   const { rules } = competition
@@ -55,6 +60,18 @@ export function competitionRules(competition: Competition): KeyValueItem[] {
     { label: 'Starting cash', value: formatMoney(rules.starting_cash) },
     { label: 'Account type', value: margin ? 'Margin' : 'Cash' },
     { label: 'Instruments', value: rules.symbols === null ? 'All of the market' : rules.symbols.join(', ') },
+    {
+      label: 'Largest position',
+      value: rules.max_position_pct === null ? 'No limit' : positionRule(rules.max_position_pct),
+      hint: rules.max_position_pct === null ? undefined : 'When an order is placed, working orders included. A position that grows beyond it through its price is not cut.',
+    },
+    { label: 'Lowest share price', value: rules.min_price === null ? 'No limit' : formatPrice(rules.min_price), hint: rules.min_price === null ? undefined : 'Below it nothing can be bought or sold short. Coins are exempt.' },
+    {
+      label: 'Trades needed for a rank',
+      value: rules.min_trades === 0 ? 'None' : `${rules.min_trades}`,
+      hint: rules.min_trades === 0 ? undefined : 'Filled orders. Members with fewer are listed after all others, without a rank.',
+    },
+    { label: 'Ranked by', value: rules.rank_by === 'excess_return' ? 'Difference to the benchmark since joining' : 'Return on the starting cash' },
     { label: 'Commission', value: commission(settings) },
     { label: 'Slippage and spread', value: `${settings.slippageBps} bps, ${settings.spreadBps} bps` },
     { label: 'Fractional quantities', value: yesNo(settings.allowFractional) },

@@ -9,6 +9,7 @@ import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, No
 
 import { usePerformance } from '../trade/api'
 import type { Performance } from '../trade/types'
+import { HabitsCard } from './HabitsCard'
 
 /** Curves are growth factors (1.0 at the start): both lines are indexed to 100 on one shared axis. */
 export function performanceSeries(report: Performance, accountName: string): TimeSeries[] {
@@ -116,7 +117,7 @@ export function PerformancePage() {
         emptyState={<EmptyState compact title="No drawdown to show yet" />}
       />
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid items-start gap-4 md:grid-cols-2">
         <Card title="Account">
           <KeyValueList
             items={[
@@ -161,6 +162,7 @@ export function PerformancePage() {
             <p className="text-sm text-muted">{pending ? 'Loading…' : 'No benchmark data is available for this period.'}</p>
           )}
         </Card>
+        <HabitsCard accountId={accountId} currency={currency} worldTime={isReplay} />
       </div>
     </div>
   )

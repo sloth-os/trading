@@ -1,12 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { settingKey, writeSetting } from '@/lib/hooks/useLocalSetting'
 import { renderWithProviders } from '@/test/render'
 
 import { OrderTicket } from './OrderTicket'
-import { apiError, makePreview, makeQuote, mockApi, type MockCall, type MockReply } from './testing'
+import { remarkText } from './remarks'
+import { apiError, makeCompetition, makePreview, makeQuote, mockApi, type MockCall, type MockReply } from './testing'
+import type { OrderRemark } from './types'
 import { buildOrderRequest, EMPTY_TICKET, normalizeTicket, percentToFraction, validateTicket } from './ticket'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -280,5 +283,103 @@ describe('OrderTicket', () => {
     await user.click(screen.getByRole('button', { name: 'Other account' }))
     expect(within(ticket).queryByText(/Order rejected/)).not.toBeInTheDocument()
     expect(within(ticket).getByLabelText(/^Quantity/)).toHaveValue('10')
+  })
+})
+
+
+describe('the rules of a competition in the ticket', () => {
+  it('names them before an order is entered, and the largest quantity that is still allowed', async () => {
+    mockApi((call) => {
+      if (call.path === '/market/quotes') return { body: { world_id: 1, quotes: [makeQuote()], missing: [] } }
+      if (call.path === '/competitions/5') return { body: makeCompetition({ rules: { ...makeCompetition().rules, max_position_pct: 0.25, min_price: '5.00' } }) }
+      if (call.path !== '/accounts/12/orders/preview') return undefined
+      const limit = { max_position_pct: 0.25, max_value: '25000.00', max_qty: '132' }
+      const accepted = (call.body as { qty: string }).qty === '10'
+      return { body: makePreview({ accepted, reject_reason: accepted ? '' : 'competition_position_too_large', reject_details: accepted ? {} : { max_qty: '132', max_value: '25000.00' }, position_limit: limit }) }
+    })
+    renderWithProviders(<OrderTicket accountId={12} worldId={1} competitionId={5} symbol="AAPL" />)
+    const user = userEvent.setup()
+    expect(await screen.findByText(/^Rules of the competition: at most 25% of the equity in one instrument; no purchase or short sale below \$5\.00\.$/)).toBeInTheDocument()
+    const quantity = screen.getByLabelText(/^Quantity/)
+    await user.type(quantity, '10')
+    const preview = await screen.findByRole('region', { name: 'Order preview' }, { timeout: 3000 })
+    expect(within(preview).getByText('Largest quantity allowed').closest('div')).toHaveTextContent('132')
+    await user.type(quantity, '00')
+    const alert = await screen.findByRole('alert', {}, { timeout: 3000 })
+    expect(alert).toHaveTextContent('The largest quantity you can order now is 132.')
+    expect(alert).toHaveTextContent('An order that only reduces a position is always possible.')
+  })
+})
+
+describe('remarks', () => {
+  const large: OrderRemark = { kind: 'concentration', symbol: 'AAPL', share: 0.35, threshold: 0.2 }
+  const losing: OrderRemark = { kind: 'losing_position', symbol: 'AAPL', loss: 0.1, avg_cost: '210.13', price: '189.12' }
+
+  beforeEach(() => writeSetting(settingKey('trade.remarks'), null))
+
+  const handler = (remarks: OrderRemark[]) => (call: MockCall) => {
+    if (call.path === '/accounts/12/orders/preview') return { body: makePreview({ remarks }) }
+    if (call.path === '/accounts/12/orders') return { status: 201, body: { id: 345, symbol: 'AAPL', side: 'buy', type: 'market' } }
+    return undefined
+  }
+
+  it('come one at a time, the most relevant first, and not again on the same day', async () => {
+    const { user, ticket } = setup(handler([large, losing]))
+    const quantity = within(ticket).getByLabelText(/^Quantity/)
+    const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+    await user.type(quantity, '1')
+    expect(await within(ticket).findByText(/AAPL would make up 35% of your account/, {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(within(ticket).queryByText(/at a loss of 10%/)).not.toBeInTheDocument()
+    // It stays while the same order is changed, and does not hold it back.
+    await user.type(quantity, '2')
+    expect(await within(ticket).findByText(/AAPL would make up 35% of your account/, {}, { timeout: 3000 })).toBeInTheDocument()
+    await waitFor(() => expect(submit).toBeEnabled())
+    await user.click(submit)
+    await screen.findByText('Order submitted')
+
+    await user.type(quantity, '3')
+    expect(await within(ticket).findByText(/at a loss of 10%: average cost \$210\.13, now \$189\.12/, {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(within(ticket).queryByText(/AAPL would make up/)).not.toBeInTheDocument()
+    await waitFor(() => expect(submit).toBeEnabled())
+    await user.click(submit)
+    await waitFor(() => expect(quantity).toHaveValue(''))
+    await user.type(quantity, '4')
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+    expect(within(ticket).queryByRole('button', { name: 'Do not show such remarks' })).not.toBeInTheDocument()
+  })
+
+  it('come again on another day', async () => {
+    writeSetting(settingKey('trade.remarks'), JSON.stringify({ day: 'Thu Jan 01 2026', keys: ['12:concentration:AAPL'] }))
+    const { user, ticket } = setup(handler([large]))
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '1')
+    expect(await within(ticket).findByText(/AAPL would make up/, {}, { timeout: 3000 })).toBeInTheDocument()
+  })
+
+  it('can be switched off where they appear', async () => {
+    mockApi((call) => (call.path === '/market/quotes' ? { body: { world_id: 1, quotes: [makeQuote()], missing: [] } } : handler([large])(call)))
+    const setOrderRemarks = vi.fn(async () => {})
+    renderWithProviders(<OrderTicket accountId={12} worldId={1} symbol="AAPL" />, { preferences: { setOrderRemarks } })
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText(/^Quantity/), '1')
+    await user.click(await screen.findByRole('button', { name: 'Do not show such remarks' }, { timeout: 3000 }))
+    expect(setOrderRemarks).toHaveBeenCalledWith(false)
+    expect(await screen.findByText('Remarks are off')).toBeInTheDocument()
+  })
+
+  it('are not shown to a user who has switched them off', async () => {
+    mockApi((call) => (call.path === '/market/quotes' ? { body: { world_id: 1, quotes: [makeQuote()], missing: [] } } : handler([large])(call)))
+    renderWithProviders(<OrderTicket accountId={12} worldId={1} symbol="AAPL" />, { preferences: { orderRemarks: false } })
+    await userEvent.setup().type(screen.getByLabelText(/^Quantity/), '1')
+    await screen.findByRole('region', { name: 'Order preview' }, { timeout: 3000 })
+    expect(screen.queryByText(/AAPL would make up/)).not.toBeInTheDocument()
+  })
+
+  it('state facts with the figures of the user', () => {
+    expect(remarkText({ kind: 'winner_sold', symbol: 'AAPL', gain: 0.2, held_days: 1, loser_symbol: 'KO', loser_loss: 0.123, loser_held_days: 45 }, 'USD')).toBe(
+      'This order realizes a gain of 20% on AAPL, held for 1 day. You have held KO, at a loss of 12.3%, for 45 days.',
+    )
+    expect(remarkText({ kind: 'many_round_trips', sessions: 20, round_trips: 14, at_least: true, costs: '150.00', costs_pct: 0.015 }, 'USD')).toBe(
+      'You have bought and sold again at least 14 times in the last 20 sessions. Commissions and slippage came to at least $150.00, 1.5% of your account.',
+    )
   })
 })
