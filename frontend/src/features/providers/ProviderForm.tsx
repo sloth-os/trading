@@ -38,7 +38,7 @@ export interface ProviderFormProps {
   onCancel: () => void
 }
 
-const SERVER_FIELDS: Record<string, keyof ProviderFormErrors> = { name: 'name', base_url: 'baseUrl', default_model: 'model', 'params.max_output_tokens': 'maxOutputTokens', 'params.temperature': 'temperature' }
+const SERVER_FIELDS: Record<string, keyof ProviderFormErrors> = { name: 'name', base_url: 'baseUrl', default_model: 'model', training_until: 'trainingUntil', 'params.max_output_tokens': 'maxOutputTokens', 'params.temperature': 'temperature' }
 
 export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCancel }: ProviderFormProps) {
   const system = scope === 'system'
@@ -186,13 +186,16 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
             </Button>
           }
         >
-          <Input name="default_model" value={state.model} autoComplete="off" spellCheck={false} list="provider-form-models" maxLength={128} onChange={(event) => set({ model: event.target.value })} />
+          <Input name="default_model" value={state.model} autoComplete="off" spellCheck={false} list="provider-form-models" maxLength={128} onChange={(event) => set({ model: event.target.value, /* The stored date belongs to the stored model. */ trainingUntil: provider?.training_until === state.trainingUntil ? '' : state.trainingUntil })} />
         </Field>
         <datalist id="provider-form-models">
           {models.map((model) => (
             <option key={model} value={model} />
           ))}
         </datalist>
+        <Field label="Training data until" error={errors.trainingUntil} hint="Optional. The month the training data of this model ends, as its maker states it, for example 2025-06. No endpoint reports it. Agents in replay worlds and trials then say whether the model can know the period.">
+          <Input name="training_until" value={state.trainingUntil} autoComplete="off" spellCheck={false} placeholder="YYYY-MM" maxLength={7} className="sm:max-w-48" onChange={(event) => set({ trainingUntil: event.target.value })} />
+        </Field>
         {result ? <ConnectionReport result={result} onUseUrl={(url) => set({ baseUrl: url, preset: CUSTOM_PRESET })} /> : null}
         <div className="flex flex-col gap-3">
           <Switch label={system ? 'Default shared provider' : 'Use as my default provider'} description="Features use the default unless a thread, an analysis or an agent names another provider." checked={state.isDefault} onCheckedChange={(isDefault) => set({ isDefault })} />

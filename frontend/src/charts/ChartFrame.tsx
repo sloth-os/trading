@@ -11,8 +11,8 @@ export interface LegendItem {
   id: string
   label: ReactNode
   color: string
-  /** `line` for line series, `rect` for bars and areas, `candle` for the price series. */
-  mark?: 'line' | 'rect' | 'candle'
+  /** `line` for line series, `thin` for hairlines, `rect` for bars and areas, `candle` for the price series. */
+  mark?: 'line' | 'thin' | 'rect' | 'candle'
   /** Second colour for the candle mark (falling). */
   color2?: string
 }
@@ -76,7 +76,7 @@ export function Legend({ items, className }: { items: readonly LegendItem[]; cla
           ) : item.mark === 'rect' ? (
             <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[2px]" style={{ background: item.color }} />
           ) : (
-            <span aria-hidden="true" className="h-0.5 w-4 rounded-full" style={{ background: item.color }} />
+            <span aria-hidden="true" className={cn('w-4 rounded-full', item.mark === 'thin' ? 'h-px' : 'h-0.5')} style={{ background: item.color }} />
           )}
           <span>{item.label}</span>
         </li>

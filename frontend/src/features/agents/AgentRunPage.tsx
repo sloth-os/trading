@@ -18,6 +18,7 @@ import { useOrderDetail } from '../trade/api'
 import { OrderStatusBadge } from '../trade/OrdersTable'
 import { useAgent, useAgentRun, type AgentRunDetail } from './api'
 import { RunStatusBadge, TRIGGERS } from './Status'
+import { TrainingBadge, trainingText } from './training'
 
 interface Decision {
   summary: string
@@ -263,6 +264,7 @@ export function AgentRunPage() {
               { label: 'Finished', value: data.finished_at ? <Time value={data.finished_at} seconds /> : 'Not yet' },
               { label: replay ? 'Simulated time' : 'Market time', value: <Time value={data.world_ts} world={replay} /> },
               ...(text(usage.model) ? [{ label: 'Model', value: demo ? 'Demo model (not an LLM)' : text(usage.model) }] : []),
+              ...(data.training ? [{ label: 'Training date', value: <TrainingBadge training={data.training} />, hint: trainingText(data.training) }] : []),
               { label: 'Steps', value: data.steps },
               { label: 'Ended because', value: decision.stoppedBy ? (STOPPED_BY[decision.stoppedBy] ?? decision.stoppedBy.replace(/_/g, ' ')) : 'Not recorded' },
               { label: 'Stated confidence', value: decision.confidence === null ? 'Not stated' : formatPercent(decision.confidence, { decimals: 0 }) },

@@ -29,9 +29,37 @@ export interface TimeSeries {
   style?: 'line' | 'area'
   /**
    * Colour role. `series` (default) takes the next categorical slot in the order given; `down` / `up` use
-   * the gain / loss hues for series that mean loss or gain (drawdown).
+   * the gain / loss hues for series that mean loss or gain (drawdown); `context` is the grey of lines that are
+   * the background of the others and takes no slot.
    */
-  tone?: 'series' | 'up' | 'down'
+  tone?: 'series' | 'up' | 'down' | 'context'
+  /** A fixed categorical slot (0-based), so that a series keeps its colour when another one is missing. */
+  slot?: number
+  /** `thin` for one of many lines, `strong` for the line the chart is about. */
+  weight?: 'thin' | 'strong'
+  /**
+   * Series of one group are read together: one legend entry with this name, and one tooltip row from the lowest to
+   * the highest value. The table keeps a column for each.
+   */
+  group?: string
+}
+
+/** A row of the legend or the tooltip: one series, or all of a group. */
+interface Entry {
+  id: string
+  label: string
+  indexes: number[]
+}
+
+function entriesOf(series: readonly TimeSeries[]): Entry[] {
+  const entries = new Map<string, Entry>()
+  series.forEach((item, index) => {
+    const key = item.group === undefined ? `series:${item.id}` : `group:${item.group}`
+    const entry = entries.get(key)
+    if (entry) entry.indexes.push(index)
+    else entries.set(key, { id: key, label: item.group ?? item.name, indexes: [index] })
+  })
+  return [...entries.values()]
 }
 
 export interface TimeSeriesChartProps {
@@ -65,6 +93,8 @@ function seriesColors(series: readonly TimeSeries[], theme: ChartTheme): string[
   return series.map((item) => {
     if (item.tone === 'up') return theme.up
     if (item.tone === 'down') return theme.down
+    if (item.tone === 'context') return theme.other
+    if (item.slot !== undefined) return categoricalColor(theme, item.slot)
     const color = categoricalColor(theme, slot)
     slot += 1
     return color
@@ -143,7 +173,7 @@ export function TimeSeriesChart({
   const mounted = hasData
 
   // The chart is rebuilt when the set of series or the theme changes; new data of the same series is set in place.
-  const structure = prepared.map((item) => `${item.id}:${item.style ?? 'line'}:${item.tone ?? 'series'}`).join('|')
+  const structure = prepared.map((item) => `${item.id}:${item.style ?? 'line'}:${item.tone ?? 'series'}:${item.slot ?? ''}:${item.weight ?? ''}`).join('|')
   const seriesApis = useRef<ISeriesApi<'Line' | 'Baseline'>[]>([])
 
   useEffect(() => {
@@ -183,9 +213,10 @@ export function TimeSeriesChart({
       }
       return chart.addSeries(LineSeries, {
         color,
-        lineWidth: 2,
+        lineWidth: item.weight === 'thin' ? 1 : item.weight === 'strong' ? 3 : 2,
         priceLineVisible: false,
         lastValueVisible: false,
+        crosshairMarkerVisible: item.weight !== 'thin',
         crosshairMarkerRadius: 4,
         crosshairMarkerBorderColor: theme.surface,
         crosshairMarkerBorderWidth: 2,
@@ -236,16 +267,30 @@ export function TimeSeriesChart({
     }
   }, [allTimes, daily, timeZone, prepared, valueMaps, formatValue, title])
 
+  const entries = useMemo(() => entriesOf(prepared), [prepared])
   // A legend is needed as soon as there are two series; a single series is named by the title.
   const legend: LegendItem[] | undefined =
-    prepared.length >= 2
-      ? prepared.map((item, index) => ({
-          id: item.id,
-          label: index >= MAX_CATEGORICAL_SERIES && !item.tone ? `${item.name} (other)` : item.name,
-          color: colors[index] ?? theme.other,
-          mark: item.style === 'area' ? 'rect' : 'line',
-        }))
+    entries.length >= 2
+      ? entries.map(({ id, label, indexes }) => {
+          const index = indexes[0] as number
+          const item = prepared[index]
+          return {
+            id,
+            label: index >= MAX_CATEGORICAL_SERIES && !item?.tone && item?.slot === undefined ? `${label} (other)` : label,
+            color: colors[index] ?? theme.other,
+            mark: item?.style === 'area' ? 'rect' : item?.weight === 'thin' ? 'thin' : 'line',
+          }
+        })
       : undefined
+
+  /** The value of a series at the crosshair, or the lowest and highest one of a group. */
+  const tipText = (indexes: readonly number[], seconds: number): string => {
+    const values = indexes.map((index) => valueMaps[index]?.get(seconds)).filter((value) => value !== undefined)
+    if (values.length === 0) return '—'
+    const low = formatValue(Math.min(...values))
+    const high = formatValue(Math.max(...values))
+    return low === high ? low : `${low} to ${high}`
+  }
 
   const flip = tip !== null && container.current !== null && tip.x > container.current.clientWidth / 2
 
@@ -275,18 +320,15 @@ export function TimeSeriesChart({
           style={flip ? { right: `calc(100% - ${tip.x - 12}px)` } : { left: tip.x + 12 }}
         >
           <div className="mb-1 text-muted">{formatChartTime(tip.seconds, daily, timeZone)}</div>
-          {prepared.map((item, index) => {
-            const value = valueMaps[index]?.get(tip.seconds)
-            return (
-              <div key={item.id} className="flex items-center justify-between gap-4">
-                <span className="flex items-center gap-1.5 text-muted">
-                  <span className="h-0.5 w-3 rounded-full" style={{ background: colors[index] }} />
-                  {item.name}
-                </span>
-                <span className="tnum font-semibold text-fg">{value === undefined ? '—' : formatValue(value)}</span>
-              </div>
-            )
-          })}
+          {entries.map(({ id, label, indexes }) => (
+            <div key={id} className="flex items-center justify-between gap-4">
+              <span className="flex items-center gap-1.5 text-muted">
+                <span className="h-0.5 w-3 rounded-full" style={{ background: colors[indexes[0] as number] }} />
+                {label}
+              </span>
+              <span className="tnum font-semibold text-fg">{tipText(indexes, tip.seconds)}</span>
+            </div>
+          ))}
         </div>
       ) : null}
     </ChartFrame>

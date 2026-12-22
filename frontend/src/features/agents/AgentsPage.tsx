@@ -58,9 +58,14 @@ export function AgentsPage() {
         title="Trading agents"
         description="An agent runs a model on a schedule against one paper account: it reads the market and the account with the platform’s tools, decides, and either proposes trades or places them inside hard risk limits. Every run keeps its transcript."
         actions={
-          <Button variant="primary" leftIcon={<PlusIcon size={14} />} asChild>
-            <Link to="/ai/agents/new">New agent</Link>
-          </Button>
+          <>
+            <Button asChild>
+              <Link to="/ai/agents/trials">Trials</Link>
+            </Button>
+            <Button variant="primary" leftIcon={<PlusIcon size={14} />} asChild>
+              <Link to="/ai/agents/new">New agent</Link>
+            </Button>
+          </>
         }
       />
       <Card flush>

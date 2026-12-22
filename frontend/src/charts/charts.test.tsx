@@ -82,6 +82,15 @@ describe('TimeSeriesChart', () => {
     const last = within(table).getAllByRole('row')[3] as HTMLElement
     expect(within(last).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['99.00', '101.00'])
   })
+
+  it('names a group of lines once in the legend and keeps a column for each in the table', async () => {
+    const line = (value: number) => [{ time: '2026-01-02', value: 0 }, { time: '2026-01-05', value }]
+    const group = { tone: 'context', weight: 'thin', group: 'Each of the 2 repetitions' } as const
+    render(<TimeSeriesChart title="Trial" series={[{ id: 'a', name: 'Repetition 1', data: line(1), ...group }, { id: 'b', name: 'Repetition 2', data: line(3), ...group }, { id: 'm', name: 'Median', data: line(2), slot: 0, weight: 'strong' }]} />)
+    expect(within(screen.getByRole('list', { name: 'Legend' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Each of the 2 repetitions', 'Median'])
+    const table = await openTable(/Trial/)
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Date', 'Repetition 1', 'Repetition 2', 'Median'])
+  })
 })
 
 describe('Sparkline', () => {

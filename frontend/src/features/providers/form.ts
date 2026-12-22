@@ -16,6 +16,8 @@ export interface ProviderFormState {
   /** Remove the stored key (edit only). */
   clearKey: boolean
   model: string
+  /** Month (`YYYY-MM`) up to which the model was trained; empty when nobody entered it. */
+  trainingUntil: string
   isDefault: boolean
   enabled: boolean
   /** System providers only: every user may use it. */
@@ -44,7 +46,7 @@ export function presetLabel(preset: Preset, all: readonly Preset[]): string {
 }
 
 export function emptyProviderForm(): ProviderFormState {
-  return { preset: CUSTOM_PRESET, name: '', protocol: 'openai', baseUrl: '', apiKey: '', clearKey: false, model: '', isDefault: false, enabled: true, shared: true, serverFallbacks: true, maxOutputTokens: '', effort: '', temperature: '' }
+  return { preset: CUSTOM_PRESET, name: '', protocol: 'openai', baseUrl: '', apiKey: '', clearKey: false, model: '', trainingUntil: '', isDefault: false, enabled: true, shared: true, serverFallbacks: true, maxOutputTokens: '', effort: '', temperature: '' }
 }
 
 /** Choosing a preset fills protocol, base URL and (when still empty or a preset's name) the name. */
@@ -71,6 +73,7 @@ export function formFromProvider(provider: Provider, presets: readonly Preset[] 
     apiKey: '',
     clearKey: false,
     model: provider.default_model,
+    trainingUntil: provider.training_until ?? '',
     isDefault: provider.is_default,
     enabled: provider.enabled,
     shared: provider.shared,
@@ -137,7 +140,7 @@ export function isOfficialAnthropic(protocol: Protocol, baseUrl: string): boolea
   return protocol === 'anthropic' && parsed !== null && parsed.origin === 'https://api.anthropic.com'
 }
 
-export type ProviderFormErrors = Partial<Record<'name' | 'baseUrl' | 'model' | 'maxOutputTokens' | 'temperature', string>>
+export type ProviderFormErrors = Partial<Record<'name' | 'baseUrl' | 'model' | 'trainingUntil' | 'maxOutputTokens' | 'temperature', string>>
 
 export function validateProviderForm(state: ProviderFormState): ProviderFormErrors {
   const errors: ProviderFormErrors = {}
@@ -147,6 +150,7 @@ export function validateProviderForm(state: ProviderFormState): ProviderFormErro
   if (!state.baseUrl.trim()) errors.baseUrl = 'Enter the base URL of the endpoint.'
   else if (parseBaseUrl(state.baseUrl) === null) errors.baseUrl = 'Enter a complete URL that starts with https:// and has no query string, user name or password.'
   if (/\s/.test(state.model.trim())) errors.model = 'A model id has no spaces.'
+  if (state.trainingUntil.trim() && !/^(19|20)\d\d-(0[1-9]|1[0-2])$/.test(state.trainingUntil.trim())) errors.trainingUntil = 'Use a month such as 2025-06, or leave it empty.'
   if (state.maxOutputTokens.trim()) {
     const value = Number(state.maxOutputTokens)
     if (!Number.isInteger(value) || value < 16 || value > 200000) errors.maxOutputTokens = 'Use a whole number between 16 and 200000.'
@@ -180,6 +184,7 @@ export function toCreateBody(state: ProviderFormState, system = false): Provider
     protocol: state.protocol,
     base_url: state.baseUrl.trim(),
     default_model: state.model.trim(),
+    training_until: state.trainingUntil.trim(),
     enabled: state.enabled,
     is_default: state.isDefault,
     params: paramsOf(state),
@@ -200,6 +205,7 @@ export function toPatchBody(state: ProviderFormState, provider: Provider, system
     name: state.name.trim(),
     base_url: state.baseUrl.trim(),
     default_model: state.model.trim(),
+    training_until: state.trainingUntil.trim(),
     enabled: state.enabled,
     is_default: state.isDefault,
     params: paramsOf(state),

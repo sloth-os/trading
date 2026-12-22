@@ -26,6 +26,7 @@ function makeProvider(overrides: Partial<Provider> = {}): Provider {
     base_url: 'https://api.anthropic.com',
     request_url: 'https://api.anthropic.com/v1/messages',
     default_model: 'claude-fable-5-2',
+    training_until: null,
     models: [],
     params: {},
     capabilities: {},

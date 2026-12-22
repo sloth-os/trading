@@ -15,6 +15,8 @@ import { useAccounts } from '../simulator/api'
 import { useAgent, useAgentMemories, useAgentMutations, useAgentRuns, type Agent, type AgentMemory, type AgentRun } from './api'
 import { describeSchedule, ORDER_TYPES, startConfirmation } from './form'
 import { AgentStatusBadge, AUTONOMY, RunStatusBadge, TRIGGERS } from './Status'
+import { TrainingBadge, trainingText } from './training'
+import { TrialsTable } from './trials/Trials'
 
 const pct = (value: number | undefined) => (typeof value === 'number' ? formatPercent(value, { decimals: 1 }) : 'Default')
 
@@ -190,6 +192,9 @@ function AgentView({ id }: { id: number }) {
             <Button onClick={onRunNow} loading={runNow.isPending}>
               Run now
             </Button>
+            <Button asChild>
+              <Link to={`/ai/agents/${data.id}/trials/new`}>Repeat and compare</Link>
+            </Button>
             {data.status !== 'stopped' ? <Button onClick={() => void onStop()}>Stop</Button> : null}
             <Button asChild>
               <Link to={`/ai/agents/${data.id}/edit`}>Edit</Link>
@@ -216,7 +221,7 @@ function AgentView({ id }: { id: number }) {
       ) : null}
       {replay ? (
         <Callout tone="info" title="This agent runs in a replay world">
-          Results over real history are optimistic: the model may already know the period from its training data. Synthetic worlds avoid that leak. This is one run: the same agent can end quite differently the next time, so compare it with holding the benchmark in the account’s performance report.
+          {data.training ? `${trainingText(data.training)} ` : ''}This is one run: the same agent can end quite differently the next time. <Link to={`/ai/agents/${data.id}/trials/new`} className="text-accent-text hover:underline">Repeat it</Link> to see by how much, and compare it with holding the benchmark.
         </Callout>
       ) : null}
       <div className="grid gap-4 lg:grid-cols-2">
@@ -227,6 +232,7 @@ function AgentView({ id }: { id: number }) {
               { label: 'Last run', value: data.last_run_at ? <Time value={data.last_run_at} format="relative" /> : 'Never' },
               { label: 'Account', value: account ? <Link to="/trade" className="text-accent-text hover:underline">{account.name}</Link> : `Account ${data.account_id}` },
               { label: 'Model', value: provider ? `${providerLabel(provider)}${data.model ? `, ${data.model}` : ''}` : 'Default provider' },
+              ...(data.training ? [{ label: 'Training date', value: <TrainingBadge training={data.training} /> }] : []),
               { label: 'Universe', value: config.universe?.mode === 'any' ? 'Any symbol of its world' : (config.universe?.symbols ?? []).join(', ') || 'Empty' },
               { label: 'Budgets per run', value: `${config.budgets?.max_steps ?? 12} steps, ${(config.budgets?.max_tokens_per_run ?? 200000).toLocaleString('en-US')} tokens, ${config.budgets?.max_seconds ?? 180} s` },
             ]}
@@ -253,6 +259,7 @@ function AgentView({ id }: { id: number }) {
           className="[&>[role=tablist]]:px-4"
           tabs={[
             { value: 'runs', label: 'Runs', content: <RunsTab agent={data} replay={replay} /> },
+            { value: 'trials', label: 'Trials', content: <TrialsTable agentId={data.id} /> },
             { value: 'journal', label: 'Journal', content: <JournalTab agent={data} replay={replay} /> },
             {
               value: 'instructions',
