@@ -233,13 +233,19 @@ async def test_what_outlasts_a_session_needs_the_password(
     alice = user_client.user["id"]
     operations: list[tuple[ApiClient, str, str, dict[str, Any], str]] = [
         (user_client, "POST", "/auth/tokens", {"name": "script"}, "Field required"),
-        (user_client, "PATCH", "/auth/me", {"email": "alice@example.org"}, "is needed to change the e-mail address"),
+        (
+            user_client,
+            "PATCH",
+            "/auth/me",
+            {"email": "alice@example.org"},
+            "Your password is needed to change the e-mail address.",
+        ),
         (
             admin_client,
             "PATCH",
             f"/admin/users/{alice}",
             {"role": "admin"},
-            "is needed to change somebody's role to administrator",
+            "Your password is needed to change somebody's role to administrator.",
         ),
         (admin_client, "POST", f"/admin/users/{alice}/reset-password", {}, "Field required"),
     ]
@@ -289,10 +295,18 @@ async def test_common_passwords_are_refused_wherever_one_is_chosen(
     context: AppContext, user_client: ApiClient, client: ApiClient
 ) -> None:
     refused = await client.register("carol", "1234567890")
-    assert field(refused) == ("body.password", "must not be one of the most common passwords, which are tried first")
-    assert field(await client.register("carol", "carol-2026"))[1] == "must not be your user name with little added"
+    assert field(refused) == (
+        "body.password",
+        "The password must not be one of the most common passwords, which are tried first.",
+    )
+    assert (
+        field(await client.register("carol", "carol-2026"))[1]
+        == "The password must not be your user name with little added."
+    )
     assert "e-mail" in field(await client.register("carol", "c.lopez2026", email="c.lopez@example.org"))[1]
-    assert field(await client.register("carol", "slothquant1"))[1].startswith("must not be the name of this platform")
+    assert field(await client.register("carol", "slothquant1"))[1].startswith(
+        "The password must not be the name of this platform"
+    )
 
     async def change(client: ApiClient, current: str, new: str) -> Any:
         return await client.post(f"{API}/auth/password", json={"current_password": current, "new_password": new})

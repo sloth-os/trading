@@ -48,7 +48,7 @@ describe('new password page', () => {
   })
 
   it('says why the server refuses a common password', async () => {
-    const message = 'must not be one of the most common passwords, which are tried first'
+    const message = 'The password must not be one of the most common passwords, which are tried first.'
     const refused = new ApiError({ status: 422, code: 'validation_failed', message: 'Some values are not valid.', details: { fields: [{ field: 'body.new_password', message }] } })
     const user = setup({ changePassword: vi.fn().mockRejectedValue(refused) })
     await fill(user, TEMPORARY, 'password1234')

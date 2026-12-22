@@ -66,7 +66,7 @@ export async function run(h) {
     await visitor.goto('/register')
     const guessable = visitor.page.getByRole('form', { name: 'Create an account' })
     await guessable.getByLabel('User name').fill('carl')
-    for (const [password, reason] of [['1234567890', /most common passwords/], ['carl-2026-carl', /your user name with little added/]]) {
+    for (const [password, reason] of [['1234567890', /^The password must not be one of the most common passwords, which are tried first\.$/], ['carl-2026-carl', /^The password must not be your user name with little added\.$/]]) {
       await guessable.locator('input[name=password]').fill(password)
       await guessable.getByLabel('Repeat password').fill(password)
       await visitor.expectingStatus(422, '/auth/register', async () => {

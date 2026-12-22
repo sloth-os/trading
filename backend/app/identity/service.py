@@ -194,10 +194,10 @@ class IdentityService:
         settings = self._settings()
         minimum = settings.password_min_length
         if len(password) < minimum:
-            raise _field_error(field, f"must be at least {minimum} characters long", "string_too_short")
+            raise _field_error(field, f"The password must be at least {minimum} characters long.", "string_too_short")
         problem = weakness(password, username=username, email=email, product=settings.app_name)
         if problem is not None:
-            raise _field_error(field, problem, "password_too_common")
+            raise _field_error(field, f"The password {problem}.", "password_too_common")
 
     # --- registration and sign-in ---------------------------------------------------------------
 
@@ -645,7 +645,7 @@ class IdentityService:
         self._check_temporary_password(user)
         self._check_new_password(new, user.username, user.email, "body.new_password")
         if user.must_change_password and new == current:
-            raise _field_error("body.new_password", "must not be the temporary password")
+            raise _field_error("body.new_password", "The new password must not be the temporary one.")
         new_hash = await self._hash(new)
         async with self._db.write_session() as session:
             row = await self._require_user(session, user_id)
@@ -665,7 +665,7 @@ class IdentityService:
     def _check_proof(user: User, proof: PasswordProof | None, purpose: str = "") -> None:
         """``user`` is the locked row. Without a proof the client learns which field is missing."""
         if proof is None:
-            raise _field_error("body.current_password", f"is needed to change {purpose}", "missing")
+            raise _field_error("body.current_password", f"Your password is needed to change {purpose}.", "missing")
         if (proof.user_id, proof.password_hash) != (user.id, user.password_hash):  # changed meanwhile
             raise _wrong_password()
 

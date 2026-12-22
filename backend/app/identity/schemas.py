@@ -37,15 +37,15 @@ def _check_username(value: str) -> str:
     value = normalize_username(value)
     if not _USERNAME_RE.fullmatch(value):
         raise ValueError(
-            "must be 3 to 32 characters: letters, digits, dot, dash or underscore, starting and ending "
-            "with a letter or digit"
+            "The user name must be 3 to 32 characters: letters, digits, dot, dash or underscore, starting and ending "
+            "with a letter or digit."
         )
     return value
 
 
 def _check_password_bytes(value: str) -> str:
     if len(value.encode("utf-8", "ignore")) > PASSWORD_MAX_BYTES:
-        raise ValueError(f"must be at most {PASSWORD_MAX_BYTES} bytes")
+        raise ValueError(f"The password must be at most {PASSWORD_MAX_BYTES} bytes long.")
     return value
 
 
@@ -56,7 +56,7 @@ def _check_email(value: str | None) -> str | None:
     if not value:
         return None
     if len(value) > 254 or not _EMAIL_RE.fullmatch(value):
-        raise ValueError("is not a valid e-mail address")
+        raise ValueError("This is not a valid e-mail address.")
     return value
 
 
