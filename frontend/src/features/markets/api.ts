@@ -85,6 +85,17 @@ export function useBars(symbol: string | null, worldId: number | null, limit: nu
   })
 }
 
+/** The price line of the current session, or of the last one before the open. Only the live world has one. */
+export function useIntraday(symbol: string | null, worldId: number | null) {
+  return useQuery({
+    queryKey: worldScope(LIVE_WORLD_ID, 'intraday', symbol),
+    queryFn: (): Promise<Bars> => unwrap(api.GET('/api/v1/market/bars', { params: { query: { symbol: symbol as string, timeframe: '1m', limit: 1500, world_id: LIVE_WORLD_ID } } })),
+    enabled: worldId === LIVE_WORLD_ID && Boolean(symbol),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  })
+}
+
 export interface IndicatorExpression {
   name: string
   expr: string
@@ -139,7 +150,8 @@ export function useOverview(worldId: number | null) {
     queryKey: worldScope(world, 'overview'),
     queryFn: (): Promise<Overview> => unwrap(api.GET('/api/v1/market/overview', { params: { query: { world_id: world } } })),
     enabled: worldId !== null,
-    refetchInterval: world === LIVE_WORLD_ID ? 60_000 : false,
+    // The first prices arrive within seconds of each other; after that the server's poller sets the pace.
+    refetchInterval: (query) => ((query.state.data?.loading ?? 0) > 0 ? 3_000 : world === LIVE_WORLD_ID ? 60_000 : false),
   })
 }
 

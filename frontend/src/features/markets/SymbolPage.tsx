@@ -14,8 +14,8 @@ import { useLocalSetting, useSession } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, KeyValueList, PageHeader, PlusIcon, RefreshFailed, Skeleton, SkeletonText, Time, useToast, type KeyValueItem } from '@/ui'
 
-import { humanizeCode, type IndicatorResult, type Quote } from '../trade/types'
-import { useBars, useFundamentals, useIndicators, useInstrument, useNews, useQuote, useWatchlistMutations, useWatchlists, type IndicatorExpression } from './api'
+import { humanizeCode, type Fundamentals, type IndicatorResult, type Quote } from '../trade/types'
+import { useBars, useFundamentals, useIndicators, useInstrument, useIntraday, useNews, useQuote, useWatchlistMutations, useWatchlists, type IndicatorExpression } from './api'
 
 /** Bars to load for a chart range (daily bars; the chart windows them itself). */
 const BARS_FOR_RANGE: Record<string, number> = { '1M': 400, '3M': 400, '6M': 400, '1Y': 400, '5Y': 1400, ALL: 5000 }
@@ -125,7 +125,7 @@ function IndicatorEditor({ expressions, results, error, onChange }: { expression
 
 const MARKET_STATES: Record<Quote['market_state'], string> = { regular: 'Regular session', pre: 'Pre-market', post: 'After hours', closed: 'Closed' }
 
-function QuotePanel({ quote, loading, error, currency, replay, onRetry }: { quote: Quote | null; loading: boolean; error: unknown; currency: string; replay: boolean; onRetry: () => void }) {
+function QuotePanel({ quote, loading, error, currency, replay, onRetry }: { quote: Quote | null; loading: boolean; error: unknown; currency: string | null; replay: boolean; onRetry: () => void }) {
   return (
     <Card title="Quote" actions={quote?.delayed ? <Badge tone="warning">Delayed</Badge> : undefined}>
       {loading ? <SkeletonText lines={6} /> : null}
@@ -152,7 +152,15 @@ function QuotePanel({ quote, loading, error, currency, replay, onRetry }: { quot
 }
 
 const PERCENT_KEYS = new Set(['dividend_yield', 'annual_volatility', 'profit_margin', 'operating_margin', 'gross_margin', 'return_on_equity', 'return_on_assets', 'revenue_growth', 'earnings_growth', 'payout_ratio'])
-const HIDDEN_KEYS = new Set(['symbol', 'name', 'description', 'synthetic', 'generator', 'kind', 'calendar'])
+const HIDDEN_KEYS = new Set(['symbol', 'name', 'description', 'synthetic', 'generator', 'kind', 'calendar', 'source', 'as_of'])
+const FIGURE_LABELS: Record<string, string> = { market_cap: 'Market value', pe_ratio: 'Price / earnings', week_52_high: '52-week high', week_52_low: '52-week low' }
+const MISSING_DETAILS: Record<Fundamentals['missing'][number], string> = { sector: 'sector', description: 'description', statements: 'annual statements', headlines: 'headlines' }
+const LISTS = new Intl.ListFormat('en-US', { type: 'disjunction' })
+
+/** What the page leaves out, in one sentence. */
+function missingSentence(missing: Fundamentals['missing']): string {
+  return `No data source that answers at the moment has the ${LISTS.format(missing.map((detail) => MISSING_DETAILS[detail]))} of this instrument.`
+}
 
 function figureValue(key: string, value: unknown): string | null {
   if (value === null || value === undefined || value === '') return null
@@ -175,12 +183,14 @@ function KeyFigures({ symbol, worldId }: { symbol: string; worldId: number | nul
       for (const [key, value] of Object.entries(source)) {
         if (HIDDEN_KEYS.has(key)) continue
         const text = figureValue(key, value)
-        if (text !== null) out.push({ label: humanizeCode(key), value: <span className="tnum break-words">{text}</span> })
+        if (text !== null) out.push({ label: FIGURE_LABELS[key] ?? humanizeCode(key), value: <span className="tnum break-words">{text}</span> })
       }
     }
     return out.slice(0, 24)
   }, [data])
   const description = typeof data?.profile.description === 'string' ? data.profile.description : ''
+  const source = typeof data?.profile.source === 'string' ? data.profile.source : ''
+  const asOf = typeof data?.profile.as_of === 'string' ? data.profile.as_of : ''
   return (
     <Card title="Key figures">
       {fundamentals.isPending ? <SkeletonText lines={5} /> : null}
@@ -190,6 +200,17 @@ function KeyFigures({ symbol, worldId }: { symbol: string; worldId: number | nul
         <div className="flex flex-col gap-3">
           {description ? <p className="text-sm break-words text-muted">{description}</p> : null}
           {items.length > 0 ? <KeyValueList items={items} /> : <p className="text-sm text-muted">No figures are available for this instrument.</p>}
+          {source ? (
+            <p className="text-xs text-muted">
+              Source: {humanizeCode(source)}
+              {asOf ? (
+                <>
+                  , as of <Time value={asOf} />
+                </>
+              ) : null}
+            </p>
+          ) : null}
+          {data.missing.length > 0 ? <p className="text-xs text-muted">{missingSentence(data.missing)}</p> : null}
           {data.withheld.map((note) => (
             <p key={note} className="text-xs text-muted">
               {note}
@@ -213,6 +234,9 @@ function safeHttpUrl(url: string): string | null {
 /** Headlines come from outside sources: they are shown as plain text, and links open in a new tab without a referrer. */
 function Headlines({ symbol, worldId, replay }: { symbol: string; worldId: number | null; replay: boolean }) {
   const news = useNews(symbol, worldId, 10)
+  const fundamentals = useFundamentals(symbol, worldId)
+  // The key figures say that no source of headlines answers; an empty card would only repeat it.
+  if (news.data?.length === 0 && fundamentals.data?.missing.includes('headlines')) return null
   return (
     <Card title="Headlines" description="From external sources. Not verified, not advice.">
       {news.isPending ? <SkeletonText lines={5} /> : null}
@@ -242,6 +266,28 @@ function Headlines({ symbol, worldId, replay }: { symbol: string; worldId: numbe
         </ul>
       ) : null}
     </Card>
+  )
+}
+
+/** The price line of the day. Without one there is nothing to show: the daily chart stands above it. */
+function SessionChart({ symbol, worldId, currency }: { symbol: string; worldId: number | null; currency: string | null }) {
+  const intraday = useIntraday(symbol, worldId)
+  const points = useMemo(() => (intraday.data?.bars ?? []).map((bar) => ({ time: bar.t, value: bar.c })), [intraday.data])
+  const last = points[points.length - 1]
+  if (!last) return null
+  return (
+    <TimeSeriesChart
+      title="Latest session"
+      description={
+        <>
+          Price by the minute up to <Time value={new Date(last.time * 1000).toISOString()} />. Source: {humanizeCode(intraday.data?.source ?? '')}
+        </>
+      }
+      series={[{ id: 'price', name: symbol, data: points }]}
+      height={200}
+      formatValue={(value) => formatPrice(value, { currency })}
+      refreshing={intraday.isFetching}
+    />
   )
 }
 
@@ -288,7 +334,8 @@ export function SymbolPage() {
   const quote = quoteQuery.quote
   const bars = useBars(symbol, worldId, limit)
   const indicators = useIndicators(symbol, worldId, stored, limit)
-  const currency = instrument.data?.currency ?? 'USD'
+  // An index is a number of points, not an amount of money.
+  const currency = symbol.startsWith('^') ? null : (instrument.data?.currency ?? 'USD')
 
   useProvidePageContext({ page: 'Symbol', symbol, worldId: worldId ?? undefined })
 
@@ -353,10 +400,10 @@ export function SymbolPage() {
           <span className="mt-1 flex flex-wrap items-center gap-2">
             {instrument.data ? (
               <>
-                <Badge>{instrument.data.exchange}</Badge>
+                {instrument.data.exchange ? <Badge>{instrument.data.exchange}</Badge> : null}
                 <Badge>{humanizeCode(instrument.data.asset_class)}</Badge>
                 {instrument.data.synthetic ? <Badge tone="warning">Synthetic data</Badge> : null}
-                {!instrument.data.tradable ? <Badge tone="danger">Not tradable</Badge> : null}
+                {!instrument.data.tradable ? <Badge tone={instrument.data.asset_class === 'index' ? 'neutral' : 'danger'}>Not tradable</Badge> : null}
               </>
             ) : null}
           </span>
@@ -364,9 +411,11 @@ export function SymbolPage() {
         actions={
           <>
             <WatchlistMenu symbol={symbol} />
-            <Button asChild variant="primary">
-              <Link to={`/trade?symbol=${encodeURIComponent(symbol)}`}>Trade {symbol}</Link>
-            </Button>
+            {instrument.data?.tradable === false ? null : (
+              <Button asChild variant="primary">
+                <Link to={`/trade?symbol=${encodeURIComponent(symbol)}`}>Trade {symbol}</Link>
+              </Button>
+            )}
           </>
         }
       />
@@ -377,7 +426,7 @@ export function SymbolPage() {
         ) : quote ? (
           <>
             <span className="tnum text-3xl font-semibold">{formatPrice(quote.price, { currency })}</span>
-            <Change value={quote.change} kind="money" currency={currency} />
+            {currency ? <Change value={quote.change} kind="money" currency={currency} /> : <Change value={quote.change} kind="number" />}
             <span className="text-sm">
               (<Change value={quote.change_pct} kind="percent" noArrow />)
             </span>
@@ -408,6 +457,7 @@ export function SymbolPage() {
             onRetry={() => void bars.refetch()}
             emptyState={<EmptyState compact title="No price history" description="There are no bars for this instrument up to this world's clock." />}
           />
+          <SessionChart symbol={symbol} worldId={worldId} currency={currency} />
           {separate.map((series) => (
             <TimeSeriesChart
               key={series.id}

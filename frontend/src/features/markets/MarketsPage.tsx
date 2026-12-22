@@ -25,6 +25,12 @@ function MoverTile({ mover }: { mover: Mover }) {
   )
 }
 
+const TILE_GRID = 'grid grid-cols-2 gap-3 md:grid-cols-4'
+
+function LoadingTiles({ count }: { count: number }) {
+  return Array.from({ length: count }, (_, index) => <Skeleton key={index} className="h-20" />)
+}
+
 export function MarketsPage() {
   const { worldId, world, isReplay } = useSelection()
   const navigate = useNavigate()
@@ -34,6 +40,7 @@ export function MarketsPage() {
 
   const indices = overview.data?.indices ?? []
   const watched = overview.data?.watchlist ?? []
+  const loading = overview.data?.loading ?? 0
 
   return (
     <>
@@ -54,30 +61,35 @@ export function MarketsPage() {
       </div>
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-4">
-          <Card title="Market overview" description="Broad indices as of this world's clock.">
+          <Card title="Market overview" description="Indices, broad funds and Bitcoin as of this world's clock.">
             {overview.isPending ? (
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                {Array.from({ length: 4 }, (_, index) => (
-                  <Skeleton key={index} className="h-20" />
-                ))}
+              <div className={TILE_GRID}>
+                <LoadingTiles count={4} />
               </div>
             ) : overview.error ? (
               <ErrorState error={overview.error} title="Could not load the market overview" onRetry={() => void overview.refetch()} compact />
-            ) : indices.length === 0 && watched.length === 0 ? (
+            ) : indices.length === 0 && watched.length === 0 && loading === 0 ? (
               <EmptyState compact title="No overview data yet" description="Index prices appear once the market data source has delivered them. Search for a symbol above to open its chart." />
             ) : (
               <div className="flex flex-col gap-4">
-                {indices.length > 0 ? (
-                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                {loading > 0 ? (
+                  <p role="status" className="text-sm text-muted">
+                    Prices are being loaded for the first time. {loading === 1 ? 'One is' : `${loading} are`} still to come.
+                  </p>
+                ) : null}
+                {indices.length > 0 || loading > 0 ? (
+                  <div className={TILE_GRID}>
                     {indices.map((mover) => (
                       <MoverTile key={mover.symbol} mover={mover} />
                     ))}
+                    {/* A price that only lacks its change has a tile already. */}
+                    {indices.length === 0 ? <LoadingTiles count={Math.min(loading, 8)} /> : null}
                   </div>
                 ) : null}
                 {watched.length > 0 ? (
                   <div>
                     <h3 className="mb-2 text-xs font-semibold text-muted">From your watchlists</h3>
-                    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                    <div className={TILE_GRID}>
                       {watched.slice(0, 8).map((mover) => (
                         <MoverTile key={mover.symbol} mover={mover} />
                       ))}
