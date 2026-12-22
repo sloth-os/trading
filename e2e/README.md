@@ -41,6 +41,8 @@ Settings of the calling shell (`SQ_*` and keys of model providers) are not passe
 | `markets` | the screener checked against bars, a watchlist from its result, market data sources in the administration |
 | `quant` | a strategy from a template, form and JSON view, versions, gallery, backtest and optimization pages against the API, bots |
 | `consistency` | a backtest and a bot in a replay world make the same trades and end with the same equity (API only, several minutes) |
+| `ai` | the AI features on the demo model: copilot, trade proposals, stopping an answer, analyst, strategy builder, trading agents in a replay world, usage |
+| `providers` | model providers on both wire protocols against mock servers: keys, connection test, capabilities, request shapes, retries, degradation, refusals, cut streams, egress guard |
 | `restart` | sessions, worlds, accounts, working orders and the replay clock survive a restart; the orders still fill |
 
 ## Writing a journey
@@ -50,7 +52,7 @@ Add `journeys/<name>.mjs`; the runner finds it by name.
 ```js
 import { checkEqual } from '../harness.mjs'
 
-export const env = { SQ_LIVE_TICK_SECONDS: '1' } // optional: extra settings of the server
+export const env = { SQ_LIVE_TICK_SECONDS: '1' } // optional: extra settings of the server, or an (async) function that returns them
 
 export async function run(h) {
   const ann = await h.actor('ann') // a browser context with its own cookies
@@ -70,3 +72,19 @@ export async function run(h) {
   at any hour; shares fill only in replay worlds or during market hours.
 - `h.restartServer({ env, whileStopped })` restarts on the same data.
 - Money is compared exactly with `units()`, never as a floating-point number.
+
+## Mock model servers
+
+`mock-llm/` holds two scripted model endpoints without dependencies: `OpenAIMock` (chat completions) and
+`ClaudeMock` (messages). They check the shape of what they receive the way the real protocols do, answer
+deterministically, record every request in `requests`, and misbehave on demand:
+
+```js
+const mock = await new OpenAIMock({ keys: ['mock-key'], models: ['mock-large'] }).listen()
+mock.misbehave('rate-limit', { retryAfter: 2 }) // or unauthorized, cut-stream, refusal, slow-first-byte
+mock.rejected.add('max_tokens') // answer 400 to requests with this parameter
+```
+
+To try the web client against one by hand, run `node e2e/mock-llm/serve.mjs openai 8931` (or `claude`), start
+the backend with `SQ_LLM_ALLOWED_PRIVATE_HOSTS=127.0.0.1:8931` and add the endpoint under Settings > Model
+providers with the key `mock-key`.
