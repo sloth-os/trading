@@ -1257,6 +1257,16 @@
             "title": "Status",
             "type": "string"
           },
+          "training": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -1278,6 +1288,7 @@
           "peak_equity",
           "consecutive_failures",
           "error",
+          "training",
           "created_at",
           "updated_at"
         ],
@@ -1504,6 +1515,16 @@
             "title": "Summary",
             "type": "string"
           },
+          "training": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "transcript": {
             "items": {
               "additionalProperties": true,
@@ -1619,6 +1640,16 @@
             "title": "Summary",
             "type": "string"
           },
+          "training": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "trigger": {
             "enum": [
               "schedule",
@@ -1656,6 +1687,605 @@
           "finished_at"
         ],
         "title": "AgentRunOut",
+        "type": "object"
+      },
+      "AgentTrialDetailOut": {
+        "properties": {
+          "account_kind": {
+            "enum": [
+              "cash",
+              "margin"
+            ],
+            "title": "Account Kind",
+            "type": "string"
+          },
+          "account_settings": {
+            "additionalProperties": true,
+            "title": "Account Settings",
+            "type": "object"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "alternatives": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AlternativeCurveOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alternatives"
+          },
+          "calendar": {
+            "title": "Calendar",
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/AgentConfig"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_repetition": {
+            "title": "Current Repetition",
+            "type": "integer"
+          },
+          "current_session": {
+            "title": "Current Session",
+            "type": "integer"
+          },
+          "days": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "decide_every": {
+            "title": "Decide Every",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "finished_repetitions": {
+            "title": "Finished Repetitions",
+            "type": "integer"
+          },
+          "first_session": {
+            "format": "date",
+            "title": "First Session",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "last_session": {
+            "format": "date",
+            "title": "Last Session",
+            "type": "string"
+          },
+          "market": {
+            "enum": [
+              "history",
+              "generated"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "median_curve": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Curve"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/TrialProviderOut"
+          },
+          "repetitions": {
+            "title": "Repetitions",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/RepetitionOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "spreads": {
+            "$ref": "#/components/schemas/TrialSpreadsOut"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "starting_cash": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Starting Cash",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "stopped",
+              "failed",
+              "canceled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialStrategyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "training": {
+            "$ref": "#/components/schemas/TrainingOut"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TrialUsageOut"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "agent_name",
+          "status",
+          "error",
+          "provider",
+          "model",
+          "training",
+          "market",
+          "calendar",
+          "first_session",
+          "last_session",
+          "sessions",
+          "decide_every",
+          "repetitions",
+          "finished_repetitions",
+          "current_repetition",
+          "current_session",
+          "starting_cash",
+          "strategy",
+          "spreads",
+          "alternatives",
+          "usage",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "instructions",
+          "config",
+          "account_kind",
+          "account_settings",
+          "days",
+          "median_curve",
+          "results"
+        ],
+        "title": "AgentTrialDetailOut",
+        "type": "object"
+      },
+      "AgentTrialOut": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "alternatives": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AlternativeOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alternatives"
+          },
+          "calendar": {
+            "title": "Calendar",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current_repetition": {
+            "title": "Current Repetition",
+            "type": "integer"
+          },
+          "current_session": {
+            "title": "Current Session",
+            "type": "integer"
+          },
+          "decide_every": {
+            "title": "Decide Every",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "finished_repetitions": {
+            "title": "Finished Repetitions",
+            "type": "integer"
+          },
+          "first_session": {
+            "format": "date",
+            "title": "First Session",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_session": {
+            "format": "date",
+            "title": "Last Session",
+            "type": "string"
+          },
+          "market": {
+            "enum": [
+              "history",
+              "generated"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/TrialProviderOut"
+          },
+          "repetitions": {
+            "title": "Repetitions",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "spreads": {
+            "$ref": "#/components/schemas/TrialSpreadsOut"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "starting_cash": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Starting Cash",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "stopped",
+              "failed",
+              "canceled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialStrategyOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "training": {
+            "$ref": "#/components/schemas/TrainingOut"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TrialUsageOut"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "agent_name",
+          "status",
+          "error",
+          "provider",
+          "model",
+          "training",
+          "market",
+          "calendar",
+          "first_session",
+          "last_session",
+          "sessions",
+          "decide_every",
+          "repetitions",
+          "finished_repetitions",
+          "current_repetition",
+          "current_session",
+          "starting_cash",
+          "strategy",
+          "spreads",
+          "alternatives",
+          "usage",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "AgentTrialOut",
+        "type": "object"
+      },
+      "AlternativeCurveOut": {
+        "properties": {
+          "better": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Better"
+          },
+          "curve": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curve"
+          },
+          "key": {
+            "enum": [
+              "benchmark",
+              "equal_parts",
+              "strategy"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          },
+          "total_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Return"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "symbols",
+          "total_return",
+          "max_drawdown",
+          "better",
+          "note",
+          "curve"
+        ],
+        "title": "AlternativeCurveOut",
+        "type": "object"
+      },
+      "AlternativeOut": {
+        "properties": {
+          "better": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Better"
+          },
+          "key": {
+            "enum": [
+              "benchmark",
+              "equal_parts",
+              "strategy"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          },
+          "total_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Return"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "symbols",
+          "total_return",
+          "max_drawdown",
+          "better",
+          "note"
+        ],
+        "title": "AlternativeOut",
         "type": "object"
       },
       "AnalysisIn": {
@@ -8545,6 +9175,33 @@
         "title": "Page[AgentRunOut]",
         "type": "object"
       },
+      "Page_AgentTrialOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentTrialOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Page[AgentTrialOut]",
+        "type": "object"
+      },
       "Page_AnalysisOut_": {
         "properties": {
           "items": {
@@ -9829,6 +10486,12 @@
             ],
             "title": "Protocol",
             "type": "string"
+          },
+          "training_until": {
+            "default": "",
+            "maxLength": 7,
+            "title": "Training Until",
+            "type": "string"
           }
         },
         "required": [
@@ -9958,6 +10621,17 @@
             "title": "System",
             "type": "boolean"
           },
+          "training_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Until"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -9978,6 +10652,7 @@
           "base_url",
           "request_url",
           "default_model",
+          "training_until",
           "models",
           "params",
           "capabilities",
@@ -10098,6 +10773,18 @@
               }
             ],
             "title": "Params"
+          },
+          "training_until": {
+            "anyOf": [
+              {
+                "maxLength": 7,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Until"
           }
         },
         "title": "ProviderPatch",
@@ -10414,6 +11101,167 @@
           "password"
         ],
         "title": "RegisterRequest",
+        "type": "object"
+      },
+      "RepetitionDetailOut": {
+        "properties": {
+          "curve": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Curve",
+            "type": "array"
+          },
+          "figures": {
+            "$ref": "#/components/schemas/RepetitionFiguresOut"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/TrialOrderOut"
+            },
+            "title": "Orders",
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TrialUsageOut"
+          }
+        },
+        "required": [
+          "number",
+          "figures",
+          "curve",
+          "usage",
+          "note",
+          "started_at",
+          "finished_at",
+          "orders",
+          "runs"
+        ],
+        "title": "RepetitionDetailOut",
+        "type": "object"
+      },
+      "RepetitionFiguresOut": {
+        "properties": {
+          "closed_trades": {
+            "title": "Closed Trades",
+            "type": "integer"
+          },
+          "costs": {
+            "title": "Costs",
+            "type": "number"
+          },
+          "dividends": {
+            "title": "Dividends",
+            "type": "number"
+          },
+          "end_equity": {
+            "title": "End Equity",
+            "type": "number"
+          },
+          "financing": {
+            "title": "Financing",
+            "type": "number"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown",
+            "type": "number"
+          },
+          "orders": {
+            "title": "Orders",
+            "type": "integer"
+          },
+          "total_return": {
+            "title": "Total Return",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_return",
+          "max_drawdown",
+          "trades",
+          "orders",
+          "closed_trades",
+          "costs",
+          "financing",
+          "dividends",
+          "end_equity"
+        ],
+        "title": "RepetitionFiguresOut",
+        "type": "object"
+      },
+      "RepetitionOut": {
+        "properties": {
+          "curve": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Curve",
+            "type": "array"
+          },
+          "figures": {
+            "$ref": "#/components/schemas/RepetitionFiguresOut"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TrialUsageOut"
+          }
+        },
+        "required": [
+          "number",
+          "figures",
+          "curve",
+          "usage",
+          "note",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "RepetitionOut",
         "type": "object"
       },
       "ResetIn": {
@@ -11599,6 +12447,29 @@
         "title": "SkippedSymbolOut",
         "type": "object"
       },
+      "SpreadOut": {
+        "properties": {
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "median": {
+            "title": "Median",
+            "type": "number"
+          }
+        },
+        "required": [
+          "median",
+          "low",
+          "high"
+        ],
+        "title": "SpreadOut",
+        "type": "object"
+      },
       "StatsOut": {
         "properties": {
           "accounts": {
@@ -12214,6 +13085,12 @@
             "default": true,
             "title": "Shared",
             "type": "boolean"
+          },
+          "training_until": {
+            "default": "",
+            "maxLength": 7,
+            "title": "Training Until",
+            "type": "string"
           }
         },
         "required": [
@@ -12334,6 +13211,18 @@
               }
             ],
             "title": "Shared"
+          },
+          "training_until": {
+            "anyOf": [
+              {
+                "maxLength": 7,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Until"
           }
         },
         "title": "SystemProviderPatch",
@@ -12835,6 +13724,38 @@
         "title": "TokenCreated",
         "type": "object"
       },
+      "TokenEstimateOut": {
+        "properties": {
+          "basis": {
+            "enum": [
+              "measured",
+              "budget"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "measured_runs": {
+            "title": "Measured Runs",
+            "type": "integer"
+          },
+          "per_run": {
+            "title": "Per Run",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "per_run",
+          "total",
+          "basis",
+          "measured_runs"
+        ],
+        "title": "TokenEstimateOut",
+        "type": "object"
+      },
       "TokenOut": {
         "properties": {
           "created_at": {
@@ -13141,6 +14062,661 @@
           }
         },
         "title": "TrailIn",
+        "type": "object"
+      },
+      "TrainingOut": {
+        "description": "What the training of a model has to do with a period: `after` (the period begins after the training data\nends), `known`, `partly`, `unknown` (nobody entered the month), `generated` (prices that no model can know) or\n`untrained` (the demo model follows fixed rules).",
+        "properties": {
+          "state": {
+            "enum": [
+              "after",
+              "known",
+              "partly",
+              "unknown",
+              "generated",
+              "untrained"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "required": [
+          "state",
+          "until"
+        ],
+        "title": "TrainingOut",
+        "type": "object"
+      },
+      "TrialIn": {
+        "additionalProperties": false,
+        "description": "The market is history from `start` with either `end` or a number of `sessions`, or a generated one.",
+        "properties": {
+          "decide_every": {
+            "default": 1,
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Decide Every",
+            "type": "integer"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "market": {
+            "default": "history",
+            "enum": [
+              "history",
+              "generated"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "repetitions": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "Repetitions",
+            "type": "integer"
+          },
+          "same_market_as_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Same Market As Id"
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "starting_cash": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starting Cash"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "strategy_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Version"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 30,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          }
+        },
+        "title": "TrialIn",
+        "type": "object"
+      },
+      "TrialOrderOut": {
+        "properties": {
+          "avg_fill_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Fill Price"
+          },
+          "filled_qty": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Filled Qty",
+            "type": "string"
+          },
+          "limit_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Price"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "notional": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notional"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qty"
+          },
+          "reject_reason": {
+            "title": "Reject Reason",
+            "type": "string"
+          },
+          "side": {
+            "title": "Side",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Price"
+          },
+          "submitted_ts": {
+            "format": "date-time",
+            "title": "Submitted Ts",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submitted_ts",
+          "symbol",
+          "side",
+          "type",
+          "qty",
+          "notional",
+          "limit_price",
+          "stop_price",
+          "status",
+          "filled_qty",
+          "avg_fill_price",
+          "reject_reason",
+          "source",
+          "note"
+        ],
+        "title": "TrialOrderOut",
+        "type": "object"
+      },
+      "TrialPlanOut": {
+        "properties": {
+          "allowance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "calendar": {
+            "title": "Calendar",
+            "type": "string"
+          },
+          "decide_every": {
+            "title": "Decide Every",
+            "type": "integer"
+          },
+          "decisions": {
+            "title": "Decisions",
+            "type": "integer"
+          },
+          "first_session": {
+            "format": "date",
+            "title": "First Session",
+            "type": "string"
+          },
+          "last_session": {
+            "format": "date",
+            "title": "Last Session",
+            "type": "string"
+          },
+          "market": {
+            "enum": [
+              "history",
+              "generated"
+            ],
+            "title": "Market",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/TrialProviderOut"
+          },
+          "repetitions": {
+            "title": "Repetitions",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "starting_cash": {
+            "examples": [
+              "1250.00"
+            ],
+            "pattern": "^-?\\d+(\\.\\d+)?$",
+            "title": "Starting Cash",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/TokenEstimateOut"
+          },
+          "trades_directly": {
+            "title": "Trades Directly",
+            "type": "boolean"
+          },
+          "training": {
+            "$ref": "#/components/schemas/TrainingOut"
+          }
+        },
+        "required": [
+          "market",
+          "calendar",
+          "first_session",
+          "last_session",
+          "sessions",
+          "decide_every",
+          "repetitions",
+          "decisions",
+          "runs",
+          "tokens",
+          "allowance",
+          "training",
+          "provider",
+          "model",
+          "symbols",
+          "starting_cash",
+          "trades_directly"
+        ],
+        "title": "TrialPlanOut",
+        "type": "object"
+      },
+      "TrialProviderOut": {
+        "properties": {
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "protocol": {
+            "title": "Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "demo"
+        ],
+        "title": "TrialProviderOut",
+        "type": "object"
+      },
+      "TrialRunOut": {
+        "properties": {
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "market_view": {
+            "title": "Market View",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "orders": {
+            "title": "Orders",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "refused",
+              "skipped",
+              "canceled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "world_ts": {
+            "format": "date-time",
+            "title": "World Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "world_ts",
+          "status",
+          "summary",
+          "market_view",
+          "actions",
+          "confidence",
+          "orders",
+          "error",
+          "model",
+          "tokens"
+        ],
+        "title": "TrialRunOut",
+        "type": "object"
+      },
+      "TrialSpreadsOut": {
+        "description": "Median and range over the finished repetitions; `null` with fewer than two.",
+        "properties": {
+          "costs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpreadOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_drawdown": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpreadOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_return": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpreadOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trades": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpreadOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "total_return",
+          "max_drawdown",
+          "trades",
+          "costs"
+        ],
+        "title": "TrialSpreadsOut",
+        "type": "object"
+      },
+      "TrialStrategyOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name"
+        ],
+        "title": "TrialStrategyOut",
+        "type": "object"
+      },
+      "TrialUsageOut": {
+        "description": "Tokens of all runs, those of an unfinished repetition included.",
+        "properties": {
+          "cache_read_tokens": {
+            "title": "Cache Read Tokens",
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "title": "Cache Write Tokens",
+            "type": "integer"
+          },
+          "estimated": {
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "reasoning_tokens": {
+            "title": "Reasoning Tokens",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "title": "Total Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runs",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "reasoning_tokens",
+          "total_tokens",
+          "estimated"
+        ],
+        "title": "TrialUsageOut",
         "type": "object"
       },
       "Universe": {
@@ -17052,6 +18628,329 @@
         ]
       }
     },
+    "/api/v1/agent-trials": {
+      "get": {
+        "description": "The caller's trials, newest first.",
+        "operationId": "list_agent_trials",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "description": "Only the other trials over the same market, days, rhythm and cash as this one.",
+            "in": "query",
+            "name": "comparable_to_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the other trials over the same market, days, rhythm and cash as this one.",
+              "title": "Comparable To Id"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AgentTrialOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "List Agent Trials",
+        "tags": [
+          "agent trials"
+        ]
+      }
+    },
+    "/api/v1/agent-trials/{trial_id}": {
+      "delete": {
+        "description": "Delete a trial with its repetitions; one that is at work is stopped first.",
+        "operationId": "delete_agent_trial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "title": "Trial Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Delete Agent Trial",
+        "tags": [
+          "agent trials"
+        ]
+      },
+      "get": {
+        "description": "A trial with the curves and figures of its finished repetitions and of the alternatives.",
+        "operationId": "get_agent_trial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "title": "Trial Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTrialDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Get Agent Trial",
+        "tags": [
+          "agent trials"
+        ]
+      }
+    },
+    "/api/v1/agent-trials/{trial_id}/cancel": {
+      "post": {
+        "description": "Stop a trial within seconds. Its finished repetitions stay; one that has ended is returned unchanged.",
+        "operationId": "cancel_agent_trial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "title": "Trial Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTrialDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Cancel Agent Trial",
+        "tags": [
+          "agent trials"
+        ]
+      }
+    },
+    "/api/v1/agent-trials/{trial_id}/repetitions/{number}": {
+      "get": {
+        "description": "One finished repetition with its orders and the reports of its runs.",
+        "operationId": "get_agent_trial_repetition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "title": "Trial Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepetitionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Get Agent Trial Repetition",
+        "tags": [
+          "agent trials"
+        ]
+      }
+    },
     "/api/v1/agents": {
       "get": {
         "description": "The caller's agents, newest first.",
@@ -17833,6 +19732,132 @@
         "summary": "Stop Agent",
         "tags": [
           "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/trials": {
+      "post": {
+        "description": "Repeat the agent as it is now over one market, in the background. Each repetition runs on a simulated account\nof its own that appears nowhere else, and the agent places its orders itself, whatever its autonomy. Follow it by\npolling `GET /agent-trials/{id}` or through `job` events. 409 `trial_active` while another trial of the caller is\nnot finished, 429 `llm_quota_exceeded`, otherwise like the plan.",
+        "operationId": "create_agent_trial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTrialDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Create Agent Trial",
+        "tags": [
+          "agent trials"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/trials/plan": {
+      "post": {
+        "description": "What a trial would take: runs of the agent, estimated tokens, what is left of today's allowance on a shared\nmodel, and whether the model can know the period. Checks what starting checks and stores nothing.\n422 `invalid_trial`, `too_many_runs`, `no_price_history`, `unknown_symbol`.",
+        "operationId": "plan_agent_trial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Plan Agent Trial",
+        "tags": [
+          "agent trials"
         ]
       }
     },

@@ -249,7 +249,7 @@ async def _running_context(
         await ctx.identity.ensure_bootstrap_admin()
         await ensure_live_world(ctx.db, settings)
         for job in registry.jobs:
-            ctx.jobs.register(job.kind, job.handler, timeout_seconds=job.timeout_seconds)
+            ctx.jobs.register(job.kind, job.handler, timeout_seconds=job.timeout_seconds, lane_size=job.lane_size)
         for task in registry.periodic:
             ctx.scheduler.add(
                 task.name,

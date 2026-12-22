@@ -664,6 +664,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Trials
+         * @description The caller's trials, newest first.
+         */
+        get: operations["list_agent_trials"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-trials/{trial_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Trial
+         * @description A trial with the curves and figures of its finished repetitions and of the alternatives.
+         */
+        get: operations["get_agent_trial"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Agent Trial
+         * @description Delete a trial with its repetitions; one that is at work is stopped first.
+         */
+        delete: operations["delete_agent_trial"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-trials/{trial_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Agent Trial
+         * @description Stop a trial within seconds. Its finished repetitions stay; one that has ended is returned unchanged.
+         */
+        post: operations["cancel_agent_trial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-trials/{trial_id}/repetitions/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Trial Repetition
+         * @description One finished repetition with its orders and the reports of its runs.
+         */
+        get: operations["get_agent_trial_repetition"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents": {
         parameters: {
             query?: never;
@@ -873,6 +957,51 @@ export interface paths {
          * @description Retire the agent: its run in flight and its working orders are cancelled.
          */
         post: operations["stop_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Agent Trial
+         * @description Repeat the agent as it is now over one market, in the background. Each repetition runs on a simulated account
+         *     of its own that appears nowhere else, and the agent places its orders itself, whatever its autonomy. Follow it by
+         *     polling `GET /agent-trials/{id}` or through `job` events. 409 `trial_active` while another trial of the caller is
+         *     not finished, 429 `llm_quota_exceeded`, otherwise like the plan.
+         */
+        post: operations["create_agent_trial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/trials/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan Agent Trial
+         * @description What a trial would take: runs of the agent, estimated tokens, what is left of today's allowance on a shared
+         *     model, and whether the model can know the period. Checks what starting checks and stores nothing.
+         *     422 `invalid_trial`, `too_many_runs`, `no_price_history`, `unknown_symbol`.
+         */
+        post: operations["plan_agent_trial"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3275,6 +3404,7 @@ export interface components {
              * @enum {string}
              */
             status: "active" | "paused" | "stopped" | "error";
+            training: components["schemas"]["TrainingOut"] | null;
             /**
              * Updated At
              * Format: date-time
@@ -3388,6 +3518,7 @@ export interface components {
             steps: number;
             /** Summary */
             summary: string;
+            training?: components["schemas"]["TrainingOut"] | null;
             /** Transcript */
             transcript: {
                 [key: string]: unknown;
@@ -3439,6 +3570,7 @@ export interface components {
             steps: number;
             /** Summary */
             summary: string;
+            training?: components["schemas"]["TrainingOut"] | null;
             /**
              * Trigger
              * @enum {string}
@@ -3453,6 +3585,202 @@ export interface components {
              * Format: date-time
              */
             world_ts: string;
+        };
+        /** AgentTrialDetailOut */
+        AgentTrialDetailOut: {
+            /**
+             * Account Kind
+             * @enum {string}
+             */
+            account_kind: "cash" | "margin";
+            /** Account Settings */
+            account_settings: {
+                [key: string]: unknown;
+            };
+            /** Agent Id */
+            agent_id: number | null;
+            /** Agent Name */
+            agent_name: string;
+            /** Alternatives */
+            alternatives: components["schemas"]["AlternativeCurveOut"][] | null;
+            /** Calendar */
+            calendar: string;
+            config: components["schemas"]["AgentConfig"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Current Repetition */
+            current_repetition: number;
+            /** Current Session */
+            current_session: number;
+            /** Days */
+            days: string[];
+            /** Decide Every */
+            decide_every: number;
+            /** Error */
+            error: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Finished Repetitions */
+            finished_repetitions: number;
+            /**
+             * First Session
+             * Format: date
+             */
+            first_session: string;
+            /** Id */
+            id: number;
+            /** Instructions */
+            instructions: string;
+            /**
+             * Last Session
+             * Format: date
+             */
+            last_session: string;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "history" | "generated";
+            /** Median Curve */
+            median_curve: number[] | null;
+            /** Model */
+            model: string;
+            provider: components["schemas"]["TrialProviderOut"];
+            /** Repetitions */
+            repetitions: number;
+            /** Results */
+            results: components["schemas"]["RepetitionOut"][];
+            /** Sessions */
+            sessions: number;
+            spreads: components["schemas"]["TrialSpreadsOut"];
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Starting Cash
+             * @example 1250.00
+             */
+            starting_cash: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "stopped" | "failed" | "canceled";
+            strategy: components["schemas"]["TrialStrategyOut"] | null;
+            training: components["schemas"]["TrainingOut"];
+            usage: components["schemas"]["TrialUsageOut"];
+        };
+        /** AgentTrialOut */
+        AgentTrialOut: {
+            /** Agent Id */
+            agent_id: number | null;
+            /** Agent Name */
+            agent_name: string;
+            /** Alternatives */
+            alternatives: components["schemas"]["AlternativeOut"][] | null;
+            /** Calendar */
+            calendar: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Current Repetition */
+            current_repetition: number;
+            /** Current Session */
+            current_session: number;
+            /** Decide Every */
+            decide_every: number;
+            /** Error */
+            error: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Finished Repetitions */
+            finished_repetitions: number;
+            /**
+             * First Session
+             * Format: date
+             */
+            first_session: string;
+            /** Id */
+            id: number;
+            /**
+             * Last Session
+             * Format: date
+             */
+            last_session: string;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "history" | "generated";
+            /** Model */
+            model: string;
+            provider: components["schemas"]["TrialProviderOut"];
+            /** Repetitions */
+            repetitions: number;
+            /** Sessions */
+            sessions: number;
+            spreads: components["schemas"]["TrialSpreadsOut"];
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Starting Cash
+             * @example 1250.00
+             */
+            starting_cash: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "done" | "stopped" | "failed" | "canceled";
+            strategy: components["schemas"]["TrialStrategyOut"] | null;
+            training: components["schemas"]["TrainingOut"];
+            usage: components["schemas"]["TrialUsageOut"];
+        };
+        /** AlternativeCurveOut */
+        AlternativeCurveOut: {
+            /** Better */
+            better: number | null;
+            /** Curve */
+            curve: number[] | null;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "benchmark" | "equal_parts" | "strategy";
+            /** Label */
+            label: string;
+            /** Max Drawdown */
+            max_drawdown: number | null;
+            /** Note */
+            note: string;
+            /** Symbols */
+            symbols: string[];
+            /** Total Return */
+            total_return: number | null;
+        };
+        /** AlternativeOut */
+        AlternativeOut: {
+            /** Better */
+            better: number | null;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "benchmark" | "equal_parts" | "strategy";
+            /** Label */
+            label: string;
+            /** Max Drawdown */
+            max_drawdown: number | null;
+            /** Note */
+            note: string;
+            /** Symbols */
+            symbols: string[];
+            /** Total Return */
+            total_return: number | null;
         };
         /** AnalysisIn */
         AnalysisIn: {
@@ -5829,6 +6157,13 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** Page[AgentTrialOut] */
+        Page_AgentTrialOut_: {
+            /** Items */
+            items: components["schemas"]["AgentTrialOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[AnalysisOut] */
         Page_AnalysisOut_: {
             /** Items */
@@ -6277,6 +6612,11 @@ export interface components {
              * @enum {string}
              */
             protocol: "openai" | "anthropic";
+            /**
+             * Training Until
+             * @default
+             */
+            training_until: string;
         };
         /** ProviderOut */
         ProviderOut: {
@@ -6330,6 +6670,8 @@ export interface components {
             shared: boolean;
             /** System */
             system: boolean;
+            /** Training Until */
+            training_until: string | null;
             /** Updated At */
             updated_at: string | null;
         };
@@ -6355,6 +6697,8 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             } | null;
+            /** Training Until */
+            training_until?: string | null;
         };
         /** QuotaOut */
         QuotaOut: {
@@ -6461,6 +6805,73 @@ export interface components {
             password: string;
             /** Username */
             username: string;
+        };
+        /** RepetitionDetailOut */
+        RepetitionDetailOut: {
+            /** Curve */
+            curve: number[];
+            figures: components["schemas"]["RepetitionFiguresOut"];
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Note */
+            note: string;
+            /** Number */
+            number: number;
+            /** Orders */
+            orders: components["schemas"]["TrialOrderOut"][];
+            /** Runs */
+            runs: components["schemas"]["TrialRunOut"][];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            usage: components["schemas"]["TrialUsageOut"];
+        };
+        /** RepetitionFiguresOut */
+        RepetitionFiguresOut: {
+            /** Closed Trades */
+            closed_trades: number;
+            /** Costs */
+            costs: number;
+            /** Dividends */
+            dividends: number;
+            /** End Equity */
+            end_equity: number;
+            /** Financing */
+            financing: number;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Orders */
+            orders: number;
+            /** Total Return */
+            total_return: number;
+            /** Trades */
+            trades: number;
+        };
+        /** RepetitionOut */
+        RepetitionOut: {
+            /** Curve */
+            curve: number[];
+            figures: components["schemas"]["RepetitionFiguresOut"];
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Note */
+            note: string;
+            /** Number */
+            number: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            usage: components["schemas"]["TrialUsageOut"];
         };
         /** ResetIn */
         ResetIn: {
@@ -6895,6 +7306,15 @@ export interface components {
             /** Symbol */
             symbol: string;
         };
+        /** SpreadOut */
+        SpreadOut: {
+            /** High */
+            high: number;
+            /** Low */
+            low: number;
+            /** Median */
+            median: number;
+        };
         /** StatsOut */
         StatsOut: {
             /** Accounts */
@@ -7148,6 +7568,11 @@ export interface components {
              * @default true
              */
             shared: boolean;
+            /**
+             * Training Until
+             * @default
+             */
+            training_until: string;
         };
         /** SystemProviderPatch */
         SystemProviderPatch: {
@@ -7173,6 +7598,8 @@ export interface components {
             } | null;
             /** Shared */
             shared?: boolean | null;
+            /** Training Until */
+            training_until?: string | null;
         };
         /** TemplateOut */
         TemplateOut: {
@@ -7354,6 +7781,20 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** TokenEstimateOut */
+        TokenEstimateOut: {
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "measured" | "budget";
+            /** Measured Runs */
+            measured_runs: number;
+            /** Per Run */
+            per_run: number;
+            /** Total */
+            total: number;
+        };
         /** TokenOut */
         TokenOut: {
             /**
@@ -7452,6 +7893,224 @@ export interface components {
             amount?: string | null;
             /** Percent */
             percent?: string | null;
+        };
+        /**
+         * TrainingOut
+         * @description What the training of a model has to do with a period: `after` (the period begins after the training data
+         *     ends), `known`, `partly`, `unknown` (nobody entered the month), `generated` (prices that no model can know) or
+         *     `untrained` (the demo model follows fixed rules).
+         */
+        TrainingOut: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "after" | "known" | "partly" | "unknown" | "generated" | "untrained";
+            /** Until */
+            until: string | null;
+        };
+        /**
+         * TrialIn
+         * @description The market is history from `start` with either `end` or a number of `sessions`, or a generated one.
+         */
+        TrialIn: {
+            /**
+             * Decide Every
+             * @default 1
+             */
+            decide_every: number;
+            /** End */
+            end?: string | null;
+            /**
+             * Market
+             * @default history
+             * @enum {string}
+             */
+            market: "history" | "generated";
+            /**
+             * Repetitions
+             * @default 5
+             */
+            repetitions: number;
+            /** Same Market As Id */
+            same_market_as_id?: number | null;
+            /** Sessions */
+            sessions?: number | null;
+            /** Start */
+            start?: string | null;
+            /** Starting Cash */
+            starting_cash?: string | null;
+            /** Strategy Id */
+            strategy_id?: number | null;
+            /** Strategy Version */
+            strategy_version?: number | null;
+            /** Symbols */
+            symbols?: string[] | null;
+        };
+        /** TrialOrderOut */
+        TrialOrderOut: {
+            /** Avg Fill Price */
+            avg_fill_price: string | null;
+            /**
+             * Filled Qty
+             * @example 1250.00
+             */
+            filled_qty: string;
+            /** Limit Price */
+            limit_price: string | null;
+            /** Note */
+            note: string;
+            /** Notional */
+            notional: string | null;
+            /** Qty */
+            qty: string | null;
+            /** Reject Reason */
+            reject_reason: string;
+            /** Side */
+            side: string;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Stop Price */
+            stop_price: string | null;
+            /**
+             * Submitted Ts
+             * Format: date-time
+             */
+            submitted_ts: string;
+            /** Symbol */
+            symbol: string;
+            /** Type */
+            type: string;
+        };
+        /** TrialPlanOut */
+        TrialPlanOut: {
+            allowance: components["schemas"]["QuotaOut"] | null;
+            /** Calendar */
+            calendar: string;
+            /** Decide Every */
+            decide_every: number;
+            /** Decisions */
+            decisions: number;
+            /**
+             * First Session
+             * Format: date
+             */
+            first_session: string;
+            /**
+             * Last Session
+             * Format: date
+             */
+            last_session: string;
+            /**
+             * Market
+             * @enum {string}
+             */
+            market: "history" | "generated";
+            /** Model */
+            model: string;
+            provider: components["schemas"]["TrialProviderOut"];
+            /** Repetitions */
+            repetitions: number;
+            /** Runs */
+            runs: number;
+            /** Sessions */
+            sessions: number;
+            /**
+             * Starting Cash
+             * @example 1250.00
+             */
+            starting_cash: string;
+            /** Symbols */
+            symbols: string[];
+            tokens: components["schemas"]["TokenEstimateOut"];
+            /** Trades Directly */
+            trades_directly: boolean;
+            training: components["schemas"]["TrainingOut"];
+        };
+        /** TrialProviderOut */
+        TrialProviderOut: {
+            /** Demo */
+            demo: boolean;
+            /** Id */
+            id: number | null;
+            /** Name */
+            name: string;
+            /** Protocol */
+            protocol: string;
+        };
+        /** TrialRunOut */
+        TrialRunOut: {
+            /** Actions */
+            actions: string[];
+            /** Confidence */
+            confidence: number | null;
+            /** Error */
+            error: string;
+            /** Market View */
+            market_view: string;
+            /** Model */
+            model: string;
+            /** Number */
+            number: number;
+            /** Orders */
+            orders: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "done" | "failed" | "refused" | "skipped" | "canceled";
+            /** Summary */
+            summary: string;
+            /** Tokens */
+            tokens: number;
+            /**
+             * World Ts
+             * Format: date-time
+             */
+            world_ts: string;
+        };
+        /**
+         * TrialSpreadsOut
+         * @description Median and range over the finished repetitions; `null` with fewer than two.
+         */
+        TrialSpreadsOut: {
+            costs: components["schemas"]["SpreadOut"] | null;
+            max_drawdown: components["schemas"]["SpreadOut"] | null;
+            total_return: components["schemas"]["SpreadOut"] | null;
+            trades: components["schemas"]["SpreadOut"] | null;
+        };
+        /** TrialStrategyOut */
+        TrialStrategyOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * TrialUsageOut
+         * @description Tokens of all runs, those of an unfinished repetition included.
+         */
+        TrialUsageOut: {
+            /** Cache Read Tokens */
+            cache_read_tokens: number;
+            /** Cache Write Tokens */
+            cache_write_tokens: number;
+            /** Estimated */
+            estimated: boolean;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Reasoning Tokens */
+            reasoning_tokens: number;
+            /** Runs */
+            runs: number;
+            /** Total Tokens */
+            total_tokens: number;
         };
         /**
          * Universe
@@ -9641,6 +10300,211 @@ export interface operations {
             };
         };
     };
+    list_agent_trials: {
+        parameters: {
+            query?: {
+                agent_id?: number | null;
+                /** @description Only the other trials over the same market, days, rhythm and cash as this one. */
+                comparable_to_id?: number | null;
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AgentTrialOut_"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_agent_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trial_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTrialDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_agent_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trial_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancel_agent_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trial_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTrialDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_agent_trial_repetition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trial_id: number;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepetitionDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_agents: {
         parameters: {
             query?: {
@@ -10156,6 +11020,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_agent_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrialIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTrialDetailOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    plan_agent_trial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrialIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialPlanOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

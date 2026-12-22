@@ -4,11 +4,13 @@ Listed in ``app.main.PLUGIN_MODULES`` after the LLM factory, the simulator and t
 ``ctx.services["llm_meter"]`` (:class:`UsageMeter`), ``["llm_providers"]`` (:class:`ProviderService`),
 ``["ai_llm"]`` (:class:`LLMService`, the entry point for model calls), ``["strategy_builder"]``,
 ``["analyst"]``, ``["chat"]`` (:class:`ChatService`), ``["proposals"]`` (:class:`ProposalService`),
-``["agents"]`` (:class:`AgentService`) and ``["agent_automation"]`` (:class:`AgentAutomation`).
+``["agents"]`` (:class:`AgentService`), ``["agent_automation"]`` (:class:`AgentAutomation`) and
+``["agent_trials"]`` (:class:`TrialService`).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from app.ai import analyst
@@ -21,13 +23,21 @@ from app.ai.proposals import ProposalService
 from app.ai.providers import ProviderService
 from app.ai.schedules import AUTOMATION_KIND, AgentAutomation
 from app.ai.service import LLMService
+from app.ai.trials import CONCURRENT_TRIALS, TrialService
+from app.ai.trials import JOB_KIND as TRIAL_JOB
+from app.ai.trials import JOB_TIMEOUT_SECONDS as TRIAL_TIMEOUT_SECONDS
 from app.ai.usage import UsageMeter
 from app.api.registry import Registry
 from app.api.state import AppContext
 from app.core.config import Settings
 from app.jobs.runner import JobContext
+from app.quant import BacktestConfig
 from app.sim.market_view import WorldMarket
 from app.sim.service import Simulator
+from app.workbench.backtests import run_budget
+from app.workbench.data import RunData
+from app.workbench.strategies import StrategyService
+from app.workbench.workers import backtest_worker
 
 __all__ = ["register"]
 
@@ -80,6 +90,9 @@ async def _start(ctx: AppContext) -> None:
     simulator.automation.register(
         AUTOMATION_KIND, automation, timeout_seconds=_AGENT_BAR_TIMEOUT_SECONDS, stop=stop_agent
     )
+    trials = _trials(ctx, simulator, agents, llm, settings)
+    await trials.recover()
+    ctx.services["agent_trials"] = trials
     await agents.recover()
     await proposals.recover()
     ctx.services["proposals"] = proposals
@@ -90,6 +103,25 @@ async def _start(ctx: AppContext) -> None:
     ctx.services["agent_automation"] = automation
     register_demo_brains()
     ctx.features["ai"] = True
+
+
+def _trials(
+    ctx: AppContext, simulator: Simulator, agents: AgentService, llm: LLMService, settings: Callable[[], Settings]
+) -> TrialService:
+    strategies = ctx.services.get("strategies")
+    if not isinstance(strategies, StrategyService):
+        raise RuntimeError("agent trials need the workbench: list app.workbench.plugin before app.ai.plugin")
+
+    async def run_backtest(spec: Mapping[str, Any], config: BacktestConfig, data: RunData) -> dict[str, Any]:
+        return await ctx.processes.run(
+            backtest_worker,
+            dict(spec),
+            config.model_dump(mode="json"),
+            data,
+            timeout_seconds=run_budget(settings()),
+        )
+
+    return TrialService(ctx.db, ctx.jobs, simulator, agents, llm, ctx.market_data, strategies, settings, run_backtest)
 
 
 async def _stop(ctx: AppContext) -> None:
@@ -110,7 +142,18 @@ async def _run_analysis(job: JobContext) -> dict[str, Any] | None:
     return await service.run_job(job)
 
 
+async def _run_trial(job: JobContext) -> dict[str, Any] | None:
+    service: TrialService = job.app.service("agent_trials")
+    return await service.run_job(job)
+
+
 def register(registry: Registry) -> None:
     registry.add_service("ai", _start, _stop)
     registry.add_periodic("agent_schedules", _agent_schedules, interval_seconds=_AGENT_TICK_SECONDS)
     registry.add_job_handler(analyst.JOB_KIND, _run_analysis)
+    registry.add_job_handler(
+        TRIAL_JOB,
+        _run_trial,
+        timeout_seconds=TRIAL_TIMEOUT_SECONDS,
+        lane_size=CONCURRENT_TRIALS,
+    )

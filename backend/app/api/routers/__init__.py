@@ -34,6 +34,7 @@ from app.api.routers import (
     stream,
     system,
     trading,
+    trials,
     watchlists,
     worlds,
 )
@@ -65,6 +66,7 @@ ROUTERS: list[APIRouter] = [
     chat.router,
     proposals.router,
     agents.router,
+    trials.router,
     stream.router,
     admin.router,
     llm.admin_router,

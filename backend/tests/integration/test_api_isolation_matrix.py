@@ -8,13 +8,15 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any, Literal
 
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import Table, select
 
+from app.ai.trial_figures import RepetitionFigures
 from app.api.state import AppContext
 from app.core.clock import utcnow
 from app.db.base import Base
@@ -22,6 +24,8 @@ from app.db.models import (
     Agent,
     AgentMemory,
     AgentRun,
+    AgentTrial,
+    AgentTrialRepetition,
     Analysis,
     ApiToken,
     AuthSession,
@@ -55,7 +59,9 @@ PROBE = {"protocol": "openai", "base_url": "https://llm.example.com/v1", "model"
 # --- tables ------------------------------------------------------------------------------------------
 
 #: Path parameters that name shared reference data, not somebody's row.
-SHARED_PATH_PARAMETERS = {"symbol", "name"}
+SHARED_PATH_PARAMETERS = {"symbol", "name", "number"}
+
+TRIAL = {"start": "2023-03-01", "sessions": 5, "repetitions": 2}
 
 #: A valid body for each route with an owned id in the path, so that ownership and nothing else decides.
 BODIES: dict[Route, dict[str, Any]] = {
@@ -75,6 +81,8 @@ BODIES: dict[Route, dict[str, Any]] = {
     ("PATCH", "/chat/threads/{thread_id}"): {"title": "Taken"},
     ("POST", "/chat/threads/{thread_id}/messages"): {"text": "Show the portfolio"},
     ("PATCH", "/agents/{agent_id}"): {"name": "Taken"},
+    ("POST", "/agents/{agent_id}/trials/plan"): TRIAL,
+    ("POST", "/agents/{agent_id}/trials"): TRIAL,
 }
 
 
@@ -144,7 +152,12 @@ REFERENCES: dict[tuple[Route, str], Reference] = {
         "provider_id", _query("provider_id", name="A", config=AGENT_CONFIG)
     ),
     (("PATCH", "/agents/{agent_id}"), "provider_id"): Reference("provider_id", _query("provider_id")),
+    (("GET", "/agent-trials"), "agent_id"): Reference("agent_id", _query("agent_id"), "empty"),
+    (("GET", "/agent-trials"), "comparable_to_id"): Reference("trial_id", _query("comparable_to_id")),
 }
+for _route in (("POST", "/agents/{agent_id}/trials/plan"), ("POST", "/agents/{agent_id}/trials")):
+    REFERENCES[(_route, "strategy_id")] = Reference("strategy_id", _query("strategy_id", **TRIAL))
+    REFERENCES[(_route, "same_market_as_id")] = Reference("trial_id", _query("same_market_as_id"))
 for _route, _extra in (
     (("POST", "/chat/threads"), {}),
     (("PATCH", "/chat/threads/{thread_id}"), {}),
@@ -180,6 +193,7 @@ OPEN_BEFORE_PASSWORD_CHANGE: set[Route] = {("GET", "/auth/me"), ("POST", "/auth/
 #: Unsafe routes that change nothing of the caller's: a ``read`` token may use them.
 READ_ONLY_POSTS: set[Route] = {
     ("POST", "/accounts/{account_id}/orders/preview"),
+    ("POST", "/agents/{agent_id}/trials/plan"),
     ("POST", "/market/indicators"),
     ("POST", "/market/screen"),
     ("POST", "/optimizations/plan"),
@@ -199,6 +213,7 @@ WRITE_SCOPE = {
     "ai": "ai",
     "chat": "ai",
     "agents": "ai",
+    "agent-trials": "ai",
 }
 WRITE_SCOPE_EXCEPTIONS: dict[Route, set[str]] = {
     ("POST", "/proposals/{proposal_id}/approve"): {"trade"},
@@ -209,6 +224,7 @@ WRITE_SCOPE_EXCEPTIONS: dict[Route, set[str]] = {
 ALSO_NEEDS_TRADE: set[Route] = {
     ("POST", "/deployments"),
     ("POST", "/deployments/{deployment_id}/run"),
+    ("POST", "/agents/{agent_id}/trials"),
 }
 
 
@@ -349,7 +365,35 @@ async def build_estate(client: ApiClient, context: AppContext) -> Estate:
             started_at=now,
         )
         memory = AgentMemory(agent_id=agent.id, world_ts=now, content=secret)
-        session.add_all([agent_run, memory])
+        trial = AgentTrial(
+            user_id=user_id,
+            agent_id=agent.id,
+            status="done",
+            agent_name=secret,
+            instructions=secret,
+            provider_id=provider.id,
+            config=AGENT_CONFIG,
+            starting_cash=Decimal("10000.00"),
+            market="history",
+            start_ts=datetime(2023, 2, 28, tzinfo=UTC),
+            end_ts=datetime(2023, 3, 1, tzinfo=UTC),
+            sessions=1,
+            decide_every=1,
+            comparison_key=secret,
+            repetitions=2,
+        )
+        session.add_all([agent_run, memory, trial])
+        await session.flush()
+        session.add(
+            AgentTrialRepetition(
+                trial_id=trial.id,
+                number=1,
+                figures=RepetitionFigures(0.0, 0.0, 0, 0, 0, 0.0, 0.0, 0.0, 10_000.0).to_dict(),
+                curve=[1.0, 1.0],
+                started_at=now,
+                finished_at=now,
+            )
+        )
         await session.flush()
         assert session_id is not None
         ids = {
@@ -372,6 +416,7 @@ async def build_estate(client: ApiClient, context: AppContext) -> Estate:
             "agent_id": agent.id,
             "run_id": agent_run.id,
             "memory_id": memory.id,
+            "trial_id": trial.id,
         }
     return Estate(ids)
 
@@ -420,7 +465,7 @@ async def test_every_id_in_a_path_answers_404_for_another_user(
         assert not unknown, f"{method} {path}: add {unknown} to build_estate or SHARED_PATH_PARAMETERS"
         for foreign in names:
             # Everything else in the path is the caller's own, so only this one id can be refused.
-            values = {**own.ids, "symbol": SYMBOL}
+            values = {**own.ids, "symbol": SYMBOL, "number": 1}
             context.limits.reset()
             refused = await other_client.request(
                 method,
@@ -663,7 +708,7 @@ async def test_ids_beyond_the_database_range_are_client_errors(
         if not names:
             continue
         context.limits.reset()
-        url = API + path.format(**dict.fromkeys(names, number), symbol=SYMBOL, name="x")
+        url = API + path.format(**dict.fromkeys(names, number), symbol=SYMBOL, name="x", number=1)
         answer = await admin_client.request(method, url, json=BODIES.get((method, path)))
         assert answer.status_code in {404, 422}, (method, path, answer.status_code, answer.text)
 

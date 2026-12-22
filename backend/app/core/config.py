@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     #: Competitions a user may organize at the same time (finished ones do not count).
     max_competitions_per_user: int = 5
     max_competition_members: int = 100
+    #: Trials that repeat an agent: unfinished ones per user, runs of the agent and sessions of one trial.
+    max_agent_trials_per_user: int = Field(default=1, ge=1)
+    max_agent_trial_runs: int = Field(default=300, ge=2)
+    max_agent_trial_sessions: int = Field(default=260, ge=2, le=1000)
     max_concurrent_jobs_per_user: int = 2
     max_open_orders_per_account: int = 200
     default_starting_cash: str = "100000"

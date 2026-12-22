@@ -45,6 +45,7 @@ from app.identity.schemas import (
     invite_state,
 )
 from app.marketdata.api import MarketData
+from app.sim.hidden import hidden_accounts
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -60,8 +61,12 @@ async def get_stats(ctx: Context) -> StatsOut:
         user_rows = (
             await session.execute(select(User.status, User.role, func.count()).group_by(User.status, User.role))
         ).all()
-        accounts = await session.scalar(select(func.count()).select_from(Account))
-        orders = await session.scalar(select(func.count()).select_from(Order))
+        accounts = await session.scalar(
+            select(func.count()).select_from(Account).where(Account.id.not_in(hidden_accounts()))
+        )
+        orders = await session.scalar(
+            select(func.count()).select_from(Order).where(Order.account_id.not_in(hidden_accounts()))
+        )
         job_rows = (await session.execute(select(Job.status, func.count()).group_by(Job.status))).all()
         usage_total = await session.scalar(select(func.count()).select_from(LLMUsage))
         usage_day = (
