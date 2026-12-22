@@ -1,6 +1,7 @@
 /** Route guards: who may see a route. They render the outlet, a redirect, or an explanation. */
 import { Navigate, Outlet, useLocation, type Location } from 'react-router'
 
+import type { User } from '@/lib/api/types'
 import { useSession } from '@/lib/session'
 import { EmptyState, ErrorState, LockIcon, Spinner } from '@/ui'
 
@@ -9,11 +10,17 @@ export const NEW_PASSWORD_PATH = '/new-password'
 
 export interface FromState {
   from?: string
+  /** The user whose session ended on that page: the way back is theirs only. */
+  userId?: number
 }
 
-/** Where to go after signing in: the page that was asked for, if it is a local path. */
-export function returnPath(location: Location): string {
-  const from = (location.state as FromState | null)?.from
+/**
+ * Where to go after signing in: the page that was asked for, if it is a local path and was not left behind by
+ * somebody else whose session ended there.
+ */
+export function returnPath(location: Location, user: User | null): string {
+  const { from, userId } = (location.state as FromState | null) ?? {}
+  if (userId !== undefined && userId !== user?.id) return '/'
   return typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') && !from.startsWith(SIGN_IN_PATH) ? from : '/'
 }
 
@@ -38,26 +45,29 @@ function SessionPending() {
 }
 
 /**
- * Signed-in users only. Visitors are sent to the sign-in page and brought back afterwards. A user with a
- * temporary password has to replace it first: the server answers nothing else until then.
+ * Signed-in users only. Visitors are sent to the sign-in page and brought back afterwards, and so is a user whose
+ * session expired. After signing out, the next person starts on the dashboard. A user with a temporary password has
+ * to replace it first: the server answers nothing else until then.
  */
 export function RequireAuth() {
-  const { status, user } = useSession()
+  const { status, user, ended } = useSession()
   const location = useLocation()
   if (status === 'authenticated') return user?.must_change_password ? <Navigate to={NEW_PASSWORD_PATH} replace /> : <Outlet />
   if (status === 'anonymous') {
+    if (ended?.signedOut) return <Navigate to={SIGN_IN_PATH} replace />
     const from = `${location.pathname}${location.search}${location.hash}`
-    return <Navigate to={SIGN_IN_PATH} replace state={{ from } satisfies FromState} />
+    const state: FromState = ended ? { from, userId: ended.userId } : { from }
+    return <Navigate to={SIGN_IN_PATH} replace state={state} />
   }
   return <SessionPending />
 }
 
 /** Visitors only (sign-in, registration): a signed-in user is sent to where they were going. */
 export function RequireAnonymous() {
-  const { status } = useSession()
+  const { status, user } = useSession()
   const location = useLocation()
   if (status === 'anonymous') return <Outlet />
-  if (status === 'authenticated') return <Navigate to={returnPath(location)} replace />
+  if (status === 'authenticated') return <Navigate to={returnPath(location, user)} replace />
   return <SessionPending />
 }
 

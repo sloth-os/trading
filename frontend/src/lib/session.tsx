@@ -13,10 +13,18 @@ import { eventStream } from './stream/eventStream'
 
 export type SessionStatus = 'loading' | 'authenticated' | 'anonymous' | 'unreachable'
 
+/** The session that ended in this page: the user it belonged to, and whether they signed out themselves. */
+export interface EndedSession {
+  userId: number
+  signedOut: boolean
+}
+
 export interface SessionValue {
   status: SessionStatus
   user: User | null
   isAdmin: boolean
+  /** Set while nobody is signed in, when somebody was before in this page. */
+  ended: EndedSession | null
   /** Set when the bootstrap request failed for a reason other than "not signed in". */
   error: ApiError | null
   /** Ask the server again (after an `unreachable` state, or to pick up profile changes). */
@@ -105,8 +113,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const userId = me?.user.id ?? null
   const mustChangePassword = me?.user.must_change_password ?? false
   // A direct change of user starts the page anew: drafts and open conversations belong to the previous one.
-  const [seen, setSeen] = useState({ userId, changes: 0 })
-  if (seen.userId !== userId) setSeen({ userId, changes: seen.changes + (seen.userId !== null && userId !== null ? 1 : 0) })
+  const [seen, setSeen] = useState({ userId, changes: 0, previous: null as number | null })
+  if (seen.userId !== userId) setSeen({ userId, changes: seen.changes + (seen.userId !== null && userId !== null ? 1 : 0), previous: seen.userId })
+  /** The user who signed out here, as opposed to one whose session expired or was revoked. */
+  const [signedOut, setSignedOut] = useState<number | null>(null)
 
   /** Records what a request just established. A read still on its way was answered before that: it is dropped. */
   const putMe = useCallback(
@@ -121,7 +131,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const applyMe = useCallback(
     (raw: unknown): Me | null => {
       const next = normalizeMe(raw)
-      if (next) putMe(next)
+      if (next) {
+        setSignedOut(null)
+        putMe(next)
+      }
       return next
     },
     [putMe],
@@ -133,6 +146,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     dropPrivateData()
     putMe(null)
   }, [putMe, dropPrivateData])
+
+  const leave = useCallback(() => {
+    setSignedOut(queryClient.getQueryData<Me | null>(ME_KEY)?.user.id ?? null)
+    forget()
+  }, [queryClient, forget])
 
   // A 401 on any request means the session ended elsewhere (expired, revoked): sign out locally.
   useEffect(
@@ -183,6 +201,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       status,
       user: me?.user ?? null,
       isAdmin: me?.user.role === 'admin',
+      ended: me || seen.previous === null ? null : { userId: seen.previous, signedOut: signedOut === seen.previous },
       error: me ? null : error,
       refresh: async () => {
         await refetchMe()
@@ -197,7 +216,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           // sign-in page would leave the session open for the next person at this browser.
           if (!(error instanceof ApiError && error.isUnauthenticated)) throw error
         }
-        forget()
+        leave()
       },
       updateProfile: async (patch) => {
         const user = await unwrap(api.PATCH('/api/v1/auth/me', { body: patch }))
@@ -213,10 +232,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       deleteAccount: async (password) => {
         await http.delete('/auth/me', { body: { password } })
-        forget()
+        leave()
       },
     }
-  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, putMe, loadMe, forget, queryClient])
+  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, putMe, loadMe, leave, queryClient, seen.previous, signedOut])
 
   return (
     <SessionContext.Provider value={value}>
@@ -246,6 +265,7 @@ export function StaticSessionProvider({ value, children }: { value: Partial<Sess
   const full: SessionValue = {
     status: value.user ? 'authenticated' : 'anonymous',
     user: null,
+    ended: null,
     isAdmin: value.user?.role === 'admin',
     error: null,
     refresh: async () => {},
