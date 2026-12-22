@@ -118,6 +118,7 @@ the first answer.
 
 **Start.** The start waits for no source. Rules until the decision, when the self-test makes it:
 
+* A decision that cannot be stored (the database is busy, say) is repeated every two seconds until it can.
 * The mode reads `connecting` (`GET /meta`, `GET /health`, the badge in the client). Sign-in and everything without
   market data work; a request that needs a price waits for the decision, so no price is generated or refused on a guess.
 * Live matching, bots, playing worlds, competitions, the job queue and the scheduler begin after the decision, loading
