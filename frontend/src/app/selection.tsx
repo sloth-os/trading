@@ -6,8 +6,8 @@
  * feature uses the selection, or the simulator routes are not available (`/worlds` answers 404), the context
  * reports `available: false` and the selectors are not shown.
  */
-import { useQuery } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react'
+import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { http } from '@/lib/api/client'
 import { ApiError } from '@/lib/api/errors'
@@ -89,6 +89,7 @@ export function resolveSelection(
 
 export function SelectionProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   const { user } = useSession()
+  const queryClient = useQueryClient()
   // Without a feature that uses the simulator nothing is requested (and nothing is logged as a failed request).
   const userId = enabled ? (user?.id ?? null) : null
   const storageUserId = user?.id ?? null
@@ -114,16 +115,31 @@ export function SelectionProvider({ children, enabled = true }: { children: Reac
   const allAccounts = accountsQuery.data ?? null
   const resolved = useMemo(() => resolveSelection(stored, worlds ?? [], allAccounts ?? []), [stored, worlds, allAccounts])
 
-  // Write the validated ids back, so a stale id does not survive (for example after a world was deleted).
+  // Write the validated ids back, so a stale id does not survive (for example after a world was deleted). An
+  // id these lists do not hold may also be new (another tab created and selected it): the lists are read
+  // again before it is replaced, because the setting is shared and the other tab would lose its selection.
   const resolvedWorldId = resolved.world?.id ?? null
   const resolvedAccountId = resolved.account?.id ?? null
   const settled = worlds !== null && allAccounts !== null
+  const [looked, setLooked] = useState<StoredSelection>(NONE)
   useEffect(() => {
-    if (!settled) return
-    if (stored.worldId !== resolvedWorldId || stored.accountId !== resolvedAccountId) {
+    if (!settled || (stored.worldId === resolvedWorldId && stored.accountId === resolvedAccountId)) return
+    const unknown = (stored.worldId !== null && stored.worldId !== resolvedWorldId) || (stored.accountId !== null && stored.accountId !== resolvedAccountId)
+    if (!unknown || (looked.worldId === stored.worldId && looked.accountId === stored.accountId)) {
       setStored({ worldId: resolvedWorldId, accountId: resolvedAccountId })
+      return
     }
-  }, [settled, stored.worldId, stored.accountId, resolvedWorldId, resolvedAccountId, setStored])
+    let current = true
+    const refetch = (queryKey: QueryKey) => queryClient.refetchQueries({ queryKey, exact: true }, { throwOnError: true })
+    Promise.all([refetch(worldKeys.list()), refetch(accountKeys.list())]).then(
+      () => current && setLooked({ worldId: stored.worldId, accountId: stored.accountId }),
+      // Not confirmed: the shared setting stays as it is, this tab shows its fallback meanwhile.
+      () => undefined,
+    )
+    return () => {
+      current = false
+    }
+  }, [settled, stored.worldId, stored.accountId, resolvedWorldId, resolvedAccountId, looked, setStored, queryClient])
 
   const setWorld = useCallback((worldId: number) => setStored({ worldId, accountId: null }), [setStored])
   const setAccount = useCallback((accountId: number) => setStored({ worldId: resolvedWorldId, accountId }), [setStored, resolvedWorldId])
