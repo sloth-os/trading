@@ -792,6 +792,40 @@ async def test_start_and_stop_leave_no_tasks_and_persist_state(db: Database, clo
     await restarted.stop()
 
 
+@pytest.mark.parametrize("interrupted", ["upsert_quote_snapshots", "write_provider_states"])
+async def test_stop_writes_what_an_interrupted_background_flush_had_not(
+    db: Database, clock: FakeClock, monkeypatch: pytest.MonkeyPatch, interrupted: str
+) -> None:
+    provider = fake("one", clock)
+    provider.errors["profile"] = UnavailableError("down")
+    service = make_service(db, [provider], clock)
+    await service.start()
+    service.watch(["AAPL"])
+    await service.profile("AAPL")
+
+    store = service._store
+    write = getattr(store, interrupted)
+    entered = asyncio.Event()
+
+    async def hangs_once(rows: Sequence[object]) -> object:
+        if entered.is_set():
+            return await write(rows)
+        entered.set()
+        return await asyncio.Event().wait()  # the database never answers; only cancellation ends this
+
+    monkeypatch.setattr(store, interrupted, hangs_once)
+    await service.poll_once()  # schedules the background flush
+    await entered.wait()
+    await service.stop()
+
+    restarted = make_service(db, [provider], clock)
+    await restarted.start()
+    assert restarted.cached_quote("AAPL") == service.cached_quote("AAPL") is not None
+    status = (await restarted.status())[0]
+    assert status.error_count == 1 and status.ok_count >= 2 and "down" in status.last_error
+    await restarted.stop()
+
+
 async def test_registry_builds_the_default_chain(
     db: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

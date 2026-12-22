@@ -802,31 +802,40 @@ class MarketDataService:
                 self._quotes[quote.symbol] = replace(quote, delayed=delayed.get(quote.source, True))
 
     async def flush(self) -> None:
-        """Writes pending quote snapshots and provider health counters to the database."""
+        """Writes pending quote snapshots and provider health counters to the database.
+
+        What a failed or cancelled write did not store stays pending for the next flush: :meth:`stop`
+        cancels a background flush in flight and then flushes once more.
+        """
         self._flushed_at = self._now()
         dirty, self._dirty = self._dirty, {}
         if dirty:
             try:
                 await self._store.upsert_quote_snapshots(list(dirty.items()))
-            except Exception:
+            except BaseException:
                 self._dirty = {**dirty, **self._dirty}
                 raise
-        records = []
-        for name, stats in self._stats.items():
-            if stats.dirty:
-                stats.dirty = False
-                records.append(
-                    ProviderStateRecord(
-                        provider=name,
-                        ok_count=stats.ok_count,
-                        error_count=stats.error_count,
-                        last_ok_at=stats.last_ok_at,
-                        last_error_at=stats.last_error_at,
-                        last_error=stats.last_error,
-                        cooldown_until=self._cooldown(name)[0],
-                    )
-                )
-        await self._store.write_provider_states(records)
+        pending = [(name, stats) for name, stats in self._stats.items() if stats.dirty]
+        records = [
+            ProviderStateRecord(
+                provider=name,
+                ok_count=stats.ok_count,
+                error_count=stats.error_count,
+                last_ok_at=stats.last_ok_at,
+                last_error_at=stats.last_error_at,
+                last_error=stats.last_error,
+                cooldown_until=self._cooldown(name)[0],
+            )
+            for name, stats in pending
+        ]
+        for _, stats in pending:
+            stats.dirty = False
+        try:
+            await self._store.write_provider_states(records)
+        except BaseException:
+            for _, stats in pending:
+                stats.dirty = True
+            raise
 
     async def _flush_quietly(self) -> None:
         try:
