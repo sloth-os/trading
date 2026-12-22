@@ -10,7 +10,7 @@ import pytest
 
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from app.engine.types import OrderRequest, Side
-from app.marketdata.types import epoch_to_date
+from app.marketdata.types import NewsData, epoch_to_date
 from app.sim.orders import OrderRejected
 from app.sim.worlds import WorldCreate, WorldUpdate
 from tests.integration.sim.support import D0, assert_books_reconcile, open_account, replay_world
@@ -73,6 +73,29 @@ async def test_a_headline_with_a_date_only_is_not_shown_before_that_day_is_over(
     await h.sim.replay.step(h.alice, world.id)
     later = await h.sim.market_for(h.alice, world.id)
     assert {item.title for item in await later.news("AAA")} == {"of the day before", "some time today"}
+
+
+async def test_withheld_headlines_of_the_day_do_not_push_out_older_ones(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unlimited = h.market.news
+
+    async def news(symbol: str | None = None, *, limit: int = 20, before: datetime | None = None) -> list[NewsData]:
+        items = await unlimited(symbol, limit=1_000)
+        return [item for item in items if before is None or item.published_at < before][:limit]
+
+    monkeypatch.setattr(h.market, "news", news)  # the test double serves later headlines, too
+    await h.market.add_instrument("AAA")
+    days = h.market.set_bars("AAA", D0, [100.0 + i for i in range(5)])
+    world = await replay_world(h, h.alice, start=days[2])
+    midnight = datetime(days[2].year, days[2].month, days[2].day, tzinfo=ZoneInfo("America/New_York"))
+    for n in range(4):
+        h.market.add_news("AAA", midnight.astimezone(UTC), f"some time today {n}")
+        h.market.add_news("AAA", (midnight - timedelta(hours=n + 1)).astimezone(UTC), f"yesterday {n}")
+    h.market.add_news("AAA", (midnight + timedelta(hours=9)).astimezone(UTC), "this morning")
+    market = await h.sim.market_for(h.alice, world.id)
+    assert [item.title for item in await market.news("AAA", limit=3)] == ["this morning", "yesterday 0", "yesterday 1"]
+    assert [item.title for item in await market.news("AAA", limit=1)] == ["this morning"]
 
 
 async def test_live_market_passes_through_and_synthetic_worlds_hide_real_symbols(h: Harness) -> None:

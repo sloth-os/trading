@@ -30,7 +30,7 @@ from app.marketdata.types import (
     SearchHit,
     epoch_to_date,
 )
-from app.sim.worlds import WorldView, session_close
+from app.sim.worlds import WorldView, book_price, session_close
 
 __all__ = ["SYNTHETIC_BENCHMARK", "WorldClock", "WorldMarket"]
 
@@ -281,7 +281,7 @@ class WorldMarket:
             return await self._last_closes(wanted)
         marks: dict[str, Decimal] = {}
         for symbol, quote in (await self._md.quotes(wanted)).items():
-            price = to_price(quote.price)
+            price = book_price(quote, self.view.split_bases)
             if price is not None:
                 marks[symbol] = price
         missing = [symbol for symbol in wanted if symbol not in marks]
@@ -320,19 +320,17 @@ class WorldMarket:
         limit = max(1, min(limit, _NEWS_WITHHELD_LIMIT))
         if self.view.is_live:
             return await self._md.news(symbol, limit=limit)
+        # Sources that only give a date stamp it with midnight in New York; the article may have appeared at
+        # any time of that day, so it counts from the next day on.
+        today = datetime.combine(self.view.now.astimezone(_NEW_YORK).date(), time(0), tzinfo=_NEW_YORK)
         items = await self._md.news(symbol, limit=limit, before=self.view.now)
-        return [item for item in items if self._is_published(item.published_at)]
-
-    def _is_published(self, at: datetime) -> bool:
-        """Whether a headline was out at the world's present.
-
-        Sources that only give a date stamp it with midnight in New York; the article may have appeared
-        at any time of that day, so it counts from the next day on.
-        """
-        local = at.astimezone(_NEW_YORK)
-        if local.time() == time(0):
-            return local.date() < self.view.now.astimezone(_NEW_YORK).date()
-        return at < self.view.now
+        shown = [item for item in items if today != item.published_at < self.view.now]
+        if any(item.published_at == today for item in items):
+            # The withheld headlines must not take the places of older ones.
+            shown = [item for item in shown if item.published_at > today]
+            older = await self._md.news(symbol, limit=limit, before=today)
+            shown += [item for item in older if item.published_at < today][: limit - len(shown)]
+        return shown
 
     async def profile(self, symbol: str) -> dict[str, Any]:
         """The instrument's profile. Replay worlds keep the timeless entries only; ``withheld`` says when
