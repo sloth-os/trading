@@ -7,7 +7,9 @@ Authentication
       sessions only. This is the safe default: credential, session, token, LLM-key and admin routes use
       it and are therefore unreachable with an API token.
     * ``require_scope("trade")`` (or ``principal_with_scope``) additionally admits API tokens that carry
-      the scope. Every token carries ``read``.
+      the scope; with several scopes the token needs all of them. Every token carries ``read``.
+    * Whatever makes the platform place orders needs ``trade``, also where the route belongs to another scope.
+      A route that places orders only for some resources calls ``ensure_scope(principal, "trade")`` itself.
 
     Cookie-authenticated requests with an unsafe method must present the session's ``X-CSRF-Token`` and
     pass the Origin check. Bearer requests are exempt (browsers never attach them on their own).
@@ -74,6 +76,7 @@ __all__ = [
     "encode_cursor",
     "enforce_csrf",
     "enforce_origin",
+    "ensure_scope",
     "get_context",
     "id_page",
     "optional_user",
@@ -255,6 +258,19 @@ def enforce_csrf(request: Request, ctx: AppContext, principal: Principal) -> Non
         raise Forbidden("The CSRF token is missing or not valid.", code="csrf_failed")
 
 
+def ensure_scope(principal: Principal, *scopes: str) -> None:
+    """403 ``insufficient_scope`` when an API token lacks one of ``scopes``. Cookie sessions carry them all."""
+    if principal.method != "token":
+        return
+    missing = sorted(set(scopes) - principal.scopes)
+    if missing:
+        raise Forbidden(
+            f"The API token lacks the scope: {', '.join(missing)}.",
+            code="insufficient_scope",
+            details={"required": missing},
+        )
+
+
 async def signed_in_principal(request: Request, security_scopes: SecurityScopes, ctx: Context) -> Principal:
     """The authenticated caller, with scope and CSRF enforcement, even while they have to change their password.
 
@@ -266,13 +282,7 @@ async def signed_in_principal(request: Request, security_scopes: SecurityScopes,
     if principal.method == "token":
         if not security_scopes.scopes:
             raise Forbidden("This operation is not available to API tokens.", code="token_not_allowed")
-        missing = sorted(set(security_scopes.scopes) - principal.scopes)
-        if missing:
-            raise Forbidden(
-                f"The API token lacks the scope: {', '.join(missing)}.",
-                code="insufficient_scope",
-                details={"required": missing},
-            )
+        ensure_scope(principal, *security_scopes.scopes)
     else:
         enforce_csrf(request, ctx, principal)
     return principal
@@ -310,14 +320,14 @@ async def require_admin(principal: Annotated[Principal, Depends(current_principa
     return principal.user
 
 
-def require_scope(scope: str) -> Any:
-    """``Annotated[User, require_scope("trade")]``: cookie sessions, or API tokens carrying ``scope``."""
-    return Security(current_user, scopes=[scope])
+def require_scope(*scopes: str) -> Any:
+    """``Annotated[User, require_scope("trade")]``: cookie sessions, or API tokens carrying all ``scopes``."""
+    return Security(current_user, scopes=list(scopes))
 
 
-def principal_with_scope(scope: str) -> Any:
+def principal_with_scope(*scopes: str) -> Any:
     """Like :func:`require_scope` but yields the :class:`Principal` (auth method, session id, scopes)."""
-    return Security(current_principal, scopes=[scope])
+    return Security(current_principal, scopes=list(scopes))
 
 
 def signed_in_with_scope(scope: str) -> Any:

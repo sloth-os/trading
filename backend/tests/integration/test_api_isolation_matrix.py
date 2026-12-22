@@ -205,6 +205,11 @@ WRITE_SCOPE_EXCEPTIONS: dict[Route, set[str]] = {
     ("POST", "/proposals/{proposal_id}/reject"): {"ai"},
     ("POST", "/jobs/{job_id}/cancel"): {"quant", "ai"},  # either one
 }
+#: What places orders needs ``trade`` in addition to the scope of its resource.
+ALSO_NEEDS_TRADE: set[Route] = {
+    ("POST", "/deployments"),
+    ("POST", "/deployments/{deployment_id}/run"),
+}
 
 
 def session_only(method: str, path: str) -> bool:
@@ -592,6 +597,7 @@ async def test_every_route_enforces_the_documented_token_scope(
 
     everything = await bearer("read", "trade", "quant", "ai")
     single = {scope: await bearer(scope) for scope in ("read", "trade", "quant", "ai")}
+    trading = {scope: await bearer(scope, "trade") for scope in ("quant", "ai")}
     for route, operation in operations(app):
         method, path = route
         if route in PUBLIC:
@@ -607,6 +613,11 @@ async def test_every_route_enforces_the_documented_token_scope(
             continue
         segment = path.split("/")[1]
         allowed = WRITE_SCOPE_EXCEPTIONS.get(route) or {WRITE_SCOPE[segment]}
+        if route in ALSO_NEEDS_TRADE:
+            for scope, holder in {**single, **trading}.items():
+                response = await holder.request(method, url)
+                assert (response.status_code != 403) == (scope in allowed), (method, path, scope, response.text)
+            allowed = set()
         for scope, holder in single.items():
             response = await holder.request(method, url)
             if scope in allowed:
@@ -656,6 +667,7 @@ def test_the_tables_name_existing_routes(app: FastAPI) -> None:
         *OPEN_BEFORE_PASSWORD_CHANGE,
         *READ_ONLY_POSTS,
         *WRITE_SCOPE_EXCEPTIONS,
+        *ALSO_NEEDS_TRADE,
         *(route for route, _ in REFERENCES),
     }
     assert named <= known

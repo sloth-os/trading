@@ -1,4 +1,9 @@
-"""Autonomous trading agents: configuration, lifecycle, runs and journal."""
+"""Autonomous trading agents: configuration, lifecycle, runs and journal.
+
+An agent with autonomy ``execute`` places orders by itself. An API token therefore needs ``trade`` in addition to
+``ai`` to create one, to change what it trades on, to start it and to run it; pausing, stopping and deleting it
+need ``ai`` only.
+"""
 
 from __future__ import annotations
 
@@ -6,18 +11,26 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.ai.agents import AgentCreate, AgentService, AgentUpdate
-from app.api.deps import Pagination, id_page, rate_limit_user, require_scope
+from app.ai.agents import AgentConfig, AgentCreate, AgentService, AgentUpdate
+from app.api.deps import Pagination, ensure_scope, id_page, principal_with_scope, rate_limit_user, require_scope
 from app.api.routers.llm import ai_service
 from app.api.schemas.ai import AgentIn, AgentMemoryOut, AgentOut, AgentPatch, AgentRunDetailOut, AgentRunOut
 from app.api.schemas.common import Page
 from app.db.models import Agent, User
+from app.identity.service import Principal
 
 __all__ = ["router"]
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
 Agents = Annotated[AgentService, ai_service("agents")]
+AICaller = Annotated[Principal, principal_with_scope("ai")]
+
+
+def _may_run(caller: Principal, config: AgentConfig) -> None:
+    """An agent that executes its orders needs a caller who may trade."""
+    if config.autonomy == "execute":
+        ensure_scope(caller, "trade")
 
 
 def _agent(row: Agent) -> AgentOut:
@@ -51,11 +64,13 @@ async def list_agents(user: Annotated[User, require_scope("read")], agents: Agen
 @router.post(
     "", response_model=AgentOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(rate_limit_user("write"))]
 )
-async def create_agent(body: AgentIn, user: Annotated[User, require_scope("ai")], agents: Agents) -> AgentOut:
+async def create_agent(body: AgentIn, caller: AICaller, agents: Agents) -> AgentOut:
     """Create an agent for one of the caller's accounts. It starts `paused`; `POST /agents/{id}/start`
-    activates it. 409 `agent_limit_reached`, 422 `unknown_symbol` / `empty_universe`."""
+    activates it. An API token also needs the scope `trade` when `config.autonomy` is `execute`.
+    409 `agent_limit_reached`, 422 `unknown_symbol` / `empty_universe`."""
+    _may_run(caller, body.config)
     row = await agents.create(
-        user.id,
+        caller.user.id,
         AgentCreate(
             name=body.name,
             account_id=body.account_id,
@@ -74,13 +89,15 @@ async def get_agent(agent_id: int, user: Annotated[User, require_scope("read")],
 
 
 @router.patch("/{agent_id}", response_model=AgentOut, dependencies=[Depends(rate_limit_user("write"))])
-async def update_agent(
-    agent_id: int, body: AgentPatch, user: Annotated[User, require_scope("ai")], agents: Agents
-) -> AgentOut:
+async def update_agent(agent_id: int, body: AgentPatch, caller: AICaller, agents: Agents) -> AgentOut:
     """Change an agent's name, instructions, provider or configuration (the whole `config` object is
-    replaced). A run in flight keeps the settings it started with."""
+    replaced). A run in flight keeps the settings it started with. An API token also needs the scope `trade`
+    to set the autonomy to `execute`, and to change anything but the name of an agent that keeps it."""
+    if body.model_fields_set - {"name"}:
+        config = body.config or AgentService.config_of(await agents.get(caller.user.id, agent_id))
+        _may_run(caller, config)
     row = await agents.update(
-        user.id,
+        caller.user.id,
         agent_id,
         AgentUpdate(
             name=body.name,
@@ -102,10 +119,12 @@ async def delete_agent(agent_id: int, user: Annotated[User, require_scope("ai")]
 
 
 @router.post("/{agent_id}/start", response_model=AgentOut, dependencies=[Depends(rate_limit_user("write"))])
-async def start_agent(agent_id: int, user: Annotated[User, require_scope("ai")], agents: Agents) -> AgentOut:
+async def start_agent(agent_id: int, caller: AICaller, agents: Agents) -> AgentOut:
     """Activate the agent. It claims its account's automation slot: 409 `automation_active` when a bot
-    or another agent already trades the account."""
-    return _agent(await agents.start(user.id, agent_id))
+    or another agent already trades the account. An API token also needs the scope `trade` when the agent's
+    autonomy is `execute`."""
+    _may_run(caller, AgentService.config_of(await agents.get(caller.user.id, agent_id)))
+    return _agent(await agents.start(caller.user.id, agent_id))
 
 
 @router.post("/{agent_id}/pause", response_model=AgentOut, dependencies=[Depends(rate_limit_user("write"))])
@@ -126,12 +145,13 @@ async def stop_agent(agent_id: int, user: Annotated[User, require_scope("ai")], 
     status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(rate_limit_user("model"))],
 )
-async def run_agent(agent_id: int, user: Annotated[User, require_scope("ai")], agents: Agents) -> AgentRunOut:
+async def run_agent(agent_id: int, caller: AICaller, agents: Agents) -> AgentRunOut:
     """Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling
     `GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in
     flight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by
-    another automation."""
-    return AgentRunOut.model_validate(await agents.run_now(user.id, agent_id))
+    another automation. An API token also needs the scope `trade` when the agent's autonomy is `execute`."""
+    _may_run(caller, AgentService.config_of(await agents.get(caller.user.id, agent_id)))
+    return AgentRunOut.model_validate(await agents.run_now(caller.user.id, agent_id))
 
 
 @router.get("/{agent_id}/runs", response_model=Page[AgentRunOut])

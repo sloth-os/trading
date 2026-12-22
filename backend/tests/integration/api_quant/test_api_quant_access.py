@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from tests.conftest import API, ApiClient
 from tests.integration.api_quant.quant_support import ALWAYS_LONG, BACKTEST_CONFIG, create_strategy, spec, wait_done
@@ -99,11 +100,6 @@ async def test_token_scopes_of_the_quant_routes(user_client: ApiClient, client_f
 
     created = await quant.post(f"{API}/strategies", json={"spec": spec()})
     assert created.status_code == 201, created.text
-    bot = await quant.post(
-        f"{API}/deployments", json={"name": "Bot", "strategy_id": strategy["id"], "account_id": account["id"]}
-    )
-    assert bot.status_code == 201, bot.text
-    assert (await quant.post(f"{API}/deployments/{bot.json()['id']}/run")).status_code == 200
     queued = await quant.post(f"{API}/backtests", json={"strategy_id": strategy["id"], "config": BACKTEST_CONFIG})
     assert queued.status_code == 202
     assert (await quant.post(f"{API}/backtests/{queued.json()['id']}/cancel")).status_code == 200
@@ -111,3 +107,36 @@ async def test_token_scopes_of_the_quant_routes(user_client: ApiClient, client_f
     anonymous = await client_factory()
     assert (await anonymous.get(f"{API}/strategies")).status_code == 401
     assert (await anonymous.get(f"{API}/quant/reference")).status_code == 401
+
+
+async def test_a_bot_needs_the_trade_scope(user_client: ApiClient, client_factory: ClientFactory) -> None:
+    _world, account = await replay_account(user_client)
+    strategy = await create_strategy(user_client, spec(ALWAYS_LONG))
+    quant = await token_client(user_client, client_factory, "quant")
+    both = await token_client(user_client, client_factory, "quant", "trade")
+
+    async def refused(method: str, path: str, body: dict[str, Any] | None = None) -> None:
+        response = await quant.request(method, f"{API}{path}", json=body)
+        assert response.status_code == 403, (method, path, response.text)
+        error = response.json()["error"]
+        assert error["code"] == "insufficient_scope" and error["details"] == {"required": ["trade"]}
+
+    body = {"name": "Bot", "strategy_id": strategy["id"], "account_id": account["id"]}
+    for active in (True, False):
+        await refused("POST", "/deployments", {**body, "active": active})
+    created = await both.post(f"{API}/deployments", json=body)
+    assert created.status_code == 201, created.text
+    path = f"/deployments/{created.json()['id']}"
+
+    await refused("POST", f"{path}/run")
+    await refused("PATCH", path, {"symbols": ["SYN-BYTE"]})
+    await refused("PATCH", path, {"params": {}, "status": "active"})
+    assert (await quant.patch(f"{API}{path}", json={"name": "Renamed"})).json()["name"] == "Renamed"
+    assert (await both.post(f"{API}{path}/run")).status_code == 200
+    assert (await quant.patch(f"{API}{path}", json={"status": "paused"})).json()["status"] == "paused"
+    assert (await quant.patch(f"{API}{path}", json={"symbols": ["SYN-BYTE"]})).status_code == 200
+    await refused("PATCH", path, {"status": "active"})
+    assert (await user_client.patch(f"{API}{path}", json={"status": "active"})).json()["status"] == "active"
+    stopped = await quant.patch(f"{API}{path}", json={"status": "stopped", "cancel_orders": True})
+    assert stopped.json()["status"] == "stopped"
+    assert (await quant.delete(f"{API}{path}")).status_code == 204

@@ -15,11 +15,22 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | Authentication | Browser: session cookie `sq_session` (`HttpOnly`, `SameSite=Lax`, `Secure` when served over TLS). Scripts: `Authorization: Bearer sqt_…`. |
 | CSRF | Cookie-authenticated requests with an unsafe method must send `X-CSRF-Token` (value from `GET /auth/me`); the server also checks `Origin`. Bearer-authenticated requests are exempt. |
 | Authorization | Ownership is enforced by owned loaders; a resource that is not yours answers `404`. Admin routes require `role = admin`. |
-| Token scopes | `read`, `trade` (orders, accounts, worlds), `quant` (strategies, backtests, bots), `ai` (analyses, chat, agents). Credentials, sessions, tokens, LLM keys and admin routes are **never** reachable with an API token. |
+| Token scopes | `read`, `trade` (orders, accounts, worlds, competitions, watchlists), `quant` (strategies, backtests, bots), `ai` (analyses, chat, agents). Whatever makes the platform place orders needs `trade` as well (table below). Credentials, sessions, tokens, LLM keys and admin routes are **never** reachable with an API token. |
 | Pagination | `?limit=` (default 50, max 200) and `?cursor=`; responses are `{"items": [...], "next_cursor": "…" \| null}`, newest first. |
 | Idempotency | `client_order_id` on orders. Other creations are not idempotent. |
 | Rate limits | Token buckets per IP (authentication routes) and per user (writes, expensive reads, model calls). `429` with `Retry-After`. |
 | Long work | Backtests, optimizations and analyses are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. An agent run answers `202` with the run in status `running`; it has `agent_run` events and is not listed under `/jobs`. |
+
+### Operations that need `trade` as well
+
+A token without `trade` must not cause orders on a detour. These operations answer `403 insufficient_scope`
+(`details.required = ["trade"]`) to a token that lacks it. Browser sessions are not affected.
+
+| Resource | Scope | Needs `trade` as well | Does not need it |
+|---|---|---|---|
+| Agents | `ai` | creating one with autonomy `execute`, setting the autonomy to `execute`; for an agent whose autonomy is `execute`: `start`, `run`, and changing anything but its name | the same for an agent that only proposes, changing the autonomy to `propose`, `pause`, `stop`, deleting |
+| Bots | `quant` | creating one (also paused), activating, `run`; changing version, symbols or parameters of an active bot | renaming, changing a paused bot, pausing, stopping, deleting |
+| Proposals | `ai` | approving needs `trade` only | rejecting |
 
 ### Errors
 
@@ -33,7 +44,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 |---|---|
 | 400 | malformed request that is not a field error |
 | 401 | not authenticated (`not_authenticated`, `invalid_credentials`, `session_expired`) |
-| 403 | authenticated but not allowed (`forbidden`, `csrf_failed`, `registration_closed`, `account_locked`, `temporary_password_expired`, `password_change_required`) |
+| 403 | authenticated but not allowed (`forbidden`, `insufficient_scope`, `token_not_allowed`, `csrf_failed`, `registration_closed`, `account_locked`, `temporary_password_expired`, `password_change_required`) |
 | 404 | not found or not yours |
 | 409 | state conflict or a per-user quota (`world_running`, `automation_active`, `account_limit_reached`, `no_llm_provider`, `already_exists`) |
 | 422 | validation: field errors in `details.fields`, order rejections with the simulator’s `reject_reason` as `code` |

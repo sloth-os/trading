@@ -16092,7 +16092,7 @@
         ]
       },
       "post": {
-        "description": "Create an agent for one of the caller's accounts. It starts `paused`; `POST /agents/{id}/start`\nactivates it. 409 `agent_limit_reached`, 422 `unknown_symbol` / `empty_universe`.",
+        "description": "Create an agent for one of the caller's accounts. It starts `paused`; `POST /agents/{id}/start`\nactivates it. An API token also needs the scope `trade` when `config.autonomy` is `execute`.\n409 `agent_limit_reached`, 422 `unknown_symbol` / `empty_universe`.",
         "operationId": "create_agent",
         "requestBody": {
           "content": {
@@ -16238,7 +16238,7 @@
         ]
       },
       "patch": {
-        "description": "Change an agent's name, instructions, provider or configuration (the whole `config` object is\nreplaced). A run in flight keeps the settings it started with.",
+        "description": "Change an agent's name, instructions, provider or configuration (the whole `config` object is\nreplaced). A run in flight keeps the settings it started with. An API token also needs the scope `trade`\nto set the autonomy to `execute`, and to change anything but the name of an agent that keeps it.",
         "operationId": "update_agent",
         "parameters": [
           {
@@ -16494,7 +16494,7 @@
     },
     "/api/v1/agents/{agent_id}/run": {
       "post": {
-        "description": "Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling\n`GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in\nflight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by\nanother automation.",
+        "description": "Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling\n`GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in\nflight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by\nanother automation. An API token also needs the scope `trade` when the agent's autonomy is `execute`.",
         "operationId": "run_agent",
         "parameters": [
           {
@@ -16695,7 +16695,7 @@
     },
     "/api/v1/agents/{agent_id}/start": {
       "post": {
-        "description": "Activate the agent. It claims its account's automation slot: 409 `automation_active` when a bot\nor another agent already trades the account.",
+        "description": "Activate the agent. It claims its account's automation slot: 409 `automation_active` when a bot\nor another agent already trades the account. An API token also needs the scope `trade` when the agent's\nautonomy is `execute`.",
         "operationId": "start_agent",
         "parameters": [
           {
@@ -19062,7 +19062,7 @@
         ]
       },
       "post": {
-        "description": "Deploy a strategy version on one of the caller's accounts.\n\nAn active bot holds the account's automation slot: 409 `automation_active` when another bot or\nagent already trades the account. The bot evaluates the strategy on every completed bar of the\naccount's world and submits its orders with `source = bot`.",
+        "description": "Deploy a strategy version on one of the caller's accounts.\n\nAn active bot holds the account's automation slot: 409 `automation_active` when another bot or\nagent already trades the account. The bot evaluates the strategy on every completed bar of the\naccount's world and submits its orders with `source = bot`. An API token needs the scopes `quant` and\n`trade`, also for a bot that is created paused.",
         "operationId": "create_deployment",
         "requestBody": {
           "content": {
@@ -19220,7 +19220,7 @@
         ]
       },
       "patch": {
-        "description": "Rename, re-parameterize, pause, resume or stop a bot.\n\nPausing and stopping give the account's automation slot back; `cancel_orders` also cancels the\nbot's working orders. Resuming claims the slot again (409 `automation_active` when taken).",
+        "description": "Rename, re-parameterize, pause, resume or stop a bot.\n\nPausing and stopping give the account's automation slot back; `cancel_orders` also cancels the\nbot's working orders. Resuming claims the slot again (409 `automation_active` when taken).\nAn API token also needs the scope `trade` to activate a bot, and to change the version, symbols or\nparameters of one that stays active.",
         "operationId": "update_deployment",
         "parameters": [
           {
@@ -19283,7 +19283,7 @@
     },
     "/api/v1/deployments/{deployment_id}/run": {
       "post": {
-        "description": "Evaluate an active bot now, on the latest completed bar of its world (409\n`deployment_not_active` otherwise).",
+        "description": "Evaluate an active bot now, on the latest completed bar of its world (409\n`deployment_not_active` otherwise). An API token needs the scopes `quant` and `trade`.",
         "operationId": "run_deployment",
         "parameters": [
           {

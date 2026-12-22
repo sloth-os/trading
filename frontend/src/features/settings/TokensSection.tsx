@@ -10,7 +10,7 @@ import { useCreateToken, useRevokeToken, useTokens } from './api'
 export const SCOPE_HELP: Record<TokenScope, { label: string; description: string }> = {
   read: { label: 'Read', description: 'Read your data: market data, accounts, orders, strategies, results. Always included.' },
   trade: { label: 'Trade', description: 'Place, change and cancel simulated orders; manage accounts and worlds.' },
-  quant: { label: 'Quant', description: 'Create strategies, run backtests and optimizations, manage bots.' },
+  quant: { label: 'Quant', description: 'Create strategies, run backtests and optimizations, manage bots (with Trade).' },
   ai: { label: 'AI', description: 'Run analyses, chat with the copilot and manage agents (uses your model quota).' },
 }
 
@@ -114,6 +114,9 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
         </Field>
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-xs font-medium text-fg">Scopes</legend>
+          <p className="text-xs text-muted">
+            Bots, and agents that execute their orders on their own, need Trade in addition to Quant or AI.
+          </p>
           {TOKEN_SCOPES.map((scope) => (
             <Checkbox
               key={scope}

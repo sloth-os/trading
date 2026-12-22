@@ -114,6 +114,50 @@ async def test_token_scopes_separate_reading_ai_and_trading(
     assert (await trader.post(f"{API}/chat/threads", json={})).status_code == 403
 
 
+async def test_an_agent_that_executes_its_orders_needs_the_trade_scope(
+    client_factory: Callable[..., Awaitable[ApiClient]], user_client: ApiClient
+) -> None:
+    _world, account = await replay_account(user_client)
+    executing = {**AGENT_CONFIG, "autonomy": "execute"}
+    assistant = await bearer_client(client_factory, user_client, ["ai"])
+    both = await bearer_client(client_factory, user_client, ["ai", "trade"])
+
+    async def refused(method: str, path: str, body: dict[str, Any] | None = None) -> None:
+        response = await assistant.request(method, f"{API}{path}", json=body)
+        assert response.status_code == 403, (method, path, response.text)
+        error = response.json()["error"]
+        assert error["code"] == "insufficient_scope" and error["details"] == {"required": ["trade"]}
+        assert "trade" in error["message"]
+
+    body = {"name": "Agent", "account_id": account["id"], "config": executing}
+    await refused("POST", "/agents", body)
+    assert (await user_client.get(f"{API}/agents")).json()["items"] == []
+
+    created = await assistant.post(f"{API}/agents", json={**body, "config": AGENT_CONFIG})
+    path = f"/agents/{created.json()['id']}"
+    await refused("PATCH", path, {"config": executing})
+    assert (await user_client.get(f"{API}{path}")).json()["config"]["autonomy"] == "propose"
+    assert (await both.patch(f"{API}{path}", json={"config": executing})).status_code == 200
+
+    await refused("POST", f"{path}/start")
+    await refused("POST", f"{path}/run")
+    # What it trades on is as good as an order; its name is not.
+    await refused("PATCH", path, {"instructions": "Buy as much as you can."})
+    await refused("PATCH", path, {"config": {**executing, "universe": {"symbols": ["SYN-BYTE"]}}})
+    await refused("PATCH", path, {"default_provider": True})
+    assert (await assistant.patch(f"{API}{path}", json={"name": "Renamed"})).json()["name"] == "Renamed"
+    assert (await user_client.get(f"{API}{path}/runs")).json()["items"] == []
+
+    assert (await both.post(f"{API}{path}/start")).status_code == 200
+    assert (await assistant.post(f"{API}{path}/pause")).json()["status"] == "paused"
+    assert (await user_client.post(f"{API}{path}/start")).status_code == 200  # a browser session has every scope
+    assert (await assistant.post(f"{API}{path}/stop")).json()["status"] == "stopped"
+    # Taking the right to trade away needs none, and the agent can then be started again.
+    assert (await assistant.patch(f"{API}{path}", json={"config": AGENT_CONFIG})).status_code == 200
+    assert (await assistant.post(f"{API}{path}/start")).status_code == 200
+    assert (await assistant.delete(f"{API}{path}")).status_code == 204
+
+
 async def test_problems_known_before_the_stream_answer_as_json_errors(user_client: ApiClient) -> None:
     world, account = await replay_account(user_client)
     thread = await _thread(user_client, world["id"], account["id"])

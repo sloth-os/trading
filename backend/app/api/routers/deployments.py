@@ -1,4 +1,9 @@
-"""Bots: strategies deployed on paper accounts."""
+"""Bots: strategies deployed on paper accounts.
+
+A bot places orders by itself. An API token therefore needs ``trade`` in addition to ``quant`` to create or run
+one, to activate it and to change what an active one trades on; pausing, stopping and deleting it need ``quant``
+only.
+"""
 
 from __future__ import annotations
 
@@ -6,11 +11,12 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.api.deps import Pagination, id_page, rate_limit_user, require_scope
+from app.api.deps import Pagination, ensure_scope, id_page, principal_with_scope, rate_limit_user, require_scope
 from app.api.routers.quant import Bots
 from app.api.schemas.common import Page
 from app.api.schemas.quant import DeploymentIn, DeploymentOut, DeploymentPatch, DeploymentRunOut, DeploymentStatus
 from app.db.models import User
+from app.identity.service import Principal
 from app.workbench.bots import DeploymentCreate, DeploymentUpdate
 
 router = APIRouter(prefix="/deployments", tags=["deployments"])
@@ -38,13 +44,14 @@ async def list_deployments(
     dependencies=[Depends(rate_limit_user("write"))],
 )
 async def create_deployment(
-    body: DeploymentIn, user: Annotated[User, require_scope("quant")], bots: Bots
+    body: DeploymentIn, user: Annotated[User, require_scope("quant", "trade")], bots: Bots
 ) -> DeploymentOut:
     """Deploy a strategy version on one of the caller's accounts.
 
     An active bot holds the account's automation slot: 409 `automation_active` when another bot or
     agent already trades the account. The bot evaluates the strategy on every completed bar of the
-    account's world and submits its orders with `source = bot`.
+    account's world and submits its orders with `source = bot`. An API token needs the scopes `quant` and
+    `trade`, also for a bot that is created paused.
     """
     row = await bots.create(
         user.id,
@@ -68,15 +75,22 @@ async def get_deployment(deployment_id: int, user: Annotated[User, require_scope
 
 @router.patch("/{deployment_id}", response_model=DeploymentOut, dependencies=[Depends(rate_limit_user("write"))])
 async def update_deployment(
-    deployment_id: int, body: DeploymentPatch, user: Annotated[User, require_scope("quant")], bots: Bots
+    deployment_id: int, body: DeploymentPatch, caller: Annotated[Principal, principal_with_scope("quant")], bots: Bots
 ) -> DeploymentOut:
     """Rename, re-parameterize, pause, resume or stop a bot.
 
     Pausing and stopping give the account's automation slot back; `cancel_orders` also cancels the
     bot's working orders. Resuming claims the slot again (409 `automation_active` when taken).
+    An API token also needs the scope `trade` to activate a bot, and to change the version, symbols or
+    parameters of one that stays active.
     """
+    if body.status == "active":
+        ensure_scope(caller, "trade")
+    elif body.status is None and any(value is not None for value in (body.version, body.symbols, body.params)):
+        if (await bots.get(caller.user.id, deployment_id)).status == "active":
+            ensure_scope(caller, "trade")
     row = await bots.update(
-        user.id,
+        caller.user.id,
         deployment_id,
         DeploymentUpdate(
             name=body.name,
@@ -119,8 +133,8 @@ async def list_deployment_runs(
 
 @router.post("/{deployment_id}/run", response_model=DeploymentRunOut, dependencies=[Depends(rate_limit_user("write"))])
 async def run_deployment(
-    deployment_id: int, user: Annotated[User, require_scope("quant")], bots: Bots
+    deployment_id: int, user: Annotated[User, require_scope("quant", "trade")], bots: Bots
 ) -> DeploymentRunOut:
     """Evaluate an active bot now, on the latest completed bar of its world (409
-    `deployment_not_active` otherwise)."""
+    `deployment_not_active` otherwise). An API token needs the scopes `quant` and `trade`."""
     return DeploymentRunOut.model_validate(await bots.run_now(user.id, deployment_id))

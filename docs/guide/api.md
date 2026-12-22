@@ -18,8 +18,13 @@ In the web client: **Settings → API tokens**. The secret starts with `sqt_` an
 |---|---|
 | `read` | every read of your own resources and of market data, and the event stream |
 | `trade` | orders, accounts, worlds, approving a trade proposal |
-| `quant` | strategies, backtests, optimizations, bots |
-| `ai` | analyses, copilot threads, the strategy builder, agents |
+| `quant` | strategies, backtests, optimizations; bots together with `trade` |
+| `ai` | analyses, copilot threads, the strategy builder, agents that propose; agents that execute together with `trade` |
+
+Whatever makes the platform place orders needs `trade` in addition: creating, activating or running a bot, and
+creating, starting, running or changing an agent whose autonomy is `execute`. Without it the answer is `403` with the
+code `insufficient_scope`, and `details.required` names the missing scope. Pausing, stopping and deleting bots and
+agents works without `trade`.
 
 Whatever its scopes, a token can never change your password, list or end sessions, create other tokens, read or
 change model providers, or use an administrator route. Changing your password does not revoke tokens; revoke them in the

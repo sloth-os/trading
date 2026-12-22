@@ -632,7 +632,8 @@ export interface paths {
         /**
          * Create Agent
          * @description Create an agent for one of the caller's accounts. It starts `paused`; `POST /agents/{id}/start`
-         *     activates it. 409 `agent_limit_reached`, 422 `unknown_symbol` / `empty_universe`.
+         *     activates it. An API token also needs the scope `trade` when `config.autonomy` is `execute`.
+         *     409 `agent_limit_reached`, 422 `unknown_symbol` / `empty_universe`.
          */
         post: operations["create_agent"];
         delete?: never;
@@ -662,7 +663,8 @@ export interface paths {
         /**
          * Update Agent
          * @description Change an agent's name, instructions, provider or configuration (the whole `config` object is
-         *     replaced). A run in flight keeps the settings it started with.
+         *     replaced). A run in flight keeps the settings it started with. An API token also needs the scope `trade`
+         *     to set the autonomy to `execute`, and to change anything but the name of an agent that keeps it.
          */
         patch: operations["update_agent"];
         trace?: never;
@@ -738,7 +740,7 @@ export interface paths {
          * @description Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling
          *     `GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in
          *     flight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by
-         *     another automation.
+         *     another automation. An API token also needs the scope `trade` when the agent's autonomy is `execute`.
          */
         post: operations["run_agent"];
         delete?: never;
@@ -799,7 +801,8 @@ export interface paths {
         /**
          * Start Agent
          * @description Activate the agent. It claims its account's automation slot: 409 `automation_active` when a bot
-         *     or another agent already trades the account.
+         *     or another agent already trades the account. An API token also needs the scope `trade` when the agent's
+         *     autonomy is `execute`.
          */
         post: operations["start_agent"];
         delete?: never;
@@ -1440,7 +1443,8 @@ export interface paths {
          *
          *     An active bot holds the account's automation slot: 409 `automation_active` when another bot or
          *     agent already trades the account. The bot evaluates the strategy on every completed bar of the
-         *     account's world and submits its orders with `source = bot`.
+         *     account's world and submits its orders with `source = bot`. An API token needs the scopes `quant` and
+         *     `trade`, also for a bot that is created paused.
          */
         post: operations["create_deployment"];
         delete?: never;
@@ -1473,6 +1477,8 @@ export interface paths {
          *
          *     Pausing and stopping give the account's automation slot back; `cancel_orders` also cancels the
          *     bot's working orders. Resuming claims the slot again (409 `automation_active` when taken).
+         *     An API token also needs the scope `trade` to activate a bot, and to change the version, symbols or
+         *     parameters of one that stays active.
          */
         patch: operations["update_deployment"];
         trace?: never;
@@ -1489,7 +1495,7 @@ export interface paths {
         /**
          * Run Deployment
          * @description Evaluate an active bot now, on the latest completed bar of its world (409
-         *     `deployment_not_active` otherwise).
+         *     `deployment_not_active` otherwise). An API token needs the scopes `quant` and `trade`.
          */
         post: operations["run_deployment"];
         delete?: never;
