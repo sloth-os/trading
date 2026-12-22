@@ -21,12 +21,15 @@ _LITTLE: Final = 6
 _SHORTEST_NAME: Final = 3
 _SHORTEST_RUN: Final = 3
 _SEPARATORS: Final = str.maketrans("", "", " -_./")
+#: Digits, the alphabet, and the rows and columns of common keyboards.
 _ROWS: Final = (
     "01234567890123456789",
     "abcdefghijklmnopqrstuvwxyz",
     *("qwertyuiop", "asdfghjkl", "zxcvbnm"),
     *("qwertzuiop", "yxcvbnm"),
     *("azertyuiop", "qsdfghjklm", "wxcvbn"),
+    *("1qaz", "2wsx", "3edc", "4rfv", "5tgb", "6yhn", "7ujm"),
+    *("1qay", "6zhn", "1aqw", "2zsx"),
 )
 _SEQUENCES: Final = _ROWS + tuple(row[::-1] for row in _ROWS)
 
@@ -47,6 +50,8 @@ def weakness(password: str, *, username: str = "", email: str | None = None, pro
         return "must not be one of the most common passwords, which are tried first"
     if _is_plain_run(text.translate(_SEPARATORS)):
         return "must not be a plain sequence of digits, letters or neighbouring keys"
+    if _is_repeated_piece(text.translate(_SEPARATORS)):
+        return "must not be the same few characters again and again"
     if _core(text) in common_passwords() and len(text) - len(_core(text)) < _LITTLE:
         return "must not be one of the most common passwords with little added"
     for names, message in (
@@ -72,6 +77,12 @@ def _is_little_more_than(text: str, name: str) -> bool:
         return False
     rest = text.replace(name, "")
     return len(rest) < _LITTLE or _is_plain_run(rest)
+
+
+def _is_repeated_piece(text: str) -> bool:
+    """Whether ``text`` is one short or common piece, repeated: ``blahblahblah``, ``1313131313``, ``sunshinesunshine``."""
+    length = (text + text).find(text, 1) if text else 0
+    return 0 < length < len(text) and (length < _LITTLE or text[:length] in common_passwords())
 
 
 def _is_plain_run(text: str) -> bool:

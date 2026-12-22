@@ -27,7 +27,7 @@ they return (untrusted), and models themselves (their output is untrusted input)
 
 | Control | Detail |
 |---|---|
-| Passwords | Argon2id (64 MiB, 3 passes, 4 lanes), transparent re-hash on parameter changes; minimum length 10, maximum 256 bytes; refused with the reason at registration, at every change and for the bootstrap administrator: 11,611 common passwords (also with a few digits or signs around them), the name of the platform, of the user and of the e-mail address with little added, one repeated character, plain runs of digits, letters or keyboard rows (`app/identity/passwords.py`; compared in lower case; source of the list in `THIRD_PARTY_NOTICES.md`) |
+| Passwords | Argon2id (64 MiB, 3 passes, 4 lanes), transparent re-hash on parameter changes; minimum length 10, maximum 256 bytes; refused with the reason at registration, at every change and for the bootstrap administrator: 41,517 common passwords (also with a few digits or signs around them), the name of the platform, of the user and of the e-mail address with little added, one repeated character or short piece, plain runs of digits, letters or keyboard rows and columns (`app/identity/passwords.py`; compared in lower case; source of the list in `THIRD_PARTY_NOTICES.md`) |
 | Brute force | 8 failures (`SQ_LOGIN_MAX_FAILURES`) lock for 15 minutes (`SQ_LOGIN_LOCK_MINUTES`), the next round for 4 times and every further one for 24 times as long, until a right password; plus per-IP token buckets on every authentication route |
 | Known browsers | signing in leaves a random cookie `sq_browser` (hash stored, bound to the user, new value at each sign-in, at most 20 browsers per user, forgotten after a year without a sign-in and at a password reset). Such a browser has a counter and a lock of its own with the same rule, and the lock that others caused does not apply to it. The cookie alone opens nothing |
 | Same answer | an unknown name, a wrong password and a locked account answer `401 invalid_credentials` with one text that mentions the lock, after the same password check (a dummy hash for unknown names) and the same statements. Only a known browser is told `403 account_locked` and how long to wait: whoever holds its cookie has signed in to the account before |
@@ -145,8 +145,9 @@ version 1.
 
 ## 10. Known limitations
 
-* The list of common passwords has 1,090 entries of ten or more characters, fewer than the 3,000 that ASVS asks for, and no
-  collection of breached passwords is asked. The minimum length is 10; 15 is recommended for servers that are open to everybody.
+* No collection of breached passwords is asked, only the list on the server. It has 3,402 entries of ten or more characters and
+  covers the usual choices, not every one: of the 3,000 most common passwords of that length in another, larger list, 2,486 are
+  refused. The minimum length is 10; 15 is recommended for servers that are open to everybody.
 * Somebody who knows a user name can still keep that user from signing in with a **new** browser, for up to six hours after the last
   round of guesses. The user cannot tell this from a wrong password, except by the text that mentions the lock; a password reset
   ends it. About 32 guesses per account and day remain possible.

@@ -52,7 +52,7 @@ which one. Before the repair of the sign-in it was 55 met, 3 met differently, 20
 
 | Group | Met | Met differently | Partly | Not met |
 |---|---:|---:|---:|---:|
-| Passwords and sign-in | 6 | 0 | 5 | 2 |
+| Passwords and sign-in | 7 | 0 | 4 | 2 |
 | Sessions and tokens | 9 | 0 | 1 | 0 |
 | Browser protection | 10 | 0 | 0 | 0 |
 | Access control and input | 9 | 1 | 1 | 0 |
@@ -61,7 +61,7 @@ which one. Before the repair of the sign-in it was 55 met, 3 met differently, 20
 | Logging | 5 | 0 | 0 | 0 |
 | Language models | 11 | 1 | 3 | 2 |
 | Deployment | 5 | 0 | 4 | 0 |
-| **Together (90)** | 65 | 3 | 17 | 5 |
+| **Together (90)** | 66 | 3 | 16 | 5 |
 
 ## 2. Passwords and sign-in
 
@@ -71,8 +71,8 @@ NIST SP 800-63B-4 requires 15 when the password is the only factor, as it is her
 | # | The guidance asks for | Source | What the code does | Verdict |
 |---|---|---|---|---|
 | A1 | At least 8 characters, better 15; at least 15 when there is no second factor | [ASVS 6.2.1][V6], [NIST 3.1.1.2][NA] | At least 10, adjustable by the operator (`password_min_length` in `app/core/config.py`). The settings and the operations guide recommend 15 for servers that are open to everybody | Partly: enough for ASVS, too short for NIST |
-| A2 | Refuse the most common passwords (at least the top 3000) | [ASVS 6.2.4][V6], [NIST 3.1.1.2][NA] | Compared in lower case with 11,611 common passwords of 8 or more characters (`app/identity/common_passwords.txt`, from zxcvbn), at registration, at every change, after a reset and for the first administrator (`weakness` in `app/identity/passwords.py`). One of them with a few digits or signs around it is refused too. Only 1,090 entries have the 10 characters the platform asks for, fewer than 3,000 | Partly since the repair: the list has too few long entries for the letter of ASVS |
-| A3 | Refuse words that belong to the service, and passwords known from breaches | [ASVS 6.2.11, 6.2.12][V6] | Refused: the name of the platform, the user name and the e-mail name with little added, one repeated character, plain runs of digits, letters or keyboard rows (same function). The list was made from published breaches, but there is no look-up in a collection of breached passwords | Partly since the repair |
+| A2 | Refuse the most common passwords (at least the top 3000) | [ASVS 6.2.4][V6], [NIST 3.1.1.2][NA] | Compared in lower case with 41,517 common passwords of 8 or more characters (`app/identity/common_passwords.txt`, sources in `THIRD_PARTY_NOTICES.md`), at registration, at every change, after a reset and for the first administrator (`weakness` in `app/identity/passwords.py`). One of them with a few digits or signs around it is refused too. 3,402 entries have the 10 characters the platform asks for. Checked against a larger list that is not part of the platform: all of its 3,000 most common passwords of 8 or more characters are refused, and 2,486 of the 3,000 with 10 or more | Met since the repair |
+| A3 | Refuse words that belong to the service, and passwords known from breaches | [ASVS 6.2.11, 6.2.12][V6] | Refused: the name of the platform, the user name and the e-mail name with little added, one repeated character or short piece, plain runs of digits, letters or keyboard rows and columns (same function). The list was made from published breaches, but there is no look-up in a collection of breached passwords | Partly since the repair |
 | A4 | No rules about character types, no cutting, long passwords and pasting allowed | [ASVS 6.2.5 to 6.2.9][V6] | No composition rules; up to 256 bytes, longer ones are never matched instead of being cut (`app/core/security.py:26,39`); normal password fields that password managers fill (`frontend/src/features/auth/SignInPage.tsx:93`) | Met |
 | A5 | Store passwords with a slow, memory-hungry hash; Argon2id with at least 19 MiB and 2 rounds | [Password storage][CSP], [ASVS 11.4.2][V11] | Argon2id with 64 MiB, 3 rounds, 4 lanes; hashes are renewed at sign-in when the settings change (`app/core/security.py:20-39`, `app/identity/service.py:217,230`) | Met |
 | A6 | Bring Unicode passwords into one standard form before hashing (a recommendation) | [NIST 3.1.1.2][NA] | The text is hashed as it arrives (`app/core/security.py:33-39`). An accented password typed on another system can fail [I] | Not met |
@@ -234,7 +234,7 @@ In order of value. All but two are done.
 
 | Order | What to do | State |
 |---|---|---|
-| 1 | Refuse common passwords, also variants of the name of the platform and of the user, and say why | Done (A2, A3). Open: a longer list, or a look-up in a collection of breached passwords; the latter would send a part of a hash to a foreign service |
+| 1 | Refuse common passwords, also variants of the name of the platform and of the user, and say why | Done (A2, A3). Open: a look-up in a collection of breached passwords, which would send a part of a hash to a foreign service |
 | 2 | Record failed sign-ins with time, address and the account if it exists, never the name that was typed when it is unknown | Done (L1) |
 | 3 | Ask for the password again before a token is created or the e-mail address is changed | Done, also for the two operations with which an administrator can open an account (S9) |
 | 4 | Lengthen the lock with each round and let browsers that signed in to this account before pass a foreign lock | Done (A7, A8) |

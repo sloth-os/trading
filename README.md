@@ -213,4 +213,4 @@ against a vendor's live API.
 
 The owner of this repository has not chosen a licence yet. Until there is one, no permission to use, copy or distribute the code is granted
 beyond what the law allows. Charts are drawn with TradingView Lightweight Charts™, which has its own licence. The list of common
-passwords comes from zxcvbn; its licence is in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+passwords comes from nobspw and Django; their licences are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
