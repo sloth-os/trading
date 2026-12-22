@@ -2,8 +2,8 @@
  * The top candidates of a search, in-sample beside out-of-sample. Parameters are chosen on the in-sample
  * part only; the out-of-sample columns show how each set did on data the search never saw.
  */
-import { formatNumber, formatPercent } from '@/lib/format'
-import { Badge, Button, Change, EmptyState, Table, TBody, Td, Th, THead, Tr } from '@/ui'
+import { formatNumber, formatPercent, MISSING_RATIO_REASON } from '@/lib/format'
+import { Badge, Button, Change, EmptyState, NotGiven, Table, TBody, Td, Th, THead, Tr } from '@/ui'
 
 import { paramsLabel, weakerOutOfSample } from './search'
 import { isPercentObjective, objectiveLabel, type SampleStats, type Trial } from './types'
@@ -19,8 +19,6 @@ export interface CandidatesTableProps {
   onApply?: (rank: number, trial: Trial) => void
 }
 
-const ratio = (value: number | null | undefined) => (typeof value === 'number' && Number.isFinite(value) ? formatNumber(value, { decimals: 2 }) : '—')
-
 function SampleCells({ stats, lead }: { stats: SampleStats | null | undefined; lead?: boolean }) {
   const border = lead ? 'border-l border-line' : undefined
   if (!stats) {
@@ -35,7 +33,7 @@ function SampleCells({ stats, lead }: { stats: SampleStats | null | undefined; l
       <Td align="right" className={border}>
         <Change value={stats.total_return} kind="percent" />
       </Td>
-      <Td align="right">{ratio(stats.sharpe)}</Td>
+      <Td align="right">{typeof stats.sharpe === 'number' ? formatNumber(stats.sharpe, { decimals: 2 }) : <NotGiven reason={MISSING_RATIO_REASON} />}</Td>
       <Td align="right">
         <Change value={stats.max_drawdown} kind="percent" noArrow />
       </Td>

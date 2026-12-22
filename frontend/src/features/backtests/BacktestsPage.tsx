@@ -4,9 +4,10 @@ import { Link, useNavigate } from 'react-router'
 
 import { formatNumber } from '@/lib/format'
 import { announce } from '@/lib/mutations'
-import { Button, Card, Change, DataTable, EmptyState, PageHeader, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
+import { Button, Card, Change, DataTable, EmptyState, NotGiven, PageHeader, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { useBacktestMutations, useBacktests } from './api'
+import { tooShortFor } from './metrics'
 import { RunsNav } from './RunsNav'
 import { RunStatusBadge } from './RunStatus'
 import { isActive, type Backtest, type Metrics, type RunStatus } from './types'
@@ -18,6 +19,8 @@ export function periodOf(config: Record<string, unknown>): string {
   const end = typeof config.end === 'string' ? config.end : 'latest'
   return `${start} to ${end}`
 }
+
+const sharpeCell = (metrics: Metrics) => (typeof metrics.sharpe === 'number' ? formatNumber(metrics.sharpe, { decimals: 2 }) : <NotGiven reason={tooShortFor('sharpe', metrics)} />)
 
 export function BacktestsPage() {
   const navigate = useNavigate()
@@ -46,7 +49,7 @@ export function BacktestsPage() {
     },
     { id: 'status', header: 'Status', cell: (row) => <RunStatusBadge status={row.status} progress={row.progress} /> },
     { id: 'return', header: 'Total return', align: 'right', cell: (row) => <Change value={(row.metrics as Metrics).total_return} kind="percent" /> },
-    { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', cell: (row) => formatNumber((row.metrics as Metrics).sharpe, { decimals: 2 }) },
+    { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', cell: (row) => sharpeCell(row.metrics as Metrics) },
     { id: 'drawdown', header: 'Max drawdown', align: 'right', hideBelow: 'md', cell: (row) => <Change value={(row.metrics as Metrics).max_drawdown} kind="percent" /> },
     { id: 'trades', header: 'Trades', align: 'right', hideBelow: 'lg', cell: (row) => formatNumber((row.metrics as Metrics).trades, { decimals: 0 }) },
     { id: 'created', header: 'Started', hideBelow: 'lg', nowrap: true, cell: (row) => <Time value={row.created_at} format="relative" /> },

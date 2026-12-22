@@ -1,5 +1,5 @@
 /** The metrics of a backtest: labels, definitions (shown on hover) and how each value is written. */
-import { EMPTY, formatMoney, formatNumber, formatPercent } from '@/lib/format'
+import { EMPTY, formatMoney, formatNumber, formatPercent, shortHistoryReason } from '@/lib/format'
 
 import type { Metrics } from './types'
 
@@ -101,6 +101,14 @@ export const METRIC_GROUPS: readonly MetricGroup[] = [
 
 /** Metrics that are gains or losses: shown with an arrow as well as a sign. */
 export const DIRECTIONAL = new Set(['total_return', 'cagr', 'excess_return', 'alpha', 'benchmark_return', 'best_trade', 'worst_trade', 'expectancy', 'avg_win', 'avg_loss', 'max_drawdown'])
+
+/** Metrics of the distribution of daily returns: missing when the test is too short for them. */
+const RATIOS_OF_RETURNS = new Set(['volatility', 'sharpe', 'sortino', 'calmar', 'alpha', 'beta', 'correlation', 'tracking_error', 'information_ratio', 'psr', 'deflated_sharpe'])
+
+/** Why a metric has no value because of the length of the test (the first bar has no return). */
+export function tooShortFor(key: string, metrics: Metrics): string | null {
+  return RATIOS_OF_RETURNS.has(key) && typeof metrics.bars === 'number' ? shortHistoryReason(Math.max(0, metrics.bars - 1)) : null
+}
 
 export function hasMetrics(metrics: Metrics | null | undefined): boolean {
   return Boolean(metrics) && Object.keys(metrics as object).length > 0

@@ -2,8 +2,8 @@
 import { Fragment, useMemo, type ReactNode } from 'react'
 
 import { TimeSeriesChart } from '@/charts'
-import { formatDecimal, formatNumber, formatPercent } from '@/lib/format'
-import { Badge, Button, Callout, Card, Change, DataTable, StatTile, type Column } from '@/ui'
+import { formatDecimal, formatNumber, formatPercent, shortHistoryReason } from '@/lib/format'
+import { Badge, Button, Callout, Card, Change, DataTable, NotGiven, StatTile, type Column } from '@/ui'
 
 import { DrawdownSection } from '../backtests/ResultSections'
 import { equitySeries } from '../backtests/result'
@@ -75,9 +75,12 @@ function WindowParameters({ window }: { window: WalkForwardWindow }) {
   )
 }
 
+/** Objectives that need a minimum number of daily returns. */
+const RETURN_RATIOS = new Set(['sharpe', 'sortino', 'calmar'])
+
 export function WindowsTable({ windows, objective }: { windows: readonly WalkForwardWindow[]; objective: string | undefined }) {
   const percent = isPercentObjective(objective)
-  const objectiveText = (value: number | null) => (value === null ? '—' : percent ? formatPercent(value, { sign: 'always' }) : formatNumber(value, { decimals: 2 }))
+  const objectiveText = (value: number | null, sessions: number) => (value === null ? <NotGiven reason={RETURN_RATIOS.has(objective ?? 'sharpe') ? shortHistoryReason(sessions) : null} /> : percent ? formatPercent(value, { sign: 'always' }) : formatNumber(value, { decimals: 2 }))
   const name = objectiveLabel(objective)
   const columns: Column<WalkForwardWindow>[] = [
     { id: 'number', header: 'Window', cell: (_window, index) => <span className="tnum">{index + 1}</span> },
@@ -106,8 +109,8 @@ export function WindowsTable({ windows, objective }: { windows: readonly WalkFor
       ),
     },
     { id: 'params', header: 'Parameters', cell: (window) => <WindowParameters window={window} /> },
-    { id: 'in-objective', header: <Heading name={name} part="training" />, headerLabel: `${name}, training`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.in_sample_objective) },
-    { id: 'out-objective', header: <Heading name={name} part="test" />, headerLabel: `${name}, test`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.out_of_sample_objective) },
+    { id: 'in-objective', header: <Heading name={name} part="training" />, headerLabel: `${name}, training`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.in_sample_objective, window.train_bars) },
+    { id: 'out-objective', header: <Heading name={name} part="test" />, headerLabel: `${name}, test`, align: 'right', hideBelow: 'lg', cell: (window) => objectiveText(window.out_of_sample_objective, window.test_bars) },
     { id: 'in-return', header: <Heading name="Return" part="training" />, headerLabel: 'Return, training', align: 'right', hideBelow: 'md', cell: (window) => <Change value={window.in_sample?.total_return} kind="percent" /> },
     { id: 'out-return', header: <Heading name="Return" part="test" />, headerLabel: 'Return, test', align: 'right', cell: (window) => <Change value={window.out_of_sample.total_return} kind="percent" /> },
     { id: 'benchmark', header: <Heading name="Benchmark" part="test" />, headerLabel: 'Benchmark, test', align: 'right', hideBelow: 'xl', cell: (window) => <Change value={window.benchmark_return} kind="percent" /> },

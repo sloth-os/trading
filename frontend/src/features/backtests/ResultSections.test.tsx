@@ -44,6 +44,15 @@ describe('backtest result sections', () => {
     expect(tiles).toHaveTextContent('42')
   })
 
+  it('withholds the ratios of a test of a few days and says why, but not its return', () => {
+    renderWithProviders(<MetricTiles metrics={{ bars: 12, total_return: 0.02, cagr: 0.5, sharpe: null, sortino: null, max_drawdown: -0.01, volatility: null, beta: null, win_rate: null, trades: 0 }} />)
+    const reason = 'Given from 20 daily returns on; there are 11 so far.'
+    // Sharpe, Sortino and volatility as tiles, plus the same reason behind each dash of the detail groups.
+    expect(screen.getAllByText(reason, { selector: 'div' })).toHaveLength(3)
+    expect(screen.getAllByTitle(reason).length).toBeGreaterThan(3)
+    expect(screen.getByText('+2.00%')).toBeInTheDocument()
+  })
+
   it('draws equity and benchmark as two series on one axis, and the drawdown below', async () => {
     renderWithProviders(
       <>

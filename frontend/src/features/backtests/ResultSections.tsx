@@ -3,10 +3,10 @@ import { useMemo, useState } from 'react'
 
 import { BarList, HeatmapGrid, PriceChart, TimeSeriesChart, type Candle } from '@/charts'
 import { formatMoney, formatNumber, formatPercent, formatQty } from '@/lib/format'
-import { Badge, Callout, Card, Change, DataTable, EmptyState, KeyValueList, Select, StatTile, Tooltip, type Column, type SortState } from '@/ui'
+import { Badge, Callout, Card, Change, DataTable, EmptyState, KeyValueList, NotGiven, Select, StatTile, Tooltip, type Column, type SortState } from '@/ui'
 
 import { useSymbolBars } from './api'
-import { DIRECTIONAL, formatMetric, HEADLINE_METRICS, METRIC_GROUPS, metricOf, type MetricDefinition } from './metrics'
+import { DIRECTIONAL, formatMetric, HEADLINE_METRICS, METRIC_GROUPS, metricOf, tooShortFor, type MetricDefinition } from './metrics'
 import { closeCandles, dayOf, drawdownSeries, equitySeries, exitReasonLabel, monthlyGrid, MONTHS, overlaySeries, splitWarnings, tradeMarkers } from './result'
 import type { BacktestTrade, EquityColumns, Metrics, MonthlyRow, SymbolResult, SymbolSeries } from './types'
 
@@ -24,8 +24,9 @@ export function MetricLabel({ metric }: { metric: MetricDefinition }) {
   )
 }
 
-function MetricValue({ metric, value, currency }: { metric: MetricDefinition; value: number | null | undefined; currency: string }) {
-  if (value === null || value === undefined || !Number.isFinite(value)) return <span className="text-muted">—</span>
+function MetricValue({ metric, metrics, currency }: { metric: MetricDefinition; metrics: Metrics; currency: string }) {
+  const value = metrics[metric.key]
+  if (value === null || value === undefined || !Number.isFinite(value)) return <NotGiven reason={tooShortFor(metric.key, metrics)} />
   if (DIRECTIONAL.has(metric.key)) return <Change value={value} kind={metric.kind === 'signed-money' ? 'money' : 'percent'} currency={currency} />
   return <>{formatMetric(metric.kind, value, currency)}</>
 }
@@ -36,7 +37,7 @@ export function MetricTiles({ metrics, currency = 'USD' }: { metrics: Metrics; c
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {HEADLINE_METRICS.map((key) => {
           const metric = metricOf(key)
-          return <StatTile key={key} label={<MetricLabel metric={metric} />} value={<MetricValue metric={metric} value={metrics[key]} currency={currency} />} />
+          return <StatTile key={key} label={<MetricLabel metric={metric} />} value={<MetricValue metric={metric} metrics={metrics} currency={currency} />} hint={tooShortFor(key, metrics)} />
         })}
       </div>
       <div className="grid gap-3 lg:grid-cols-2">
@@ -46,7 +47,7 @@ export function MetricTiles({ metrics, currency = 'USD' }: { metrics: Metrics; c
               layout="grid"
               items={group.keys.map((key) => {
                 const metric = metricOf(key)
-                return { label: <MetricLabel metric={metric} />, value: <MetricValue metric={metric} value={metrics[key]} currency={currency} /> }
+                return { label: <MetricLabel metric={metric} />, value: <MetricValue metric={metric} metrics={metrics} currency={currency} /> }
               })}
             />
           </Card>

@@ -17,7 +17,7 @@ export { NumberInput, normalizeDecimalText, sanitizeDecimalText } from './Number
 export type { NumberInputProps } from './NumberInput'
 export { Checkbox, RadioGroup, SegmentedControl, Switch } from './Choice'
 export type { CheckboxProps, ChoiceOption, RadioGroupProps, SegmentedControlProps, SwitchProps } from './Choice'
-export { Badge, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, Skeleton, SkeletonText, StatTile, Time } from './Display'
+export { Badge, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, NotGiven, Skeleton, SkeletonText, StatTile, Time } from './Display'
 export { RefreshFailed, RefreshLine } from './RefreshFailed'
 export type { RefreshFailedProps, RefreshLineProps, RefreshableQuery } from './RefreshFailed'
 export type { BadgeProps, CardProps, ChangeProps, EmptyStateProps, ErrorStateProps, KeyValueItem, KeyValueListProps, StatTileProps, TimeProps, Tone } from './Display'

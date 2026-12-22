@@ -4,8 +4,8 @@ import { Link } from 'react-router'
 
 import { useSelection } from '@/app/selection'
 import { TimeSeriesChart, type SeriesPoint, type TimeSeries } from '@/charts'
-import { formatMoney, formatNumber, formatPercent } from '@/lib/format'
-import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, RefreshFailed, StatTile, Time } from '@/ui'
+import { formatMoney, formatNumber, formatPercent, MISSING_RATIO_REASON, shortHistoryReason } from '@/lib/format'
+import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, NotGiven, RefreshFailed, StatTile, Time } from '@/ui'
 
 import { usePerformance } from '../trade/api'
 import type { Performance } from '../trade/types'
@@ -58,6 +58,8 @@ export function PerformancePage() {
   const pending = report.isPending
   const metrics = data?.metrics
   const benchmark = data?.benchmark ?? null
+  const shortReason = shortHistoryReason(metrics?.periods)
+  const relation = (value: number | null) => (value === null ? <NotGiven reason={shortReason ?? MISSING_RATIO_REASON} /> : ratio(value))
   const short = data !== undefined && metrics !== undefined && metrics.periods < 2
 
   return (
@@ -91,7 +93,7 @@ export function PerformancePage() {
         />
         <StatTile label="Annualized return" loading={pending} value={metrics && metrics.cagr !== null ? <Change value={metrics.cagr} kind="percent" /> : '—'} hint="Compound annual growth rate, once the history covers a year" />
         <StatTile label="Maximum drawdown" loading={pending} value={metrics ? <Change value={metrics.max_drawdown} kind="percent" /> : '—'} hint="Largest decline from a peak" />
-        <StatTile label="Sharpe ratio" loading={pending} value={ratio(metrics?.sharpe)} hint={metrics ? `Sortino ${ratio(metrics.sortino)} · volatility ${metrics.volatility === null ? '—' : formatPercent(metrics.volatility)}` : undefined} />
+        <StatTile label="Sharpe ratio" loading={pending} value={ratio(metrics?.sharpe)} hint={shortReason ? `Sharpe, Sortino and volatility: ${shortReason}` : metrics ? `Sortino ${ratio(metrics.sortino)} · volatility ${metrics.volatility === null ? '—' : formatPercent(metrics.volatility)}` : undefined} />
       </div>
 
       <TimeSeriesChart
@@ -151,8 +153,8 @@ export function PerformancePage() {
                 { label: 'Benchmark return', value: <Change value={benchmark.metrics.total_return} kind="percent" /> },
                 { label: 'Excess return', value: <Change value={benchmark.excess_return} kind="percent" /> },
                 { label: 'Benchmark drawdown', value: <Change value={benchmark.metrics.max_drawdown} kind="percent" /> },
-                { label: 'Beta', value: <span className="tnum">{ratio(benchmark.beta)}</span> },
-                { label: 'Correlation', value: <span className="tnum">{ratio(benchmark.correlation)}</span> },
+                { label: 'Beta', value: <span className="tnum">{relation(benchmark.beta)}</span> },
+                { label: 'Correlation', value: <span className="tnum">{relation(benchmark.correlation)}</span> },
               ]}
             />
           ) : (

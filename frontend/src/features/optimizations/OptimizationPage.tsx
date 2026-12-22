@@ -3,9 +3,9 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { HeatmapGrid } from '@/charts'
-import { formatNumber, formatPercent } from '@/lib/format'
+import { formatNumber, formatPercent, MISSING_RATIO_REASON } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
+import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, NotGiven, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
 
 import { periodOf } from '../backtests/BacktestsPage'
 import { RunProgress, RunStatusBadge } from '../backtests/RunStatus'
@@ -55,7 +55,7 @@ export function TrialsTable({ trials, objective, onApply }: { trials: readonly T
       cell: (row) => (row.trial.objective === null ? '—' : percent ? formatPercent(row.trial.objective, { sign: 'always' }) : formatNumber(row.trial.objective, { decimals: 2 })),
     },
     { id: 'return', header: 'Return', align: 'right', sortValue: (row) => row.trial.in_sample?.total_return, cell: (row) => <Change value={row.trial.in_sample?.total_return} kind="percent" /> },
-    { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', sortValue: (row) => row.trial.in_sample?.sharpe, cell: (row) => formatNumber(row.trial.in_sample?.sharpe, { decimals: 2 }) },
+    { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', sortValue: (row) => row.trial.in_sample?.sharpe, cell: (row) => (typeof row.trial.in_sample?.sharpe === 'number' ? formatNumber(row.trial.in_sample.sharpe, { decimals: 2 }) : <NotGiven reason={row.trial.in_sample ? MISSING_RATIO_REASON : null} />) },
     { id: 'drawdown', header: 'Max drawdown', align: 'right', hideBelow: 'md', sortValue: (row) => row.trial.in_sample?.max_drawdown, cell: (row) => <Change value={row.trial.in_sample?.max_drawdown} kind="percent" noArrow /> },
     { id: 'trades', header: 'Trades', align: 'right', hideBelow: 'lg', sortValue: (row) => row.trial.in_sample?.trades, cell: (row) => formatNumber(row.trial.in_sample?.trades, { decimals: 0 }) },
   ]

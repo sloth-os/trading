@@ -1,8 +1,8 @@
 /** The opt-in ranking of live accounts by time-weighted return. */
 import { useState } from 'react'
 
-import { formatNumber } from '@/lib/format'
-import { Badge, Callout, Card, Change, DataTable, EmptyState, SegmentedControl, Time, type Column } from '@/ui'
+import { formatNumber, MIN_RATIO_RETURNS, MISSING_RATIO_REASON, shortHistoryReason } from '@/lib/format'
+import { Badge, Callout, Card, Change, DataTable, EmptyState, NotGiven, SegmentedControl, Time, type Column } from '@/ui'
 
 import type { LeaderboardEntry, LeaderboardPeriod } from '../trade/types'
 import { useLeaderboard } from './api'
@@ -33,7 +33,7 @@ export function LeaderboardPage() {
     { id: 'account', header: 'Account', hideBelow: 'md', cell: (row) => <span className="break-all text-muted">{row.account_name}</span> },
     { id: 'return', header: 'Return', align: 'right', cell: (row) => <Change value={row.return_pct} kind="percent" /> },
     { id: 'drawdown', header: 'Maximum drawdown', align: 'right', cell: (row) => <Change value={row.max_drawdown} kind="percent" /> },
-    { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', cell: (row) => (row.sharpe === null ? '—' : formatNumber(row.sharpe, { decimals: 2 })) },
+    { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', cell: (row) => (row.sharpe === null ? <NotGiven reason={shortHistoryReason(row.sessions) ?? MISSING_RATIO_REASON} /> : formatNumber(row.sharpe, { decimals: 2 })) },
     { id: 'sessions', header: 'Sessions', align: 'right', hideBelow: 'lg', cell: (row) => row.sessions },
     { id: 'resets', header: 'Resets', align: 'right', hideBelow: 'lg', cell: (row) => (row.reset_count > 0 ? <Badge tone="warning">{row.reset_count}</Badge> : 0) },
     { id: 'since', header: 'Since', hideBelow: 'xl', nowrap: true, cell: (row) => <Time value={row.since_ts} format="date" /> },
@@ -50,7 +50,7 @@ export function LeaderboardPage() {
         title="Leaderboard"
         description="Live-world accounts whose owners opted in, ranked by time-weighted return. Simulated results; not a record of real trading."
         actions={<SegmentedControl aria-label="Period" size="sm" value={period} onValueChange={setPeriod} options={PERIODS} />}
-        footer={data ? <span className="text-xs text-muted">Updated <Time value={data.generated_at} format="relative" />. Accounts need at least {data.min_sessions} sessions; resets are shown.</span> : undefined}
+        footer={data ? <span className="text-xs text-muted">Updated <Time value={data.generated_at} format="relative" />. Accounts need at least {data.min_sessions} sessions, and {MIN_RATIO_RETURNS} in the period for a Sharpe ratio; resets are shown.</span> : undefined}
       >
         <DataTable
           caption="Leaderboard"

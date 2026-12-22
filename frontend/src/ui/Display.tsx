@@ -281,6 +281,16 @@ export function KeyValueList({ items, layout = 'rows', className }: KeyValueList
   )
 }
 
+/** The dash of a figure that is not given. `reason` appears on hover and is read by screen readers. */
+export function NotGiven({ reason }: { reason?: string | null }) {
+  return (
+    <span className="text-muted" title={reason ?? undefined}>
+      <span aria-hidden={reason ? true : undefined}>—</span>
+      {reason ? <span className="sr-only">{reason}</span> : null}
+    </span>
+  )
+}
+
 export interface TimeProps {
   value: DateInput
   /** `datetime` (default), `date`, or `relative` ("5 minutes ago"). */
