@@ -14,12 +14,12 @@ afterEach(() => vi.unstubAllGlobals())
 const TS = '2026-12-18T15:00:00Z'
 
 function show(path: string, answers: Record<string, unknown | ((call: MockCall) => unknown)>) {
-  const calls = mockApi((call): MockReply => {
+  const calls = mockApi(async (call): Promise<MockReply> => {
     if (call.path === '/worlds') return { body: [makeWorld({ id: 1, name: 'Live market', kind: 'live' })] }
     if (call.path === '/accounts' || call.path === '/watchlists') return { body: [] }
     const answer = answers[decodeURIComponent(call.path)]
     if (answer === undefined) return undefined
-    return { body: typeof answer === 'function' ? (answer as (call: MockCall) => unknown)(call) : answer }
+    return { body: typeof answer === 'function' ? await (answer as (call: MockCall) => unknown)(call) : answer }
   })
   renderRoutes(
     [
@@ -78,4 +78,40 @@ describe('symbol page without the first source', () => {
     expect(screen.queryByText('$6,800.50')).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Trade/ })).not.toBeInTheDocument()
   })
+
+  it('says that a first price and the bars are loading, shows preliminary bars and replaces them', async () => {
+    const open: Record<string, (value: unknown) => void> = {}
+    const later = (name: string) => new Promise((resolve) => { open[name] = resolve })
+    const base = answers('AAPL', {}, [])
+    let asked = 0
+    const bars = (fields: object) => ({ symbol: 'AAPL', timeframe: '1d', source: 'tencent', bars: [{ t: 1_766_070_000, o: 1, h: 2, l: 1, c: 1.5, v: 10 }], preliminary: false, loading: false, ...fields })
+    const calls = show('/markets/AAPL', {
+      ...base,
+      '/market/quotes': () => later('quotes'),
+      '/market/bars': (call: MockCall) => {
+        if (call.query.get('timeframe') === '1m') return bars({ timeframe: '1m' })
+        asked += 1
+        return asked === 1 ? later('bars') : asked === 2 ? bars({ loading: true }) : bars({})
+      },
+    })
+    // The rest of the page does not wait for the history.
+    expect(await screen.findByText('Apple Inc.')).toBeInTheDocument()
+    expect(screen.getByText('Loading the price…')).toBeInTheDocument()
+    expect(screen.getByText('Loading the price history…')).toBeInTheDocument()
+
+    await waitFor(() => expect(Object.keys(open)).toHaveLength(2))
+    open.quotes?.({ world_id: 1, quotes: [makeQuote({ symbol: 'AAPL', price: 180 })], missing: [] })
+    expect((await screen.findAllByText('$180.00')).length).toBeGreaterThan(0)
+    expect(screen.queryByText('Loading the price…')).not.toBeInTheDocument()
+
+    open.bars?.(bars({ preliminary: true, loading: true }))
+    expect(await screen.findByText('Preliminary: splits are still being checked.')).toBeInTheDocument()
+    const minutes = () => calls.filter((call) => call.path === '/market/bars' && call.query.get('timeframe') === '1m').length
+    expect(minutes()).toBe(0)
+    expect(await screen.findByText('Older history is still loading.', {}, { timeout: 5000 })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Older history is still loading.')).not.toBeInTheDocument(), { timeout: 5000 })
+    expect(asked).toBe(3)
+    expect(minutes()).toBe(1)
+    expect(calls.find((call) => call.path === '/market/bars')?.query.get('preliminary')).toBe('true')
+  }, 15_000)
 })

@@ -84,6 +84,19 @@ describe('the visible range of a price chart', () => {
   })
 })
 
+describe('a view the user picked while the history was incomplete', () => {
+  beforeEach(() => Object.assign(library.state, { bars: [], left: 0, right: 0, calls: [] }))
+
+  it('stays when the older bars arrive', () => {
+    const { rerender } = render(chart(bars(50, 99), 'ALL'))
+    library.scale.setVisibleRange({ from: day(70), to: day(80) })
+    rerender(chart(bars(0, 99), 'ALL'))
+    expect(shown()).toEqual({ from: day(70), to: day(80) })
+    rerender(chart(bars(-50, 99), 'ALL'))
+    expect(shown()).toEqual({ from: day(70), to: day(80) })
+  })
+})
+
 describe('the labels of the time axis', () => {
   afterEach(() => vi.restoreAllMocks())
 

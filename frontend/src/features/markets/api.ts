@@ -74,23 +74,34 @@ export function useQuote(symbol: string | null, worldId: number | null) {
   return { ...result, quote, isPending: result.isPending || (result.isPlaceholderData && quote === null) }
 }
 
+/** How soon a chart asks again while its history is on its way. */
+const BARS_LOADING_MS = 2_000
+
+/**
+ * Daily bars for a chart. At the first use of a symbol the newest ones come first, before their splits are checked and
+ * before the older history is there (`preliminary`, `loading`); the query then asks again until all have arrived.
+ */
 export function useBars(symbol: string | null, worldId: number | null, limit: number) {
   const world = worldId ?? LIVE_WORLD_ID
   return useQuery({
     queryKey: worldScope(world, 'bars', symbol, limit),
-    queryFn: (): Promise<Bars> => unwrap(api.GET('/api/v1/market/bars', { params: { query: { symbol: symbol as string, timeframe: '1d', limit, world_id: world } } })),
+    queryFn: (): Promise<Bars> => unwrap(api.GET('/api/v1/market/bars', { params: { query: { symbol: symbol as string, timeframe: '1d', limit, preliminary: true, world_id: world } } })),
     enabled: worldId !== null && Boolean(symbol),
     placeholderData: keepPreviousWithin(worldScope(world, 'bars', symbol)),
     staleTime: 60_000,
+    refetchInterval: (query) => (query.state.data?.loading ? BARS_LOADING_MS : false),
   })
 }
 
-/** The price line of the current session, or of the last one before the open. Only the live world has one. */
-export function useIntraday(symbol: string | null, worldId: number | null) {
+/**
+ * The price line of the current session, or of the last one before the open. Only the live world has one. It waits for
+ * `ready`: a source answers one request at a time, and the daily chart comes first.
+ */
+export function useIntraday(symbol: string | null, worldId: number | null, ready: boolean) {
   return useQuery({
     queryKey: worldScope(LIVE_WORLD_ID, 'intraday', symbol),
     queryFn: (): Promise<Bars> => unwrap(api.GET('/api/v1/market/bars', { params: { query: { symbol: symbol as string, timeframe: '1m', limit: 1500, world_id: LIVE_WORLD_ID } } })),
-    enabled: worldId === LIVE_WORLD_ID && Boolean(symbol),
+    enabled: ready && worldId === LIVE_WORLD_ID && Boolean(symbol),
     refetchInterval: 60_000,
     staleTime: 30_000,
   })

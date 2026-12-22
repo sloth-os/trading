@@ -68,6 +68,16 @@ function setup(handler: (call: MockCall) => MockReply) {
 }
 
 describe('OrderTicket', () => {
+  it('says that the first price is loading', async () => {
+    let answer: (value: MockReply) => void = () => {}
+    mockApi((call) => (call.path === '/market/quotes' ? new Promise<MockReply>((resolve) => { answer = resolve }) : { body: [] }))
+    renderWithProviders(<OrderTicket accountId={12} worldId={1} symbol="AAPL" />)
+    expect(await screen.findByText('Loading the price…')).toBeInTheDocument()
+    answer({ body: { world_id: 1, quotes: [makeQuote({ price: 180 })], missing: [] } })
+    expect(await screen.findByText('$180.00')).toBeInTheDocument()
+    expect(screen.queryByText('Loading the price…')).not.toBeInTheDocument()
+  })
+
   it('shows validation messages instead of submitting an incomplete ticket', async () => {
     const { calls, user, ticket } = setup(() => undefined)
     await user.selectOptions(within(ticket).getByLabelText('Order type'), 'limit')

@@ -2,6 +2,13 @@ import type { IChartApi, ISeriesApi, SeriesType, Time } from 'lightweight-charts
 
 import { timeToSeconds } from './time'
 
+/** Whether the oldest bar is out of sight, for example because the user zoomed in. */
+export function hidesOldest(chart: IChartApi, series: ISeriesApi<SeriesType>): boolean {
+  const view = chart.timeScale().getVisibleRange()
+  const oldest = series.data()[0]
+  return Boolean(view && oldest && timeToSeconds(view.from) > timeToSeconds(oldest.time))
+}
+
 /**
  * Keep the user's view across a replacement of the data: call it before the new data is set, and the returned
  * function afterwards. A view of everything stays a view of everything; a view that ends at the newest bar

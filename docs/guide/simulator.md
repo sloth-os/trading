@@ -24,6 +24,11 @@ source covers the instrument: of the real sources only Nasdaq has prices before 
 earlier has nothing to trade; the synthetic market covers every date.
 
 Indices such as `^SPX` have charts and quotes but cannot be traded; use a fund that follows them (`SPY`, `DIA`, `QQQ`).
+
+When a symbol is opened for the first time, its chart shows the newest bars after a few seconds. As long as it says
+*Preliminary: splits are still being checked*, prices from before a split may be too high; a moment later the checked bars take
+their place, and the older history follows within about 20 seconds. Indicators appear with the complete history. Orders,
+valuations, backtests and the AI features never use preliminary bars.
 While Nasdaq does not answer, symbol pages of the live world have no sector, description, annual statements or headlines
 and say so. Everything else on them comes from a second source.
 
@@ -86,13 +91,32 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 | `fractional_not_allowed` | use a whole quantity |
 | `liquidity_guard` | the price is below $1, or the order exceeds 10 % of the average daily volume of 20 days |
 | `margin_call_reduce_only` | the account is in a margin call; only orders that reduce risk are accepted |
-| `competition_not_started`, `competition_ended`, `competition_symbol_not_allowed`, `competition_automation_not_allowed` | the account belongs to a [competition](#competitions), whose rules decide |
+| `competition_not_started`, `competition_ended`, `competition_symbol_not_allowed`, `competition_automation_not_allowed`, `competition_position_too_large`, `competition_price_too_low` | the account belongs to a [competition](#competitions), whose rules decide |
 | `not_tradable`, `no_market_data` | the instrument is an index, or has no price in this world |
 
 A closed market is not a reason: the order waits for the open.
 
 When the ticket says that it got no answer, the order may have been placed. Look at the order list, or submit the same ticket again in the
 same browser tab: an order that had arrived is shown to you and is not placed a second time.
+
+### Remarks
+
+Below the preview the ticket can state a fact about your account that bears on the order, with your own figures:
+
+- the order would make one symbol a large part of your account: more than 20 % for a share, a coin or a leveraged fund, more than 40 % for other funds. Funds
+  that hold a whole market, such as `SPY`, `VTI` or `SYN-MKTX`, are not remarked;
+- you are buying more of a position that is at a loss of 5 % or more;
+- you are selling a winner while you have held a loser much longer;
+- you have bought and sold again ten times or more in the last 20 sessions, and what that has cost.
+
+There is at most one remark at a time, and the same one for the same symbol comes once a day. It never holds an order back and is not advice: there can be good
+reasons for each of these orders. *Do not show such remarks* turns them off, *Settings > Appearance* on again.
+Nobody else sees them, in a competition neither.
+
+The idea comes from an [experiment at the University of Mainz](https://download.uni-mainz.de/RePEc/pdf/Discussion_Paper_2603.pdf) with 704 students, of whom
+488 finished: a trading game raised their financial knowledge by 0.25 to 0.30 standard deviations, the same game with short messages like these by about
+0.5. It is a single working paper of May 2026 that has not been peer-reviewed, and it measured knowledge, not returns. The authors also report that badges
+and similar game elements lead to more, and more random, trading. There are none here.
 
 ## How orders fill
 
@@ -166,6 +190,10 @@ dividends count as reinvested. The annualized return appears once the history co
 volatility, Sharpe, Sortino, beta and correlation after 20 sessions, because over fewer days they are chance. Formulas are in the
 [strategy guide](strategies.md#metrics).
 
+**Habits** at the end of the page are facts measured from your fills: your largest position, what you bought and sold and what it cost, how long you hold winners and
+losers, and which share of each you have closed. A common pattern is to close winners soon and to keep losers; here you can see whether it is yours.
+Until 20 round trips are closed only counts and sums are given, because figures from fewer say little. Only you see this.
+
 ## Leaderboard
 
 Opt in per account with *Show on the public leaderboard*. Only accounts of the live world qualify, after five
@@ -175,7 +203,7 @@ display name, the account name and these figures, never your positions or orders
 
 ## Competitions
 
-In a competition everybody starts with the same simulated cash in the same market, and the return decides. Any user can organize one under
+In a competition everybody starts with the same simulated cash in the same market, and the return decides, or on request the return beyond that of the market. Any user can organize one under
 *Simulator > Competitions*. Its accounts are separate from your others and are marked with a cup in the account menu.
 
 ### Choose the market
@@ -190,7 +218,12 @@ In a competition everybody starts with the same simulated cash in the same marke
 ### Organize one
 
 1. *New competition*: choose the market, the window, the starting cash and the rules. **The rules cannot be changed later.** You can limit the
-   instruments, and forbid bots (which includes orders sent with an API token) or AI agents.
+   instruments, and forbid bots (which includes orders sent with an API token) or AI agents. Four more rules are optional:
+   - **Largest position**, for example 25 %: no order may make one instrument a larger part of the account. Without it one lucky bet can win.
+   - **Lowest share price**, for example 5 dollars: cheaper shares cannot be bought or sold short.
+   - **Trades needed for a rank**: whoever has fewer filled orders is listed after all others, without a rank.
+   - **Ranked by the difference to the benchmark** instead of the return. It is offered when members can join after the start, and compares each of
+     them with the market since their own first day.
 2. Private competitions get a **join code**. Copy it: it is shown only once. *Manage > New join code* makes another one, and the old one
    stops working.
 3. You do not take part automatically. Press *Join* if you want to play. Bear in mind that you then also decide when the clock moves.
@@ -202,10 +235,13 @@ while nobody else has played.
 
 ### Take part
 
-Join a public competition from the list, or enter a code with *Join with a code*. *Trade* selects your account and opens the trading page. Orders
+Join a public competition from the list, or enter a code with *Join with a code*. You see the rules before you join. *Trade* selects your account and opens the trading page. Orders
 are accepted from the start to the end. The account cannot be funded, reset or changed.
 
-The standings show rank, display name, return, equity, the largest fall and the number of executed orders of every member, and the
+If there is a largest position, the ticket names the largest quantity you can still order. Orders that wait count as if they were filled. An order beyond the
+limit is refused, not cut, also one of a bot or an agent. You can always reduce a position, and one that has outgrown the limit through its price is left alone.
+
+The standings show rank, display name, return, the difference to the benchmark since you joined, equity, the largest fall and the number of executed orders of every member, and the
 equity lines of the five leaders and yours. Nobody sees your positions or orders.
 
 If you leave before the start, your account is removed and you can join again. If you leave later, it is closed and you stay in the list as

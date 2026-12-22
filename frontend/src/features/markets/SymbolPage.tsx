@@ -14,7 +14,7 @@ import { useLocalSetting, useSession } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, KeyValueList, PageHeader, PlusIcon, RefreshFailed, Skeleton, SkeletonText, Time, useToast, type KeyValueItem } from '@/ui'
 
-import { humanizeCode, type Fundamentals, type IndicatorResult, type Quote } from '../trade/types'
+import { humanizeCode, type Bars, type Fundamentals, type IndicatorResult, type Quote } from '../trade/types'
 import { useBars, useFundamentals, useIndicators, useInstrument, useIntraday, useNews, useQuote, useWatchlistMutations, useWatchlists, type IndicatorExpression } from './api'
 
 /** Bars to load for a chart range (daily bars; the chart windows them itself). */
@@ -270,8 +270,8 @@ function Headlines({ symbol, worldId, replay }: { symbol: string; worldId: numbe
 }
 
 /** The price line of the day. Without one there is nothing to show: the daily chart stands above it. */
-function SessionChart({ symbol, worldId, currency }: { symbol: string; worldId: number | null; currency: string | null }) {
-  const intraday = useIntraday(symbol, worldId)
+function SessionChart({ symbol, worldId, currency, ready }: { symbol: string; worldId: number | null; currency: string | null; ready: boolean }) {
+  const intraday = useIntraday(symbol, worldId, ready)
   const points = useMemo(() => (intraday.data?.bars ?? []).map((bar) => ({ time: bar.t, value: bar.c })), [intraday.data])
   const last = points[points.length - 1]
   if (!last) return null
@@ -289,6 +289,13 @@ function SessionChart({ symbol, worldId, currency }: { symbol: string; worldId: 
       refreshing={intraday.isFetching}
     />
   )
+}
+
+/** What is still to come for the daily chart, in one sentence. */
+function historyNote(bars: Bars | undefined, pending: boolean): string {
+  if (!bars) return pending ? 'Loading the price history…' : ''
+  if (bars.preliminary) return bars.loading ? 'Preliminary: splits are still being checked.' : 'Preliminary: the splits could not be checked, so prices before a split may be too high.'
+  return bars.loading ? 'Older history is still loading.' : ''
 }
 
 function WatchlistMenu({ symbol }: { symbol: string }) {
@@ -422,7 +429,10 @@ export function SymbolPage() {
 
       <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1" aria-live="polite">
         {quoteQuery.isPending ? (
-          <Skeleton className="h-9 w-48" />
+          <>
+            <Skeleton className="h-9 w-32" />
+            <span className="text-sm text-muted">Loading the price…</span>
+          </>
         ) : quote ? (
           <>
             <span className="tnum text-3xl font-semibold">{formatPrice(quote.price, { currency })}</span>
@@ -445,19 +455,24 @@ export function SymbolPage() {
           <PriceChart
             key={`${worldId} ${symbol}`}
             title={`${symbol} price`}
-            description={`Daily bars${isReplay ? ' up to the simulated time' : ''}, adjusted for splits.`}
+            description={
+              <>
+                Daily bars{isReplay ? ' up to the simulated time' : ''}
+                {bars.data?.preliminary ? '.' : ', adjusted for splits.'} <span role="status">{historyNote(bars.data, bars.isPending)}</span>
+              </>
+            }
             candles={candles}
             overlays={overlays}
             ranges={DEFAULT_RANGES}
             range={rangeKey}
             onRangeChange={(range) => setRangeKey(range.key)}
             loading={bars.isPending}
-            refreshing={bars.isFetching && !bars.isPending}
+            refreshing={bars.isFetching && !bars.isPending && !bars.data?.loading}
             error={bars.error ?? undefined}
             onRetry={() => void bars.refetch()}
             emptyState={<EmptyState compact title="No price history" description="There are no bars for this instrument up to this world's clock." />}
           />
-          <SessionChart symbol={symbol} worldId={worldId} currency={currency} />
+          <SessionChart symbol={symbol} worldId={worldId} currency={currency} ready={!bars.isPending && !(bars.data?.preliminary && bars.data.loading)} />
           {separate.map((series) => (
             <TimeSeriesChart
               key={series.id}

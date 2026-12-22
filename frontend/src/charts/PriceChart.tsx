@@ -27,7 +27,7 @@ import { ChartFrame, limitRows, type LegendItem } from './ChartFrame'
 import { MAX_OVERLAY_SERIES, overlayColor } from './palette'
 import { useChartTheme, type ChartTheme } from './theme'
 import { canDrawCanvas, formatChartTime, isDailySeries, sortedUnique, tickLabel, timeToSeconds, toChartTime, type ChartTime } from './time'
-import { rememberView } from './view'
+import { hidesOldest, rememberView } from './view'
 
 export interface Candle {
   time: ChartTime
@@ -238,6 +238,8 @@ export function PriceChart({
   useEffect(() => {
     const current = handles.current
     if (!current) return
+    // Whoever zoomed into an incomplete range keeps that view when the rest arrives.
+    if (applied.current?.chart === current.chart && hidesOldest(current.chart, current.candle)) applied.current.missingBefore = -Infinity
     const restore = rememberView(current.chart, current.candle)
     current.candle.setData(data.map((candle) => ({ time: toChartTime(candle.time), open: candle.open, high: candle.high, low: candle.low, close: candle.close })))
     current.volume?.setData(
@@ -288,8 +290,8 @@ export function PriceChart({
     else if (list.length > 0) current.markers = createSeriesMarkers(current.candle, list)
   }, [markers, theme, mounted, hasVolume, daily])
 
-  // Visible range: applied when it is picked, and once more when the history it needs has arrived. New bars and
-  // quotes leave the view to the user.
+  // Visible range: applied when it is picked, and once more when the history it needs has arrived, unless the user
+  // zoomed in meanwhile. New bars and quotes leave the view to the user.
   useEffect(() => {
     const current = handles.current
     const last = data[data.length - 1]
