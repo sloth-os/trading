@@ -14,15 +14,15 @@ from typing import Final
 import numpy as np
 
 from app.engine.costs import to_price
-from app.marketdata.api import TradingCalendar
+from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.types import BarData, date_to_epoch, epoch_to_date
 from app.sim.corporate import new_basis_from
 
-__all__ = ["CLOSE_HISTORY", "SessionClose", "quote_is_of_session", "stored_close"]
+__all__ = ["CLOSE_HISTORY", "SessionClose", "quote_is_of_session", "stored_close", "traded_until"]
 
 #: Bars to load before the first session in question: the last price of an instrument that did not trade on it.
 CLOSE_HISTORY: Final = timedelta(days=14)
-#: An instrument whose last bar is older than this has stopped trading and keeps its last price.
+#: An instrument whose last bar is older than this and that has no later price has stopped trading.
 _ENDED_AFTER: Final = timedelta(days=7)
 
 
@@ -40,14 +40,24 @@ def quote_is_of_session(calendar: TradingCalendar, day: date, now: datetime) -> 
     return now < new_basis_from(calendar, calendar.next_session(day))
 
 
-def stored_close(bars: BarData, calendar: TradingCalendar, day: date) -> SessionClose:
-    """The close of ``day`` in ``bars``, which reach up to the present. A session without a trade keeps the
-    price before it."""
+def traded_until(market_data: MarketData, symbol: str, calendar: TradingCalendar) -> date | None:
+    """The day of the latest known price of ``symbol``; ``None`` while its sources are silent."""
+    if not market_data.answering(symbol):
+        return None
+    quote = market_data.cached_quote(symbol)
+    return date.min if quote is None else quote.ts.astimezone(calendar.tz).date()
+
+
+def stored_close(bars: BarData, calendar: TradingCalendar, day: date, *, last_traded: date | None) -> SessionClose:
+    """The close of ``day`` in ``bars``. A session without a trade keeps the price before it, and so does an
+    instrument that has stopped trading. Bars that end long ago may only be out of date: ``last_traded``
+    (:func:`traded_until`) tells the two apart."""
     index = int(np.searchsorted(bars.ts, date_to_epoch(day), side="right")) - 1
     price = None if index < 0 else to_price(float(bars.close[index]))
     if price is None:
         return SessionClose(None, certain=False)
     traded = epoch_to_date(int(bars.ts[index]))
     is_last = index == len(bars) - 1
-    missing = is_last and traded < day and day - traded <= _ENDED_AFTER and calendar.is_session(day)
+    ended = last_traded is not None and last_traded <= traded and day - traded > _ENDED_AFTER
+    missing = is_last and traded < day and not ended and calendar.is_session(day)
     return SessionClose(price, certain=not missing)

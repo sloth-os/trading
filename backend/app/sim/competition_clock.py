@@ -36,9 +36,8 @@ from app.sim import snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
 from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
-from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, stored_close
+from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, stored_close, traded_until
 from app.sim.competition_rules import CompetitionRules, has_ended, has_started
-from app.sim.corporate import new_basis_from
 from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
 from app.sim.guard import KeyedLocks
@@ -323,12 +322,15 @@ class CompetitionClock:
                 if quote_is_of_session(calendar, day, view.now):
                     price = (await market.marks([symbol])).get(symbol)
                     return price, deps.market_data.answering(symbol)
-                close = stored_close(await market.bars(symbol, start=day - CLOSE_HISTORY), calendar, day)
+                bars = await market.bars(symbol, start=day - CLOSE_HISTORY)
+                known = traded_until(deps.market_data, symbol, calendar)
+                close = stored_close(bars, calendar, day, last_traded=known)
                 if close.price is None:
                     return None, False
                 price = close.price
                 for split in await market.actions(symbol, start=day + timedelta(days=1), kinds=("split",)):
-                    if new_basis_from(calendar, split.ex_date) <= view.now:
+                    # On its ex-date the bars carry a split from midnight on, before the first trade.
+                    if split.ex_date <= view.now.astimezone(calendar.tz).date():
                         price *= Decimal(str(split.value))
                 return price, close.certain
             except AppError as exc:

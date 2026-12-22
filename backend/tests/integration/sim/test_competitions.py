@@ -279,15 +279,23 @@ async def held(h: Harness, **fields: Any) -> tuple[int, int, int]:
     return competition, bob, alice
 
 
-async def test_a_server_that_was_off_settles_at_the_close_of_the_last_session(h: Harness) -> None:
-    """Back on Friday: Monday's stored close counts, although the instrument has split since and trades higher."""
+@pytest.mark.parametrize(
+    "back",
+    [
+        pytest.param(FRIDAY_SESSION, id="friday"),
+        # The bars carry the split since midnight in New York, two hours ago; nobody has traded on it yet.
+        pytest.param(datetime(2024, 12, 4, 7, 0, tzinfo=UTC), id="night before the first trade of the split"),
+    ],
+)
+async def test_a_server_that_was_off_settles_at_the_close_of_the_last_session(h: Harness, back: datetime) -> None:
+    """Monday's stored close counts, although the instrument has split since and trades higher."""
     competition, bob, _ = await held(h)
     h.market.set_bar("AAA", MONDAY, 55.0)  # 110 before the split
     for day in (date(2024, 12, 3), WEDNESDAY, THURSDAY):
         h.market.set_bar("AAA", day, 70.0)
     h.market.add_action("AAA", WEDNESDAY, "split", 2.0)
     h.market.set_quote("AAA", 80.0, open=70.0)
-    await restart(h, FRIDAY_SESSION)
+    await restart(h, back)
     await live_tick(h)
     assert (await seen(h, competition)).state == "finished"
     assert await results(h, competition) == {h.bob: (1, D("10500.00")), h.alice: (2, D("10200.00"))}

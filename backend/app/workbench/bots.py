@@ -52,6 +52,7 @@ from app.quant import (
 )
 from app.quant.expr import EvaluationStopped
 from app.sim.automation import AutomationContext
+from app.sim.closes import traded_until
 from app.sim.guard import KeyedLocks
 from app.sim.mapping import instrument_info, load_state
 from app.sim.market_view import WorldMarket
@@ -86,7 +87,8 @@ _EVALUATION_SECONDS: Final = 30.0
 _HOOK_SECONDS: Final = 360.0
 #: Live bots run on in the background; the live cycle waits for them no longer than this.
 _LIVE_HOOK_SECONDS: Final = 60.0
-#: A symbol whose last bar is older than this has stopped trading: its next bar is not waited for.
+#: A symbol whose last bar is older than this and that has no later price has stopped trading: its next bar is not
+#: waited for.
 _ENDED_AFTER: Final = timedelta(days=7)
 
 DeploymentStatus = Literal["active", "paused", "stopped"]
@@ -709,14 +711,24 @@ class BotService:
                 instruments[symbol] = dataclasses.replace(instrument_info(ref), symbol=symbol)
         return bars, instruments
 
-    @staticmethod
-    async def _late_symbols(market: WorldMarket, bars: Mapping[str, BarData], day: date) -> list[str]:
+    async def _late_symbols(
+        self, market: WorldMarket, symbols: Sequence[str], bars: Mapping[str, BarData], day: date
+    ) -> list[str]:
         """Traded and reference symbols whose market had a session on ``day`` but whose bar is not there."""
-        behind = [symbol for symbol, series in bars.items() if day - _ENDED_AFTER <= (series.last_date or day) < day]
+        behind = [symbol for symbol in symbols if symbol not in bars or (bars[symbol].last_date or day) < day]
         refs = await market.resolve_many(behind) if behind else {}
-        return sorted(
-            symbol for symbol in behind if symbol in refs and market.calendar_for(refs[symbol]).is_session(day)
-        )
+
+        def late(symbol: str) -> bool:
+            if symbol not in refs or not (calendar := market.calendar_for(refs[symbol])).is_session(day):
+                return False
+            last = bars[symbol].last_date if symbol in bars else None
+            if last is not None and last >= day - _ENDED_AFTER:
+                return True
+            # Without recent bars it has stopped trading, unless its sources are silent or have a later price.
+            known = traded_until(self._sim.market_data, refs[symbol].symbol, calendar)
+            return known is None or (last is not None and known > last)
+
+        return sorted(symbol for symbol in behind if late(symbol))
 
     async def _evaluate(
         self,
@@ -733,7 +745,7 @@ class BotService:
         bars, instruments = await self._bars(market, runner, bar_ts)
         day = bar_ts.date()
         if view.is_live:
-            late = await self._late_symbols(market, bars, day)
+            late = await self._late_symbols(market, runner.data_symbols, bars, day)
             if late and wait_for_bars:
                 raise _BarsPending(late)
             if late:

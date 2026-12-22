@@ -43,7 +43,7 @@ from app.marketdata.types import CALENDAR_24X7, ActionData, BarData, QuoteData
 from app.sim import corporate, snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
-from app.sim.closes import CLOSE_HISTORY, SessionClose, quote_is_of_session, stored_close
+from app.sim.closes import CLOSE_HISTORY, SessionClose, quote_is_of_session, stored_close, traded_until
 from app.sim.competition_rules import ended_live_accounts
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
@@ -614,18 +614,29 @@ class LiveCycle:
                 if action.kind == "split":
                     splits += await self.apply_split(action)
 
+        # On its ex-date the bars and dividends carry a split from midnight on, the books from the first trade on.
+        coming = {
+            symbol
+            for symbol, items in actions.items()
+            for action in items
+            if action.kind == "split"
+            and action.ex_date <= now.astimezone(self._calendar(hot, symbol).tz).date()
+            and ex_from[corporate.action_key(symbol, action.ex_date)] > now
+        }
+
         marks = await self._marks(hot, quotes)
         unquoted = held - marks.keys()
         if unquoted:
             marks.update(await market_for(deps, build_view(world, deps.market_data, now)).marks(unquoted))
         silent = {symbol for symbol in held if not deps.market_data.answering(symbol)}
+        last_traded = {symbol: traded_until(deps.market_data, symbol, self._calendar(hot, symbol)) for symbol in held}
         prices: dict[date, dict[str, SessionClose]] = {}
         for day in days:
             prices[day] = {
                 # The latest quote is not the close while the sources are silent: it may be hours older.
                 symbol: SessionClose(marks.get(symbol), certain=symbol not in silent)
                 if quote_is_of_session(own := self._calendar(hot, symbol), day, now)
-                else stored_close(bars[symbol], own, day)
+                else stored_close(bars[symbol], own, day, last_traded=last_traded[symbol])
                 for symbol in held
             }
 
@@ -636,7 +647,7 @@ class LiveCycle:
         blocked = False
         for account_id, sessions in missing.items():
             symbols = hot.holdings.get(account_id, set()) | hot.working.get(account_id, set())
-            if symbols & self._unsplit(account_id):
+            if symbols & (self._unsplit(account_id) | coming):
                 blocked = True  # the closes follow the split; the other instruments of the account trade on
                 continue
             for day in sessions:

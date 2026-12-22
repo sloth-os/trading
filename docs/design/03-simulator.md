@@ -87,7 +87,10 @@ moves `accounts.last_bar_ts`: an interrupted catch-up goes on where it stopped, 
 * The end-of-day snapshot uses the stored daily bar of that date. That is also so for a round-the-clock instrument, whose
   bar ends at 00:00 UTC. An instrument that did not trade keeps its last price.
 * When the bar of a holding is still missing, the account waits up to 15 minutes and is not matched meanwhile. After
-  that the close is booked without a snapshot: a gap in the curve, not an invented value.
+  that the close is booked without a snapshot: a gap in the curve, not an invented value. Stored bars that end more
+  than a week earlier mean that the instrument has stopped trading only when its sources answer and have no later price.
+* Bars and dividends carry a split from midnight of its ex-date on, the books from the first trade on. An account that
+  holds such an instrument is closed after that first trade.
 * A deposit or withdrawal made after the return, before the catch-up, belongs to the day on which it was made.
 * Margin is evaluated once, at the present prices. A shortfall that came and went while the server was off is no margin
   call; one that is there at the return starts its hour of grace then.
