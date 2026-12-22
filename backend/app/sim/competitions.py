@@ -566,17 +566,30 @@ class CompetitionService:
 
     # ------------------------------------------------------------------ joining and leaving
 
-    async def join_with_code(self, user_id: int, code: str) -> CompetitionView:
-        """Join a private competition. A wrong code has one answer, whatever competitions there are."""
-        digest = hash_join_code(code)
+    async def _with_code(self, digest: str) -> int:
+        """The private competition with this code. A wrong code has one answer, whatever competitions there are."""
         async with self._deps.db.read_session() as session:
             rows = await session.execute(
                 select(Competition.id, Competition.join_code_hash).where(Competition.visibility == "private")
             )
-            matches = [row.id for row in rows if constant_time_equals(row.join_code_hash, digest)]
+            matches: list[int] = [row.id for row in rows if constant_time_equals(row.join_code_hash, digest)]
         if not matches:
             raise NotFound("This join code is not valid.", code="invalid_join_code")
-        return await self._join(user_id, matches[0], digest)
+        return matches[0]
+
+    async def find_with_code(self, user_id: int, code: str) -> CompetitionView:
+        """The private competition that ``code`` opens, so that its rules can be read before joining."""
+        competition_id = await self._with_code(hash_join_code(code))
+        async with self._deps.db.read_session() as session:
+            competition = await session.get(Competition, competition_id)
+            if competition is None:
+                raise _not_found()
+            return await self._view(session, user_id, competition, is_admin=False)
+
+    async def join_with_code(self, user_id: int, code: str) -> CompetitionView:
+        """Join a private competition."""
+        digest = hash_join_code(code)
+        return await self._join(user_id, await self._with_code(digest), digest)
 
     async def join(self, user_id: int, competition_id: int) -> CompetitionView:
         """Join a competition the user sees without a code: a public one, or one's own."""

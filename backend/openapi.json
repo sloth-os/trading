@@ -19432,9 +19432,61 @@
         ]
       }
     },
+    "/api/v1/competitions/find": {
+      "post": {
+        "description": "The private competition that a join code opens, without joining: its rules can be read first.\n\nA code that fits none answers 404 `invalid_join_code`. The attempts count together with those of\n`/competitions/join`.",
+        "operationId": "find_competition_with_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompetitionJoinIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompetitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request was rejected; see `error.code`."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The server or an upstream service failed."
+          }
+        },
+        "summary": "Find Competition With Code",
+        "tags": [
+          "competitions"
+        ]
+      }
+    },
     "/api/v1/competitions/join": {
       "post": {
-        "description": "Join a private competition. A code that fits none answers 404 `invalid_join_code`, whatever exists.\n\nFew attempts are allowed: 10 in a burst, then one a minute.",
+        "description": "Join a private competition. A code that fits none answers 404 `invalid_join_code`, whatever exists.\n\nFew attempts are allowed: 10 in a burst, then one a minute, together with `/competitions/find`.",
         "operationId": "join_competition_with_code",
         "requestBody": {
           "content": {

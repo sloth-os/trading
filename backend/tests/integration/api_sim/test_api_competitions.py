@@ -68,6 +68,14 @@ async def test_a_private_competition_from_the_code_to_the_final_standings(
     wrong = await other_client.post(f"{API}/competitions/join", json={"code": "aaaa-bbbb-cccc-dddd"})
     assert (wrong.status_code, wrong.json()["error"]["code"]) == (404, "invalid_join_code")
 
+    # With it the rules can be read before joining, which does not open the competition itself.
+    unknown = await other_client.post(f"{API}/competitions/find", json={"code": "aaaa-bbbb-cccc-dddd"})
+    assert (unknown.status_code, unknown.json()["error"]["code"]) == (404, "invalid_join_code")
+    found = await other_client.post(f"{API}/competitions/find", json={"code": code})
+    assert found.status_code == 200 and "join_code" not in found.json()
+    assert found.json()["rules"] == created["rules"] and not found.json()["is_member"]
+    assert (await other_client.get(path)).status_code == 404
+
     mine = await join(user_client, created["id"])
     # Case, spaces and dashes do not matter.
     theirs = await join(other_client, created["id"], code.upper().replace("-", " "))
@@ -293,7 +301,9 @@ async def test_public_competitions_are_listed_for_all_but_ranked_for_members(
 async def test_join_codes_cannot_be_tried_out(user_client: ApiClient, other_client: ApiClient) -> None:
     created = await create_competition(user_client)
     answers = [
-        await other_client.post(f"{API}/competitions/join", json={"code": f"aaaa-bbbb-cccc-{number:04}"})
+        await other_client.post(
+            f"{API}/competitions/{'find' if number % 2 else 'join'}", json={"code": f"aaaa-bbbb-cccc-{number:04}"}
+        )
         for number in range(11)
     ]
     assert [answer.status_code for answer in answers] == [404] * 10 + [429]

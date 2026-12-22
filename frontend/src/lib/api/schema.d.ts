@@ -1336,6 +1336,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/competitions/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find Competition With Code
+         * @description The private competition that a join code opens, without joining: its rules can be read first.
+         *
+         *     A code that fits none answers 404 `invalid_join_code`. The attempts count together with those of
+         *     `/competitions/join`.
+         */
+        post: operations["find_competition_with_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/competitions/join": {
         parameters: {
             query?: never;
@@ -1349,7 +1372,7 @@ export interface paths {
          * Join Competition With Code
          * @description Join a private competition. A code that fits none answers 404 `invalid_join_code`, whatever exists.
          *
-         *     Few attempts are allowed: 10 in a burst, then one a minute.
+         *     Few attempts are allowed: 10 in a burst, then one a minute, together with `/competitions/find`.
          */
         post: operations["join_competition_with_code"];
         delete?: never;
@@ -11328,6 +11351,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompetitionCreatedOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    find_competition_with_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompetitionJoinIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompetitionOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

@@ -168,9 +168,21 @@ async def join_competition_with_code(
 ) -> CompetitionOut:
     """Join a private competition. A code that fits none answers 404 `invalid_join_code`, whatever exists.
 
-    Few attempts are allowed: 10 in a burst, then one a minute.
+    Few attempts are allowed: 10 in a burst, then one a minute, together with `/competitions/find`.
     """
     return _out(await sim.competitions.join_with_code(user.id, body.code))
+
+
+@router.post("/find", response_model=CompetitionOut, dependencies=[Depends(rate_limit_user("join"))])
+async def find_competition_with_code(
+    body: CompetitionJoinIn, user: Annotated[User, require_scope("trade")], sim: Sim
+) -> CompetitionOut:
+    """The private competition that a join code opens, without joining: its rules can be read first.
+
+    A code that fits none answers 404 `invalid_join_code`. The attempts count together with those of
+    `/competitions/join`.
+    """
+    return _out(await sim.competitions.find_with_code(user.id, body.code))
 
 
 @router.get("/{competition_id}", response_model=CompetitionOut)
