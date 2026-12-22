@@ -155,10 +155,10 @@ class StrategyBuilder:
         latest: list[tuple[StrategyDraft, list[Issue]]] = []
         repairs = 0
 
-        def check(draft: StrategyDraft) -> list[str]:
+        async def check(draft: StrategyDraft) -> list[str]:
             nonlocal repairs
             status("validating")
-            issues = validate_spec(draft.spec)
+            issues = await asyncio.to_thread(validate_spec, draft.spec)
             latest.append((draft, issues))
             errors = [f"{issue.path}: {issue.message}" for issue in issues if issue.level == "error"]
             if errors and repairs < MAX_REPAIR_ROUNDS:

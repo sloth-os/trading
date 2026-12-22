@@ -20,8 +20,9 @@ portable parameter elsewhere.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -312,7 +313,7 @@ async def structured[M: BaseModel](
     *,
     max_repairs: int = 1,
     on_event: EventSink | None = None,
-    check: Callable[[M], Sequence[str]] | None = None,
+    check: Callable[[M], Sequence[str] | Awaitable[Sequence[str]]] | None = None,
     on_result: Callable[[LLMResult], None] | None = None,
 ) -> tuple[M | Refused, LLMResult]:
     """Ask for one object of type ``model_cls``.
@@ -320,8 +321,8 @@ async def structured[M: BaseModel](
     ``request`` carries the conversation, the system prompt and the limits; it must not offer tools.
     Its ``response_schema`` defaults to the model's JSON Schema and its ``response_schema_name`` to the
     model's class name. ``check`` adds semantic validation: the problems it returns for a parsed object
-    are fed back to the model exactly like schema errors. ``on_result`` sees every upstream result (one
-    per model request, for usage accounting).
+    are fed back to the model exactly like schema errors; a slow check is a coroutine function.
+    ``on_result`` sees every upstream result (one per model request, for usage accounting).
 
     Returns ``(instance, result)`` or ``(Refused, result)``; ``result`` is the last upstream result with
     usage, attempts, duration and degraded parameters accumulated over all requests of the call. The
@@ -374,7 +375,7 @@ async def structured[M: BaseModel](
             result, usage=usage, attempts=attempts, duration_ms=duration_ms, degraded=sorted(degraded)
         )
 
-    def validate(text: str) -> tuple[M | None, list[str]]:
+    async def validate(text: str) -> tuple[M | None, list[str]]:
         if not text.strip():
             return None, ["The answer was empty."]
         try:
@@ -385,7 +386,10 @@ async def structured[M: BaseModel](
             instance = model_cls.model_validate(value)
         except ValidationError as error:
             return None, _validation_problems(error)
-        issues = [str(issue)[:_MAX_PROBLEM_CHARS] for issue in check(instance)] if check is not None else []
+        found = check(instance) if check is not None else ()
+        if inspect.isawaitable(found):
+            found = await found
+        issues = [str(issue)[:_MAX_PROBLEM_CHARS] for issue in found]
         return (None, issues[:_MAX_REPORTED_PROBLEMS]) if issues else (instance, [])
 
     mode = current_mode()
@@ -437,7 +441,7 @@ async def structured[M: BaseModel](
                 result=total(result),
             )
 
-        instance, problems = validate(result.text)
+        instance, problems = await validate(result.text)
         if instance is not None:
             return instance, total(result)
         lower = current_mode()

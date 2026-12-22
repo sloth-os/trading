@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from typing import Any
@@ -17,6 +18,7 @@ from app.core.errors import AppError, ValidationFailed
 from app.db.session import Database
 from app.llm.demo import ScriptStep
 from app.llm.types import LLMError, LLMErrorKind, StopReason
+from app.quant import Issue, validate_spec
 from app.sim.worlds import WorldCreate
 from tests.unit.ai.ai_support import AIStack, make_stack
 from tests.unit.sim.fakes import Harness, make_harness
@@ -120,6 +122,23 @@ async def test_validation_errors_go_back_to_the_model_for_repair(
     assert len(second.messages) > len(first.messages)
     assert "no_such_indicator" in second.messages[-1].text and "$.signals.long_entry" in second.messages[-1].text
     assert len(await stack.usage_rows()) == 2 and result.usage.total > 0
+
+
+async def test_drafts_are_validated_outside_the_event_loop(
+    stack: AIStack, h: Harness, builder: StrategyBuilder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trying the rules of a draft on sample data can take a second or two, once per repair round."""
+    threads: list[int] = []
+
+    def recorded(*args: Any, **kwargs: Any) -> list[Issue]:
+        threads.append(threading.get_ident())
+        return validate_spec(*args, **kwargs)
+
+    monkeypatch.setattr("app.ai.builder.validate_spec", recorded)
+    stack.factory.script(_draft(_broken()), _draft(TREND))
+    result = await builder.build(h.alice, BuildRequest(prompt="Trend following"))
+    assert result.valid
+    assert len(threads) >= 2 and threading.get_ident() not in threads
 
 
 async def test_after_two_repair_rounds_the_invalid_draft_is_returned_with_its_errors(

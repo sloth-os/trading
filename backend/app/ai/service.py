@@ -15,7 +15,7 @@ import asyncio
 import contextlib
 import dataclasses
 import logging
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -256,7 +256,7 @@ class LLMService:
         model_cls: type[M],
         *,
         max_repairs: int = 1,
-        check: Callable[[M], Sequence[str]] | None = None,
+        check: Callable[[M], Sequence[str] | Awaitable[Sequence[str]]] | None = None,
         on_event: EventSink | None = None,
     ) -> tuple[M | Refused, LLMResult]:
         """One object of type ``model_cls`` through the structured-output ladder
