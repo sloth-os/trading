@@ -1,0 +1,155 @@
+# The simulator
+
+SlothQuant simulates an exchange and a broker. **No order ever leaves the server, and no broker can be connected.** This page
+describes how the simulation behaves; the full specification is
+[`docs/design/03-simulator.md`](../design/03-simulator.md).
+
+- [Worlds](#worlds) · [Accounts](#accounts) · [Orders](#orders) · [How orders fill](#how-orders-fill) · [Costs](#costs)
+- [Margin and short selling](#margin-and-short-selling) · [Dividends and splits](#dividends-and-splits) · [Performance](#performance) · [Leaderboard](#leaderboard) · [What is not modelled](#what-is-not-modelled)
+
+## Worlds
+
+A world is a market with a clock. Accounts, orders and automations live in exactly one world.
+
+| | Live market | Replay world |
+|---|---|---|
+| Clock | the real one | starts on a date you choose and advances when you step, play or run to a date |
+| Prices | the newest public quotes, or the generated market | daily bars, real or generated |
+| Who sees it | everyone on the server | you |
+| Good for | practising in real time, the leaderboard | testing decisions quickly, bots and agents |
+
+Preset scenarios start replay worlds at well-known moments: the dot-com bust, the 2008 financial crisis, the 2020 pandemic
+crash, the 2022 bear market and the 2017 bull run. Start dates reach back to 1990, as far as the data source covers the instrument.
+
+Playing speed is 0.1 to 50 sessions per second; one step command advances at most 260 sessions. The clock never moves backwards. If you
+want another try, create another world: with the same start the same prices come back.
+
+**Nothing in a replay world can see the future.** The server filters every bar, quote, screen and AI tool by the
+world's clock. News later than the clock is left out, and present-day key figures are withheld because they would give the
+ending away.
+
+## Accounts
+
+An account is `cash` or `margin` and starts with between $1 and $1 billion of simulated money ($100,000 unless you change it).
+Its rules can be edited later:
+
+| Rule | Default |
+|---|---|
+| Commission | none |
+| Slippage | 1 basis point; 5 for crypto |
+| Half-spread when the source has no bid and ask | 0 |
+| Fractional quantities | allowed |
+| Short selling | off; margin accounts only |
+| Initial margin | 50 % |
+| Interest on borrowed cash, fee for borrowed shares | 8 % and 1 % per year |
+| Limit orders fill when the price | touches the limit; or must trade *through* it |
+| Share of a bar's volume an order may take | unlimited |
+| Liquidity guard | off; always on for public accounts |
+
+You can deposit and withdraw simulated cash, reset an account to a fresh start, or close it. Closing cancels its open orders and
+freezes the books; it does not sell the positions. At most one automation, a bot or an agent, runs on an account at a
+time. You can always trade by hand beside it.
+
+## Orders
+
+| Type | Behaviour |
+|---|---|
+| Market | fills at the next eligible price |
+| Limit | fills at the limit or better |
+| Stop | becomes a market order when the price reaches the stop |
+| Stop-limit | becomes a limit order when the price reaches the stop |
+| Trailing stop | a stop that follows the best price by an amount or a percentage |
+
+| Time in force | Meaning |
+|---|---|
+| `day` | the current session, or the next one when submitted while the market is closed |
+| `gtc` | until cancelled, at most 90 days |
+| `ioc`, `fok` | the first eligible price only; `fok` fills completely or not at all |
+
+A market order can be given as an amount of money instead of a quantity. A **bracket** attaches a protective stop, a target, or
+both to an entry: they wait until the entry fills, and when one of them fills the other is cancelled. A **reduce-only** order can shrink
+a position and never open or reverse one.
+
+An order that cannot be accepted is refused with its reason and stored as *rejected*. The most common ones:
+
+| Reason | What to do |
+|---|---|
+| `insufficient_buying_power` | reduce the size. Orders without a limit price are estimated 2 % above the current price, and open buy orders reserve money |
+| `insufficient_position` | you are selling more than you hold, or other sell orders already cover the shares |
+| `shorting_disabled`, `not_shortable` | use a margin account with short selling enabled, or another instrument |
+| `fractional_not_allowed` | use a whole quantity |
+| `liquidity_guard` | the price is below $1, or the order exceeds 10 % of the average daily volume of 20 days |
+| `margin_call_reduce_only` | the account is in a margin call; only orders that reduce risk are accepted |
+| `not_tradable`, `no_market_data` | the instrument is an index, or has no price in this world |
+
+A closed market is not a reason: the order waits for the open.
+
+## How orders fill
+
+**Live.** Quotes are polled about every 15 seconds. An order can fill only on a quote observed after you submitted it, made during
+regular hours. Buys use the ask and sells the bid when the source has a plausible pair, otherwise the last price, plus
+slippage for market and stop orders. Orders waiting for the open fill at the official opening price. A price that is touched between two polls is not seen.
+
+**Replay and backtests.** An order accepted at one close is matched with the next daily bar:
+
+| Order | Buy fills | Sell fills |
+|---|---|---|
+| Market | at the open | at the open |
+| Limit | at the open if it is at or below the limit; otherwise at the limit if the low reaches it | mirrored |
+| Stop | at the open if it is at or above the stop; otherwise at the stop if the high reaches it | mirrored |
+
+A daily bar does not tell what happened first, so the doubtful cases are decided **against you**:
+
+- if a stop and a target are both inside a bar, the stop is hit;
+- on the bar of the entry a stop can trigger, but a target counts only if the entry filled at the open;
+- a stop-limit order that triggers inside the bar and cannot fill at the stop waits for the next bar;
+- a trailing stop is tested before it is moved.
+
+Funds are checked again when a buy fills. If the price jumped and the money is not enough, the affordable part fills and the rest
+is cancelled.
+
+## Costs
+
+Commission models: none; per share with a minimum and an optional cap; a percentage with a minimum; or a flat amount per
+order. In the API a percentage is a fraction: `0.001` is 0.1 %. Slippage always works against you. Interest and borrow fees are posted at every session close for
+the calendar days until the next one.
+
+Every change of cash is a line in the ledger with the running balance, and the lines always add up to the balance.
+
+## Margin and short selling
+
+A margin account can hold positions worth up to twice its equity at the default initial margin of 50 %. Its equity must stay above 25 % of the
+long positions plus 30 % of the short positions. When it does not:
+
+1. the account is in a **margin call**: you are notified and only orders that reduce risk are accepted;
+2. if it is not resolved by the next evaluation, open orders are cancelled and positions are sold down proportionally until equity is
+   110 % of the requirement. In a replay world that is the next bar, in the live world after 60 minutes or at the next open;
+3. if debt remains when every position is gone, it is written off, and the account carries the mark *blown up*.
+
+The live world evaluates margin about every five minutes and at the session close.
+
+## Dividends and splits
+
+Prices are adjusted for splits and **not for dividends**. A dividend arrives as cash before the open of its ex-date and is charged to
+short positions. In the live world a split changes quantities and the prices of open orders; replay worlds and backtests
+use history that is adjusted already. Mergers, symbol changes and delistings are not automated: a position in an instrument without
+new data keeps its last price.
+
+## Performance
+
+Returns are time-weighted, so a deposit is not a gain and a withdrawal is not a loss. The report shows return, volatility,
+Sharpe, Sortino, drawdown, trade statistics and a comparison with the benchmark (`SPY`, or its stand-in in a generated market). Formulas are in the
+[strategy guide](strategies.md#metrics).
+
+## Leaderboard
+
+Opt in per account with *Show on the public leaderboard*. Only accounts of the live world qualify, after five
+completed sessions, ranked by time-weighted return over one month, three months, the year to date or since the start. Drawdown, Sharpe
+ratio and the number of resets are shown next to the return. Resetting an account starts its record again. Other users see your
+display name, the account name and these figures, never your positions or orders.
+
+## What is not modelled
+
+Options, futures, extended-hours trading, settlement delay, the pattern-day-trader rule, trading halts, hard-to-borrow lists,
+market impact and taxes. Public quotes can be delayed. Results in a simulator are usually better than in a market, because real orders move
+prices and real money moves people.

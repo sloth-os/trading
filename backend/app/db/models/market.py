@@ -17,7 +17,7 @@ class Instrument(Base, TimestampMixin):
     __tablename__ = "instruments"
 
     id: Mapped[int] = mapped_column(PK, primary_key=True)
-    #: Canonical symbol, upper case: ``AAPL``, ``BRK-B``, ``^GSPC``, ``BTC-USD``, ``SYN-ALFA``.
+    #: Canonical symbol, upper case: ``AAPL``, ``BRK.B``, ``^SPX``, ``BTC-USD``, ``SYN-ALFA``.
     symbol: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     exchange: Mapped[str] = mapped_column(String(32), default="", nullable=False)
@@ -28,7 +28,7 @@ class Instrument(Base, TimestampMixin):
     tradable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     shortable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     fractionable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    #: Provider-specific symbols, e.g. ``{"yahoo": "BRK-B", "nasdaq": "BRK.B"}``.
+    #: Provider-specific symbols, e.g. ``{"nasdaq": "BRK.B"}``.
     provider_symbols: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     meta: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
 

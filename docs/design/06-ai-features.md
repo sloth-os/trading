@@ -135,8 +135,8 @@ Output schema `AnalysisSignal`: `rating` (strong_buy … strong_sell), `confiden
 
 Post-validation (in code): levels within a plausible band around the last price, stop/target on the correct
 side of the entry, position size within bounds; violations are recorded in `data_gaps` and the plan is dropped
-rather than “fixed”. The stored data pack is shown beside the report (“Data used”), and “Trade this plan” opens
-a pre-filled order ticket — it never places an order by itself.
+rather than “fixed”. The stored data pack is shown beside the report (“Data used”), and a link opens the
+order ticket for the symbol — an analysis never places an order by itself.
 
 ## 6. Copilot (tool-using chat)
 

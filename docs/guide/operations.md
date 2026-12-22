@@ -1,0 +1,54 @@
+# Running a server
+
+The reference is [`docs/design/10-operations.md`](../design/10-operations.md): deployment shapes, production checks, every
+background task, observability and capacity. This page has what an operator needs most. All settings are documented in
+[`.env.example`](../../.env.example).
+
+## Before you invite others
+
+1. Put a reverse proxy with TLS in front. The container listens on `127.0.0.1:8000`. Switch response buffering off for
+   `/api/v1/stream`, `/api/v1/chat/` and `/api/v1/ai/strategy`, and list the proxy in `SQ_TRUSTED_PROXIES`.
+2. Set `SQ_ENV=production`, `SQ_SECRET_KEY` (`make secret-key` prints one), `SQ_PUBLIC_URL` and `SQ_REGISTRATION_MODE`. The server refuses to start in production without them.
+3. Set `SQ_ADMIN_USERNAME` and `SQ_ADMIN_PASSWORD` for the first start. Registering never makes an administrator in production.
+4. Read the terms of the market-data sources you use. They are public endpoints without a contract, meant for people and not for
+   redistribution. `SQ_MARKET_DATA_MODE=synthetic` runs entirely without them.
+5. Run **one process**. Never use `--workers` or a second replica.
+
+There is no password reset, neither by e-mail nor by an administrator.
+
+## Administration pages
+
+Administrators see **Admin** in the navigation: users (role, status, token allowance), invites, *Registration and limits* (settings that can
+change while the server runs), shared model providers, the state of the market-data sources,
+the job queue and the audit log.
+
+## Back up
+
+The backup may run while the server does. It copies the database consistently, checks the copy and creates a directory per backup:
+
+```bash
+make backup BACKUP_DIR=/var/backups/slothquant
+```
+
+It reads the same settings as the server, so run it with the same `SQ_DATA_DIR`. If you set `SQ_SECRET_KEY`, keep the key with your deployment
+configuration, **apart from the backups**. Without it the stored model keys cannot be decrypted; everything else remains usable.
+
+To restore, stop the server and restore into a data directory that has no database:
+
+```bash
+cd backend
+SQ_DATA_DIR=/srv/slothquant/data uv run python scripts/backup.py restore /var/backups/slothquant/slothquant-<stamp>
+```
+
+The commands for Docker are in the [operations design](../design/10-operations.md#3-data-migrations-backups).
+
+## Upgrade
+
+1. Make a backup.
+2. Get the new version and rebuild: `docker compose up -d --build`; or `make install build` and restart your process.
+3. The database is migrated at start-up. There are no downgrades: to go back, restore the backup with the old version.
+
+## Health
+
+`GET /api/v1/health` answers `{"status": "ok", ...}` when the database works. If quotes are missing, look at **Admin → Market
+data**: a source that refuses requests is left alone for a while and is tried again later. Do not work around that.

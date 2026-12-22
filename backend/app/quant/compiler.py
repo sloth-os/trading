@@ -179,7 +179,7 @@ def _schema_issues(exc: ValidationError, raw: Mapping[str, Any]) -> list[Issue]:
         elif kind == "missing":
             message = "this required field is missing"
         elif kind == "string_pattern_mismatch" and loc and loc[0] in ("universe", "symbols"):
-            message = "not a valid symbol: use upper-case letters, digits and . - = ^ (for example AAPL or BRK-B)"
+            message = "not a valid symbol: use upper-case letters, digits and . - = ^ (for example AAPL or BRK.B)"
         elif kind not in ("value_error", "indicator_shape"):
             given = error.get("input")
             if isinstance(given, str | int | float | bool) and len(repr(given)) <= 40:

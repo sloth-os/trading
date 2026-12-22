@@ -207,16 +207,19 @@ Closing the connection cancels the model request.
 POST /api/v1/accounts/12/orders
 X-CSRF-Token: …
 
-{"symbol": "AAPL", "side": "buy", "type": "limit", "qty": "10", "limit_price": "187.50",
+{"symbol": "SYN-ALFA", "side": "buy", "type": "limit", "qty": "10", "limit_price": "110.00",
  "tif": "gtc", "client_order_id": "my-bot-000123",
- "bracket": {"stop_loss": {"pct": "0.05"}, "take_profit": {"price": "210.00"}}}
+ "bracket": {"stop_loss": {"pct": "0.05"}, "take_profit": {"price": "130.00"}}}
 ```
 
-```json
-{"id": 345, "account_id": 12, "symbol": "AAPL", "side": "buy", "type": "limit", "qty": "10",
- "limit_price": "187.50", "tif": "gtc", "status": "new", "filled_qty": "0", "avg_fill_price": null,
- "ref_price": "189.12", "source": "api", "submitted_ts": "2026-12-10T15:04:05Z",
- "legs": [{"id": 346, "type": "stop", "status": "held"}, {"id": 347, "type": "limit", "status": "held"}]}
+```jsonc
+// response 201 (every field: /api/v1/openapi.json)
+{"id": 5, "account_id": 1, "symbol": "SYN-ALFA", "side": "buy", "type": "limit", "qty": "10",
+ "limit_price": "110.00", "tif": "gtc", "status": "new", "filled_qty": "0", "avg_fill_price": null,
+ "ref_price": "115.5100", "source": "user", "submitted_ts": "2024-01-04T21:00:00Z",
+ "expires_ts": "2024-04-03T21:00:00Z",
+ "legs": [{"id": 6, "type": "stop", "status": "held"},
+          {"id": 7, "type": "limit", "status": "held"}]}
 ```
 
 A rejected order returns `422` with the simulator’s reason (`insufficient_buying_power`,

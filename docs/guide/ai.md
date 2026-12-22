@@ -1,0 +1,166 @@
+# AI features
+
+Four features use a language model: the **copilot**, the **analyst**, the **strategy builder** and **trading agents**.
+They work with any model you can reach through an OpenAI-compatible or a Claude-compatible endpoint, and with a built-in demo model until
+you connect one.
+
+- [Connect a model](#connect-a-model) · [Copilot](#copilot) · [Analyst](#analyst) · [Strategy builder](#strategy-builder) · [Agents](#agents)
+- [What keeps a model in bounds](#what-keeps-a-model-in-bounds) · [What is sent to the endpoint](#what-is-sent-to-the-endpoint) · [Troubleshooting](#troubleshooting)
+
+## Connect a model
+
+**Settings → Model providers → Add provider.** Choose a preset or *Custom endpoint*, fill in the base URL, the key and a model id, and press
+**Test connection**. The form shows the exact URL that will be called.
+
+| | OpenAI-compatible | Claude-compatible |
+|---|---|---|
+| Request | `POST {base URL}/chat/completions` | `POST {base URL}/v1/messages` |
+| Base URL, official host | `https://api.openai.com/v1` | `https://api.anthropic.com` |
+| Base URL, gateway | `https://openrouter.ai/api/v1` | `https://openrouter.ai/api` |
+| Base URL, local Ollama | `http://localhost:11434/v1` | `http://localhost:11434` |
+| Base URL, LiteLLM proxy | `http://<host>:4000` | `http://<host>:4000` |
+| Model | the id the endpoint uses; *Discover models* lists them where the endpoint supports it | the same |
+
+A pasted full URL that ends in `/chat/completions` or `/v1/messages` is shortened for you. After saving, *Check capabilities* in the menu of the provider sends a few small requests
+and remembers what the endpoint supports. Presets exist for OpenAI, Anthropic,
+OpenRouter, DeepSeek, Google Gemini, xAI, Groq, Mistral, Together AI, Fireworks AI, Moonshot, Z.ai, MiniMax, Alibaba Qwen,
+SiliconFlow, Volcengine Ark, Azure OpenAI, Ollama, LM Studio and LiteLLM. A preset fills in an address; it is not a promise that every model of that vendor works well.
+
+**Choose a model that supports tool calling.** The copilot and the agents depend on it. The analyst and the strategy builder need reliable JSON output.
+
+### What differs with a Claude-compatible endpoint
+
+- **No sampling parameters.** Temperature is not sent to current Claude models, which do not accept it. Use *effort* instead where the model supports it.
+- **Refusals.** The model may decline a request. That is shown as a refusal, is not retried with other words, and in an agent run
+  means that nothing more is done.
+- **Server-side refusal fallbacks.** On the official host `api.anthropic.com` the platform asks the service to let another
+  Claude model answer when the chosen one declines. This is on by default there, except for Haiku models, and can be switched off per provider with *Server-side refusal fallbacks*. It is never sent to
+  another host. The answer names the model that wrote it.
+
+The tool loop is the platform's own and the same for both protocols. It uses no vendor agent service, so a feature behaves the same whichever
+endpoint you connect.
+
+### Local and self-hosted models
+
+The server refuses private addresses, because otherwise any user could make it call machines in its network. The operator
+allows a model server explicitly:
+
+```bash
+SQ_LLM_ALLOWED_PRIVATE_HOSTS=localhost:11434
+```
+
+"localhost" means the machine the SlothQuant server runs on; inside Docker that is the container, so use the address of
+the host or the service name of the model container. Plain `http://` works for allowed private hosts; for public hosts it is refused.
+
+To try the setup without a model, start the mock endpoint from the test suite, allow `127.0.0.1:8931`, and add
+`http://127.0.0.1:8931/v1` with the key `mock-key` and the model `mock-openai`:
+
+```bash
+node e2e/mock-llm/serve.mjs openai 8931
+```
+
+### Keys and shared providers
+
+Keys are encrypted in the database and never returned; you see the last characters only. Changing the host of a provider deletes its
+key, so that a stored key cannot be sent somewhere else. An administrator can add a **shared provider** that everyone may use. It is
+metered with a daily token allowance per user (300,000 by default); your own providers are not limited by it.
+
+A request uses the provider chosen for it, else your default, else a shared one, else the demo model.
+
+## Copilot
+
+A chat that can use the platform. It reads quotes, history, indicators, screens, news, fundamentals, your accounts and
+strategies, and can run a quick backtest (up to ten symbols and five years; the result is not stored). It can validate strategies
+and save them to your library. Every tool call is shown with its arguments and result.
+
+With **Allow trade proposals** switched on (the default in the web client; see the settings of the conversation), it can prepare
+orders. A proposal shows the order, the account and the model's reason. **Only you can approve it.** It expires after 24 hours, or when the clock of its replay world
+moves. Proposals must respect the default limits [below](#limits-of-an-agent), such as 10 % of equity per order.
+
+The panel at the side of each page knows which symbol, strategy or account you are looking at. A long conversation is summarized when it grows
+large; older messages stay visible to you and are no longer sent in full.
+
+## Analyst
+
+Writes a report about one symbol: rating, confidence, thesis, points for and against, key levels, risks and, optionally, a plan with
+entry, stop, target and size. The numbers it works from are calculated by the server and shown beside the report as *Data used*. Levels far
+away from the price or on the wrong side are removed and noted. A link opens the order ticket for the symbol; you enter the
+order yourself, and an analysis never places one.
+
+The confidence is the model's own statement and not a measured probability.
+
+## Strategy builder
+
+Describe an idea, and the model writes a [strategy](strategies.md) in the same format as the editor. The server validates it and
+runs it on sample data; errors go back to the model for up to two repairs. You receive a draft with its assumptions and caveats.
+Saving it creates a new version marked as written by AI. Follow-up requests such as "tighten the stop" edit the current draft.
+
+## Agents
+
+An agent is a model with written instructions, a paper account and a schedule. At each run it receives the state of the account and the
+market, uses tools, trades within its limits, keeps a journal and ends with a summary.
+
+| Setting | Choices | Default |
+|---|---|---|
+| Autonomy | *propose* (you approve each order) or *execute* (orders are placed at once) | propose |
+| Universe | a list of up to 30 symbols, or any symbol of its world | list |
+| Schedule, live world | after the close, around the open, before the close, every N minutes (at least 5), daily at a UTC time | after the close |
+| Schedule, replay world | every N bars | every bar |
+| Budget per run | model rounds, tokens, seconds | 12, 200,000, 180 |
+
+Try an agent in a **replay world** first: press play and it lives through months in minutes. Be careful with the result. A model may
+remember what happened in a historical period, so its record there is too good. A synthetic world does not have that problem.
+
+### Limits of an agent
+
+These are checked by the server before every order. The model is told about them and cannot change them.
+
+| Limit | Default |
+|---|---|
+| One order | 10 % of equity |
+| One position | 25 % of equity |
+| Total exposure | 100 % of equity |
+| Orders | 5 per run, 20 per day |
+| Loss in one day | 5 %; after that only orders that reduce risk |
+| Decline from the agent's peak | 25 %; then the agent is paused |
+| Short selling | not allowed |
+
+Orders that reduce a position are exempt from the size and loss limits. An agent stops with an error after three failed or refused
+runs in a row. A run that is due while another one is active is skipped. Pausing an agent does not close its positions.
+
+## What keeps a model in bounds
+
+- **It can only call the tools of its feature.** No tool opens a web address, reads a file or runs code. The analyst and the builder have no tools at all.
+- **It acts as you and on your data only.** Every id a model sends is checked like a request of yours.
+- **News and other outside text are marked as untrusted** before a model reads them. That reduces the risk that a headline gives it orders; it
+  does not remove it. The limits above hold whatever a model was talked into.
+- **Trades need your approval** unless you set an agent to *execute*. All of them are simulated in any case.
+- Model output is shown as text. Images and HTML in it are not rendered.
+
+## What is sent to the endpoint
+
+Everything a feature puts into a prompt goes to the endpoint you configured, under the terms of its operator:
+
+| Feature | Sent |
+|---|---|
+| Copilot | your messages, the page context, and the results of the tools it uses: balances, positions, orders, strategies, market data, news |
+| Analyst | the symbol, its statistics, fundamentals and headlines, and the focus you typed |
+| Strategy builder | your description, the current strategy and, if included, its backtest figures |
+| Agents | your instructions, a snapshot of the account, the journal, and tool results |
+
+Your username, e-mail address, password and API tokens are not part of a prompt. What you write yourself is sent as you wrote it. A shared provider belongs
+to the operator of your server, and its requests go to the endpoint they chose. The demo model runs inside the server and sends nothing.
+
+Usage is recorded with token counts, duration and status, without the text. Conversations, reports and agent runs are stored in your account
+until you delete them.
+
+## Troubleshooting
+
+| Message or symptom | Cause |
+|---|---|
+| The address is not allowed | a private address that the operator has not listed in `SQ_LLM_ALLOWED_PRIVATE_HOSTS`, or `http://` to a public host |
+| 401 or 403 from the endpoint | wrong key, or a key without access to the model |
+| 404 from the endpoint | wrong base URL or model id; compare the request URL shown in the form |
+| Answers in text but never uses tools | the model or the server does not support tool calling; choose **Check capabilities** in the menu of the provider, which tries it |
+| "Demo AI" in every answer | no provider is configured, or the conversation still uses the demo model |
+| The agent never trades | it may be on *propose* (look at **AI → Trade proposals**), out of schedule, or it decided so: the run shows its reasons |

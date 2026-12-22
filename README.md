@@ -1,0 +1,211 @@
+# SlothQuant
+
+SlothQuant is a self-hosted platform for learning and researching systematic trading, for one person or a group.
+It simulates a brokerage on public market data, or on a generated market that works offline.
+You can trade by hand, replay the past day by day, write and backtest strategies, and run them as bots.
+A language model of your choice can analyse symbols, draft strategies, answer questions and act as a trading agent.
+It is one Python process with a web client and an SQLite database.
+
+> **This is a simulator for education and research. It is not investment advice.** No order is ever sent to a real market, and there
+> is no way to connect a broker. Results of a simulation or of a language model say little about future results.
+
+![Dashboard of a replay world with the simulated clock, account value and equity curve](docs/images/dashboard.png)
+
+- [Features](#features) · [Quick start](#quick-start) · [First steps](#first-steps) · [Connect a model](#connect-a-model)
+- [Market data](#market-data) · [Simulator rules](#simulator-rules-in-short) · [AI safety](#how-the-ai-features-are-contained) · [Configuration](#configuration)
+- [Development](#development) · [Limitations](#limitations) · [Documentation](#documentation) · [Licence](#licence)
+
+## Features
+
+**Paper trading.** Cash and margin accounts; market, limit, stop, stop-limit and trailing-stop orders; brackets; commissions, slippage,
+interest, dividends and splits; a ledger that adds up to the cent.
+
+![Order ticket and positions of a paper account](docs/images/trade.png)
+
+**Replay worlds.** A market with its own clock: start in 2008 or 2020, step a day, press play. Nothing in it can see past
+the simulated date.
+
+![Price chart of a generated instrument with moving averages, as of the simulated date](docs/images/symbol.png)
+
+**Strategies and backtests.** Rules in a small, safe expression language with 64 functions; eight templates; costs and fills from the same engine as
+paper trading; benchmark comparison; parameter search with a held-out period and overfitting warnings; bots; a screener.
+
+![Report of a backtest with return, risk and trade statistics](docs/images/backtest.png)
+
+**AI, with your own endpoint.** A copilot that uses the platform's tools, an analyst, a strategy builder and scheduled agents, over any
+OpenAI-compatible or Claude-compatible API. A scripted demo model is built in, so everything can be tried without a key.
+
+![The copilot proposing an order that waits for approval](docs/images/copilot.png)
+
+![Report of the analyst with rating, evidence and key levels](docs/images/analysis.png)
+
+**For groups.** Separate users, invitations, quotas, a shared model with a daily allowance, an opt-in leaderboard, a strategy
+gallery, an administration area, and an HTTP API with scoped tokens.
+
+The screenshots show the generated market and the demo model.
+
+## Quick start
+
+### On your machine
+
+You need [uv](https://docs.astral.sh/uv/) (it installs Python), Node.js 22.22 or newer, [pnpm](https://pnpm.io/) 10 and `make`.
+
+```bash
+make install
+make dev
+```
+
+Open <http://localhost:5173> and register; on a development server the first user becomes the administrator. To work without
+network, or to get the same prices as in the guides:
+
+```bash
+SQ_MARKET_DATA_MODE=synthetic make dev
+```
+
+To serve the built client and the API together on port 8000:
+
+```bash
+make build
+cd backend && SQ_STATIC_DIR=../frontend/dist uv run uvicorn app.main:app
+```
+
+### With Docker
+
+```bash
+cp .env.example .env      # then edit it, see below
+make docker-up
+```
+
+For a trial on your own machine set `SQ_ENV=dev` and `SQ_REGISTRATION_MODE=open` in `.env`, then open <http://localhost:8000>. Unchanged, the
+file selects production mode, which refuses to run without a secret key and a public `https://` address, and in which nobody can register
+without an invitation; see [Operations](docs/guide/operations.md). The image has been
+written and reviewed but **not yet built or started**: no Docker daemon was available during development.
+
+## First steps
+
+1. **Register**, then create a paper account under **Simulator → Accounts**.
+2. **Trade**: place a market order. If the market is closed, it waits for the open.
+3. **Replay**: under **Simulator → Worlds** create a replay world and an account in it, buy something and press *Step 1 day*.
+4. **Backtest**: create a strategy from the template *SMA crossover*, save it and press *Run backtest*.
+5. **Ask the copilot** for the price of a symbol, or to buy ten shares, and approve or reject the proposal.
+
+[Getting started](docs/guide/getting-started.md) has the same tour with explanations.
+
+## Connect a model
+
+**Settings → Model providers → Add provider.** Choose a preset or enter the details, and press *Test connection*.
+
+| | OpenAI-compatible | Claude-compatible |
+|---|---|---|
+| Base URL, official | `https://api.openai.com/v1` | `https://api.anthropic.com` |
+| Base URL, a hosted gateway | `https://openrouter.ai/api/v1` | `https://openrouter.ai/api` |
+| Base URL, a self-hosted server | `http://localhost:11434/v1` (Ollama) | `http://localhost:11434` (Ollama) |
+| Key | the key of the endpoint; may be empty for a local server | the same |
+| Model | the id used by the endpoint | the same |
+
+What is different with a Claude-compatible endpoint: no sampling parameters such as temperature are sent to current Claude models; a refusal is a
+normal answer and is shown as such; and on the official host the service is asked to let another Claude model answer when the chosen
+one declines. That *server-side refusal fallback* is on by default there only (not for Haiku models), and can be switched off per provider.
+
+Agents run on the platform's own tool loop with both protocols, not on a vendor's agent service. Servers in a private network, `localhost` included, must be allowed by the operator, for example
+`SQ_LLM_ALLOWED_PRIVATE_HOSTS=localhost:11434`. Details, and what is sent to the endpoint: [AI features](docs/guide/ai.md).
+
+## Market data
+
+| Data | Source |
+|---|---|
+| US stocks and funds: quotes and daily bars | Nasdaq, then Tencent (history since March 2007), then the generated market in `hybrid` mode |
+| Intraday chart, company profile, financials, news | Nasdaq |
+| Indices | `^IXIC` and `^NDX`, from Nasdaq |
+| Crypto | Coinbase |
+| Risk-free rate | US Treasury |
+| `SYN-…` instruments | generated by the server |
+
+`SQ_MARKET_DATA_MODE` chooses how they are used: `auto` (test at start-up; live if sources answer, otherwise synthetic), `live`, `hybrid`
+(generated data where the sources have none) or `synthetic` (no network).
+
+- The sources are public web endpoints without a contract. They can be **delayed**, change or refuse to answer. Check their terms for your use.
+- Requests are paced per host. The first use of a symbol downloads its history and can take 20 seconds; after that it is stored.
+- Prices are adjusted for splits and not for dividends; dividends are paid as cash.
+- **Generated data is labelled** wherever it appears: a *Synthetic data* badge, the source shown with a quote, and a warning in backtests. Known symbols such
+  as `AAPL` get invented prices in synthetic mode.
+
+## Simulator rules in short
+
+- An order fills only on a price that was made after you submitted it. In a replay, a decision at one close fills at the next open.
+- Buys pay the ask plus slippage, sells receive the bid minus slippage, where the source has both.
+- When a stop and a target lie inside the same daily bar, the stop is assumed to come first.
+- Buying power is checked at submission and again at the fill. Cash accounts can never go negative.
+- Margin accounts pay interest and are liquidated below the maintenance requirement.
+
+All rules and defaults: [Simulator](docs/guide/simulator.md).
+
+## How the AI features are contained
+
+- **Permissions**: each feature has a fixed set of tools that act as the signed-in user. No tool runs code or opens a web address.
+- **Approval**: the copilot can only propose trades. An agent proposes too, unless its owner sets it to *execute*.
+- **Hard limits**: order and position size, leverage, orders per day, daily loss and drawdown are checked by the server before every order of a model.
+- **Untrusted text**: headlines and similar text are marked as data for the model, and model output is displayed without images or HTML. This reduces the risk of prompt
+  injection and does not remove it, which is why the hard limits do not depend on the model.
+- **Keys** are encrypted, never returned, and deleted when the host of a provider changes.
+
+## Configuration
+
+Settings are environment variables, or lines in a file `.env`: in the repository root for Docker, in `backend/` for a server started with
+`make dev` or uvicorn. [`.env.example`](.env.example) documents all of them.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SQ_ENV` | `dev` | `production` refuses unsafe settings at start-up |
+| `SQ_DATA_DIR` | `data` (in `backend/`) | database and generated key |
+| `SQ_SECRET_KEY` | generated in `dev` | encrypts stored model keys; `make secret-key` prints a new one |
+| `SQ_PUBLIC_URL` | empty | public `https://` address |
+| `SQ_REGISTRATION_MODE` | `open` | `open`, `invite` or `closed` |
+| `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | first administrator; necessary in production |
+| `SQ_MARKET_DATA_MODE` | `auto` | see [Market data](#market-data) |
+| `SQ_LLM_ALLOWED_PRIVATE_HOSTS` | empty | private model servers that users may connect to |
+| `SQ_SYSTEM_LLM_PROTOCOL`, `_BASE_URL`, `_API_KEY`, `_MODEL` | empty | a shared model for all users |
+| `SQ_DEMO_LLM_ENABLED` | `true` | the built-in demo model |
+| `SQ_OUTBOUND_PROXY`, `SQ_CA_BUNDLE` | empty | proxy and extra certificate authorities |
+
+## Development
+
+```bash
+make test     # backend and web client, offline
+make lint     # formatting, types, generated files
+make e2e      # real-browser journeys on the built client; needs Playwright, see e2e/README.md
+```
+
+| Directory | Content |
+|---|---|
+| [`backend/`](backend/README.md) | API, simulator, quant engine, market data, AI features (Python, FastAPI) |
+| [`frontend/`](frontend/README.md) | web client (React, TypeScript, Vite) |
+| [`e2e/`](e2e/README.md) | browser journeys and mock model servers |
+| `docs/` | guides, design documents, research |
+| `ci/` | a GitHub Actions workflow; copy it to `.github/workflows/` to use it. It has not run yet |
+
+## Limitations
+
+**By design:** daily bars for strategies, US stocks, funds and crypto only, US dollars only, no options or futures, no extended hours, one server process. The
+simulation does not model market impact, settlement or taxes.
+
+**Not in this version:** competitions, walk-forward analysis, languages other than English, password reset (also not by an administrator),
+e-mail, a second factor, stored intraday history, and further data sources (Sina, Kraken, FRED, SEC EDGAR, Nasdaq Trader, vendors with a key). The settings for
+those vendors exist and do nothing yet. The full list is in the [design overview](docs/design/00-overview.md#7-deferred-designed-not-part-of-version-1).
+
+**Not verified:** the Docker image and the CI workflow have never run; PostgreSQL is prepared in the models but has no driver and no tests. The model
+adapters were tested against mock servers that follow the documented protocols, never against a vendor's live API.
+
+## Documentation
+
+| For users | For developers and operators |
+|---|---|
+| [Getting started](docs/guide/getting-started.md) | [HTTP API](docs/guide/api.md) |
+| [Simulator](docs/guide/simulator.md) | [Operations](docs/guide/operations.md) |
+| [Strategies, backtests and bots](docs/guide/strategies.md) | [Design documents](docs/design/00-overview.md) |
+| [AI features](docs/guide/ai.md) | [Research](docs/research/README.md) |
+
+## Licence
+
+The owner of this repository has not chosen a licence yet. Until there is one, no permission to use, copy or distribute the code is granted
+beyond what the law allows. Charts are drawn with TradingView Lightweight Charts™, which has its own licence.
