@@ -27,7 +27,7 @@ function setup({ initial = '', disabled = false } = {}) {
     )
   }
   render(<Form />)
-  return { user: userEvent.setup(), field: screen.getByRole<HTMLTextAreaElement>('combobox', { name: 'Rule' }), submit }
+  return { user: userEvent.setup(), field: screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Rule' }), submit }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -65,8 +65,12 @@ describe('ExpressionInput', () => {
 
   it('moves through the suggestions with the arrow keys, inserts with Enter and closes with Escape', async () => {
     const { user, field, submit } = setup()
+    expect(field).not.toHaveAttribute('role') // a textarea may have no other role than its own
     await user.type(field, 'sm')
     expect(screen.getAllByRole('option')).toHaveLength(2)
+    expect(field).toHaveAttribute('aria-controls', screen.getByRole('listbox').id)
+    expect(field).toHaveAttribute('aria-activedescendant', screen.getAllByRole('option')[0]?.id)
+    expect(screen.getByRole('status')).toHaveTextContent('2 suggestions')
     await user.keyboard('{ArrowDown}{Enter}')
     expect(field).toHaveValue('smooth(')
     expect(submit).not.toHaveBeenCalled()

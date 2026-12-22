@@ -156,7 +156,7 @@ export async function run(h) {
     await quentin.shot('editor-json')
     await view('Form')
     checkEqual(await field('$.risk.stop_loss_pct').getByRole('textbox').inputValue(), '6', 'the stop loss edited as JSON, in percent in the form')
-    checkEqual(await field('$.signals.long_exit').getByRole('combobox').inputValue(), document.signals.long_exit, 'the exit rule edited as JSON, in the form')
+    checkEqual(await field('$.signals.long_exit').getByRole('textbox').inputValue(), document.signals.long_exit, 'the exit rule edited as JSON, in the form')
 
     // Text that does not parse freezes the form at the last good document.
     await view('JSON')
@@ -174,8 +174,8 @@ export async function run(h) {
 
   await h.step('a mistake is reported at its field and refused by the server', async () => {
     const entry = field('$.signals.long_entry')
-    const good = await entry.getByRole('combobox').inputValue()
-    await entry.getByRole('combobox').fill('rsi_valu < oversold')
+    const good = await entry.getByRole('textbox').inputValue()
+    await entry.getByRole('textbox').fill('rsi_valu < oversold')
     await validation.getByText(/^1 error$/).waitFor()
     await entry.getByRole('alert').filter({ hasText: 'rsi_valu' }).waitFor()
     checkEqual(await page.locator('[data-spec-path]').getByRole('alert').count(), 1, 'fields with an error')
@@ -186,14 +186,14 @@ export async function run(h) {
     await quentin.shot('editor-error')
     await page.getByRole('heading', { level: 1 }).click()
     await validation.getByRole('button', { name: /^Go to/ }).click()
-    await until(() => entry.getByRole('combobox').evaluate((element) => element === element.ownerDocument.activeElement), 'the focus on the field with the error')
+    await until(() => entry.getByRole('textbox').evaluate((element) => element === element.ownerDocument.activeElement), 'the focus on the field with the error')
 
     await quentin.expectingStatus(422, `/strategies/${strategy.id}`, async () => {
       await saveVersion('Does not work')
       await page.getByText('The strategy was not saved').waitFor()
     })
     checkEqual((await refreshStrategy()).version, 1, 'version after a refused save')
-    await entry.getByRole('combobox').fill(good)
+    await entry.getByRole('textbox').fill(good)
     await validation.getByText(/^Valid/).first().waitFor()
   })
 
@@ -461,7 +461,13 @@ export async function run(h) {
     const warnings = search.summary.warnings
     if (warnings.length > 0) checkEqual((await page.getByRole('list', { name: 'Optimization warnings' }).getByRole('listitem').allInnerTexts()).join('|'), warnings.join('|'), 'overfitting warnings')
     await quentin.shot('optimization-result')
+    const size = page.viewportSize()
+    await page.setViewportSize({ width: 1280, height: size.height })
     await quentin.checkLayout('the optimization result')
+    await page.setViewportSize({ width: 390, height: size.height })
+    const [apply, frame] = await Promise.all([table.getByRole('button', { name: /^Apply / }).first().boundingBox(), table.locator('..').boundingBox()])
+    check(apply.x >= frame.x && apply.x + apply.width <= frame.x + frame.width, 'the Apply button is outside the visible part of the table on a phone')
+    await page.setViewportSize(size)
 
     // The second candidate, not the preselected best one.
     checkEqual((await refreshStrategy()).version, 2, 'version before applying: the search changes nothing by itself')

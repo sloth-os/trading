@@ -1,7 +1,8 @@
 /**
  * An editor for the strategy expression language with completion from the function catalogue, the price fields
- * and the names the spec defines (parameters, indicators). An ARIA combobox: arrow keys move through the
- * suggestions, Enter or Tab inserts, Escape closes.
+ * and the names the spec defines (parameters, indicators): arrow keys move through the suggestions, Enter or Tab
+ * inserts, Escape closes. ARIA in HTML allows no other role than textbox for a textarea, so the list is announced
+ * with what a textbox supports, and the number of suggestions with a polite message.
  *
  * An expression is one line of text. The field wraps it and grows with it, so all of it can be read; the keyboard
  * behaves as in a one-line field.
@@ -89,8 +90,6 @@ export function ExpressionInput({ value, onValueChange, className, onBlur, ...re
         ref={inputRef}
         grow
         value={value}
-        role="combobox"
-        aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-autocomplete="list"
         aria-activedescendant={open && current ? `${listId}-${current.name}` : undefined}
@@ -144,6 +143,9 @@ export function ExpressionInput({ value, onValueChange, className, onBlur, ...re
           })}
         </ul>
       ) : null}
+      <span role="status" className="sr-only">
+        {open ? `${matches.length} ${matches.length === 1 ? 'suggestion' : 'suggestions'}, arrow keys to choose` : ''}
+      </span>
     </div>
   )
 }

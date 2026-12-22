@@ -92,7 +92,8 @@ event stream and stays usable; results are addressable by URL.
   instead of in every row. The notice of a replay world gives both clocks. A user in the exchange's zone sees no zone.
 * Fields for expressions (`ExpressionInput`, on `Textarea` with `grow`) wrap and grow with their text, so a rule is never cut
   off. For the keyboard they are one-line fields: Enter inserts the suggestion or submits the form, and a pasted line
-  break becomes one space, so the character position in an error message stays right.
+  break becomes one space, so the character position in an error message stays right. They keep the role of a textarea
+  (`textbox` with `aria-autocomplete`, `aria-controls` and `aria-activedescendant`); the number of suggestions is announced politely.
 * When a refresh in the background fails, a page keeps its data and says so in one quiet line with the time of the data
   and a retry (`RefreshFailed` in `ui/`). Only a page without data shows the error in its place.
 * The outcome of an action is announced wherever the user is by then: notices go through `announce`

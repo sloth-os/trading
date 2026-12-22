@@ -92,7 +92,7 @@ export async function run(h) {
   })
 
   await h.step('a wrong expression is explained at its field', async () => {
-    await form.getByRole('combobox', { name: 'Filter' }).fill('close > smaa(close, 20)')
+    await form.getByRole('textbox', { name: 'Filter' }).fill('close > smaa(close, 20)')
     await form.getByRole('button', { name: 'Run screen' }).click()
     await form.getByText(/unknown function 'smaa'.*\(at character 9\)/).waitFor()
     await page.getByText('The screen did not run').waitFor()
@@ -101,8 +101,8 @@ export async function run(h) {
 
   await h.step('a screen gives what its bars give', async () => {
     await form.getByLabel('Universe').selectOption({ label: 'Broad market funds' })
-    await form.getByRole('combobox', { name: 'Filter' }).fill(FILTER)
-    await form.getByRole('combobox', { name: 'Rank by' }).fill(RANK)
+    await form.getByRole('textbox', { name: 'Filter' }).fill(FILTER)
+    await form.getByRole('textbox', { name: 'Rank by' }).fill(RANK)
     await form.getByRole('button', { name: 'Add a column' }).click()
     await form.getByLabel('Heading of column 1').fill(COLUMN.heading)
     await form.getByLabel('Expression of column 1').fill(COLUMN.expr)
@@ -124,7 +124,7 @@ export async function run(h) {
   await h.step('the address keeps the screen, and a column sorts the result', async () => {
     await page.reload()
     checkEqual(JSON.stringify(await tableRows()), JSON.stringify(firstRows), 'the result after a reload')
-    checkEqual(await form.getByRole('combobox', { name: 'Filter' }).inputValue(), FILTER, 'the filter after a reload')
+    checkEqual(await form.getByRole('textbox', { name: 'Filter' }).inputValue(), FILTER, 'the filter after a reload')
     await table.getByRole('button', { name: /^Symbol/ }).click()
     checkEqual((await tableRows()).map((row) => row.symbol).join(), firstRows.map((row) => row.symbol).sort().join(), 'the rows sorted by symbol')
   })

@@ -133,14 +133,14 @@ describe('screener page', () => {
     expect(await screen.findByText("unknown function 'foo' (at character 1)")).toBeInTheDocument()
     expect(screen.getByText('The screen did not run')).toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Screen result' })).not.toBeInTheDocument()
-    await userEvent.type(screen.getByRole('combobox', { name: /^Filter/ }), ' ')
-    await userEvent.type(screen.getByRole('combobox', { name: /^Filter/ }), '> 1')
+    await userEvent.type(screen.getByRole('textbox', { name: /^Filter/ }), ' ')
+    await userEvent.type(screen.getByRole('textbox', { name: /^Filter/ }), '> 1')
     expect(screen.queryByText("unknown function 'foo' (at character 1)")).not.toBeInTheDocument()
   })
 
   it('completes function names from the catalogue', async () => {
     renderScreener('', () => undefined)
-    const rank = screen.getByRole('combobox', { name: /^Rank by/ })
+    const rank = screen.getByRole('textbox', { name: /^Rank by/ })
     await waitFor(async () => {
       await userEvent.clear(rank)
       await userEvent.type(rank, 'ro')

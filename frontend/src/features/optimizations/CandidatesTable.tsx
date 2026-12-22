@@ -2,6 +2,9 @@
  * The top candidates of a search, in-sample beside out-of-sample. Parameters are chosen on the in-sample
  * part only; the out-of-sample columns show how each set did on data the search never saw.
  */
+import { Fragment } from 'react'
+
+import { cn } from '@/lib/cn'
 import { formatNumber, formatPercent, MISSING_RATIO_REASON } from '@/lib/format'
 import { Badge, Button, Change, EmptyState, NotGiven, Table, TBody, Td, Th, THead, Tr } from '@/ui'
 
@@ -42,6 +45,12 @@ function SampleCells({ stats, lead }: { stats: SampleStats | null | undefined; l
   )
 }
 
+/** Stays at the right edge while the figures scroll under it, so that a set can be applied at every width. */
+const ACTION_CELL = 'sticky right-0 shadow-[inset_1px_0_0_var(--color-line)]'
+
+/** A heading of two or three words above short figures: one word per line. */
+const NARROW = 'inline-block w-min whitespace-normal'
+
 const period = (range: readonly [string, string] | null | undefined) => (range ? `${range[0]} to ${range[1]}` : '')
 
 export function CandidatesTable({ rows, objective, inSample, outOfSample, benchmark, onApply }: CandidatesTableProps) {
@@ -63,7 +72,7 @@ export function CandidatesTable({ rows, objective, inSample, outOfSample, benchm
           </Th>
           {showObjective ? (
             <Th rowSpan={2} scope="col" align="right">
-              {objectiveLabel(objective)} (in sample)
+              <span className={NARROW}>{objectiveLabel(objective)} (in sample)</span>
             </Th>
           ) : null}
           <Th colSpan={4} scope="colgroup" align="center" className="border-l border-line">
@@ -73,7 +82,7 @@ export function CandidatesTable({ rows, objective, inSample, outOfSample, benchm
             Out of sample <span className="font-normal text-muted">{period(outOfSample)}</span>
           </Th>
           {onApply ? (
-            <Th rowSpan={2} scope="col">
+            <Th rowSpan={2} scope="col" className={cn(ACTION_CELL, 'bg-surface-2')}>
               <span className="sr-only">Actions</span>
             </Th>
           ) : null}
@@ -88,27 +97,35 @@ export function CandidatesTable({ rows, objective, inSample, outOfSample, benchm
         {rows.map((trial, index) => (
           <Tr key={index}>
             <Td>
-              <span className="tnum">{index + 1}</span>
-              {index === 0 ? (
-                <Badge tone="success" className="ml-2">
-                  Best
-                </Badge>
-              ) : null}
+              <span className="flex flex-wrap items-center gap-x-2">
+                <span className="tnum">{index + 1}</span>
+                {index === 0 ? <Badge tone="success">Best</Badge> : null}
+              </span>
             </Td>
             <Td>
-              <span className="font-mono text-xs">{paramsLabel(trial.params)}</span>
-              {weakerOutOfSample(trial) ? (
-                <Badge tone="warning" icon className="ml-2">
-                  Weaker out of sample
-                </Badge>
-              ) : null}
-              {!trial.eligible ? <Badge className="ml-2">Too few trades</Badge> : null}
+              <span className="flex flex-col items-start gap-1">
+                <span className="font-mono text-xs">
+                  {/* A line breaks between two parameters, never inside one. */}
+                  {paramsLabel(trial.params).split(', ').map((text, position) => (
+                    <Fragment key={text}>
+                      {position > 0 ? ', ' : null}
+                      <span className="whitespace-nowrap">{text}</span>
+                    </Fragment>
+                  ))}
+                </span>
+                {weakerOutOfSample(trial) ? (
+                  <Badge tone="warning" icon>
+                    Weaker out of sample
+                  </Badge>
+                ) : null}
+                {!trial.eligible ? <Badge>Too few trades</Badge> : null}
+              </span>
             </Td>
             {showObjective ? <Td align="right">{objectiveText(trial.objective)}</Td> : null}
             <SampleCells stats={trial.in_sample} lead />
             <SampleCells stats={trial.out_of_sample} lead />
             {onApply ? (
-              <Td align="right">
+              <Td align="right" className={cn(ACTION_CELL, 'bg-surface')}>
                 <Button size="sm" onClick={() => onApply(index, trial)} aria-label={`Apply ${paramsLabel(trial.params)}`}>
                   Apply
                 </Button>
@@ -128,7 +145,8 @@ export function CandidatesTable({ rows, objective, inSample, outOfSample, benchm
             <Td align="right" className="border-l border-line">
               <Change value={benchmark?.out_of_sample} kind="percent" />
             </Td>
-            <Td colSpan={onApply ? 4 : 3} />
+            <Td colSpan={3} />
+            {onApply ? <Td className={cn(ACTION_CELL, 'bg-surface')} /> : null}
           </Tr>
         ) : null}
       </TBody>
@@ -146,7 +164,7 @@ function SampleHeaders() {
         Sharpe
       </Th>
       <Th scope="col" align="right">
-        Max drawdown
+        <span className={NARROW}>Max drawdown</span>
       </Th>
       <Th scope="col" align="right">
         Trades
