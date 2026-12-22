@@ -108,8 +108,8 @@ describe('symbol page without the first source', () => {
     expect(await screen.findByText('Preliminary: splits are still being checked.')).toBeInTheDocument()
     const minutes = () => calls.filter((call) => call.path === '/market/bars' && call.query.get('timeframe') === '1m').length
     expect(minutes()).toBe(0)
-    expect(await screen.findByText('Older history is still loading.', {}, { timeout: 5000 })).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByText('Older history is still loading.')).not.toBeInTheDocument(), { timeout: 5000 })
+    expect(await screen.findByText('Loading older bars…', {}, { timeout: 5000 })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Loading older bars…')).not.toBeInTheDocument(), { timeout: 5000 })
     expect(asked).toBe(3)
     expect(minutes()).toBe(1)
     expect(calls.find((call) => call.path === '/market/bars')?.query.get('preliminary')).toBe('true')

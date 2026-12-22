@@ -295,7 +295,7 @@ function SessionChart({ symbol, worldId, currency, ready }: { symbol: string; wo
 function historyNote(bars: Bars | undefined, pending: boolean): string {
   if (!bars) return pending ? 'Loading the price history…' : ''
   if (bars.preliminary) return bars.loading ? 'Preliminary: splits are still being checked.' : 'Preliminary: the splits could not be checked, so prices before a split may be too high.'
-  return bars.loading ? 'Older history is still loading.' : ''
+  return bars.loading ? 'Loading older bars…' : ''
 }
 
 function WatchlistMenu({ symbol }: { symbol: string }) {
