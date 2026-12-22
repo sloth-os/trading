@@ -32,8 +32,10 @@ export function check(condition, message) {
   if (!condition) throw new AssertionError(message)
 }
 
+const show = (value) => (typeof value === 'bigint' ? `${value} (1e-8 units)` : JSON.stringify(value))
+
 export function checkEqual(actual, expected, what) {
-  check(Object.is(actual, expected), `${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
+  check(Object.is(actual, expected), `${what}: expected ${show(expected)}, got ${show(actual)}`)
 }
 
 /** Poll `probe` until it returns a truthy value, which is returned; fail with `what` after `timeoutMs`. */
@@ -61,6 +63,26 @@ export function units(text) {
 
 export function sumUnits(texts) {
   return texts.reduce((total, text) => total + units(text), 0n)
+}
+
+/** How the client shows a decimal string of US dollars: `$1,234.50`, with a real minus sign. */
+export function money(text) {
+  const exact = units(text)
+  const perCent = 10n ** BigInt(SCALE - 2)
+  const cents = ((exact < 0n ? -exact : exact) + perCent / 2n) / perCent
+  const digits = String(cents).padStart(3, '0')
+  const whole = digits.slice(0, -2).replace(/\B(?=(\d{3})+$)/g, ',')
+  return `${exact < 0n && cents > 0n ? '−' : ''}$${whole}.${digits.slice(-2)}`
+}
+
+/** A complete cash ledger (newest first): the amounts add up to `cash` and every running balance is right. */
+export function checkLedger(entries, cash) {
+  let balance = 0n
+  for (const entry of entries.toReversed()) {
+    balance += units(entry.amount)
+    checkEqual(units(entry.balance_after), balance, `running balance of ledger entry ${entry.id} (${entry.kind})`)
+  }
+  checkEqual(balance, units(cash), 'the sum of the cash ledger against the cash balance')
 }
 
 function freePort() {
