@@ -43,7 +43,7 @@ from app.ai.risk import headroom
 from app.ai.schedules import AUTOMATION_KIND, Schedule, next_run_at
 from app.ai.service import LLMService, ModelCall
 from app.ai.settling import uninterrupted
-from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure
+from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure, model_json
 from app.ai.tools.portfolio import order_row
 from app.ai.tools.registry import ToolExecutor, tools_for
 from app.core.clock import iso_z, utcnow
@@ -1023,12 +1023,7 @@ class AgentService:
         record.ctx = ctx
         snapshot = await self._snapshot(row, config, ctx, detail, market)
         system = agent_system_prompt(row.instructions) + "\n\n" + _limits_in_words(config)
-        first = Message.user(
-            _TASK
-            + "<snapshot>\n"
-            + json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"), default=str)
-            + "\n</snapshot>"
-        )
+        first = Message.user(_TASK + "<snapshot>\n" + model_json(snapshot) + "\n</snapshot>")
         record.system, record.first = system, first
         call = await self._llm.begin(
             user_id,

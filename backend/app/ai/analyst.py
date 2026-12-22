@@ -10,7 +10,6 @@ the report so that the user can see exactly what the model was given.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
@@ -24,7 +23,7 @@ from app.ai.errors import llm_app_error
 from app.ai.prompts import analysis_system_prompt
 from app.ai.service import LLMService
 from app.ai.settling import uninterrupted
-from app.ai.tools.base import UNTRUSTED_NOTICE, untrusted
+from app.ai.tools.base import UNTRUSTED_NOTICE, model_json, untrusted
 from app.ai.tools.market import scalar_figures
 from app.core.clock import utcnow
 from app.core.errors import AppError, NotFound, ValidationFailed
@@ -469,7 +468,7 @@ class AnalystService:
 
 
 def _user_message(symbol: str, horizon: str, pack: dict[str, Any]) -> str:
-    body = json.dumps(pack, ensure_ascii=False, separators=(",", ":"), default=str)
+    body = model_json(pack)
     return (
         f"Analyse {symbol} for a {horizon} horizon ({HORIZONS.get(horizon, horizon)}). "
         "The data pack below is everything you know; its as_of is the present.\n\n"

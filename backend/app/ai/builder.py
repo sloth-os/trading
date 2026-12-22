@@ -7,7 +7,6 @@ errors go back to the model verbatim. The result is a draft for the editor: noth
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -17,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.ai.errors import llm_app_error
 from app.ai.prompts import strategy_system_prompt
 from app.ai.service import LLMService, ModelCall
+from app.ai.tools.base import model_json
 from app.ai.tools.quant import quick_backtest
 from app.core.errors import AppError
 from app.llm.structured import Refused, StructuredError
@@ -92,7 +92,7 @@ class BuildResult:
 
 
 def _block(label: str, value: Mapping[str, Any], limit: int) -> str:
-    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    text = model_json(value)
     if len(text) > limit:
         text = text[:limit] + "…(shortened)"
     return f"{label}:\n```json\n{text}\n```"

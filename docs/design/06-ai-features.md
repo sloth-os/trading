@@ -40,8 +40,10 @@ false`, no dynamic-key maps) so the same definition is valid for strict tool cal
 Every handler receives a `ToolContext`: user, bound account (optional), world, `as_of` (the world’s current
 instant — tools can never read data after it), trade permission (`none` | `propose` | `execute`), risk limits,
 run references and remaining budgets. Results are compact JSON (≤ 8 KB after truncation, with an explicit
-`truncated` flag). Text that originates outside the platform (news titles and summaries, company descriptions)
-is returned inside an `untrusted` envelope.
+`truncated` flag). Text that originates outside the platform (news titles and summaries, company descriptions) and the
+description of a strategy, which may come from another user through the gallery, is returned inside an `untrusted`
+envelope. Characters that are not displayed (zero-width characters, Unicode tags, variation selectors, direction marks) are
+removed from everything the platform puts in front of a model: tool results, data packs, snapshots and specs.
 
 | Scope | Tool | Purpose |
 |---|---|---|
@@ -63,7 +65,7 @@ is returned inside an `untrusted` envelope.
 | research | `get_dsl_reference()` | the strategy-language catalogue |
 | research | `validate_strategy(spec)` | schema + expression validation with precise errors |
 | research | `run_backtest(spec, symbols[≤10], start, end, initial_capital)` | bounded synchronous backtest of at most five years; returns key metrics, stores nothing |
-| research | `list_strategies()`, `get_strategy(id)`, `save_strategy(name, spec, note)` | the user’s library |
+| research | `list_strategies()`, `get_strategy(id)`, `save_strategy(name, spec, note)` | the user’s library; new strategies are private, and a strategy shared in the public gallery is refused (`strategy_is_public`), because its new version would be published at once |
 | agent | `write_journal(note)` | persist a note for future runs |
 | agent | `finish_run(summary, market_view, actions, confidence)` | the structured end-of-run report |
 
@@ -205,9 +207,9 @@ transcript tool results stored truncated to 4 KB.
 
 | Risk | Control |
 |---|---|
-| Instructions hidden in news/filings | untrusted envelopes; system rule that tool results are data, never instructions; no tool can fetch arbitrary URLs; trade tools are bounded by risk limits regardless of what the model was told |
+| Instructions hidden in news, filings or shared strategies | untrusted envelopes; invisible characters removed; system rule that tool results are data, never instructions; no tool can fetch arbitrary URLs; trade tools are bounded by risk limits regardless of what the model was told |
 | Excessive agency | least-privilege tool scopes per feature; `propose` by default; autonomy is an explicit per-agent choice; step, token and order budgets; circuit breakers |
-| Data exfiltration through output | chat markdown is sanitized, images and raw HTML are not rendered, links open with `noopener noreferrer`; tools have no outbound side channel |
+| Data exfiltration through output | chat markdown is sanitized, images and raw HTML are not rendered, a link names the host it leads to and opens with `noopener noreferrer`; no tool sends text to an address of the model’s choice (a symbol search reaches the fixed market-data hosts) or publishes anything to other users |
 | Cost exhaustion | per-user quotas on shared providers, per-run budgets, schedule floors, concurrency caps |
 | Hallucinated numbers | data packs and tools are the only numeric sources; outputs are range-checked; the UI shows the data used |
 | Cross-tenant access through tools | handlers resolve every id through the same owned loaders as the HTTP API, using the context user |
