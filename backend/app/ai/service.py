@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import logging
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -36,6 +37,7 @@ from app.llm.types import (
     EventSink,
     LLMClient,
     LLMError,
+    LLMErrorKind,
     LLMRequest,
     LLMResult,
     Message,
@@ -46,6 +48,42 @@ from app.llm.types import (
 )
 
 __all__ = ["LLMService", "ModelCall"]
+
+log = logging.getLogger(__name__)
+
+#: What went wrong with a shared provider, for users who may use it but not read its connection.
+_SHARED_FAILURES: dict[LLMErrorKind, str] = {
+    LLMErrorKind.AUTH: "its credentials were rejected",
+    LLMErrorKind.NOT_FOUND: "it does not offer the requested model",
+    LLMErrorKind.INVALID_REQUEST: "it rejected the request",
+    LLMErrorKind.CONTEXT_LENGTH: "the request is too long for the model",
+    LLMErrorKind.TOOLS_UNSUPPORTED: "the model does not support tools",
+    LLMErrorKind.RATE_LIMIT: "it is receiving too many requests",
+    LLMErrorKind.QUOTA: "its credit is used up",
+    LLMErrorKind.OVERLOADED: "it is overloaded",
+    LLMErrorKind.SERVER: "it reported an internal error",
+    LLMErrorKind.TIMEOUT: "it did not answer in time",
+    LLMErrorKind.CONNECTION: "it could not be reached",
+    LLMErrorKind.EGRESS_BLOCKED: "its address is not allowed by the network policy",
+    LLMErrorKind.PROTOCOL: "its answer could not be read",
+    LLMErrorKind.CONFIG: "it is not set up correctly",
+}
+
+
+def _presentable(call: ModelCall, error: LLMError) -> LLMError:
+    """``error`` as the caller may see it. Messages of the wire layer name the host and quote the
+    upstream; for a shared provider those details are for the operator, so they go to the log only."""
+    reason = _SHARED_FAILURES.get(error.kind)
+    if not call.provider.system or reason is None or isinstance(error, StructuredError):
+        return error
+    log.warning("shared LLM provider %s failed (%s): %s", call.provider.provider_id, error.kind.value, error.message)
+    return LLMError(
+        error.kind,
+        f"The shared provider {call.provider.name!r} cannot be used right now: {reason}.",
+        status=error.status,
+        retry_after=error.retry_after,
+        retryable=error.retryable,
+    )
 
 
 @dataclass(slots=True)
@@ -182,7 +220,10 @@ class LLMService:
                 raise
             except LLMError as error:
                 ledger.failure = ("error", error.kind.value)
-                raise
+                shown = _presentable(call, error)
+                if shown is error:
+                    raise
+                raise shown from None
             except asyncio.CancelledError:
                 ledger.failure = ("canceled", "")
                 raise
@@ -288,4 +329,7 @@ class LLMService:
                 raise
             if result.error is not None:
                 ledger.failure = ("error", result.error.kind.value)
+                shown = _presentable(call, result.error)
+                if shown is not result.error:
+                    result = dataclasses.replace(result, error=shown, notice=shown.message)
             return result

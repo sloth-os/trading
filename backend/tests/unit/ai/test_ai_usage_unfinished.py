@@ -165,3 +165,38 @@ async def test_a_request_that_never_reached_the_provider_costs_nothing(
         await stack.llm.complete(call, LLMRequest(messages=[Message.user(PROMPT)]))
     (row,) = await stack.usage_rows()
     assert row.status == "error" and row.input_tokens == row.output_tokens == 0
+
+
+@pytest.mark.parametrize("flow", ["complete", "tool_loop"])
+@pytest.mark.parametrize("failure", ["refused key", "unreachable"])
+async def test_errors_of_a_shared_provider_do_not_describe_its_connection(
+    stack: AIStack, alice: int, settings: Settings, flow: str, failure: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Users may use a shared provider but not read where it is or which account pays for it."""
+
+    def answer(_request: httpx2.Request) -> httpx2.Response:
+        if failure == "unreachable":
+            raise httpx2.ConnectError("connect call failed ('10.9.8.7', 443)")
+        return httpx2.Response(401, json={"error": {"message": "key of org-acme rejected"}})
+
+    async def failed(provider_id: int) -> str:
+        call = await stack.llm.begin(alice, "copilot", provider_id=provider_id)
+        request = LLMRequest(messages=[Message.user("Hello")])
+        if flow == "complete":
+            with pytest.raises(LLMError) as raised:
+                await stack.llm.complete(call, request)
+            return f"{raised.value.message} {raised.value} {raised.value.to_dict()}"
+        result = await stack.llm.tool_loop(
+            call, system="", messages=request.messages, tools=[], execute=lambda _call: None
+        )
+        assert result.error is not None
+        return f"{result.error.message} {result.error} {result.notice}"
+
+    _serve(stack, settings, answer)
+    shared = await stack.add_provider(None, "House model", default_model="m", shared=True)
+    shown = await failed(shared)
+    assert "House model" in shown
+    assert not [secret for secret in ("llm.example.com", "10.9.8.7", "org-acme") if secret in shown]
+    assert "llm.example.com" in caplog.text, "the operator finds the details in the log"
+    # On an own provider the details are what the user needs.
+    assert "llm.example.com" in await failed(await stack.add_provider(alice, "Own", default_model="m"))
