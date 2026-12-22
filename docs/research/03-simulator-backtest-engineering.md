@@ -339,3 +339,53 @@ Strategy-generated rebalances submit sells before buys; when sells and buys exec
 
 The test vectors for fills are in section 6.1.
 
+## 2. Accounting and margin
+
+### 2.1 The rules in plain words
+
+A **cash account** pays the whole price. A **margin account** borrows part of it from the broker. Two rules limit the loan. When a
+position is opened, the *initial* requirement of Regulation T applies, a rule of the Federal Reserve. Afterwards the lower *maintenance* requirement
+applies, set by FINRA. A broker may ask for more than both.
+
+**Pattern day trading, as of December 2026.** Until June 2026 a customer who made four day trades in five days was a "pattern day trader" [I: from general
+knowledge] and needed 25,000 dollars. FINRA replaced these rules "in their entirety" ([Regulatory Notice 26-10](https://www.finra.org/sites/default/files/2026-04/Regulatory-Notice-26-10.pdf), 20 April
+2026) [V]. The new standard has these parts [V, same notice]:
+
+- It took effect on 4 June 2026. Brokers that need more time have until 20 October 2027, so in December 2026 the practice of a given broker can still be the old one.
+- The number of day trades and the 25,000 dollars no longer matter. What counts is the *intraday margin deficit*: the largest shortfall of maintenance margin after
+  a trade that adds risk, on any day.
+- The customer must cover a deficit as promptly as possible. Someone who makes a practice of not doing so, and leaves one open after five business days, may
+  not add shorts or debt for 90 days. Deficits up to the smaller of 5 % of equity and 1,000 dollars do not count towards that.
+- The ordinary maintenance requirements did not change.
+
+**Settlement and free-riding.** Shares and money change hands one business day after the trade ("T+1", [17 CFR 240.15c6-1](https://www.law.cornell.edu/cfr/text/17/240.15c6-1)) [V]; the
+[SEC release](https://www.govinfo.gov/content/pkg/FR-2023-03-06/pdf/2023-03566.pdf) of March 2023 introduced it [V], from 28 May 2024 ([FINRA Notice 24-04](https://www.finra.org/rules-guidance/notices/24-04)) [V]. Free-riding means buying shares in a cash account and
+selling them before they were paid for. The broker must then demand payment on the trade date for 90 days, unless full payment arrives within the payment
+period and the proceeds stay in the account until then ([12 CFR 220.8(c)](https://www.law.cornell.edu/cfr/text/12/220.8)) [V].
+
+### 2.2 Comparison
+
+| Rule | What the source says | What the code does | Verdict |
+|---|---|---|---|
+| Initial margin, purchase | 50 % of the market value ([12 CFR 220.12(a)](https://www.law.cornell.edu/cfr/text/12/220.12)) [V] | `initial_margin` 0.5 on long value (`book.py:123`) | same |
+| Initial margin, short sale | 150 % of the market value ([12 CFR 220.12(c)](https://www.law.cornell.edu/cfr/text/12/220.12)) [V]. The proceeds are 100 of the 150 [I] | 0.5 on short value; the proceeds are in cash (`book.py:123`) | same (vector A1) |
+| When it is demanded | Only when a day's trades create or increase a deficiency, for that amount ([12 CFR 220.4(c)](https://www.law.cornell.edu/cfr/text/12/220.4)) [V]; excess margin can be credited to a special memorandum account ([220.5](https://www.law.cornell.edu/cfr/text/12/220.5)) [V] | An opening trade must leave the whole account above 50 % (`book.py:638`) | simplified, stricter; design 03 §5.1 |
+| Minimum equity of a margin account | 2,000 dollars ([FINRA Rule 4210(b)](https://www.finra.org/rules-guidance/rulebooks/finra-rules/4210)) [V] | none | simplified; design 03 §5.1, guide |
+| Maintenance, long | 25 % ([Rule 4210(c)(1)](https://www.finra.org/rules-guidance/rulebooks/finra-rules/4210)) [V] | 0.25 (`book.py:124`) | same (A2) |
+| Maintenance, short at 5 dollars or more | the larger of 5 dollars a share and 30 % (Rule 4210(c)(3)) [V] | 0.30, no floor (`book.py:124`) | simplified, too lenient below 16.67 dollars; design 03 §5.2, guide |
+| Maintenance, short below 5 dollars | the larger of 2.50 dollars a share and 100 % (Rule 4210(c)(2)) [V] | 0.30 (`book.py:124`) | simplified, much too lenient; same places (A4) |
+| Intraday margin | see 2.1 | margin is tested at the evaluation points, not per trade (`book.py:1128`) | simplified; design 03 §5.1, guide |
+| Forced sale | the rules set deadlines for deposits; the broker decides what it sells [I] | next bar, or 60 minutes / next open; proportional, up to 110 % of the requirement (`book.py:1161-1182`) | platform rule; design 03 §5.2 |
+| Settlement | T+1, 90-day freeze after free-riding (2.1) | proceeds can be used at once (`book.py:131`) | simplified; user interface, design 03 §5.1, guide |
+| Margin interest | average daily debit × rate ÷ 360 × days ([a broker's help page](https://www.webull.com/help/faq/11019)) [V] | negative cash × rate × calendar days ÷ 360, posted at each close (`book.py:1095`) | same (A5). Posting it daily adds interest on interest: 0.33 percentage points a year at 8 % [I] |
+| What the interest is charged on | proceeds of short sales are normally held as collateral and do not reduce the loan [I] | the net cash balance, proceeds included (`book.py:1094`) | simplified; design 03 §5.3, guide |
+| Borrow fee | 102 % of the price rounded up to a whole dollar × shares × rate ÷ 360, on calendar days, from settlement to settlement ([first broker](https://www.webull.com/help/faq/11019), [second broker](https://www.moomoo.com/my/support/topic9_126)) [V] | market value × rate × calendar days ÷ 360, from the trade date (`book.py:1099-1105`) | simplified; design 03 §5.3. 2.17 instead of 2.33, and 1.55 instead of 1.58 in the two printed examples (A6) |
+| Entitlement to a dividend | the ex-date is the record date, for dividends under 25 % of the price ([FINRA Notice 24-04](https://www.finra.org/rules-guidance/notices/24-04)) [V] | the position before the open of the ex-date | same |
+| When a dividend is paid | on the payment date, weeks after the ex-date [I] | cash on the ex-date (`book.py:974`) | simplified; design 03 §6, guide |
+| Dividend on a short position | the short seller pays the lender a "payment in lieu" ([IRS Publication 550](https://www.irs.gov/pub/irs-pdf/p550.pdf), short sales) [V] | charged on the ex-date (`book.py:992`) | same (A7) |
+| Split, cash in lieu | a whole-share account gets cash for the fraction; its cost is part of the old shares' cost [I] | fraction × previous close ÷ ratio, cost removed in proportion (`book.py:1037-1047`) | same (A8) |
+
+**Reading the table.** For a long-only stock account the simulation is close to a real margin account. The differences that flatter results
+concern short sellers of cheap shares: a real broker would ask for up to four times the margin at 2 dollars a share, and would probably
+charge a much higher borrow rate than the default of 1 %. Anyone who tests such strategies should raise both settings.
+
