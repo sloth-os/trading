@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, date, datetime
+from multiprocessing.connection import wait as wait_for_end
 from typing import Any
 
 import numpy as np
@@ -231,9 +232,10 @@ def test_cancelling_a_walk_forward_analysis_ends_its_worker_processes() -> None:
         control.cancel()
         with pytest.raises(BacktestCancelled):
             search.result(timeout=30)
+    # Not join() and is_alive(): the pool's own thread collects the exit status at the same moment, and whoever
+    # comes second is told that the process still runs. The sentinel is ready when the process has ended.
     for process in pool:
-        process.join(timeout=10)
-        assert not process.is_alive()
+        assert wait_for_end([process.sentinel], timeout=10)
 
 
 async def test_resolve_run_spec_needs_exactly_one_source() -> None:

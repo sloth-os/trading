@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createTestQueryClient, renderRoutes } from '@/test/render'
@@ -24,14 +24,25 @@ function mockEditorApi(issuesFor: (spec: Record<string, unknown>) => unknown[] =
 
 const renderEditor = () => renderRoutes([{ path: '/', element: <StrategyEditor strategy={null} initialSpec={{ ...STARTER_SPEC, universe: ['AAPL'] }} /> }])
 
+// One input event for the whole text. Typed key by key, the form is computed again for each character: that was half of
+// the time of these tests and brought them near the time limit of a test on a busy machine.
+async function append(user: UserEvent, field: HTMLElement, text: string) {
+  await user.click(field)
+  await user.paste(text)
+}
+
+async function replaceText(user: UserEvent, field: HTMLElement, text: string) {
+  await user.clear(field)
+  await user.paste(text)
+}
+
 describe('StrategyEditor', () => {
   it('keeps the form and the JSON text in step, in both directions', async () => {
     mockEditorApi()
     renderEditor()
     const user = userEvent.setup()
     const name = await screen.findByRole('textbox', { name: 'Name' })
-    await user.clear(name)
-    await user.type(name, 'Trend follower')
+    await replaceText(user, name, 'Trend follower')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Trend follower')
 
     await user.click(screen.getByRole('tab', { name: 'JSON' }))
@@ -58,7 +69,7 @@ describe('StrategyEditor', () => {
     const queryClient = createTestQueryClient()
     renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4', queryClient })
     const user = userEvent.setup()
-    await user.type(await screen.findByRole('textbox', { name: 'Name' }), ' two')
+    await append(user, await screen.findByRole('textbox', { name: 'Name' }), ' two')
     reachable = false
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: strategyKeys.detail(4), exact: true })
@@ -85,7 +96,7 @@ describe('StrategyEditor', () => {
       renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4', queryClient })
       const user = userEvent.setup()
       const name = await screen.findByRole('textbox', { name: 'Name' })
-      if (edit) await user.type(name, edit)
+      if (edit) await append(user, name, edit)
       stored = { ...stored, version: 2, spec: spec('Two') }
       await act(() => queryClient.refetchQueries({ queryKey: strategyKeys.detail(4), exact: true }))
       expect(await screen.findByText('Version 2 was saved elsewhere')).toBeInTheDocument()
@@ -138,7 +149,7 @@ describe('StrategyEditor', () => {
     )
     const user = userEvent.setup()
     const name = await screen.findByRole('textbox', { name: 'Name' })
-    await user.type(name, ' two')
+    await append(user, name, ' two')
     // Switching the view is not leaving.
     await user.click(screen.getByRole('tab', { name: 'JSON' }))
     await user.click(screen.getByRole('tab', { name: 'Form' }))
@@ -190,8 +201,7 @@ describe('StrategyEditor', () => {
     expect(await within(panel).findByText('Valid', {}, { timeout: 3000 })).toBeInTheDocument()
 
     const name = screen.getByRole('textbox', { name: 'Name' })
-    await user.clear(name)
-    await user.type(name, 'Bad')
+    await replaceText(user, name, 'Bad')
     expect(await within(panel).findByText('1 error', {}, { timeout: 3000 })).toBeInTheDocument()
     const issues = within(panel).getByRole('list', { name: 'Validation issues' })
     expect(issues).toHaveTextContent('The size must be between 0 and 1.')

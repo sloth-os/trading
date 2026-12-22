@@ -3,6 +3,7 @@ fall-back from Nasdaq to Tencent with the real adapters."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
+from app.core.caller import caller_id_var
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import Database
@@ -28,7 +30,7 @@ from app.marketdata.service import MarketDataService, compare_overlap, restate_d
 from app.marketdata.store import MarketStore
 from app.marketdata.types import ActionData, BarData, InstrumentRef, date_to_epoch
 
-from .fakes import FakeClock, FakeProvider, synthetic_history
+from .fakes import FakeClock, FakeProvider, synthetic_history, wait_until
 
 #: Friday 2026-12-18: 10:00 and 17:00 in New York.
 MORNING = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
@@ -329,6 +331,26 @@ async def test_a_silent_source_is_asked_last_for_a_while(
     second.errors["quotes"] = UnavailableError("timed out")
     clock.advance(1)
     assert (await service.quotes(["AAPL"], max_age=0))["AAPL"].source == "first"
+
+
+async def test_who_waited_for_a_turn_does_not_ask_a_source_that_fell_silent_meanwhile(
+    clock: FakeClock, build: Callable[..., MarketDataService]
+) -> None:
+    capabilities = [Capability.LOOKUP, Capability.SEARCH]
+    first = FakeProvider("first", capabilities, clock=clock)
+    second = FakeProvider("second", capabilities, clock=clock, known=["XOM", "PEP", "EXMPL"])
+    first.gate = asyncio.Event()
+    first.errors["lookup"] = [UnavailableError("timed out")]
+    service = build([first, second])
+    async with asyncio.TaskGroup() as group:
+        lookups = [group.create_task(service.resolve(symbol)) for symbol in ("XOM", "PEP")]
+        await wait_until(lambda: service._discovery.waiting(caller_id_var.get()) == 2)
+        search = group.create_task(service.search("EXMPL"))
+        await wait_until(lambda: service._discovery.waiting(caller_id_var.get()) == 3)
+        first.gate.set()
+    assert [task.result().symbol for task in lookups] == ["XOM", "PEP"]
+    assert [hit.symbol for hit in search.result()] == ["EXMPL"]
+    assert (first.count("lookup"), first.count("search")) == (1, 0)
 
 
 @given(
