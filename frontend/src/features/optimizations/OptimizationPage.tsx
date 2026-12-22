@@ -23,12 +23,13 @@ interface ApplyTarget {
 
 const TRIALS_PER_PAGE = 25
 
-function TrialsTable({ trials, objective, onApply }: { trials: readonly Trial[]; objective: string | undefined; onApply: (target: ApplyTarget) => void }) {
+/** The objective has its own column, so the statistic it is computed from does not get a second one. */
+export function TrialsTable({ trials, objective, onApply }: { trials: readonly Trial[]; objective: string | undefined; onApply: (target: ApplyTarget) => void }) {
   const [sort, setSort] = useState<SortState | null>(null)
   const [page, setPage] = useState(0)
   const ranked = useMemo(() => trials.map((trial, rank) => ({ trial, rank })), [trials])
   const percent = isPercentObjective(objective)
-  const columns: Column<ApplyTarget>[] = [
+  const allColumns: Column<ApplyTarget>[] = [
     { id: 'rank', header: 'Rank', sortValue: (row) => row.rank, cell: (row) => <span className="tnum">{row.rank + 1}</span> },
     {
       id: 'params',
@@ -58,6 +59,8 @@ function TrialsTable({ trials, objective, onApply }: { trials: readonly Trial[];
     { id: 'drawdown', header: 'Max drawdown', align: 'right', hideBelow: 'md', sortValue: (row) => row.trial.in_sample?.max_drawdown, cell: (row) => <Change value={row.trial.in_sample?.max_drawdown} kind="percent" noArrow /> },
     { id: 'trades', header: 'Trades', align: 'right', hideBelow: 'lg', sortValue: (row) => row.trial.in_sample?.trades, cell: (row) => formatNumber(row.trial.in_sample?.trades, { decimals: 0 }) },
   ]
+  const repeated = objective === 'sharpe' ? 'sharpe' : objective === 'total_return' ? 'return' : null
+  const columns = allColumns.filter((column) => column.id !== repeated)
   const sorted = useMemo(() => {
     const read = sort ? columns.find((column) => column.id === sort.columnId)?.sortValue : undefined
     if (!sort || !read) return ranked
