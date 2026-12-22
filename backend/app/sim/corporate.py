@@ -9,6 +9,7 @@ row that names its symbol and ex-date.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -17,6 +18,7 @@ from typing import Final
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import ensure_utc
 from app.core.money import D, to_text
 from app.db.models.sim import CashTransaction, Fill
 from app.engine import book
@@ -24,6 +26,7 @@ from app.engine.types import CashEntry, Effects
 from app.marketdata.api import TradingCalendar
 from app.marketdata.types import ActionData
 from app.sim.mapping import LoadedAccount
+from app.sim.snapshots import SplitMark
 
 __all__ = [
     "DIVIDEND_REF_TYPE",
@@ -34,6 +37,7 @@ __all__ = [
     "apply_split",
     "new_basis_from",
     "pay_dividends",
+    "split_marks",
     "traded_since",
 ]
 
@@ -42,6 +46,9 @@ SPLIT_REF_TYPE: Final = "split"
 #: ``cash_transactions.ref_type`` of a dividend paid in the live world.
 DIVIDEND_REF_TYPE: Final = "dividend"
 _ZERO_CASH = Decimal("0.00")
+#: Memo of the marker row; :func:`split_marks` reads the figures back.
+_SPLIT_MEMO: Final = "split of {symbol}: {ratio} new shares per old share, in units of {quantum}"
+_SPLIT_FIGURES: Final = re.compile(r": (\S+) new shares per old share, in units of (\S+)$")
 #: US pre-market trading starts this long before the regular session.
 _PRE_MARKET: Final = timedelta(hours=5, minutes=30)
 
@@ -93,6 +100,22 @@ async def already_applied(session: AsyncSession, account_id: int, ref_type: str,
             )
         )
     )
+
+
+async def split_marks(session: AsyncSession, account_id: int) -> list[SplitMark]:
+    """The splits applied to the account, oldest first."""
+    rows = await session.execute(
+        select(CashTransaction.ref_id, CashTransaction.ts, CashTransaction.memo)
+        .where(CashTransaction.account_id == account_id, CashTransaction.ref_type == SPLIT_REF_TYPE)
+        .order_by(CashTransaction.ts, CashTransaction.id)
+    )
+    marks = []
+    for ref_id, ts, memo in rows:
+        figures = _SPLIT_FIGURES.search(memo)
+        if figures is not None:
+            symbol = ref_id.rpartition(":")[0]
+            marks.append(SplitMark(symbol, ensure_utc(ts), D(figures[1]), D(figures[2])))
+    return marks
 
 
 async def traded_since(session: AsyncSession, account_id: int, symbol: str, since: datetime) -> Decimal:
@@ -155,7 +178,8 @@ async def apply_split(
     """Apply a split to the position and the open orders of its symbol (live world).
 
     Only what predates ``new_basis`` is adjusted: shares traded and orders accepted since then are on the
-    new basis already. A zero-amount ledger row marks the split as applied (see :func:`already_applied`).
+    new basis already. A zero-amount ledger row dated ``new_basis`` marks the split as applied (see
+    :func:`already_applied` and :func:`split_marks`).
     Returns whether anything was adjusted.
     """
     state = loaded.state
@@ -181,13 +205,15 @@ async def apply_split(
     )
     effects.cash.append(
         CashEntry(
-            ts,
+            new_basis,
             "adjustment",
             _ZERO_CASH,
             state.cash,
             SPLIT_REF_TYPE,
             action_key(symbol, action.ex_date),
-            f"split of {symbol}: {to_text(ratio)} new shares per old share",
+            _SPLIT_MEMO.format(
+                symbol=symbol, ratio=to_text(ratio), quantum=to_text(instrument.qty_quantum(state.settings))
+            ),
         )
     )
     effects.account_changed = True

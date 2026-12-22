@@ -10,6 +10,7 @@ the flow comes at the end of the interval, so the account is also valued at ever
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -22,6 +23,7 @@ from numpy.typing import NDArray
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.money import floor_to
 from app.db.models.sim import Account, EquitySnapshot
 from app.engine.types import Valuation
 from app.marketdata.types import BarData, date_to_epoch
@@ -31,6 +33,7 @@ __all__ = [
     "PerformanceMetrics",
     "PerformanceReport",
     "RoundTrip",
+    "SplitMark",
     "TradeStats",
     "build_report",
     "compute_metrics",
@@ -323,15 +326,43 @@ class _OpenTrip:
         )
 
 
-def round_trips(fills: Sequence[FillLike]) -> list[RoundTrip]:
-    """Reconstruct round trips from fills given in execution order.
+@dataclass(frozen=True, slots=True)
+class SplitMark:
+    """A split on the books of an account: fills before ``ts`` count shares on the old basis."""
+
+    symbol: str
+    ts: datetime
+    ratio: Decimal
+    #: The smallest quantity the account could keep; the rest was settled in cash.
+    quantum: Decimal
+
+
+def round_trips(fills: Sequence[FillLike], splits: Sequence[SplitMark] = ()) -> list[RoundTrip]:
+    """Reconstruct round trips from fills given in execution order and the splits (ascending) between them.
 
     A fill that takes a position through zero closes one trip and opens the next; its commission is
-    split by quantity. Trips still open are returned last-in-order with ``is_open`` set.
+    split by quantity. Trips still open are returned last-in-order with ``is_open`` set. Quantities and
+    prices of a trip that spans a split are on the new basis.
     """
     open_trips: dict[str, _OpenTrip] = {}
     done: list[RoundTrip] = []
+    waiting = deque(splits)
+
+    def split_before(ts: datetime | None) -> None:
+        while waiting and (ts is None or waiting[0].ts <= ts):
+            split = waiting.popleft()
+            trip = open_trips.get(split.symbol)
+            if trip is None:
+                continue
+            trip.opened_qty *= split.ratio
+            trip.closed_qty *= split.ratio
+            trip.position = floor_to(trip.position * split.ratio, split.quantum)
+            if trip.position == 0:
+                done.append(trip.finish(split.ts))
+                del open_trips[split.symbol]
+
     for fill in fills:
+        split_before(fill.ts)
         remaining = fill.qty
         buy = fill.side == "buy"
         trip = open_trips.get(fill.symbol)
@@ -355,6 +386,7 @@ def round_trips(fills: Sequence[FillLike]) -> list[RoundTrip]:
             trip.opened_qty += remaining
             trip.opened_notional += remaining * fill.price
             trip.fees += fill.commission * (remaining / fill.qty)
+    split_before(None)
     done.extend(trip.finish(None) for trip in open_trips.values())
     return done
 
@@ -482,13 +514,14 @@ def build_report(
     snapshots: Sequence[EquitySnapshot],
     fills: Sequence[FillLike],
     *,
+    splits: Sequence[SplitMark] = (),
     benchmark_symbol: str = "",
     benchmark_bars: BarData | None = None,
     risk_free_rate: float = 0.0,
     periods_per_year: int = 252,
 ) -> PerformanceReport:
     """The performance report of an account from its end-of-day and flow snapshots (ascending) and its fills."""
-    trades = trade_stats(round_trips(fills))
+    trades = trade_stats(round_trips(fills, splits))
     points = list(dropwhile(lambda row: row.kind != KIND_EOD, snapshots))
     snapshots = [row for row in points if row.kind == KIND_EOD]
     if not snapshots:

@@ -183,3 +183,28 @@ async def test_a_holding_without_a_quote_is_valued_at_its_last_close(h: Harness)
             select(EquitySnapshot.equity).where(EquitySnapshot.kind == "intraday").order_by(EquitySnapshot.ts.desc())
         )
     assert equity == pytest.approx(14_000, abs=5)
+
+
+@pytest.mark.parametrize(("ratio", "after"), [(2.0, 14), (1.5, 10)])
+async def test_a_trade_across_a_split_is_one_round_trip(h: Harness, ratio: float, after: int) -> None:
+    """Seven shares become fourteen, or ten and cash for half a share; selling them ends the trade."""
+    await listed(h)
+    account_id = (await open_account(h, h.alice, LIVE, settings={"allow_fractional": False})).account.id
+    await h.sim.live.tick()
+    await bought(h, account_id, 7)
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", ratio))
+    h.clock.set(PRE_MARKET)
+    assert (await h.sim.live.tick()).splits == 1
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 100 / ratio, open=100 / ratio)
+    await h.sim.orders.close_position(h.alice, account_id, "AAA")
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 1
+
+    trips = await h.sim.orders.trades(h.alice, account_id)
+    assert [(trip.direction, trip.is_open) for trip in trips] == [("long", False)]
+    assert float(trips[0].qty) == 7 * ratio
+    assert float(trips[0].entry_price) == pytest.approx(100 / ratio, rel=1e-3)
+    assert await holding(h, account_id) == D(0)
+    report = await h.sim.accounts.performance(h.alice, account_id)
+    assert (report.trades.closed, report.trades.open) == (1, 0)

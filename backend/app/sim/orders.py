@@ -40,6 +40,7 @@ from app.engine.types import (
 )
 from app.engine.types import Order as EngineOrder
 from app.marketdata.types import InstrumentRef
+from app.sim import corporate
 from app.sim.access import AccountContext, account_row, announce, mutation, open_account
 from app.sim.deps import SimDeps
 from app.sim.mapping import LoadedAccount, load_state, persist
@@ -717,7 +718,8 @@ class OrderService:
         async with self._deps.db.read_session() as session:
             await account_row(session, user_id, account_id)
             rows = (await session.scalars(query.order_by(Fill.id.desc()).limit(_MAX_TRADE_FILLS))).all()
-        trips = round_trips(list(reversed(rows)))
+            splits = await corporate.split_marks(session, account_id)
+        trips = round_trips(list(reversed(rows)), splits)
         return sorted(trips, key=lambda trip: trip.entry_ts, reverse=True)
 
     # Defined last: inside the class body the name ``list`` then still means the built-in type.

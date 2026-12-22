@@ -20,7 +20,7 @@ from app.db.models.sim import Order as OrderRow
 from app.engine import book
 from app.engine.types import AccountSettings, AccountState, Effects, Valuation
 from app.marketdata.types import CALENDAR_24X7
-from app.sim import snapshots
+from app.sim import corporate, snapshots
 from app.sim.access import AccountContext, account_row, announce, mutation, open_account, world_view
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
@@ -319,6 +319,7 @@ class AccountService:
                     select(Fill).where(Fill.account_id == account_id).order_by(Fill.id.desc()).limit(_MAX_REPORT_FILLS)
                 )
             ).all()
+            splits = await corporate.split_marks(session, account_id)
         market = context.market
         benchmark_bars = None
         if len(rows) >= 2:
@@ -326,6 +327,7 @@ class AccountService:
         return snapshots.build_report(
             rows,
             list(reversed(fills)),
+            splits=splits,
             benchmark_symbol=market.benchmark_symbol,
             benchmark_bars=benchmark_bars,
             risk_free_rate=await market.risk_free_rate(),
