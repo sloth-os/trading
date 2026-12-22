@@ -8,7 +8,7 @@ import { useMarketPrices, useMarketSources, useRealPrices, useResetMarketSource,
 
 const MODE_TEXT: Record<string, { label: string; description: string }> = {
   connecting: { label: 'Connecting', description: 'The server has just started and waits for the first answer of its sources. Trading, bots and jobs begin after that.' },
-  synthetic: { label: 'Synthetic', description: 'Prices, bars and news are generated on this server. Nothing is fetched from outside; the numbers are not real market data.' },
+  synthetic: { label: 'Synthetic', description: 'Prices, bars and news are generated on this server; the numbers are not real market data.' },
   live: { label: 'Live', description: 'Delayed public market data is fetched from the configured sources, with fallbacks when one fails.' },
   hybrid: { label: 'Live with synthetic fallback', description: 'For demonstrations: public sources are tried first; generated data fills in for symbols that none of them has.' },
 }
@@ -132,7 +132,7 @@ function PricesCard() {
           ) : null}
           {data.accounts_standing_still > 0 ? (
             <Callout tone="warning">
-              {accountCount(data.accounts_standing_still)} {data.accounts_standing_still === 1 ? 'stands' : 'stand'} still, because the prices are of another kind than when the account was opened. Set SQ_MARKET_DATA_MODE back to continue with them.
+              {accountCount(data.accounts_standing_still)} {data.accounts_standing_still === 1 ? 'stands' : 'stand'} still, because the prices are of another kind than when the account was opened. It goes on when the owner resets it, or when SQ_MARKET_DATA_MODE is set to that kind again.
             </Callout>
           ) : null}
           <KeyValueList
