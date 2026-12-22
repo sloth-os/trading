@@ -122,7 +122,9 @@ def _detail(view: TrialView) -> AgentTrialDetailOut:
     )
 
 
-@router.post("/agents/{agent_id}/trials/plan", response_model=TrialPlanOut)
+@router.post(
+    "/agents/{agent_id}/trials/plan", response_model=TrialPlanOut, dependencies=[Depends(rate_limit_user("write"))]
+)
 async def plan_agent_trial(
     agent_id: int, body: TrialIn, user: Annotated[User, require_scope("read")], trials: Trials
 ) -> TrialPlanOut:

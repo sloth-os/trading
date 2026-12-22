@@ -152,6 +152,7 @@ order ticket for the symbol — an analysis never places an order by itself.
 * **When**: once, as soon as the clock of the world has passed the close of the last session. A periodic task looks every 15 minutes; a replay world
   is looked at after each step, so stepping over many sessions measures all that became due. All prices are read through
   the market of the world, which ends at its clock. Until then the page of an analysis shows the date, not a price.
+  A replay that has ended has no such day any more: the analysis counts under *not measured*, until somebody gives the replay a later end.
 * **Missing prices**: trading halted on the last day only: the last close stands. No price 14 days after the due date although the benchmark has one: recorded
   as `no_price`. When the benchmark is missing as well, the source is silent and the measurement waits. When the closes in the stored
   data pack do not fit the bars, the installation has changed between real and generated prices: `other_prices`.

@@ -10,7 +10,7 @@ import { ratingOf } from './signal'
 const REASONS: Record<Exclude<Outcome['status'], 'done' | 'open'>, string> = {
   no_price: 'No price came: the symbol was no longer traded, or the source has nothing on it.',
   other_prices: 'Cannot be compared: this installation has changed between real and generated prices since.',
-  world_gone: 'The replay world was deleted before this day.',
+  world_gone: 'The replay ended or was deleted before this day.',
 }
 
 /** Whether the price went the way the rating said; null for "hold", which names no direction. */

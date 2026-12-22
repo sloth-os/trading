@@ -295,7 +295,7 @@ class AnalysisOutcomeOut(ApiModel):
 
     sessions: int
     #: ``open``: not due yet, or the price is still awaited. ``no_price``: it never came. ``other_prices``: the
-    #: installation has changed between real and generated prices since. ``world_gone``: the replay was deleted.
+    #: installation has changed between real and generated prices since. ``world_gone``: the replay ended or was deleted.
     status: Literal["done", "no_price", "other_prices", "open", "world_gone"]
     #: The session whose open is the first price after the analysis, and the last session that counts.
     entry_day: date | None

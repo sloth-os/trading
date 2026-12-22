@@ -16,11 +16,14 @@ from statistics import fmean, median
 from typing import Final, Literal
 
 from sqlalchemy import ColumnElement, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.outcomes import FOLLOWED_SESSIONS
+from app.ai.outcomes import FOLLOWED_SESSIONS, known_at, span_after
+from app.core.clock import ensure_utc
 from app.core.errors import ValidationFailed
-from app.db.models import LIVE_WORLD_ID, Analysis, AnalysisOutcome, World
+from app.db.models import LIVE_WORLD_ID, Analysis, AnalysisOutcome, Instrument, World
 from app.db.session import Database
+from app.marketdata.calendar import get_calendar
 from app.sim.worlds import WorldService
 
 __all__ = ["MIN_OBSERVATIONS", "Observation", "Scorecard", "ScorecardService", "direction_of", "is_right", "summarize"]
@@ -116,7 +119,7 @@ class Scorecard:
     other_prices: int
     #: Not due, or still waiting for a late price.
     open: int
-    #: Their replay world was deleted before the day came.
+    #: Their replay world was deleted, or it ended, before the day came.
     world_gone: int
     summary: Summary
     minimum: int
@@ -236,6 +239,7 @@ class ScorecardService:
             total = unmeasured.total()
             unmeasured.subtract(row.world_id for row in rows)
             existing = set(await session.scalars(select(World.id).where(World.id.in_(unmeasured))))
+            too_late = await self._after_the_end(session, wanted, sessions)
             models = (
                 await session.execute(
                     select(Analysis.model, func.count()).where(*mine).group_by(Analysis.model).order_by(Analysis.model)
@@ -261,8 +265,8 @@ class ScorecardService:
             analyses=total,
             no_price=statuses["no_price"],
             other_prices=statuses["other_prices"],
-            open=sum(count for ident, count in unmeasured.items() if ident in existing),
-            world_gone=sum(count for ident, count in unmeasured.items() if ident not in existing),
+            open=sum(count for ident, count in unmeasured.items() if ident in existing) - too_late,
+            world_gone=sum(count for ident, count in unmeasured.items() if ident not in existing) + too_late,
             summary=summarize(observations),
             minimum=MIN_OBSERVATIONS,
             models=tuple(ModelChoice(name, count) for name, count in models),
@@ -270,4 +274,21 @@ class ScorecardService:
                 WorldChoice(ident, names.get(ident, ""), "live" if ident == LIVE_WORLD_ID else "replay", count)
                 for ident, count in used
             ),
+        )
+
+    @staticmethod
+    async def _after_the_end(session: AsyncSession, wanted: Sequence[ColumnElement[bool]], sessions: int) -> int:
+        """Analyses whose day lies after the last one of a replay world that has ended."""
+        measured = select(AnalysisOutcome.analysis_id).where(AnalysisOutcome.sessions == sessions)
+        rows = await session.execute(
+            select(Analysis.as_of, Instrument.calendar, World.cursor_ts)
+            .join(World, World.id == Analysis.world_id)
+            .join(Instrument, Instrument.id == Analysis.instrument_id)
+            .where(*wanted, World.status == "finished", Analysis.id.not_in(measured))
+        )
+        return sum(
+            span_after(get_calendar(calendar), known_at(as_of, None, live=False), sessions).exit
+            > ensure_utc(cursor).date()
+            for as_of, calendar, cursor in rows
+            if cursor is not None
         )

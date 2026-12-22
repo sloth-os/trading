@@ -33,7 +33,7 @@ from app.marketdata.types import BarData, InstrumentRef, date_to_epoch
 from app.sim.market_view import WorldMarket
 from app.sim.worlds import WorldView, session_close
 
-__all__ = ["FOLLOWED_SESSIONS", "Followed", "OutcomeService", "Span", "same_market", "span_after"]
+__all__ = ["FOLLOWED_SESSIONS", "Followed", "OutcomeService", "Span", "known_at", "same_market", "span_after"]
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +46,8 @@ _SAME_MARKET_TOLERANCE: Final = 0.01
 #: The data pack rounds prices to four decimals, which is too coarse for lower ones.
 _LOWEST_COMPARED: Final = 0.05
 
-#: ``open``: not due, or the price is still awaited. ``world_gone``: the world was deleted before the day came.
+#: ``open``: not due, or the price is still awaited. ``world_gone``: the world was deleted, or it
+#: ended, before the day came.
 FollowedStatus = Literal["done", "no_price", "other_prices", "open", "world_gone"]
 
 
@@ -266,7 +267,8 @@ class OutcomeService:
         self, market: WorldMarket, calendar: TradingCalendar, item: _Pending, span: Span, shown: list[Any]
     ) -> AnalysisOutcome | None:
         """The measurement, or ``None`` when its prices may still come."""
-        waited = market.view.now - session_close(calendar, span.exit) >= PATIENCE
+        # The clock of a replay that has ended does not move on: there is nothing to wait for.
+        waited = market.view.finished or market.view.now - session_close(calendar, span.exit) >= PATIENCE
         since = date.fromisoformat(shown[0][0]) if shown else span.entry
         bars = await self._bars(market, item.symbol, min(since, span.entry), span.exit)
         benchmark, benchmark_late = await self._benchmark(market, item.symbol, bars, span)
@@ -375,6 +377,8 @@ class OutcomeService:
             else:
                 start = known_at(row.as_of, row.finished_at, live=market.view.is_live)
                 for sessions in missing:
-                    span = span_after(market.calendar_for(instrument), start, sessions)
-                    out[sessions] = Followed(sessions, "open", span.entry, span.exit)
+                    calendar = market.calendar_for(instrument)
+                    span = span_after(calendar, start, sessions)
+                    ended = market.view.finished and not self._due(calendar, market.view, span)
+                    out[sessions] = Followed(sessions, "world_gone" if ended else "open", span.entry, span.exit)
         return [out[sessions] for sessions in FOLLOWED_SESSIONS]

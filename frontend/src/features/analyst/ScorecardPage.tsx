@@ -64,7 +64,7 @@ function NotMeasured({ card }: { card: Scorecard }) {
     { count: card.open, text: 'not due yet, or the price is still awaited' },
     { count: card.no_price, text: 'without a price: the symbol was no longer traded, or the source has nothing on it' },
     { count: card.other_prices, text: 'from before this installation changed between real and generated prices' },
-    { count: card.world_gone, text: 'in a replay world that was deleted before the day came' },
+    { count: card.world_gone, text: 'in a replay that ended or was deleted before the day came' },
   ].filter((reason) => reason.count > 0)
   if (reasons.length === 0) return null
   return (

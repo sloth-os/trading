@@ -17,7 +17,7 @@ from app.db.models import Analysis, AnalysisOutcome
 from app.db.session import Database
 from app.marketdata.calendar import get_calendar
 from app.marketdata.types import BarData, date_to_epoch
-from app.sim.worlds import WorldCreate
+from app.sim.worlds import WorldCreate, WorldUpdate
 from tests.unit.sim.fakes import Harness, make_harness
 
 #: 10 am in New York, a Monday. The first price after it is the open of Tuesday, 3 December.
@@ -258,6 +258,39 @@ async def test_a_replay_measures_with_its_own_clock(h: Harness, outcomes: Outcom
     async with h.db.read_session() as session:
         gone = await session.get(Analysis, other)
     assert gone is not None and {item.status for item in await outcomes.followed(h.alice, gone)} == {"world_gone"}
+
+
+async def test_nothing_is_due_after_the_last_day_of_a_replay(h: Harness, outcomes: OutcomeService) -> None:
+    """The clock of a world that has ended stands still: what was to come then never comes."""
+    after(h, "AAA", [100.0 + index for index in range(20)])
+    after(h, "SPY", [100.0] * 20)
+    await h.market.add_instrument("GONE")
+    h.market.set_bars("GONE", date(2024, 11, 1), [100.0] * 20)  # not traded after the analysis
+    h.clock.set(datetime(2025, 6, 2, 15, 0, tzinfo=UTC))
+    world = await h.sim.worlds.create(h.alice, WorldCreate(start=date(2024, 12, 2), end=date(2024, 12, 11)))
+    h.sim.replay.after_step = outcomes.clock_moved
+    ident = await analysis(h, world_id=world.id, as_of=world.now)
+    silent = await analysis(h, "GONE", world_id=world.id, as_of=world.now)
+    async with h.db.read_session() as session:
+        row = await session.get(Analysis, ident)
+    assert row is not None
+
+    await h.sim.replay.step(h.alice, world.id, 6)
+    await outcomes.wait_idle()
+    assert [item.status for item in await outcomes.followed(h.alice, row)] == ["done", "open", "open"]
+    await h.sim.replay.step(h.alice, world.id, 1)
+    await outcomes.wait_idle()
+    assert (await h.sim.worlds.view(None, world.id)).finished
+    assert [item.status for item in await outcomes.followed(h.alice, row)] == ["done", "world_gone", "world_gone"]
+    assert {key: item.status for key, item in (await stored(h, silent)).items()} == {5: "no_price"}
+    service = ScorecardService(h.db, h.sim.worlds)
+    card = await service.scorecard(h.alice, sessions=21)
+    assert (card.analyses, card.open, card.world_gone, card.no_price) == (2, 0, 2, 0)
+    assert await outcomes.measure_due() == 0
+
+    await h.sim.worlds.update(h.alice, world.id, WorldUpdate(end=date(2025, 3, 20)))  # it goes on after all
+    assert [item.status for item in await outcomes.followed(h.alice, row)] == ["done", "open", "open"]
+    assert (await service.scorecard(h.alice, sessions=21)).open == 2
 
 
 async def test_the_scorecard_reads_only_the_own_analyses_and_filters_them(h: Harness, outcomes: OutcomeService) -> None:

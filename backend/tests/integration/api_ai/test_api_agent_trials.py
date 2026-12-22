@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import func, select
 
 from app.api.state import AppContext
-from app.db.models import AgentTrial
-from app.db.models.sim import World
+from app.db.models import Agent, AgentRun, AgentTrial
+from app.db.models.sim import Account, World
 from tests.conftest import API, ApiClient
 from tests.integration.api_ai.api_ai_support import create_provider
 
@@ -121,3 +123,95 @@ async def test_the_training_date_is_a_field_of_the_provider(user_client: ApiClie
         json={"name": "R", "account_id": account.json()["id"], "config": {"universe": {"symbols": ["SYN-TREND"]}}},
     )
     assert agent.json()["training"] == {"state": "generated", "until": None}  # the whole installation is generated
+
+
+#: What changes with the trial, its job, its model requests and the price sources it reads: that is no secret.
+_OF_THE_TRIAL = {
+    "/agent-trials",
+    "/jobs",
+    "/llm/usage",
+    "/admin/jobs",
+    "/admin/llm/usage",
+    "/admin/market/providers",
+    "/admin/stats",
+}
+
+
+async def test_nothing_of_a_running_repetition_can_be_seen(
+    user_client: ApiClient, admin_client: ApiClient, context: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every route of the API, for the owner and for an administrator, while the hidden world exists."""
+    agent = await new_agent(user_client)
+    paths: dict[str, Any] = (await user_client.get(f"{API}/openapi.json")).json()["paths"]
+    plain = [path for path, item in paths.items() if "get" in item and "{" not in path and "stream" not in path]
+    assert len(plain) > 25
+
+    async def answers() -> dict[tuple[str, str], str]:
+        clients = {"owner": user_client, "admin": admin_client}
+        return {
+            (who, path): re.sub(r'"[-0-9]{10}T[^"]+"', "", (await client.get(path)).text)
+            for who, client in clients.items()
+            for path in plain
+        }
+
+    before = await answers()
+    held, go_on, step = asyncio.Event(), asyncio.Event(), context.simulator.replay.step
+
+    async def slow_step(user_id: int | None, world_id: int, count: int = 1) -> Any:
+        async with context.db.read_session() as session:
+            decided = await session.scalar(select(func.count(AgentRun.id)))
+        if user_id is None and decided == 2:
+            held.set()
+            await go_on.wait()
+        return await step(user_id, world_id, count)
+
+    monkeypatch.setattr(context.simulator.replay, "step", slow_step)
+    started = await user_client.post(f"{API}/agents/{agent['id']}/trials", json={**ASKED, "repetitions": 2})
+    assert started.status_code == 202, started.text
+    await asyncio.wait_for(held.wait(), 30)
+    async with context.db.read_session() as session:
+        world = (await session.scalars(select(World).where(World.trial_id.is_not(None)))).one()
+        account = (await session.scalars(select(Account).where(Account.world_id == world.id))).one()
+        copy = (await session.scalars(select(Agent).where(Agent.account_id == account.id))).one()
+        run = await session.scalar(select(func.min(AgentRun.id)).where(AgentRun.agent_id == copy.id))
+    ids = {"world_id": world.id, "account_id": account.id, "agent_id": copy.id, "run_id": run, "order_id": 1}
+
+    during = await answers()
+    changed = {path for key in during if (path := key[1].removeprefix(API)) and during[key] != before[key]}
+    assert changed <= _OF_THE_TRIAL
+    stats = json.loads(during["admin", f"{API}/admin/stats"])
+    assert (stats["accounts"], stats["orders"]) == (1, 0)
+
+    async def outcome(client: ApiClient, method: str, path: str, known: dict[str, int], **query: Any) -> Any:
+        answer = await client.request(
+            method.upper(), path.format(**known), params=query, json=None if method == "get" else {}
+        )
+        return answer.status_code, answer.json().get("error", answer.text)
+
+    unknown = dict.fromkeys(ids, 10**6)
+    asked = 0
+    for client in (user_client, admin_client):
+        for path, item in paths.items():
+            for method in set(item) & {"get", "post", "put", "patch", "delete"} if "stream" not in path else ():
+                named = set(re.findall(r"{(\w+)}", path))
+                query = {field["name"] for field in item[method].get("parameters", ()) if field["in"] == "query"}
+                if not (named or query & set(ids)) or not named <= set(ids):
+                    continue
+                hidden = await outcome(client, method, path, ids, **{key: ids[key] for key in query & set(ids)})
+                nothing = await outcome(client, method, path, unknown, **dict.fromkeys(query & set(ids), 10**6))
+                assert hidden == nothing, (method, path)
+                assert hidden[0] >= 400 or not named, (method, path)
+                asked += 1
+    assert asked > 80
+    go_on.set()
+    trial = await finished(user_client, started.json()["id"])
+    assert trial["status"] == "done"
+
+
+async def test_plans_are_rate_limited(user_client: ApiClient, context: AppContext) -> None:
+    """A plan reads the price history of every symbol, as a report does."""
+    agent = await new_agent(user_client)
+    context.limits.define("write", capacity=1, period_seconds=60)
+    url = f"{API}/agents/{agent['id']}/trials/plan"
+    assert (await user_client.post(url, json=ASKED)).status_code == 200
+    assert (await user_client.post(url, json=ASKED)).status_code == 429
