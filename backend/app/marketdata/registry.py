@@ -27,7 +27,7 @@ from app.marketdata.synthetic import SyntheticProvider
 logger = logging.getLogger(__name__)
 
 #: Real sources in chain order; the synthetic generator always comes last.
-DEFAULT_PROVIDER_ORDER: Final = ("nasdaq", "coinbase", "treasury")
+DEFAULT_PROVIDER_ORDER: Final = ("nasdaq", "tencent", "coinbase", "treasury")
 SYNTHETIC_PROVIDER: Final = "synthetic"
 
 
@@ -84,7 +84,7 @@ def build_providers_with_report(
 def build_providers(
     settings: Settings, fetcher: Fetcher, *, clock: Callable[[], datetime] = utcnow
 ) -> list[MarketDataProvider]:
-    """Providers in the default order (nasdaq, coinbase, treasury, then synthetic), without those
+    """Providers in the default order (:data:`DEFAULT_PROVIDER_ORDER`, then synthetic), without those
     switched off by ``SQ_MARKET_PROVIDERS_DISABLED``, missing or not configured."""
     return build_providers_with_report(settings, fetcher, clock=clock)[0]
 

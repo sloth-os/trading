@@ -645,6 +645,7 @@ class NasdaqProvider(BaseProvider):
     bar_basis: ClassVar[str] = BASIS_SPLIT
     requires_key: ClassVar[bool] = False
     delayed: ClassVar[bool] = True
+    complete_split_history: ClassVar[bool] = False
 
     def __init__(self, fetcher: Fetcher, *, clock: Callable[[], datetime] = utcnow) -> None:
         self._fetcher = fetcher

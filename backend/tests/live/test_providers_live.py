@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
@@ -18,7 +18,7 @@ from app.core.clock import utcnow
 from app.core.config import Settings
 from app.marketdata.http import HttpFetcher
 from app.marketdata.pacing import GroupLimits, Pacer
-from app.marketdata.providers import coinbase, nasdaq, treasury
+from app.marketdata.providers import coinbase, nasdaq, tencent, treasury
 from app.marketdata.providers.base import BlockedError, RateLimitedError, UnavailableError
 from app.marketdata.types import CALENDAR_24X7, InstrumentRef
 
@@ -38,7 +38,7 @@ ETH = InstrumentRef(id=6, symbol="ETH-USD", asset_class="crypto", calendar=CALEN
 @pytest.fixture
 async def fetcher() -> AsyncIterator[HttpFetcher]:
     settings = Settings()
-    hosts = (*nasdaq.NasdaqProvider.host_groups, coinbase.GROUP, treasury.GROUP)
+    hosts = (*nasdaq.NasdaqProvider.host_groups, *tencent.TencentProvider.host_groups, coinbase.GROUP, treasury.GROUP)
     live = HttpFetcher(settings, Pacer(dict.fromkeys(hosts, _GENTLE), default_limits=_GENTLE))
     try:
         yield live
@@ -59,6 +59,25 @@ async def test_nasdaq_quotes_and_daily_bars(fetcher: HttpFetcher) -> None:
     assert all(quote.price > 0 and quote.source == "nasdaq" for quote in quotes.values())
     assert 3 <= len(bars) <= 11
     assert bool((bars.high >= bars.low).all()) and bool((bars.close > 0).all())
+
+
+async def test_tencent_quotes_bars_splits_and_search(fetcher: HttpFetcher) -> None:
+    provider = tencent.create(Settings(), fetcher)
+    today = utcnow().date()
+    try:
+        quotes = await provider.quotes([AAPL, MSFT, SPY])
+        bars = await provider.daily_bars(AAPL, today - timedelta(days=14), today)
+        splits = await provider.splits(AAPL, date(1980, 1, 1), today)
+        dividends = await provider.dividends(AAPL, date(2020, 7, 20), date(2020, 11, 30))
+        hits = await provider.search("apple")
+    except _UNREACHABLE as exc:
+        pytest.skip(f"Tencent is not reachable from this machine: {type(exc).__name__}: {exc}")
+    assert set(quotes) == {"AAPL", "MSFT", "SPY"}
+    assert all(quote.price > 0 and quote.source == "tencent" for quote in quotes.values())
+    assert 3 <= len(bars) <= 11
+    assert {(split.ex_date, split.value) for split in splits} >= {(date(2014, 6, 9), 7.0), (date(2020, 8, 31), 4.0)}
+    assert [(item.ex_date, item.value) for item in dividends] == [(date(2020, 8, 7), 0.82), (date(2020, 11, 6), 0.205)]
+    assert "AAPL" in {hit.symbol for hit in hits}
 
 
 async def test_coinbase_quotes_daily_bars_and_lookup(fetcher: HttpFetcher) -> None:

@@ -240,7 +240,8 @@ class QuoteData:
 @dataclass(frozen=True, slots=True)
 class ActionData:
     """A corporate action. ``kind`` is ``split`` (``value`` = new shares per old share) or ``dividend``
-    (``value`` = cash per share on the split-adjusted basis)."""
+    (``value`` = cash per share). Sources and the store hold dividends as paid on the ex-date; the facade
+    (:meth:`app.marketdata.api.MarketData.actions`) returns them on the split-adjusted basis of the bars."""
 
     symbol: str
     ex_date: date

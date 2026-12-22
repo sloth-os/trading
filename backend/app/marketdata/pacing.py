@@ -76,6 +76,7 @@ DEFAULT_GROUP_LIMITS: Final[Mapping[str, GroupLimits]] = {
     "stock.finance.sina.com.cn": GroupLimits(rate=1 / 3, burst=1, read_timeout=30.0),
     "qt.gtimg.cn": GroupLimits(rate=1 / 3, burst=2, read_timeout=5.0),
     "web.ifzq.gtimg.cn": GroupLimits(rate=1 / 3, burst=1, read_timeout=15.0),
+    "smartbox.gtimg.cn": GroupLimits(rate=1 / 3, burst=2, read_timeout=5.0),
     "www.sec.gov": GroupLimits(rate=2.0, burst=5, concurrency=2, read_timeout=20.0),
     "data.sec.gov": GroupLimits(rate=2.0, burst=5, concurrency=2, read_timeout=20.0),
     "fred.stlouisfed.org": GroupLimits(rate=1 / 2, burst=2, read_timeout=20.0),

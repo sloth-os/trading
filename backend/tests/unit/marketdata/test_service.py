@@ -829,7 +829,7 @@ async def test_stop_writes_what_an_interrupted_background_flush_had_not(
 async def test_registry_builds_the_default_chain(
     db: Database, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    disabled = Settings(_env_file=None, market_providers_disabled="nasdaq,coinbase,treasury,synthetic")
+    disabled = Settings(_env_file=None, market_providers_disabled="nasdaq,tencent,coinbase,treasury,synthetic")
     fetcher = registry.HttpFetcher(disabled)
     assert registry.build_providers(disabled, fetcher) == []
 

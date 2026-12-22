@@ -136,6 +136,9 @@ class MarketDataProvider(Protocol):
     requires_key: ClassVar[bool]
     #: True when quotes are delayed by the source (about 15 minutes for most free sources).
     delayed: ClassVar[bool]
+    #: True when :meth:`splits` knows the whole history of an instrument; False for a calendar of recent
+    #: and announced splits. As-traded bars and old dividends need a complete history to be converted.
+    complete_split_history: ClassVar[bool]
 
     def provider_symbol(self, instrument: InstrumentRef) -> str | None:
         """The source's symbol for the instrument, or ``None`` when it cannot serve it."""
@@ -169,7 +172,9 @@ class MarketDataProvider(Protocol):
 
     async def splits(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]: ...
 
-    async def dividends(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]: ...
+    async def dividends(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:
+        """Cash dividends per share **as paid** on the ex-date; the service restates them for later splits."""
+        ...
 
     async def profile(self, instrument: InstrumentRef) -> dict[str, Any]: ...
 
@@ -193,6 +198,7 @@ class BaseProvider:
     bar_basis: ClassVar[str] = BASIS_SPLIT
     requires_key: ClassVar[bool] = False
     delayed: ClassVar[bool] = True
+    complete_split_history: ClassVar[bool] = True
 
     def _unsupported(self, what: str) -> NotSupportedError:
         return NotSupportedError(f"{self.name} does not provide {what}", provider=self.name)

@@ -109,6 +109,11 @@ class MarketData(Protocol):
 
     async def status(self) -> list[ProviderStatus]: ...
 
+    def reset_provider(self, name: str) -> None:
+        """An operator's override: closes the circuits of the source's hosts, so that it is asked again at
+        once. Nothing to do for a disabled source; raises ``NotFound(code="unknown_provider")``."""
+        ...
+
     # ------------------------------------------------------------------ calendars
 
     def calendar(self, name: str = "XNYS") -> TradingCalendar: ...
@@ -205,7 +210,8 @@ class MarketData(Protocol):
         end: date | None = None,
         kinds: Sequence[str] = ("split", "dividend"),
     ) -> list[ActionData]:
-        """Corporate actions with ex-date in ``[start, end]``, ascending."""
+        """Corporate actions with ex-date in ``[start, end]``, ascending. Dividends are restated for later
+        splits, so that amount x split-adjusted position is the cash that was paid."""
         ...
 
     async def news(
