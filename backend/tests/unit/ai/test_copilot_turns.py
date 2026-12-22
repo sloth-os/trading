@@ -15,8 +15,8 @@ from app.core.errors import AppError, Conflict, NotFound
 from app.core.events import Event
 from app.db.models import ChatThread, TradeProposal
 from app.db.session import Database
-from app.llm.demo import ScriptStep
-from app.llm.types import LLMError, StopReason
+from app.llm.demo import ScriptedClient, ScriptStep
+from app.llm.types import LLMError, LLMRequest, LLMResult, StopReason, StreamEvent
 from tests.unit.ai.agents_support import Env, assert_well_formed, make_env, names, order_args
 from tests.unit.sim.fakes import received
 
@@ -190,6 +190,44 @@ async def test_history_is_well_formed_after_a_tool_error_and_a_provider_error(en
     events = await _say(env, thread_id, "Once more.", "Back again.")
     assert events[-1].data["stop_reason"] == "end_turn"
     assert_well_formed(env.factory.requests[-1].messages)
+
+
+@pytest.mark.parametrize("ending", ["error", "canceled"])
+async def test_text_of_an_answer_that_broke_off_is_kept(env: Env, monkeypatch: pytest.MonkeyPatch, ending: str) -> None:
+    broken = ScriptedClient([])
+
+    async def break_off(request: LLMRequest, *, on_event: Any = None) -> LLMResult:
+        for piece in ("AAA closed ", "at 157"):
+            on_event(StreamEvent(type="text", text=piece))
+        if ending == "canceled":
+            await asyncio.sleep(30)
+        raise LLMError("protocol", "the connection broke")
+
+    monkeypatch.setattr(broken, "complete", break_off)
+    thread_id, _account_id = await _thread(env)
+    with monkeypatch.context() as patched:
+        patched.setattr(env.factory, "client_for", lambda endpoint, **_options: broken)
+        turn = await env.chat.begin_turn(env.h.alice, thread_id, "Quote AAA.")
+        events: list[Event] = []
+        task = asyncio.create_task(turn.run(events.append))
+        for _ in range(400):
+            await asyncio.sleep(0.01)
+            if names(events).count("text.delta") == 2:
+                break
+        if ending == "canceled":
+            task.cancel()
+        await asyncio.wait([task])
+    detail = await env.chat.get_thread(env.h.alice, thread_id)
+    closing = detail.messages[-1]
+    assert (closing.role, closing.stop_reason) == ("assistant", ending)
+    assert closing.parts == [{"type": "text", "text": "AAA closed at 157"}]
+    assert ("the connection broke" in closing.error) is (ending == "error")
+
+    # The model sees its broken answer in the next turn.
+    await _say(env, thread_id, "Again.", "AAA is at 157.25.")
+    replayed = env.factory.requests[-1].messages
+    assert_well_formed(replayed)
+    assert replayed[1].text == "AAA closed at 157"
 
 
 async def test_a_refusal_and_a_cut_off_answer_are_states_not_errors(env: Env) -> None:

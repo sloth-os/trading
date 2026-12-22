@@ -546,6 +546,9 @@ class ChatTurn:
         self.call = call
         self._text = text
         self._snapshot: LoopResult | None = None
+        #: Text of the model request in progress; empty once that request ended (its message is then part
+        #: of the loop's result). What is left here at the end of the turn was cut off.
+        self._unfinished = ""
         self._user_row_stored = False
         self._closing: asyncio.Future[int | None] | None = None
 
@@ -596,7 +599,8 @@ class ChatTurn:
             return [row.id for row in stored]
 
     def _result_rows(self, result: LoopResult | None, end_reason: str, error: str = "") -> list[dict[str, Any]]:
-        """The rows of a finished (or interrupted) turn, closed by an assistant row in every case."""
+        """The rows of a finished (or interrupted) turn, closed by an assistant row in every case. An
+        answer that broke off keeps the text the user already saw."""
         messages = list(result.messages) if result is not None else []
         usage = (result.usage if result is not None else Usage()).to_dict()
         rows: list[dict[str, Any]] = []
@@ -617,7 +621,7 @@ class ChatTurn:
             rows.append(
                 {
                     "role": "assistant",
-                    "parts": [_text_part(notice or _CLOSING_NOTICES["error"])],
+                    "parts": [_text_part(self._unfinished.strip() or notice or _CLOSING_NOTICES["error"])],
                     "stop_reason": end_reason,
                     "usage": usage,
                     "error": error,
@@ -755,7 +759,10 @@ class ChatTurn:
 
         def on_event(event: StreamEvent) -> None:
             if event.type == "text" and event.text:
+                self._unfinished += event.text
                 emit(Event("text.delta", {"text": event.text}))
+            elif event.type == "stop":
+                self._unfinished = ""
             elif event.type == "tool_end":
                 emit(Event("tool.start", {"call_id": event.id, "name": event.name, "arguments": event.args or {}}))
 
