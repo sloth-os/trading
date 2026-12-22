@@ -32,7 +32,7 @@ they return (untrusted), and models themselves (their output is untrusted input)
 | CSRF | every cookie-authenticated unsafe request needs the per-session `X-CSRF-Token` header **and** passes an `Origin` check against the configured public origin; bearer-authenticated requests are exempt because browsers never attach them automatically |
 | API tokens | `sqt_…` secrets shown once, stored hashed, scoped (`read`, `trade`, `quant`, `ai`), revocable; they can never reach credential, session, token, LLM-key or admin routes |
 | Registration | `open`, `invite` or `closed`; invite codes are single-use and expire |
-| Administrator bootstrap | from environment variables at first start; there is no default password |
+| Administrator bootstrap | from environment variables at start-up (`SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD`); there is no default password. If the name already belongs to an ordinary user, that account is promoted only when the configured password is its own; otherwise the server refuses to start. Outside production the first registered user becomes the administrator, so that a local trial needs no configuration; in production registering never grants the role |
 
 ## 3. Authorization and tenant isolation
 

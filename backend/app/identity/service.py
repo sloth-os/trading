@@ -125,10 +125,12 @@ class IdentityService:
     async def register(self, data: RegisterRequest, *, ip: str = "", user_agent: str = "") -> SessionGrant:
         """Create a user according to the registration mode and sign them in.
 
-        The first user of an installation becomes its administrator. When a bootstrap administrator is
-        configured that account exists before anybody can register, so every registration is an ordinary user.
+        Outside production the first user of an installation becomes its administrator, so that a local
+        trial needs no configuration. In production nobody gains the role by registering (whoever reaches a
+        new server first would own it): administrators come from :meth:`ensure_bootstrap_admin`.
         """
-        mode = self._settings().registration_mode
+        settings = self._settings()
+        mode = settings.registration_mode
         if mode == "closed":
             raise Forbidden("Registration is closed on this server.", code="registration_closed")
         if mode == "invite" and not data.invite_code:
@@ -140,7 +142,7 @@ class IdentityService:
                 await self._ensure_unique(session, data.username, data.email)
                 if mode == "invite":
                     await self._consume_invite(session, data.invite_code or "")
-                is_first_user = await session.scalar(select(User.id).limit(1)) is None
+                is_first_user = settings.env != "prod" and await session.scalar(select(User.id).limit(1)) is None
                 user = User(
                     username=data.username,
                     email=data.email,
@@ -552,23 +554,30 @@ class IdentityService:
     async def ensure_bootstrap_admin(self) -> User | None:
         """Create the administrator named in the settings, or promote the existing user of that name.
 
-        An existing user's password is never changed. Returns ``None`` when no administrator is configured.
+        Somebody else may have registered the name first, so an ordinary user is promoted only when the
+        configured password is that account's password. An existing user's password is never changed.
+        Returns ``None`` when no administrator is configured.
         """
         settings = self._settings()
         username = normalize_username(settings.admin_username)
         if not username:
             return None
+        password = settings.admin_password.get_secret_value() if settings.admin_password is not None else ""
         async with self._db.read_session() as session:
             existing = await session.scalar(select(User).where(User.username == username))
         if existing is not None:
             if existing.role != "admin":
+                if not (await self._verify(existing.password_hash, password))[0]:
+                    raise ValueError(
+                        f"SQ_ADMIN_USERNAME={username} belongs to an ordinary user and SQ_ADMIN_PASSWORD is not that "
+                        "account's password: set the matching password to promote it, or choose another user name"
+                    )
                 async with self._db.write_session() as session:
                     row = await self._require_user(session, existing.id)
                     row.role = "admin"
                     self._audit(session, "admin.bootstrap", row.id, meta={"promoted": True})
                     return row
             return existing
-        password = settings.admin_password.get_secret_value() if settings.admin_password is not None else ""
         if not password:
             raise ValueError("SQ_ADMIN_USERNAME is set but SQ_ADMIN_PASSWORD is empty: there is no default password")
         if len(password) < settings.password_min_length:

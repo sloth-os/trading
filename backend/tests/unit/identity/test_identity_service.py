@@ -70,6 +70,14 @@ async def test_first_registered_user_becomes_the_administrator(db: Database, ide
     assert [(entry.user_id, entry.meta) for entry in promoted] == [(first.user.id, {"first_user": True})]
 
 
+async def test_in_production_registering_never_makes_an_administrator(
+    settings: Settings, db: Database, bus: EventBus
+) -> None:
+    identity = IdentityService(db, lambda: settings.model_copy(update={"env": "prod"}), bus)
+
+    assert (await identity.register(_signup("first-visitor"))).user.role == "user"
+
+
 async def test_registration_after_the_bootstrap_administrator_is_an_ordinary_user(
     settings: Settings, db: Database, bus: EventBus
 ) -> None:
@@ -269,8 +277,14 @@ async def test_bootstrap_admin_is_created_once_and_existing_users_are_promoted(
     assert again is not None and again.id == created.id
     await configured.login("boss", "first-long-password")
 
+    # Anybody may have registered the configured name first: promotion needs that account's own password.
     plain = await configured.create_user("carol", PASSWORD)
-    promoted = await service(admin_username="carol", admin_password=None).ensure_bootstrap_admin()
+    for not_the_password in (None, SecretStr("somebody-elses-password")):
+        with pytest.raises(ValueError, match="belongs to an ordinary user"):
+            await service(admin_username="carol", admin_password=not_the_password).ensure_bootstrap_admin()
+    async with db.read_session() as session:
+        assert await session.scalar(select(User.role).where(User.id == plain.id)) == "user"
+    promoted = await service(admin_username="carol", admin_password=SecretStr(PASSWORD)).ensure_bootstrap_admin()
     assert promoted is not None and promoted.id == plain.id and promoted.role == "admin"
 
 
