@@ -9,6 +9,7 @@ import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, 
 
 import { periodOf } from '../backtests/BacktestsPage'
 import { RunProgress, RunStatusBadge } from '../backtests/RunStatus'
+import { TriesCard } from '../backtests/TriesCard'
 import { isActive } from '../backtests/types'
 import { useJobMessage, useOptimization, useOptimizationMutations } from './api'
 import { CandidatesTable } from './CandidatesTable'
@@ -133,6 +134,7 @@ function Result({ optimization, onApply }: { optimization: OptimizationDetail; o
         summary={{ ...summary, walk_forward: summary.walk_forward }}
         report={optimization.walk_forward}
         benchmark={benchmark}
+        tries={optimization.tries}
         onApplyBest={best && trials[0] ? () => onApply({ rank: 0, trial: trials[0] as Trial }) : undefined}
       >
         <SurfaceSection summary={summary} />
@@ -164,12 +166,13 @@ function Result({ optimization, onApply }: { optimization: OptimizationDetail; o
             { label: 'Out of sample', value: summary.out_of_sample ? `${summary.out_of_sample[0]} to ${summary.out_of_sample[1]}` : 'Nothing held out' },
             {
               label: 'Deflated Sharpe',
-              hint: 'Probability the best result beats luck after correcting for the number of trials.',
+              hint: 'Probability the best result beats luck after correcting for all tries of the strategy so far.',
               value: typeof summary.deflated_sharpe === 'number' ? formatPercent(summary.deflated_sharpe, { decimals: 1 }) : '—',
             },
           ]}
         />
       </Card>
+      <TriesCard tries={optimization.tries} kind="search" />
       {warnings.length > 0 ? (
         <Callout tone="warning" title={warnings.length === 1 ? 'Overfitting check: one warning' : `Overfitting check: ${warnings.length} warnings`}>
           <ul className="mt-1 list-disc space-y-1 pl-4" aria-label="Optimization warnings">

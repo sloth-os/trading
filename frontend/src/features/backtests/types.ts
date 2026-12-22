@@ -4,6 +4,8 @@ import type { components } from '@/lib/api/schema'
 type Schemas = components['schemas']
 
 export type Backtest = Schemas['BacktestOut']
+/** The page of one backtest also gets the tries so far; the answer to a new run does not have them yet. */
+export type BacktestDetail = Backtest & { tries?: Schemas['TriesOut'] | null }
 export type Artifacts = Schemas['ArtifactsOut']
 export type BacktestConfig = Schemas['BacktestConfig']
 export type RunStatus = Backtest['status']

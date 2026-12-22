@@ -6,7 +6,7 @@ import { useEventStream } from '@/lib/hooks'
 import { createKeys } from '@/lib/query'
 
 import type { Paged } from '../strategies/types'
-import { isActive, type Artifacts, type Backtest, type BacktestConfig, type RunStatus } from './types'
+import { isActive, type Artifacts, type Backtest, type BacktestDetail, type BacktestConfig, type RunStatus } from './types'
 
 export const backtestKeys = createKeys('backtests')
 
@@ -55,7 +55,7 @@ export function useBacktest(backtestId: number | null) {
   useJobProgress<Backtest>('backtest', backtestKeys.detail, backtestKeys.lists())
   return useQuery({
     queryKey: backtestKeys.detail(backtestId ?? 0),
-    queryFn: (): Promise<Backtest> => unwrap(api.GET('/api/v1/backtests/{backtest_id}', { params: { path: { backtest_id: backtestId as number } } })),
+    queryFn: (): Promise<BacktestDetail> => unwrap(api.GET('/api/v1/backtests/{backtest_id}', { params: { path: { backtest_id: backtestId as number } } })),
     enabled: backtestId !== null,
     refetchInterval: (query) => (query.state.data && isActive(query.state.data.status) ? 3000 : false),
   })

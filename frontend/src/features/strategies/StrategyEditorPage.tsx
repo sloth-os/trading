@@ -8,6 +8,7 @@ import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
+import { formatNumber } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, RefreshFailed, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
 
@@ -325,6 +326,7 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
               {isNew ? <Badge>Not saved yet</Badge> : <Badge>Version {base.version}</Badge>}
               {strategy?.visibility === 'public' ? <Badge tone="info">Public</Badge> : null}
               {strategy?.archived ? <Badge tone="warning">Archived</Badge> : null}
+              {strategy && strategy.tries > 0 ? <span title="Stored backtests of all versions and every parameter set of its searches, deleted reports included">{strategy.tries === 1 ? 'Tried once' : `Tried ${formatNumber(strategy.tries, { decimals: 0 })} times`}</span> : null}
               {dirty ? (
                 <Badge tone="warning" icon>
                   Unsaved changes

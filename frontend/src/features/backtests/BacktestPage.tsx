@@ -11,7 +11,8 @@ import { periodOf } from './BacktestsPage'
 import { hasMetrics } from './metrics'
 import { ContributionSection, DrawdownSection, EquitySection, MetricTiles, MonthlySection, TradesSection, WarningsSection } from './ResultSections'
 import { RunProgress, RunStatusBadge } from './RunStatus'
-import { isActive, type Backtest, type BacktestTrade, type EquityColumns, type Metrics, type MonthlyRow, type SymbolResult, type SymbolSeries } from './types'
+import { TriesCard } from './TriesCard'
+import { isActive, type Backtest, type BacktestDetail, type BacktestTrade, type EquityColumns, type Metrics, type MonthlyRow, type SymbolResult, type SymbolSeries } from './types'
 
 const text = (value: unknown, fallback = '—'): string => (typeof value === 'string' && value !== '' ? value : typeof value === 'number' ? String(value) : fallback)
 
@@ -42,7 +43,7 @@ function ConditionsCard({ backtest }: { backtest: Backtest }) {
   )
 }
 
-function Result({ backtest }: { backtest: Backtest }) {
+function Result({ backtest }: { backtest: BacktestDetail }) {
   const summary = useArtifacts(backtest.id, ['equity', 'monthly_returns', 'per_symbol', 'warnings'])
   const detail = useArtifacts(backtest.id, ['trades', 'series'])
   const metrics = backtest.metrics as Metrics
@@ -52,6 +53,7 @@ function Result({ backtest }: { backtest: Backtest }) {
   return (
     <div className="flex flex-col gap-4">
       {hasMetrics(metrics) ? <MetricTiles metrics={metrics} /> : null}
+      <TriesCard tries={backtest.tries} kind="backtest" />
       {summary.data || summary.error ? <WarningsSection warnings={summary.data?.warnings} /> : null}
       <EquitySection equity={summary.data?.equity as EquityColumns | null | undefined} benchmark={benchmark} loading={summary.isPending} error={summary.error} onRetry={retrySummary} />
       <DrawdownSection equity={summary.data?.equity as EquityColumns | null | undefined} loading={summary.isPending} error={summary.error} onRetry={retrySummary} />

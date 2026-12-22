@@ -7,6 +7,7 @@ import { Badge, Button, Callout, Card, Change, DataTable, NotGiven, StatTile, ty
 
 import { DrawdownSection } from '../backtests/ResultSections'
 import { equitySeries } from '../backtests/result'
+import { TriesCard, type Tries } from '../backtests/TriesCard'
 import { paramsLabel } from './search'
 import { isPercentObjective, objectiveLabel, type OptimizationSummary, type WalkForwardFigures, type WalkForwardReport, type WalkForwardWindow } from './types'
 import { movementOf, parameterSteps, verdictOf } from './walkForward'
@@ -140,13 +141,14 @@ export interface WalkForwardResultProps {
   summary: OptimizationSummary & { walk_forward: WalkForwardFigures }
   report: WalkForwardReport
   benchmark: string | null
+  tries?: Tries | null
   /** Apply the parameters of the last window; absent when it found none. */
   onApplyBest?: () => void
   /** The search of the last window in detail. */
   children?: ReactNode
 }
 
-export function WalkForwardResult({ summary, report, benchmark, onApplyBest, children }: WalkForwardResultProps) {
+export function WalkForwardResult({ summary, report, benchmark, tries, onApplyBest, children }: WalkForwardResultProps) {
   const figures = summary.walk_forward
   const verdict = verdictOf(figures)
   const warnings = summary.warnings ?? []
@@ -157,6 +159,7 @@ export function WalkForwardResult({ summary, report, benchmark, onApplyBest, chi
         {verdict.text}
       </Callout>
       <Tiles figures={figures} />
+      <TriesCard tries={tries} kind="walk_forward" />
       {warnings.length > 0 ? (
         <Callout tone="warning" title={warnings.length === 1 ? 'One remark on the reliability of this result' : `${warnings.length} remarks on the reliability of this result`}>
           <ul className="mt-1 list-disc space-y-1 pl-4" aria-label="Optimization warnings">
