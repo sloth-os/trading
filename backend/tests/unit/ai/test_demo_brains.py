@@ -152,6 +152,7 @@ def test_the_analyst_brain_reads_the_data_pack(
     signal = AnalysisSignal.model_validate(reply.data)
     assert signal.rating == rating and signal.plan is not None and signal.plan.action == action
     assert DEMO_LABEL in signal.thesis and DEMO_LABEL in signal.report_markdown
+    assert "(as of Jun 3, 2024, 20:00 UTC)" in signal.report_markdown
     assert signal.key_levels.support == [95.0, 88.0, 70.0] and signal.key_levels.resistance == [110.0]
     # The platform's own range checks accept the levels and the plan as they are.
     assert review_signal(signal, 100.0) == signal
@@ -255,6 +256,7 @@ def test_the_agent_brain_follows_momentum_inside_the_limits_and_reports() -> Non
     idle = _agent(_snapshot(universe=falling, account={"cash": "8000.00", "positions": [], "open_orders": []}))
     report = _calls(idle, AGENT_TOOLS)
     assert set(report) == {"write_journal", "finish_run"} and DEMO_LABEL in report["finish_run"]["summary"]
+    assert report["write_journal"]["note"].startswith("Jun 3, 2024, 20:00 UTC: 0 of 3 universe symbols")
     assert report["finish_run"]["market_view"] == "0 of 3 universe symbols have positive momentum."
 
     # After the trade round it reports what the platform answered, refusals included.

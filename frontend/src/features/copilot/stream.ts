@@ -3,6 +3,8 @@
  * live turn, a stored history and a test. Text from the model is kept as text (rendered as safe Markdown
  * elsewhere); tool arguments and results are data.
  */
+import { counted } from '@/lib/format'
+
 import type { ChatMessage, Proposal } from './api'
 
 export type ToolStatus = 'running' | 'ok' | 'error' | 'canceled'
@@ -169,8 +171,8 @@ export function stopNotice(stopReason: string | null): string | null {
 const RESULT_META = new Set(['as_of', 'world_id', 'source'])
 
 function brief(value: unknown): string {
-  if (Array.isArray(value)) return `${value.length} ${value.length === 1 ? 'item' : 'items'}`
-  if (typeof value === 'object' && value !== null) return `${Object.keys(value).length} fields`
+  if (Array.isArray(value)) return counted(value.length, 'item')
+  if (typeof value === 'object' && value !== null) return counted(Object.keys(value).length, 'field')
   return String(value)
 }
 

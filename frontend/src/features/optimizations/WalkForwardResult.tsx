@@ -2,7 +2,7 @@
 import { Fragment, useMemo, type ReactNode } from 'react'
 
 import { TimeSeriesChart } from '@/charts'
-import { formatDecimal, formatNumber, formatPercent, shortHistoryReason } from '@/lib/format'
+import { counted, formatDecimal, formatNumber, formatPercent, shortHistoryReason } from '@/lib/format'
 import { Badge, Button, Callout, Card, Change, DataTable, NotGiven, StatTile, type Column } from '@/ui'
 
 import { DrawdownSection } from '../backtests/ResultSections'
@@ -105,7 +105,7 @@ export function WindowsTable({ windows, objective }: { windows: readonly WalkFor
         <span className="text-xs">
           <Period start={window.test_start} end={window.test_end} />
           {window.partial ? (
-            <Badge className="ml-2" title={`The data ends here: only ${window.test_bars} sessions.`}>
+            <Badge className="ml-2" title={`The data ends here: only ${counted(window.test_bars, 'session')}.`}>
               Shorter
             </Badge>
           ) : null}

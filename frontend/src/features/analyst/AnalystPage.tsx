@@ -11,6 +11,7 @@ import { Button, Callout, Card, DataTable, EmptyState, Field, PageHeader, RadioG
 
 import { AiPage } from '../copilot/AiNav'
 import { ProviderPicker, type ProviderChoice } from '../providers/ProviderPicker'
+import { useWorldNames } from '../simulator/WorldName'
 import { HORIZONS, horizonLabel, useAnalyses, useAnalysisMutations, type Analysis, type Horizon } from './api'
 import { parseSignal } from './signal'
 import { RatingBadge } from './SignalCard'
@@ -28,6 +29,7 @@ export function AnalystPage() {
   const [symbolError, setSymbolError] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const whenGone = useWhenGone()
+  const worlds = useWorldNames()
   const pager = useCursorPagination(25)
   const analyses = useAnalyses({ cursor: pager.cursor, limit: pager.limit })
   const { create, remove } = useAnalysisMutations()
@@ -88,7 +90,8 @@ export function AnalystPage() {
     },
     { id: 'status', header: 'Status', cell: (row) => <AnalysisStatusBadge status={row.status} /> },
     { id: 'model', header: 'Model', hideBelow: 'lg', cell: (row) => <span className="font-mono text-xs">{row.model || 'Default'}</span> },
-    { id: 'as_of', header: 'Data as of', hideBelow: 'lg', nowrap: true, times: true, cell: (row) => <Time value={row.as_of} world={selection.isReplay} /> },
+    { id: 'as_of', header: 'Data as of', hideBelow: 'lg', nowrap: true, times: true, cell: (row) => <Time value={row.as_of} world={worlds.isReplay(row.world_id)} /> },
+    { id: 'world', header: 'World', hideBelow: 'lg', cell: (row) => worlds.name(row.world_id) },
     { id: 'created', header: 'Requested', nowrap: true, cell: (row) => <Time value={row.created_at} format="relative" /> },
   ]
 

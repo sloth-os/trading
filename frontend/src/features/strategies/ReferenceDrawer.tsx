@@ -61,7 +61,7 @@ export function ReferenceDrawer({ open, onOpenChange }: { open: boolean; onOpenC
                     <p className="text-sm text-muted">{fn.description}</p>
                     <p className="mt-1 text-xs text-subtle">
                       Returns {fn.returns}
-                      {fn.warmup ? ` · warm-up ${fn.warmup} bars` : ''}
+                      {fn.warmup ? ` · warm-up ${fn.warmup} ${fn.warmup === '1' ? 'bar' : 'bars'}` : ''}
                     </p>
                   </li>
                 ))}

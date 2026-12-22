@@ -22,6 +22,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any, Final
 
 from app.ai.copilot import SUMMARY_FEATURE
@@ -168,12 +169,21 @@ def _describe(part: ToolResultPart) -> str:
     return "; ".join(shown)[:600] or "no data"
 
 
+def _moment(value: Any) -> str:
+    """An ISO timestamp the way the web client writes times: "Mar 1, 2024, 21:00 UTC"."""
+    try:
+        moment = datetime.fromisoformat(str(value)).astimezone(UTC)
+    except ValueError:
+        return "an unknown time"
+    return f"{moment:%b} {moment.day}, {moment:%Y, %H:%M} UTC"
+
+
 def _rows(items: list[Any]) -> str:
     """A short rendering of a list result: quote-like rows are spelled out, others counted."""
     rows = [item for item in items if isinstance(item, dict) and "symbol" in item and "price" in item]
     if rows and len(rows) == len(items):
         return ", ".join(f"{row['symbol']} {row['price']}" for row in rows[:8])
-    return f"{len(items)} rows"
+    return "1 row" if len(items) == 1 else f"{len(items)} rows"
 
 
 # --------------------------------------------------------------------------------------------------
@@ -526,7 +536,7 @@ def analysis_brain(request: LLMRequest) -> DemoReply | None:
             "analysis and not investment advice.",
             "",
             "### What the data says",
-            f"- Last price: {last if last is not None else 'n/a'} (as of {pack.get('as_of', 'n/a')})",
+            f"- Last price: {last if last is not None else 'n/a'} (as of {_moment(pack.get('as_of'))})",
             f"- Returns: 1m {_percent(_number(returns.get('1m')))}, 3m {_percent(quarter)}, "
             f"1y {_percent(_number(returns.get('1y')))}",
             f"- Trend: {trend or 'unknown'}; momentum: {flags.get('momentum') or 'unknown'}; "
@@ -798,7 +808,7 @@ def agent_brain(request: LLMRequest) -> DemoReply | None:
     rising = sum(1 for row in universe if (_momentum(row) or 0.0) > 0)
     view = f"{rising} of {len(universe)} universe symbols have positive momentum."
     closing = _calls(
-        _call(request, "write_journal", note=f"{snapshot.get('as_of', '')}: {view} {summary}"[:900])
+        _call(request, "write_journal", note=f"{_moment(snapshot.get('as_of'))}: {view} {summary}"[:900])
         if "write_journal" not in called
         else None,
         _call(

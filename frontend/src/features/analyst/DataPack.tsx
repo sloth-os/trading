@@ -3,7 +3,9 @@
  * platform data; text marked untrusted came from outside (names, descriptions, headlines) and is shown as
  * plain text, never as markup.
  */
-import { CodeBlock, Table, TBody, Td, Th, THead, Tr } from '@/ui'
+import { createContext, useContext } from 'react'
+
+import { CodeBlock, Table, TBody, Td, Th, THead, Time, Tr } from '@/ui'
 
 type Json = unknown
 
@@ -31,6 +33,16 @@ export function scalarText(value: Json): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+
+/** The pack belongs to a replay world, whose times are simulated. */
+const SimulatedContext = createContext(false)
+
+function Scalar({ value }: { value: Json }) {
+  const simulated = useContext(SimulatedContext)
+  return typeof value === 'string' && INSTANT.test(value) ? <Time value={value} world={simulated} /> : scalarText(value)
+}
+
 /** Flatten nested objects of scalars into dotted rows: `returns.1w`. */
 export function flattenRows(value: Record<string, Json>, prefix = ''): { key: string; value: Json }[] {
   const rows: { key: string; value: Json }[] = []
@@ -51,7 +63,7 @@ function Rows({ value }: { value: Record<string, Json> }) {
         <div key={row.key} className="flex min-w-0 justify-between gap-3 border-b border-line py-1">
           <dt className="text-muted">{row.key}</dt>
           <dd className="min-w-0 text-right break-words tabular-nums">
-            {scalarText(row.value)}
+            <Scalar value={row.value} />
             {isUntrusted(row.value) ? <span className="ml-1 text-xs text-muted">(external text)</span> : null}
           </dd>
         </div>
@@ -80,7 +92,7 @@ function Grid({ caption, columns, rows }: { caption: string; columns: string[]; 
             <Tr key={rowIndex}>
               {columns.map((column, index) => (
                 <Td key={column} align={index === 0 ? 'left' : 'right'} className="tabular-nums">
-                  {scalarText(row[index])}
+                  <Scalar value={row[index]} />
                 </Td>
               ))}
             </Tr>
@@ -112,7 +124,7 @@ function Section({ name, value }: { name: string; value: Json }) {
           {value.map((item, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- items of a fixed snapshot
             <li key={index} className="break-words">
-              {scalarText(item)}
+              <Scalar value={item} />
             </li>
           ))}
         </ul>
@@ -130,7 +142,7 @@ function Section({ name, value }: { name: string; value: Json }) {
           ))}
         </div>
       )
-  } else body = <p className="text-sm break-words">{scalarText(value)}</p>
+  } else body = <p className="text-sm break-words"><Scalar value={value} /></p>
   return (
     <section className="flex min-w-0 flex-col gap-1.5">
       <h4 className="text-sm font-semibold">{humanize(name)}</h4>
@@ -139,14 +151,16 @@ function Section({ name, value }: { name: string; value: Json }) {
   )
 }
 
-export function DataPack({ pack }: { pack: Record<string, unknown> }) {
+export function DataPack({ pack, simulated }: { pack: Record<string, unknown>; simulated: boolean }) {
   const entries = Object.entries(pack)
   if (entries.length === 0) return <p className="text-sm text-muted">The data pack is stored when the analysis starts running.</p>
   return (
     <div className="flex flex-col gap-5">
-      {entries.map(([key, value]) => (
-        <Section key={key} name={key} value={value} />
-      ))}
+      <SimulatedContext value={simulated}>
+        {entries.map(([key, value]) => (
+          <Section key={key} name={key} value={value} />
+        ))}
+      </SimulatedContext>
       <details className="rounded-md border border-line px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium">Raw data pack (JSON)</summary>
         <div className="mt-2">

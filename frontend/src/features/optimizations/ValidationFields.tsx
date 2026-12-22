@@ -1,5 +1,5 @@
 /** How the search is checked on unseen data: one held-out period, or a walk-forward analysis with its windows. */
-import { formatNumber } from '@/lib/format'
+import { counted, formatNumber } from '@/lib/format'
 import { Callout, Card, ErrorState, Field, NumberInput, RadioGroup, Select } from '@/ui'
 
 import type { SearchErrors, SearchState } from './search'
@@ -27,11 +27,8 @@ export function PlanSummary({ plan, counting, error }: PlanState) {
   }
   return (
     <p className={counting ? 'text-sm text-muted' : 'text-sm text-fg'}>
-      <strong>
-        {count(plan.windows)} {plan.windows === 1 ? 'window' : 'windows'}
-      </strong>{' '}
-      in {count(plan.sessions)} sessions, {count(plan.trials_per_window)} parameter sets each: <strong>{count(plan.runs)} backtests</strong> of at most {count(plan.max_runs)}.
-      {plan.unused_sessions > 0 ? ` The last ${count(plan.unused_sessions)} sessions are too few for another test part and stay unused.` : ''}
+      <strong>{counted(plan.windows, 'window')}</strong> in {counted(plan.sessions, 'session')}, {counted(plan.trials_per_window, 'parameter set')} each: <strong>{counted(plan.runs, 'backtest')}</strong> of at most {count(plan.max_runs)}.
+      {plan.unused_sessions > 0 ? ` ${plan.unused_sessions === 1 ? 'The last session is' : `The last ${counted(plan.unused_sessions, 'session')} are`} too few for another test part and stay unused.` : ''}
       {plan.windows < 5 ? ' Fewer than five windows say little: use a longer period or shorter parts.' : ''}
     </p>
   )

@@ -6,6 +6,7 @@ import { useState } from 'react'
 
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { counted } from '@/lib/format'
 import { Badge, Button, Callout, ClockIcon, DateInput, ErrorState, Field, NumberInput, PauseIcon, PlayIcon, RefreshFailed, Select, Skeleton, Time, type Tone } from '@/ui'
 
 import type { World } from '../trade/types'
@@ -108,7 +109,7 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
                 <NumberInput value={steps} onValueChange={setSteps} maxDecimals={0} min="1" max={String(MAX_STEPS)} step="1" numeric disabled={running} aria-label="Number of days to step" />
               </Field>
               <Button onClick={() => (reset(), clock.step.mutate(stepCount))} disabled={running || busy || !stepsValid} loading={clock.step.isPending && clock.step.variables !== 1}>
-                Step {stepsValid ? stepCount : ''} days
+                {stepsValid ? `Step ${counted(stepCount, 'day')}` : 'Step days'}
               </Button>
             </div>
 

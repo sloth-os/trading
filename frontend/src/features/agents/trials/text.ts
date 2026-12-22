@@ -1,13 +1,12 @@
 /** The figures of a trial in sentences. They say what was counted and never that something is proven. */
 import type { TimeSeries } from '@/charts'
-import { formatMoney, formatNumber, formatPercent } from '@/lib/format'
+import { counted, formatMoney, formatNumber, formatPercent } from '@/lib/format'
 
 import type { Alternative, Spread, Trial, TrialDetail, TrialPlan } from './api'
 
 export const percent = (value: number) => formatPercent(value, { decimals: 1, sign: 'always' })
 export const count = (value: number) => formatNumber(value, { decimals: Number.isInteger(value) ? 0 : 1 })
 export const money = (value: number) => formatMoney(value, { decimals: 2 })
-const times = (value: number, one: string, many: string) => `${value.toLocaleString('en-US')} ${value === 1 ? one : many}`
 
 /** `−3.0% to +8.0%`, or the one value when all repetitions agree. */
 export function rangeText(spread: Spread, format: (value: number) => string): string {
@@ -24,7 +23,7 @@ export function alternativeName(alternative: Pick<Alternative, 'key' | 'label' |
 
 export function marketText(trial: Pick<Trial | TrialPlan, 'market' | 'first_session' | 'last_session' | 'sessions' | 'decide_every'>): string {
   const rhythm = trial.decide_every === 1 ? 'a decision before every session' : `a decision every ${trial.decide_every} sessions`
-  return `${trial.market === 'generated' ? 'Generated market' : 'History'}, ${trial.sessions} sessions from ${trial.first_session} to ${trial.last_session}, ${rhythm}`
+  return `${trial.market === 'generated' ? 'Generated market' : 'History'}, ${counted(trial.sessions, 'session')} from ${trial.first_session} to ${trial.last_session}, ${rhythm}`
 }
 
 export function progressText(trial: Trial): string {
@@ -44,8 +43,8 @@ export function progressShare(trial: Trial): number {
 export function tokensText({ tokens, runs }: TrialPlan): string {
   const total = tokens.total.toLocaleString('en-US')
   const each = tokens.per_run.toLocaleString('en-US')
-  if (tokens.basis === 'measured') return `About ${total} tokens: ${times(runs, 'run', 'runs')} of ${each}, the average of ${times(tokens.measured_runs, 'finished run', 'finished runs')} of this agent with the same model.`
-  return `At most ${total} tokens: ${times(runs, 'run', 'runs')} of up to ${each}, the budget per run. This agent has no finished run with this model yet, so there is no average; most runs use far less.`
+  if (tokens.basis === 'measured') return `About ${total} tokens: ${counted(runs, 'run')} of ${each}, the average of ${counted(tokens.measured_runs, 'finished run')} of this agent with the same model.`
+  return `At most ${total} tokens: ${counted(runs, 'run')} of up to ${each}, the budget per run. This agent has no finished run with this model yet, so there is no average; most runs use far less.`
 }
 
 export function allowanceText({ allowance, tokens }: TrialPlan): string | null {
@@ -60,7 +59,7 @@ export function allowanceText({ allowance, tokens }: TrialPlan): string | null {
 export const DEMO_TEXT = 'The demo model always answers the same, so all repetitions are equal and the spread is zero for that reason. A real model decides differently from one repetition to the next; connect one to see by how much.'
 
 export function limitsText(trial: Pick<Trial, 'finished_repetitions'>): string {
-  return `The repetitions differ only in the answers of the model: same start, market and rules, and none knows of the others. So the range shows how much of the result was chance in those answers. ${times(trial.finished_repetitions, 'repetition is', 'repetitions are')} few, and more of them can only widen the range. All of them cover one period, so they do not show how the agent would do in another one.`
+  return `The repetitions differ only in the answers of the model: same start, market and rules, and none knows of the others. So the range shows how much of the result was chance in those answers. ${counted(trial.finished_repetitions, 'repetition is', 'repetitions are')} few, and more of them can only widen the range. All of them cover one period, so they do not show how the agent would do in another one.`
 }
 
 /** The two trials in one sentence about their returns, without a claim of significance. */

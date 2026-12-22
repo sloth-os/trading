@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { formatDate, formatDateTime, formatDuration, formatRelative, instantFromLocal, localFromInstant, toIsoDate } from './datetime'
-import { EMPTY, formatChange, formatCompact, formatDecimal, formatMoney, formatPercent, formatPrice, formatQty } from './number'
+import { counted, EMPTY, formatChange, formatCompact, formatDecimal, formatMoney, formatPercent, formatPrice, formatQty } from './number'
 
 const MINUS = '\u2212'
 
@@ -65,6 +65,11 @@ describe('decimal strings', () => {
     expect(formatQty('abc')).toBe(EMPTY)
     expect(formatPercent(undefined)).toBe(EMPTY)
   })
+})
+
+it('writes a count with its noun', () => {
+  expect([0, 1, 1204].map((value) => counted(value, 'request'))).toEqual(['0 requests', '1 request', '1,204 requests'])
+  expect(counted(2, 'repetition is', 'repetitions are')).toBe('2 repetitions are')
 })
 
 describe('gains and losses', () => {

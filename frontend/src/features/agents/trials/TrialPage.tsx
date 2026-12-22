@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useProvidePageContext } from '@/app/pageContext'
 import { TimeSeriesChart } from '@/charts'
 import { errorMessage, isApiError } from '@/lib/api'
-import { formatMoney, formatPrice, formatQty } from '@/lib/format'
+import { counted, formatMoney, formatPrice, formatQty } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, Drawer, EmptyState, ErrorState, Field, KeyValueList, PageHeader, RefreshFailed, Select, SkeletonText, Spinner, StatTile, Time, useConfirm, useToast, type Column } from '@/ui'
 
@@ -269,7 +269,7 @@ function Setup({ trial }: { trial: TrialDetail }) {
             { label: 'Symbols', value: (trial.config.universe?.symbols ?? []).join(', ') || 'Any' },
             { label: 'Cash at the start', value: formatMoney(trial.starting_cash) },
             ...(trial.strategy ? [{ label: 'Comparison strategy', value: `${trial.strategy.name}, version ${trial.strategy.version}` }] : []),
-            { label: 'Tokens used', value: `${usage.total_tokens.toLocaleString('en-US')} in ${usage.runs} runs: ${usage.input_tokens.toLocaleString('en-US')} in, ${usage.output_tokens.toLocaleString('en-US')} out${usage.estimated ? ' (partly estimated)' : ''}` },
+            { label: 'Tokens used', value: `${usage.total_tokens.toLocaleString('en-US')} in ${counted(usage.runs, 'run')}: ${usage.input_tokens.toLocaleString('en-US')} in, ${usage.output_tokens.toLocaleString('en-US')} out${usage.estimated ? ' (partly estimated)' : ''}` },
             { label: 'Started', value: <Time value={trial.created_at} /> },
             { label: 'Finished', value: trial.finished_at ? <Time value={trial.finished_at} /> : 'Not yet' },
           ]}
@@ -335,7 +335,7 @@ function TrialView({ trialId }: { trialId: number | null }) {
         title={
           <span className="flex flex-wrap items-center gap-2">
             {trialName(data)} <TrialStatusBadge status={data.status} />
-            <Badge tone="neutral">{data.repetitions} repetitions</Badge>
+            <Badge tone="neutral">{counted(data.repetitions, 'repetition')}</Badge>
           </span>
         }
         description={`${marketText(data)}.`}

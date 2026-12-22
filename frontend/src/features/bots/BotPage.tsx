@@ -9,6 +9,7 @@ import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, PageHeader, PauseIcon, PlayIcon, RefreshFailed, RefreshIcon, Skeleton, Time, useCursorPagination, useToast, type Column, type MenuItem, type Tone } from '@/ui'
 
 import { useAccounts } from '../simulator/api'
+import { WorldName } from '../simulator/WorldName'
 import { StandstillNotice } from '../trade/StandstillNotice'
 import { useDeployment, useDeploymentMutations, useDeploymentRuns } from './api'
 import { BarDay, BotStatusBadge, botStatusHint } from './BotStatus'
@@ -33,7 +34,7 @@ export function RunStatusLabel({ status }: { status: DeploymentRun['status'] }) 
 const sideLabel = (side: string | undefined): string => (side ? side.replace(/_/g, ' ').replace(/^./, (first) => first.toUpperCase()) : '—')
 
 function sizeLabel(intent: { qty?: number; notional?: number }): string {
-  if (typeof intent.qty === 'number') return `${formatQty(String(intent.qty))} shares`
+  if (typeof intent.qty === 'number') return `${formatQty(String(intent.qty))} ${intent.qty === 1 ? 'share' : 'shares'}`
   if (typeof intent.notional === 'number') return `${formatMoney(String(intent.notional))} notional`
   return '—'
 }
@@ -155,7 +156,7 @@ function summaryOf(run: DeploymentRun): string {
   return parts.join(' · ')
 }
 
-function ConfigurationCard({ bot, accountName }: { bot: Deployment; accountName: string }) {
+function ConfigurationCard({ bot, accountName, worldId }: { bot: Deployment; accountName: string; worldId: number | undefined }) {
   const params = Object.entries(bot.params ?? {})
   const universe = (bot.spec as { universe?: unknown }).universe
   const symbols = bot.symbols.length > 0 ? bot.symbols : Array.isArray(universe) ? (universe as string[]) : []
@@ -175,7 +176,8 @@ function ConfigurationCard({ bot, accountName }: { bot: Deployment; accountName:
                 'Deleted; the bot keeps its copy of the rules'
               ),
           },
-          { label: 'Account', value: accountName },
+          { label: 'Account', value: <Link to={`/simulator/accounts/${bot.account_id}`} className="text-accent-text hover:underline">{accountName}</Link> },
+          ...(worldId === undefined ? [] : [{ label: 'World', value: <WorldName worldId={worldId} /> }]),
           { label: 'Symbols', value: <span className="font-mono text-xs break-words">{symbols.join(', ') || '—'}</span>, hint: bot.symbols.length === 0 && symbols.length > 0 ? 'The strategy’s universe' : undefined },
           { label: 'Parameter overrides', value: params.length > 0 ? <span className="font-mono text-xs">{params.map(([name, value]) => `${name} = ${String(value)}`).join(', ')}</span> : 'None' },
           { label: 'Last evaluated bar', value: bot.last_run_ts ? <BarDay value={bot.last_run_ts} /> : 'Not yet' },
@@ -335,7 +337,7 @@ function BotView({ id }: { id: number }) {
             empty={<EmptyState title="No runs yet" description="Runs appear here as the bot evaluates completed bars." />}
           />
         </Card>
-        <ConfigurationCard bot={data} accountName={accountName} />
+        <ConfigurationCard bot={data} accountName={accountName} worldId={account?.world_id} />
       </div>
       <RemoveBotDialog
         bot={removing ? data : null}

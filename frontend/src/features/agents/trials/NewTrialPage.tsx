@@ -6,7 +6,7 @@ import { useMeta } from '@/app/meta'
 import { useProvidePageContext } from '@/app/pageContext'
 import { errorMessage, isApiError } from '@/lib/api'
 import { useDebounce } from '@/lib/hooks'
-import { formatMoney } from '@/lib/format'
+import { counted, formatMoney } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Card, CloseIcon, DateInput, EmptyState, ErrorState, Field, Input, KeyValueList, PageHeader, SegmentedControl, SkeletonText, Switch, SymbolInput, useToast } from '@/ui'
 
@@ -50,7 +50,7 @@ function PlanCard({ plan, error, waiting }: { plan: TrialPlan | undefined; error
       <div aria-busy={waiting} className={waiting ? 'flex flex-col gap-3 opacity-60' : 'flex flex-col gap-3'}>
         <KeyValueList
           items={[
-            { label: 'Runs of the agent', value: `${plan.runs}: ${plan.repetitions} repetitions of ${plan.decisions}` },
+            { label: 'Runs of the agent', value: `${plan.runs}: ${counted(plan.repetitions, 'repetition')} of ${plan.decisions}` },
             { label: 'Model', value: plan.provider.demo ? DEMO_LABEL : `${plan.model} (${plan.provider.name})` },
             { label: 'Cash at the start', value: formatMoney(plan.starting_cash) },
             { label: 'Training date', value: <TrainingBadge training={plan.training} /> },

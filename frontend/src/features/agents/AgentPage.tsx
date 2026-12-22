@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
-import { formatPercent } from '@/lib/format'
+import { counted, formatPercent } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, DataTable, EmptyState, ErrorState, KeyValueList, PageHeader, Pagination, PauseIcon, PlayIcon, RefreshFailed, SkeletonText, Tabs, Time, TrashIcon, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
@@ -12,6 +12,7 @@ import { useProposals } from '../copilot/api'
 import { providerLabel, resolveDefaultProvider } from '../providers/ProviderPicker'
 import { useProviders } from '../providers/api'
 import { useAccounts } from '../simulator/api'
+import { WorldName } from '../simulator/WorldName'
 import { StandstillNotice } from '../trade/StandstillNotice'
 import { useAgent, useAgentMemories, useAgentMutations, useAgentRuns, type Agent, type AgentMemory, type AgentRun } from './api'
 import { describeSchedule, ORDER_TYPES, startConfirmation } from './form'
@@ -232,11 +233,12 @@ function AgentView({ id }: { id: number }) {
             items={[
               { label: 'Next run', value: data.status === 'active' && data.next_run_at ? <Time value={data.next_run_at} /> : replay && data.status === 'active' ? 'When the replay advances' : 'Not scheduled' },
               { label: 'Last run', value: data.last_run_at ? <Time value={data.last_run_at} format="relative" /> : 'Never' },
-              { label: 'Account', value: account ? <Link to="/trade" className="text-accent-text hover:underline">{account.name}</Link> : `Account ${data.account_id}` },
+              { label: 'Account', value: account ? <Link to={`/simulator/accounts/${account.id}`} className="text-accent-text hover:underline">{account.name}</Link> : `Account ${data.account_id}` },
+              ...(account ? [{ label: 'World', value: <WorldName worldId={account.world_id} /> }] : []),
               { label: 'Model', value: provider ? `${providerLabel(provider)}${data.model ? `, ${data.model}` : ''}` : 'Default provider' },
               ...(data.training ? [{ label: 'Training date', value: <TrainingBadge training={data.training} /> }] : []),
               { label: 'Universe', value: config.universe?.mode === 'any' ? 'Any symbol of its world' : (config.universe?.symbols ?? []).join(', ') || 'Empty' },
-              { label: 'Budgets per run', value: `${config.budgets?.max_steps ?? 12} steps, ${(config.budgets?.max_tokens_per_run ?? 200000).toLocaleString('en-US')} tokens, ${config.budgets?.max_seconds ?? 180} s` },
+              { label: 'Budgets per run', value: `${counted(config.budgets?.max_steps ?? 12, 'step')}, ${(config.budgets?.max_tokens_per_run ?? 200000).toLocaleString('en-US')} tokens, ${config.budgets?.max_seconds ?? 180} s` },
             ]}
           />
         </Card>

@@ -2,6 +2,7 @@
  * The agent form's state, defaults, validation and conversion to the API's configuration. Percentages are
  * entered as percent (10 = 10 % of equity) and sent as fractions; these are limits, not ledger amounts.
  */
+import { counted } from '@/lib/format'
 import type { ConfirmOptions } from '@/ui'
 
 import type { Agent, AgentConfig, AgentInput } from './api'
@@ -239,11 +240,11 @@ export function describeSchedule(config: AgentConfig, replay: boolean): string {
   const minutes = schedule?.minutes ?? 0
   switch (schedule?.kind ?? 'after_close') {
     case 'market_open':
-      return minutes === 0 ? 'At the market open' : `${minutes} minutes after the open`
+      return minutes === 0 ? 'At the market open' : `${counted(minutes, 'minute')} after the open`
     case 'market_close':
-      return minutes === 0 ? 'At the market close' : `${minutes} minutes before the close`
+      return minutes === 0 ? 'At the market close' : `${counted(minutes, 'minute')} before the close`
     case 'interval':
-      return `Every ${minutes} minutes${schedule?.session_only === false ? '' : ' during the regular session'}`
+      return `Every ${counted(minutes, 'minute')}${schedule?.session_only === false ? '' : ' during the regular session'}`
     case 'daily':
       return `Daily at ${schedule?.time ?? '00:00'} UTC`
     default:

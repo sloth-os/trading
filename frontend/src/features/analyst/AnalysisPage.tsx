@@ -8,6 +8,7 @@ import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, Pag
 import { Markdown } from '@/ui/Markdown'
 
 import { AiPage } from '../copilot/AiNav'
+import { useWorldNames, WorldName } from '../simulator/WorldName'
 import { horizonLabel, isRunning, useAnalysis, useAnalysisJob, useAnalysisMutations } from './api'
 import { DataPack } from './DataPack'
 import { OutcomesCard } from './OutcomesCard'
@@ -31,6 +32,7 @@ export function AnalysisPage() {
   const running = isRunning(data)
   const job = useAnalysisJob(data?.job_id ?? null, running)
   const { remove, cancel } = useAnalysisMutations()
+  const replay = useWorldNames().isReplay(data?.world_id)
   useProvidePageContext({ page: 'Analysis', symbol: data?.symbol })
 
   if (analysisId === null || (isApiError(analysis.error) && analysis.error.status === 404)) {
@@ -77,7 +79,11 @@ export function AnalysisPage() {
             {data.symbol} analysis <AnalysisStatusBadge status={data.status} />
           </span>
         }
-        description={`${horizonLabel(data.horizon)} horizon. Data as of the time shown below; later prices are not part of this report.`}
+        description={
+          <>
+            {horizonLabel(data.horizon)} horizon. World: <WorldName worldId={data.world_id} />. Data up to <Time value={data.as_of} world={replay} />; later prices are not part of this report.
+          </>
+        }
         actions={
           <>
             <Button asChild>
@@ -139,7 +145,8 @@ export function AnalysisPage() {
         <KeyValueList
           layout="grid"
           items={[
-            { label: 'Data as of', value: <Time value={data.as_of} /> },
+            { label: 'World', value: <WorldName worldId={data.world_id} /> },
+            { label: 'Data as of', value: <Time value={data.as_of} world={replay} /> },
             { label: 'Requested', value: <Time value={data.created_at} /> },
             { label: 'Finished', value: data.finished_at ? <Time value={data.finished_at} /> : 'Not yet' },
             { label: 'Model', value: demo ? 'Demo model (not an LLM)' : data.model || 'Provider default' },
@@ -148,7 +155,7 @@ export function AnalysisPage() {
         />
       </Card>
       <Card title="Data used" description="The data pack the platform computed and sent to the model. Every number in the report should trace back to it.">
-        <DataPack pack={data.data_pack} />
+        <DataPack pack={data.data_pack} simulated={replay} />
       </Card>
     </AiPage>
   )

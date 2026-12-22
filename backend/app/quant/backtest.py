@@ -244,7 +244,7 @@ def run_backtest(
         )
     if metrics.trades < FEW_TRADES:
         warnings.append(
-            f"Only {metrics.trades} closed trades: trade statistics and risk-adjusted ratios of so few trades "
+            f"Only {metrics.trades} closed {'trade' if metrics.trades == 1 else 'trades'}: trade statistics and risk-adjusted ratios of so few trades "
             "are not reliable."
             + ("" if metrics.trades >= MIN_RATIO_TRADES else f" Win rate and profit factor need {MIN_RATIO_TRADES}.")
         )

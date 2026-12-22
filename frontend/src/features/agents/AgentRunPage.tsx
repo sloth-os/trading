@@ -14,6 +14,7 @@ import { historyEntries } from '../copilot/stream'
 import { TurnView } from '../copilot/TurnView'
 import { answeredByDemo } from '../providers/usage'
 import { useAccounts } from '../simulator/api'
+import { WorldName } from '../simulator/WorldName'
 import { useOrderDetail } from '../trade/api'
 import { OrderStatusBadge } from '../trade/OrdersTable'
 import { useAgent, useAgentRun, type AgentRunDetail } from './api'
@@ -174,7 +175,8 @@ export function AgentRunPage() {
   const data = run.data
   const decision = parseDecision(data.decision)
   const usage = data.usage as Record<string, unknown>
-  const replay = (accounts.data ?? []).find((item) => item.id === data.account_id)?.world_kind === 'replay'
+  const account = (accounts.data ?? []).find((item) => item.id === data.account_id)
+  const replay = account?.world_kind === 'replay'
   const reference = `agent:${data.agent_id}:run:${data.id}`
   const runProposals: Proposal[] = (proposals.data?.items ?? []).filter((proposal) => proposal.source_id === reference || decision.proposalIds.includes(proposal.id))
   const tokens = (value: unknown) => (typeof value === 'number' ? value.toLocaleString('en-US') : '0')
@@ -262,6 +264,7 @@ export function AgentRunPage() {
             items={[
               { label: 'Started', value: <Time value={data.started_at} seconds /> },
               { label: 'Finished', value: data.finished_at ? <Time value={data.finished_at} seconds /> : 'Not yet' },
+              ...(account ? [{ label: 'World', value: <WorldName worldId={account.world_id} /> }] : []),
               { label: replay ? 'Simulated time' : 'Market time', value: <Time value={data.world_ts} world={replay} /> },
               ...(text(usage.model) ? [{ label: 'Model', value: demo ? 'Demo model (not an LLM)' : text(usage.model) }] : []),
               ...(data.training ? [{ label: 'Training date', value: <TrainingBadge training={data.training} />, hint: trainingText(data.training) }] : []),

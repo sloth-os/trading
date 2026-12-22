@@ -1,6 +1,6 @@
 /** Reading a walk-forward report: chart series and the verdict in words. Pure functions. */
 import type { SeriesPoint } from '@/charts'
-import { formatDecimal, formatPercent } from '@/lib/format'
+import { counted, formatDecimal, formatPercent } from '@/lib/format'
 
 import { dayOf } from '../backtests/result'
 import type { againstLuck } from '../backtests/TriesCard'
@@ -59,7 +59,7 @@ export function verdictOf(figures: WalkForwardFigures, luck: ReturnType<typeof a
   return {
     tone: !thin && luck?.beats ? 'success' : 'info',
     title: 'A good part of the return carried over to unseen data',
-    text: `${compared} That is ${formatPercent(efficiency, { decimals: 0 })} of it. ${thin ? `With ${figures.windows} windows and ${figures.trades} closed trades this can still be luck.` : 'It is one path through the past, not a promise.'}${luck ? ` ${luck.text}` : ''}`,
+    text: `${compared} That is ${formatPercent(efficiency, { decimals: 0 })} of it. ${thin ? `With ${counted(figures.windows, 'window')} and ${counted(figures.trades, 'closed trade')} this can still be luck.` : 'It is one path through the past, not a promise.'}${luck ? ` ${luck.text}` : ''}`,
   }
 }
 

@@ -45,8 +45,9 @@ export function parseSignal(raw: unknown): Signal | null {
     thesis: typeof data.thesis === 'string' ? data.thesis : '',
     bullPoints: strings(data.bull_points),
     bearPoints: strings(data.bear_points),
-    support: numbers(levels.support),
-    resistance: numbers(levels.resistance),
+    // The nearest level first: supports from the highest down, resistances from the lowest up.
+    support: numbers(levels.support).sort((a, b) => b - a),
+    resistance: numbers(levels.resistance).sort((a, b) => a - b),
     catalysts: strings(data.catalysts),
     risks: strings(data.risks),
     dataGaps: strings(data.data_gaps),

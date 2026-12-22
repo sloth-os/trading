@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react'
 
 import { BarList, TimeSeriesChart } from '@/charts'
-import { formatCompact, formatNumber } from '@/lib/format'
+import { counted, formatCompact, formatNumber } from '@/lib/format'
 import { Card, ErrorState, SegmentedControl, StatTile, Time } from '@/ui'
 
 import { AllowanceMeter } from './AllowanceMeter'
@@ -45,7 +45,7 @@ export function dailyTokens(buckets: readonly UsageBucket[], start: string, end:
   return points
 }
 
-const tokens = (value: number) => `${formatNumber(value, { decimals: 0 })} tokens`
+const tokens = (value: number) => counted(value, 'token')
 
 export function UsagePanel() {
   const [range, setRange] = useState<UsageRange>('30d')
@@ -106,13 +106,13 @@ export function UsagePanel() {
               <h3 id="usage-by-feature" className="text-sm font-semibold">
                 By feature
               </h3>
-              <BarList caption="Tokens by feature" labelHeader="Feature" valueHeader="Tokens" loading={usage.isPending} formatValue={tokens} emptyState="Nothing used yet." items={byFeature.map((row) => ({ id: row.id, label: FEATURE_LABELS[row.id] ?? row.id, value: row.value, hint: `${row.requests} requests` }))} />
+              <BarList caption="Tokens by feature" labelHeader="Feature" valueHeader="Tokens" loading={usage.isPending} formatValue={tokens} emptyState="Nothing used yet." items={byFeature.map((row) => ({ id: row.id, label: FEATURE_LABELS[row.id] ?? row.id, value: row.value, hint: counted(row.requests, 'request') }))} />
             </section>
             <section aria-labelledby="usage-by-model" className="flex flex-col gap-2">
               <h3 id="usage-by-model" className="text-sm font-semibold">
                 By model
               </h3>
-              <BarList caption="Tokens by model" labelHeader="Model" valueHeader="Tokens" loading={usage.isPending} formatValue={tokens} maxItems={8} emptyState="Nothing used yet." items={byModel.map((row) => ({ id: row.id, label: row.id, value: row.value, hint: `${row.requests} requests` }))} />
+              <BarList caption="Tokens by model" labelHeader="Model" valueHeader="Tokens" loading={usage.isPending} formatValue={tokens} maxItems={8} emptyState="Nothing used yet." items={byModel.map((row) => ({ id: row.id, label: row.id, value: row.value, hint: counted(row.requests, 'request') }))} />
             </section>
           </div>
         </div>

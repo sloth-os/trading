@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from 'react'
 
 import { useDebounce, useSession } from '@/lib/hooks'
-import { formatCompact } from '@/lib/format'
+import { counted, formatCompact } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, SearchIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
@@ -53,8 +53,6 @@ function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; default
     </Dialog>
   )
 }
-
-const counted = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`
 
 /** Shows the temporary password, once: it cannot be asked for again. */
 function TemporaryPasswordDialog({ user, reset, onClose }: { user: AdminUser; reset: PasswordReset; onClose: () => void }) {

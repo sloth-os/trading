@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 
-import { formatPrice } from '@/lib/format'
+import { counted, formatPrice } from '@/lib/format'
 import { Button, Callout, Card, Change, DataTable, EmptyState, PlusIcon, Spinner, Time, type Column } from '@/ui'
 
 import { AddToWatchlistDialog } from './AddToWatchlistDialog'
@@ -12,10 +12,6 @@ const SKIPPED_COLUMNS: Column<SkippedSymbol>[] = [
   { id: 'symbol', header: 'Symbol', nowrap: true, sortValue: (row) => row.symbol, cell: (row) => <span className="font-medium">{row.symbol}</span> },
   { id: 'reason', header: 'Why it was left out', sortValue: (row) => row.message, cell: (row) => <span className="text-muted">{row.message}</span> },
 ]
-
-function plural(count: number, one: string): string {
-  return `${count} ${count === 1 ? one : `${one}s`}`
-}
 
 function rowColumns(result: ScreenResult): Column<ScreenRow>[] {
   const ranked = result.expressions.find((item) => item.role === 'rank')
@@ -65,7 +61,7 @@ export function ScreenResults({ result, refreshing }: { result: ScreenResult; re
   return (
     <>
       {result.loading > 0 ? (
-        <Callout tone="info" title={`Loading the history of ${plural(result.loading, 'symbol')}`}>
+        <Callout tone="info" title={`Loading the history of ${counted(result.loading, 'symbol')}`}>
           <span className="flex items-center gap-2" role="status">
             <Spinner size={14} /> The result completes itself as the data arrives.
           </span>
@@ -76,7 +72,7 @@ export function ScreenResults({ result, refreshing }: { result: ScreenResult; re
         title="Result"
         description={
           <>
-            {filtered ? `${result.passed} of ${plural(result.evaluated, 'symbol')} passed` : plural(result.evaluated, 'symbol')} in {result.universe}
+            {filtered ? `${result.passed} of ${counted(result.evaluated, 'symbol')} passed` : counted(result.evaluated, 'symbol')} in {result.universe}
             {result.rows.length < result.passed ? `, the first ${result.rows.length} are shown` : ''}. As of <Time value={result.as_of_ts} />
             {rank ? (
               <>
@@ -112,7 +108,7 @@ export function ScreenResults({ result, refreshing }: { result: ScreenResult; re
       {result.skipped.length > 0 ? (
         <Card flush>
           <details>
-            <summary className="cursor-pointer px-4 py-3 text-sm font-medium">{plural(result.skipped.length, 'symbol')} left out</summary>
+            <summary className="cursor-pointer px-4 py-3 text-sm font-medium">{counted(result.skipped.length, 'symbol')} left out</summary>
             <div className="border-t border-line">
               <DataTable caption="Symbols left out" columns={SKIPPED_COLUMNS} rows={result.skipped} rowKey={(row) => row.symbol} dense />
             </div>

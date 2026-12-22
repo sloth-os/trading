@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { errorMessage } from '@/lib/api'
+import { counted } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Switch, useToast } from '@/ui'
 
@@ -83,7 +84,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
       onSuccess: (outcome) => {
         if (outcome.models.length > 0) setModels(outcome.models)
         if (discover) {
-          setDiscoverNote(outcome.models.length > 0 ? `${outcome.models.length} models found: choose one from the suggestions of the model field.` : 'The endpoint did not list its models: type the model id.')
+          setDiscoverNote(outcome.models.length > 0 ? `${counted(outcome.models.length, 'model')} found: choose from the suggestions of the model field.` : 'The endpoint did not list its models: type the model id.')
           if (!outcome.ok && outcome.models.length === 0) setResult(outcome)
         } else setResult(outcome)
       },

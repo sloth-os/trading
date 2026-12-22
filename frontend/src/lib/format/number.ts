@@ -162,6 +162,11 @@ export function formatNumber(value: Nullable<number>, options: { decimals?: numb
   return formatDecimal(value.toFixed(Math.min(decimals + 4, 20)), { minDecimals: decimals, maxDecimals: decimals, sign })
 }
 
+/** A count with its noun: "1 request", "1,204 requests"; `many` for nouns that take more than an "s". */
+export function counted(value: number, one: string, many = `${one}s`): string {
+  return `${formatNumber(value, { decimals: 0 })} ${value === 1 ? one : many}`
+}
+
 /** Which way a value points. Values that display as zero are flat. */
 export function directionOf(value: Nullable<DecimalInput>, decimals?: number): Direction {
   const parsed = tryDecimal(value)
