@@ -1,7 +1,13 @@
-# 06 — Web application stack, architecture, real-time and developer experience
+# 06 — Technology stack: versions and backend
+
+> **State: partial.** The report covers the version matrices for both halves of the application (section 1), the backend (section 2) and
+> the log of the backend validation (section 6). Sections 3 (frontend), 4 (deployment), 5 (reference architecture), 7 (sources) and
+> 8 (open questions) were planned and never written; they have been removed and the other sections keep their numbers.
+> What was built instead of them is described in [`08-frontend.md`](../design/08-frontend.md),
+> [`10-operations.md`](../design/10-operations.md) and [`00-overview.md`](../design/00-overview.md).
 
 Research track 6 of 6. Date of all live checks: **2026-12-10**.
-Scope: concrete, mutually compatible versions and an implementable reference architecture for a
+Scope: concrete, mutually compatible versions, and backend recommendations, for a
 multi-user AI quant trading platform with a built-in paper-trading simulator
 (FastAPI backend, React SPA, SQLite by default / optional Postgres, single-container deploy).
 
@@ -12,7 +18,7 @@ Evidence labels used throughout:
 - **[I]** inferred — engineering judgement or extrapolation; not directly tested.
 
 Throwaway validation projects live outside the repo (scratch directory); the commands, resolved versions and
-every problem met are recorded in section 7.
+every problem met are recorded in section 6.
 
 ---
 
@@ -27,9 +33,9 @@ every problem met are recorded in section 7.
 | "pandas 2.x" | **pandas 3.1.2** (3.0.0 shipped 2026-01-21) with numpy **2.5.5**. `exchange_calendars 4.13.4` installs and works on top of it. [V] | Write pandas-3-clean code from day one (section 2.5). |
 | "httpx is the HTTP client" | `anthropic 2.19.0` and `openai 3.66.0` both depend on **`httpx2`** (`github.com/pydantic/httpx2`, 2.18.1) and *reject* an `httpx.AsyncClient`. `httpx` itself is at 0.29.0 with one release in 12 months. `respx` does not intercept httpx2 traffic. [V] | Standardise the application on `httpx2`; mock with `httpx2.MockTransport` (section 2.6). |
 | "APScheduler 4 might be ready" | Latest stable **3.11.3** (2026-06-28); 4.x is still `4.0.0a6` from 2025-04-27. [V] | Use 3.11.x behind an adapter, in-memory job store only (section 2.7). |
-| "TypeScript 5.x, Vite 6/7, ESLint" | `create-vite 9.4.0` scaffolds **TypeScript 7.0.2**, **Vite 8.4.2**, `@vitejs/plugin-react 6.3.1`, and **oxlint** as the default linter (ESLint is opt-in via `--eslint`). [V] | Toolchain section 3.1 / 3.12. |
+| "TypeScript 5.x, Vite 6/7, ESLint" | `create-vite 9.4.0` scaffolds **TypeScript 7.0.2**, **Vite 8.4.2**, `@vitejs/plugin-react 6.3.1`, and **oxlint** as the default linter (ESLint is opt-in via `--eslint`). [V] | Versions in section 1.3. |
 | "React Router 7" | **react-router 8.5.4** (engines `node >=22.22.0`, peer `react >=19.2.7`). `react-router-dom` stays on 7.x (shim only). [V] | Import from `react-router`; build image must have Node >= 22.22. |
-| "TanStack Table v8" | **@tanstack/react-table 9.3.1**. [V] | Use the v9 API (section 3.6). |
+| "TanStack Table v8" | **@tanstack/react-table 9.3.1**. [V] | Use the v9 API. |
 
 ### 1.2 Backend version matrix (all resolved together by `uv lock` on CPython 3.13.18) [V]
 
@@ -73,7 +79,7 @@ every problem met are recorded in section 7.
 | Styling | `tailwindcss` + `@tailwindcss/vite` | 4.3.5 | |
 | Components | shadcn/ui (CLI `shadcn 4.24.1`) on `radix-ui 1.8.4` | — | copy-in components, `class-variance-authority 0.7.1`, `clsx 2.1.1`, `tailwind-merge 3.7.3`, `lucide-react 1.89.0` |
 | Tables | `@tanstack/react-table` + `@tanstack/react-virtual` | 9.3.1 + 3.14.34 | |
-| Financial charts | `lightweight-charts` | 5.4.0 (2026-12-09) | Apache-2.0, attribution required (3.7) |
+| Financial charts | `lightweight-charts` | 5.4.0 (2026-12-09) | Apache-2.0, attribution required |
 | General charts | `recharts` | 3.11.3 | `echarts 6.1.0` is the heavier alternative |
 | Markdown (LLM chat) | `react-markdown` + `remark-gfm` + `rehype-sanitize` | 10.1.0 + 4.0.1 + 6.0.0 | |
 | Code/JSON editor | CodeMirror 6 (`codemirror 6.0.2`, `@codemirror/lang-json 6.0.2`) | — | |
@@ -84,7 +90,7 @@ every problem met are recorded in section 7.
 | Lint | `oxlint` | 1.97.0 | default in the Vite React template |
 | Package manager | pnpm | 10.28.0 (local) | |
 
-Sections 2 to 5 justify each choice; section 6 is the reference architecture.
+Section 2 gives the reasons for the backend choices. For the frontend only the versions were checked.
 
 ---
 
@@ -152,7 +158,7 @@ def get_settings() -> Settings:
 - **Run one worker process** in the default (SQLite) deployment:
   `uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips <proxy>`.
   The scheduler, the job runner and the SSE event bus are in-process singletons; a second worker would duplicate
-  them and split SSE subscribers from publishers (section 6.5). Multi-worker / multi-replica is supported only in
+  them and split SSE subscribers from publishers (section 2.9). Multi-worker / multi-replica is supported only in
   Postgres mode with leader election and a cross-process bus. [I]
 - `gunicorn 27.0.1`, `granian 2.8.10` and `hypercorn 0.18.0` exist and are maintained, but add nothing a
   single-process app needs. [V for versions]
@@ -432,7 +438,7 @@ Design consequences [I]:
 5. Response headers on every stream: `Cache-Control: no-cache`, `X-Accel-Buffering: no`.
 
 Server library: FastAPI now ships `fastapi/sse.py`; `sse-starlette 3.7.1` (requires `starlette>=0.49.1`, 27 releases in
-12 months) is the established alternative. See section 7 for the API check of the native module.
+12 months) is the established alternative. No API check of the native module was recorded.
 
 ### 2.10 REST, OpenAPI and the TypeScript client
 
@@ -477,25 +483,6 @@ Server library: FastAPI now ships `fastapi/sse.py`; `sse-starlette 3.7.1` (requi
 
 ---
 
-## 3. Frontend
-
-(Sections 3.1 to 3.13 are filled in below as the build validation completes; the version matrix in 1.3 is already
-verified by a real `pnpm add`.)
-
----
-
-## 4. Deployment and operations
-
-(Filled in below.)
-
----
-
-## 5. Reference architecture
-
-(Filled in below.)
-
----
-
 ## 6. Validation log
 
 ### 6.1 Backend throwaway project [V]
@@ -519,15 +506,3 @@ Problems met and fixes:
 | 4 | `connect_args={"autocommit": False}` + PRAGMA hook: `Safety level may not be changed inside a transaction` | `isolation_level=None` + `begin` event recipe (2.4). |
 | 5 | One engine with blanket `BEGIN IMMEDIATE`: readers block behind the writer; with `busy_timeout=0` they fail with `database is locked` | Separate read engine with deferred `BEGIN` and `query_only=ON`. |
 | 6 | `pd.options.mode.copy_on_write` access warns (`Pandas4Warning`); legacy freq aliases raise | Remove CoW toggles; use `ME`/`h`/`min`. |
-
-(Frontend and deployment validation entries are appended below.)
-
----
-
-## 7. Sources
-
-(Completed at the end of the document.)
-
-## 8. Unverified / open questions
-
-(Completed at the end of the document.)
