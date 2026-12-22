@@ -1,5 +1,5 @@
 /** The report of a walk-forward analysis: verdict, joined out-of-sample curve, windows and parameter paths. */
-import { useMemo, type ReactNode } from 'react'
+import { Fragment, useMemo, type ReactNode } from 'react'
 
 import { TimeSeriesChart } from '@/charts'
 import { formatDecimal, formatNumber, formatPercent } from '@/lib/format'
@@ -35,11 +35,27 @@ function Tiles({ figures }: { figures: WalkForwardFigures }) {
   )
 }
 
+/** Two dates that wrap between them, never inside one. */
+function Period({ start, end }: { start: string; end: string }) {
+  return (
+    <span className="tnum">
+      <span className="whitespace-nowrap">{start}</span> to <span className="whitespace-nowrap">{end}</span>
+    </span>
+  )
+}
+
 function WindowParameters({ window }: { window: WalkForwardWindow }) {
   if (window.params === null) return <Badge title="No parameter set had been found yet: the account stayed in cash.">In cash</Badge>
   return (
     <>
-      <span className="font-mono text-xs">{paramsLabel(window.params)}</span>
+      <span className="font-mono text-xs">
+        {Object.entries(window.params).map(([name, value], index) => (
+          <Fragment key={name}>
+            {index > 0 ? ', ' : null}
+            <span className="whitespace-nowrap">{paramsLabel({ [name]: value })}</span>
+          </Fragment>
+        ))}
+      </span>
       {window.chosen ? null : (
         <Badge className="ml-2" title="No parameter set made enough trades in this training part: the choice of the window before stayed in force.">
           Kept
@@ -60,8 +76,8 @@ export function WindowsTable({ windows, objective }: { windows: readonly WalkFor
       header: 'Training part',
       hideBelow: 'lg',
       cell: (window) => (
-        <span className="tnum text-xs text-muted">
-          {window.train_start} to {window.train_end}
+        <span className="text-xs text-muted">
+          <Period start={window.train_start} end={window.train_end} />
         </span>
       ),
     },
@@ -69,8 +85,8 @@ export function WindowsTable({ windows, objective }: { windows: readonly WalkFor
       id: 'test',
       header: 'Test part',
       cell: (window) => (
-        <span className="tnum text-xs">
-          {window.test_start} to {window.test_end}
+        <span className="text-xs">
+          <Period start={window.test_start} end={window.test_end} />
           {window.partial ? (
             <Badge className="ml-2" title={`The data ends here: only ${window.test_bars} sessions.`}>
               Shorter
@@ -98,7 +114,7 @@ function ParameterPaths({ report }: { report: WalkForwardReport }) {
           key={parameter.name}
           title={`Path of ${parameter.name}`}
           description={`${movementOf(parameter)} A steady line means the best value depends little on the period; a jumping one that it follows chance.`}
-          series={[{ id: parameter.name, name: parameter.name, data: parameterSteps(report.windows, parameter.name) }]}
+          series={[{ id: parameter.name, name: parameter.name, data: parameterSteps(report.curve.t, report.windows, parameter.name) }]}
           formatValue={(value) => formatDecimal(value, { maxDecimals: 4 })}
           height={180}
         />

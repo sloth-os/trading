@@ -2,28 +2,34 @@
 import type { SeriesPoint } from '@/charts'
 import { formatDecimal, formatPercent } from '@/lib/format'
 
+import { dayOf } from '../backtests/result'
 import type { WalkForwardFigures, WalkForwardReport, WalkForwardWindow } from './types'
 
 /** Below this share of the training return the search probably fits noise (the server warns at the same value). */
 export const LOW_EFFICIENCY = 0.5
+/** With less evidence than this a favourable result is not presented as a success. */
+const ENOUGH = { windows: 5, trades: 30 }
 
 /**
- * The value a parameter had on each test part, as a line with steps: every part contributes its first and last
- * day. Parts without parameters (the account waited in cash) leave a gap in the data.
+ * The value a parameter had on every session of the curve: a line with steps on the time axis of the equity
+ * chart. Test parts without parameters (the account waited in cash) contribute nothing.
  */
-export function parameterSteps(windows: readonly WalkForwardWindow[], name: string): SeriesPoint[] {
-  return windows.flatMap((window) => {
-    const value = window.params?.[name]
-    if (value === undefined) return []
-    return [
-      { time: window.test_start, value },
-      { time: window.test_end, value },
-    ]
-  })
+export function parameterSteps(sessions: readonly number[], windows: readonly WalkForwardWindow[], name: string): SeriesPoint[] {
+  const out: SeriesPoint[] = []
+  let position = 0
+  for (const session of sessions) {
+    const time = dayOf(session)
+    while (position < windows.length - 1 && time > (windows[position] as WalkForwardWindow).test_end) position += 1
+    const window = windows[position]
+    const value = window?.params?.[name]
+    // The first point of the curve is the close before the first test part.
+    if (window && value !== undefined && time >= window.test_start) out.push({ time, value })
+  }
+  return out
 }
 
 export interface Verdict {
-  tone: 'success' | 'warning'
+  tone: 'success' | 'info' | 'warning'
   title: string
   text: string
 }
@@ -42,10 +48,11 @@ export function verdictOf(figures: WalkForwardFigures): Verdict {
   const compared = `On the data they were chosen on, the best parameters returned ${perYear(trained)}. On the sessions that followed, which the search had not seen, the account returned ${perYear(tested)}.`
   if (tested <= 0) return { tone: 'warning', title: 'Nothing carried over to unseen data', text: `${compared} The search found patterns of the past that did not continue.` }
   if (efficiency < LOW_EFFICIENCY) return { tone: 'warning', title: 'Most of the return was lost on unseen data', text: `${compared} That is ${formatPercent(efficiency, { decimals: 0 })} of it; below half, the search probably fits noise.` }
+  const thin = figures.windows < ENOUGH.windows || figures.trades < ENOUGH.trades
   return {
-    tone: 'success',
+    tone: thin ? 'info' : 'success',
     title: 'A good part of the return carried over to unseen data',
-    text: `${compared} That is ${formatPercent(efficiency, { decimals: 0 })} of it. It is one path through the past, not a promise.`,
+    text: `${compared} That is ${formatPercent(efficiency, { decimals: 0 })} of it. ${thin ? `With ${figures.windows} windows and ${figures.trades} closed trades this can still be luck.` : 'It is one path through the past, not a promise.'}`,
   }
 }
 

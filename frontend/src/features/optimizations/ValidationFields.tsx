@@ -54,11 +54,11 @@ export function ValidationFields({ search, onChange, errors, plan }: { search: S
         {walkForward ? (
           <>
             <div className="grid gap-3 md:grid-cols-3">
-              <Field label="Training part" hint="Sessions the search may see. A year has about 252 (365 for crypto)." error={errors.trainBars}>
-                <NumberInput value={search.trainBars} maxDecimals={0} suffix="sessions" onValueChange={(trainBars) => onChange({ trainBars })} />
+              <Field label="Training part, sessions" hint="What the search may see. A year has about 252 sessions (365 for crypto)." error={errors.trainBars}>
+                <NumberInput value={search.trainBars} maxDecimals={0} onValueChange={(trainBars) => onChange({ trainBars })} />
               </Field>
-              <Field label="Test part" hint="Sessions traded with the chosen set before the next search." error={errors.testBars}>
-                <NumberInput value={search.testBars} maxDecimals={0} suffix="sessions" onValueChange={(testBars) => onChange({ testBars })} />
+              <Field label="Test part, sessions" hint="How long the chosen set trades before the next search." error={errors.testBars}>
+                <NumberInput value={search.testBars} maxDecimals={0} onValueChange={(testBars) => onChange({ testBars })} />
               </Field>
               <Field label="Training window" hint={search.windowStart === 'rolling' ? 'Always the most recent sessions: adapts to a changing market.' : 'Always from the start of the period: grows and changes slowly.'}>
                 <Select

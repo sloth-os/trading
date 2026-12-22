@@ -62,7 +62,7 @@ const report: WalkForwardReport = {
   windows,
   parameters: [{ name: 'fast', low: 5, high: 25, values: [null, 10, null, 25], changes: 1, stability: 0.25 }],
   metrics: {},
-  curve: { t: [T0, T0 + DAY, T0 + 2 * DAY], equity: [50_000, 51_000, 54_500], drawdown: [0, 0, 0], benchmark: [50_000, 50_500, 53_500] },
+  curve: { t: [T0, T0 + 31 * DAY, T0 + 60 * DAY], equity: [50_000, 51_000, 54_500], drawdown: [0, 0, 0], benchmark: [50_000, 50_500, 53_500] },
 }
 
 describe('the walk-forward report', () => {
@@ -92,11 +92,11 @@ describe('the walk-forward report', () => {
   })
 
   it('draws a parameter as steps over the test parts and leaves out the time in cash', () => {
-    expect(parameterSteps(windows, 'fast')).toEqual([
+    const sessions = ['2024-01-31', '2024-02-10', '2024-03-01', '2024-03-28', '2024-04-01', '2024-05-01', '2024-05-28'].map((day) => Date.parse(day) / 1000)
+    expect(parameterSteps(sessions, windows, 'fast')).toEqual([
       { time: '2024-03-01', value: 10 },
       { time: '2024-03-28', value: 10 },
       { time: '2024-04-01', value: 10 },
-      { time: '2024-04-28', value: 10 },
       { time: '2024-05-01', value: 25 },
       { time: '2024-05-28', value: 25 },
     ])
@@ -105,7 +105,8 @@ describe('the walk-forward report', () => {
   })
 
   it('judges what carried over in words', () => {
-    expect(verdictOf(figures).tone).toBe('success')
+    expect(verdictOf({ ...figures, windows: 8, trades: 60 }).tone).toBe('success')
+    expect(verdictOf(figures)).toMatchObject({ tone: 'info', text: expect.stringContaining('With 4 windows and 12 closed trades this can still be luck.') as string })
     expect(verdictOf({ ...figures, efficiency: 0.3, out_of_sample_annual_return: 0.06 }).title).toBe('Most of the return was lost on unseen data')
     expect(verdictOf({ ...figures, efficiency: -0.2, out_of_sample_annual_return: -0.04 }).title).toBe('Nothing carried over to unseen data')
     expect(verdictOf({ ...figures, efficiency: null, in_sample_annual_return: -0.1 }).title).toBe('The strategy did not work even in training')
