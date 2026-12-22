@@ -16,6 +16,7 @@ Rule for callers: a write transaction must be short and must not await network o
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -59,6 +60,16 @@ def _reject_unrepresentable_numbers(engine: AsyncEngine) -> None:
             cause = cause.__cause__
 
 
+def _json_document(value: Any) -> str:
+    """The text of a JSON column. Model output may contain half a surrogate pair, which no response could carry
+    afterwards: it becomes U+FFFD, and halves that arrived separately but in order become their character."""
+    text = json.dumps(value)
+    if "\\ud" not in text:
+        return text
+    raw = json.dumps(value, ensure_ascii=False)
+    return raw.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 class Database:
     """Owns the engines and hands out sessions."""
 
@@ -66,7 +77,7 @@ class Database:
         self.url = url
         self.is_sqlite = make_url(url).get_backend_name() == "sqlite"
         # Errors are logged with their message: without this it quotes the row, e.g. hashes and private texts.
-        options: dict[str, Any] = {"echo": echo, "hide_parameters": True}
+        options: dict[str, Any] = {"echo": echo, "hide_parameters": True, "json_serializer": _json_document}
         if self.is_sqlite:
             database = make_url(url).database
             if database in (None, "", ":memory:"):
