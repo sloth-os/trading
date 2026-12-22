@@ -4,6 +4,10 @@ An active deployment holds the account's automation slot (kind ``bot``). The sim
 :meth:`BotService.on_bar` after every completed bar of a world; each active deployment of that world is
 then evaluated once on the bars up to that bar, and the resulting order intents are submitted through
 the simulator's order service like anybody else's orders, tagged ``source = bot``.
+
+In the live world two kinds of daily bars end: the sessions of the exchange and the UTC days of
+round-the-clock instruments. A bot follows the later one its symbols need, and decides on the bars of the
+backtester's master calendar (see :class:`_Timetable`).
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, utcnow
@@ -27,13 +31,15 @@ from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
 from app.core.money import ZERO
 from app.db.models.identity import User
+from app.db.models.market import Instrument
 from app.db.models.quant import Deployment, DeploymentRun
 from app.db.models.sim import LIVE_WORLD_ID, Account
 from app.db.session import Database
 from app.engine import book
 from app.engine.types import InstrumentInfo, OrderRequest
+from app.marketdata.api import TradingCalendar
 from app.marketdata.symbols import normalize_symbol
-from app.marketdata.types import BarData, epoch_to_date
+from app.marketdata.types import CALENDAR_24X7, BarData, SessionInfo, epoch_to_date
 from app.quant import (
     Decision,
     OrderIntent,
@@ -118,6 +124,30 @@ class DeploymentUpdate:
     params: Mapping[str, float] | None = None
     #: Cancel the bot's working orders (meaningful when pausing or stopping).
     cancel_orders: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Timetable:
+    """When a bot of the live world decides, and on which daily bars."""
+
+    exchange: TradingCalendar
+    always: TradingCalendar
+    #: A symbol the strategy trades or refers to is quoted round the clock: the bars of a date are only
+    #: complete when its UTC day has ended. Otherwise they are at the exchange's close.
+    round_the_clock: bool
+    #: A traded symbol has a bar every day. Otherwise only sessions of the exchange are decision bars.
+    every_day: bool
+
+    def decides_on(self, day: date) -> bool:
+        return self.every_day or self.exchange.is_session(day)
+
+    def latest(self, now: datetime) -> SessionInfo | None:
+        """The last decision bar whose data is complete at ``now``; ``close`` is when it was completed."""
+        calendar = self.always if self.round_the_clock else self.exchange
+        day = calendar.last_completed_session(now)
+        if day is not None and not self.decides_on(day):
+            day = self.exchange.session_on_or_before(day)
+        return None if day is None else calendar.session(day)
 
 
 class _BarsPending(Exception):
@@ -419,9 +449,13 @@ class BotService:
             raise Conflict("Only an active bot can be run.", code="deployment_not_active")
         account = await self._sim.accounts.get(user_id, row.account_id)
         view = await self._sim.worlds.view(None, account.world_id)
-        if view.last_session is None:
+        day = view.last_session
+        if view.is_live:
+            latest = (await self._timetable(row, view)).latest(view.now)
+            day = None if latest is None else latest.day
+        if day is None:
             raise Conflict("The bot's world has no completed bar yet.", code="no_completed_bar")
-        run = await self._run(deployment_id, view, day_start(view.last_session), manual=True)
+        run = await self._run(deployment_id, view, day_start(day), manual=True)
         if run is None:
             raise Conflict("The bot is no longer active.", code="deployment_not_active")
         return run
@@ -440,49 +474,89 @@ class BotService:
             )
         if ctx.world.is_live:
             # The bots of all users: they run on when the simulator stops waiting for this call.
-            started = [self._start_live(deployment_id, ctx.world, ctx.bar_ts) for deployment_id in ids]
+            started = [
+                self._start_live(deployment_id, ctx.world, ctx.bar_ts, ctx.round_the_clock) for deployment_id in ids
+            ]
             if started:
                 await asyncio.wait(started, timeout=_LIVE_HOOK_SECONDS)
             return
         for deployment_id in ids:
             await self._run(deployment_id, ctx.world, ctx.bar_ts, manual=False)
 
-    async def resume_live(self) -> None:
-        """After a start: evaluate the last session of the live world for the active bots that have not
-        been evaluated on it (the process ended while they waited for its bars), as long as those retries
-        would still be running."""
-        view = await self._sim.worlds.view(None, LIVE_WORLD_ID)
-        info = None
-        if view.last_session is not None:
-            info = self._sim.market_data.calendar(view.calendar).session(view.last_session)
-        if info is None or view.now - info.close > timedelta(seconds=self._retry_window):
-            return
-        bar_ts = day_start(info.day)
+    async def _timetable(self, row: Deployment, view: WorldView) -> _Timetable:
+        """When the bot decides in the live world. A strategy that cannot be read keeps the exchange's hours: the
+        evaluation then records why it fails."""
+        try:
+            runner = StrategyRunner(row.spec, row.params or None, symbols=row.symbols or None)
+            data_symbols, traded = _symbols(runner.data_symbols), _symbols(runner.traded_symbols)
+        except (SpecError, ValueError, ValidationFailed):
+            data_symbols, traded = [], []
         async with self._db.read_session() as session:
-            missed = await session.scalars(
-                select(Deployment.id)
+            always = set(
+                await session.scalars(
+                    select(Instrument.symbol).where(
+                        Instrument.symbol.in_(data_symbols), Instrument.calendar == CALENDAR_24X7
+                    )
+                )
+            )
+        calendar = self._sim.market_data.calendar
+        return _Timetable(
+            exchange=calendar(view.calendar),
+            always=calendar(CALENDAR_24X7),
+            round_the_clock=bool(always),
+            every_day=not always.isdisjoint(traded),
+        )
+
+    async def resume_live(self) -> None:
+        """After a start: evaluate the last bar of the live world for the active bots that have not been
+        evaluated on it (the process ended while they waited for its data, or was off when it was completed),
+        as long as those retries would still be running."""
+        view = await self._sim.worlds.view(None, LIVE_WORLD_ID)
+        async with self._db.read_session() as session:
+            active = await session.scalars(
+                select(Deployment)
                 .join(Account, Account.id == Deployment.account_id)
                 .where(
                     Account.world_id == LIVE_WORLD_ID,
                     Account.status == "active",
                     Deployment.status == "active",
-                    or_(Deployment.last_run_ts.is_(None), Deployment.last_run_ts < bar_ts),
                 )
                 .order_by(Deployment.id)
             )
-            ids = list(missed)
-        for deployment_id in ids:
-            self._start_live(deployment_id, view, bar_ts)
+            rows = list(active)
+        for row in rows:
+            latest = (await self._timetable(row, view)).latest(view.now)
+            if latest is None or view.now - latest.close > timedelta(seconds=self._retry_window):
+                continue
+            bar_ts = day_start(latest.day)
+            if row.last_run_ts is None or row.last_run_ts < bar_ts:
+                self._start_live(row.id, view, bar_ts)
 
-    def _start_live(self, deployment_id: int, view: WorldView, bar_ts: datetime) -> asyncio.Task[None]:
-        task = asyncio.create_task(self._live_run(deployment_id, view, bar_ts), name=f"bot-live-{deployment_id}")
+    def _start_live(
+        self, deployment_id: int, view: WorldView, bar_ts: datetime, round_the_clock: bool | None = None
+    ) -> asyncio.Task[None]:
+        task = asyncio.create_task(
+            self._live_run(deployment_id, view, bar_ts, round_the_clock), name=f"bot-live-{deployment_id}"
+        )
         self._live_runs.add(task)
         task.add_done_callback(self._live_runs.discard)
         return task
 
-    async def _live_run(self, deployment_id: int, view: WorldView, bar_ts: datetime) -> None:
+    async def _live_run(
+        self, deployment_id: int, view: WorldView, bar_ts: datetime, round_the_clock: bool | None
+    ) -> None:
+        """Evaluate one bot. ``round_the_clock`` names the kind of bar that ended; a bot that follows the other
+        kind, or does not decide on this date, is left alone (``None``: the caller has checked it)."""
         try:
             async with self._live_slots:
+                if round_the_clock is not None:
+                    async with self._db.read_session() as session:
+                        row = await session.get(Deployment, deployment_id)
+                    if row is None:
+                        return
+                    timetable = await self._timetable(row, view)
+                    if timetable.round_the_clock != round_the_clock or not timetable.decides_on(bar_ts.date()):
+                        return
                 await self._run(deployment_id, view, bar_ts, manual=False)
         except _BarsPending:
             self._schedule_retry(deployment_id, view.id, bar_ts)

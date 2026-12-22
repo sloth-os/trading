@@ -32,7 +32,7 @@ from app.engine import book
 from app.engine.costs import to_price
 from app.engine.types import WORKING_STATUSES, Effects, Quote
 from app.marketdata.api import TradingCalendar
-from app.marketdata.types import ActionData, QuoteData
+from app.marketdata.types import CALENDAR_24X7, ActionData, QuoteData
 from app.sim import corporate, snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
@@ -49,6 +49,8 @@ log = logging.getLogger(__name__)
 MARGIN_CALL_GRACE: Final = timedelta(minutes=60)
 _WORKING_VALUES: Final = tuple(status.value for status in WORKING_STATUSES)
 _MAINTAINED_KEY: Final = "maintained_session"
+#: The last UTC day the automations were called for: the daily bar of round-the-clock instruments.
+_UTC_DAY_KEY: Final = "automated_utc_day"
 _SPLITS_DONE_KEY: Final = "splits_done"
 #: Splits that wait for their ex-date, or for a repetition after a failure.
 _SPLITS_DUE_KEY: Final = "splits_due"
@@ -136,6 +138,8 @@ class LiveCycle:
         #: Due splits that some accounts do not carry yet (``None``: no account does). The quotes of these
         #: symbols are on another basis than those books, which are neither matched nor valued meanwhile.
         self._overdue: dict[str, frozenset[int] | None] = {}
+        #: The UTC day the automations have been called for, as stored in the world's settings.
+        self._utc_day: date | None = None
         #: Accounts may still lack the last session's close: one failed, or a previous process ended.
         self._closes_missing = True
         self._holders: dict[str, frozenset[int]] = {}
@@ -243,6 +247,7 @@ class LiveCycle:
             marks = await self._marks(hot, quotes)
             matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, now)
             closed, more_splits = await self._maintain_sessions(now, marks)
+            await self._end_utc_day(now)
             taken = await self._intraday(hot, marks, now)
             return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
 
@@ -469,6 +474,26 @@ class LiveCycle:
         view = build_view(world, deps.market_data, now)
         self._spawn(self._automation.run_bar(view, day_start(last)), f"sim-live-automation-{last.isoformat()}")
         return last, splits
+
+    async def _end_utc_day(self, now: datetime) -> None:
+        """Call the automations once for the UTC day that has ended, the bar of round-the-clock instruments."""
+        day = self._deps.market_data.calendar(CALENDAR_24X7).last_completed_session(now)
+        if day is None or day == self._utc_day:
+            return
+        async with self._deps.db.read_session() as session:
+            world = await session.get(World, LIVE_WORLD_ID)
+        if world is None:
+            return
+        marker = world.settings.get(_UTC_DAY_KEY)
+        if marker is None or date.fromisoformat(marker) < day:
+            await self._update_world_settings(**{_UTC_DAY_KEY: day.isoformat()})
+        self._utc_day = day
+        if marker is not None and date.fromisoformat(marker) < day:
+            view = build_view(world, self._deps.market_data, now)
+            self._spawn(
+                self._automation.run_bar(view, day_start(day), round_the_clock=True),
+                f"sim-live-automation-utc-{day.isoformat()}",
+            )
 
     async def _close_session(
         self, day: date, calendar: TradingCalendar, now: datetime, quote_marks: Mapping[str, Decimal]

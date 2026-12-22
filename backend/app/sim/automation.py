@@ -1,8 +1,8 @@
 """Automation hooks: strategy bots and LLM agents trading an account.
 
-Other packages register a *runner* per automation kind. After every completed bar of a replay world and
-after every session close of the live world, each runner is called once with the accounts of that world
-its kind has claimed. At most one automation may hold an account; the claim is stored on the account, so
+Other packages register a *runner* per automation kind. After every completed bar of a replay world, and
+in the live world after every session close and after every UTC day (the bar of round-the-clock
+instruments), each runner is called once with the accounts of that world its kind has claimed. At most one automation may hold an account; the claim is stored on the account, so
 it survives restarts.
 
 A ``sync`` runner is awaited inline (strategy bots: the world waits for them). ``async`` runners run
@@ -51,6 +51,8 @@ class AutomationContext:
     bar_ts: datetime
     #: Active accounts of this world claimed by the runner's kind, ascending.
     account_ids: tuple[int, ...]
+    #: Live world: the bar is a UTC day of the round-the-clock instruments, not a session of the world's calendar.
+    round_the_clock: bool = False
 
 
 class AutomationRunner(Protocol):
@@ -199,7 +201,14 @@ class AutomationService:
         except Exception:
             log.exception("automation %s failed in world %s", registration.kind, ctx.world.id)
 
-    async def run_bar(self, view: WorldView, bar_ts: datetime, claims: dict[str, list[int]] | None = None) -> None:
+    async def run_bar(
+        self,
+        view: WorldView,
+        bar_ts: datetime,
+        claims: dict[str, list[int]] | None = None,
+        *,
+        round_the_clock: bool = False,
+    ) -> None:
         """Call every registered runner that has claimed accounts in ``view``'s world, once.
 
         Sync runners first, one after the other in registration order; then the async runners
@@ -209,7 +218,7 @@ class AutomationService:
             async with self._deps.db.read_session() as session:
                 claims = await self.claims_in(session, view.id)
         pending: list[tuple[_Registration, AutomationContext]] = [
-            (registration, AutomationContext(view, bar_ts, tuple(claims[kind])))
+            (registration, AutomationContext(view, bar_ts, tuple(claims[kind]), round_the_clock))
             for kind, registration in self._runners.items()
             if claims.get(kind)
         ]
