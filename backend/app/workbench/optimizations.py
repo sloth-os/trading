@@ -168,7 +168,14 @@ class OptimizationService:
             statement = statement.where(Optimization.id < before_id)
         async with self._db.read_session() as session:
             rows = list(await session.scalars(statement.order_by(Optimization.id.desc()).limit(limit + 1)))
-        return rows[:limit], rows[limit - 1].id if len(rows) > limit else None
+        page: list[Optimization] = []
+        for row in rows[:limit]:
+            if row.status not in ACTIVE_RUN_STATUSES:
+                page.append(row)
+                continue
+            with contextlib.suppress(NotFound):  # deleted in the meantime
+                page.append(await self._reconciled(user_id, row.id))
+        return page, rows[limit - 1].id if len(rows) > limit else None
 
     # ------------------------------------------------------------------ cancel, delete, apply
 

@@ -5,8 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from sqlalchemy import update
 
 from app.api.state import AppContext
+from app.db.models import Job
+from app.db.models.quant import Backtest
 from tests.conftest import API, ApiClient
 from tests.integration.api_quant.quant_support import BACKTEST_CONFIG, create_strategy, spec, wait_done
 
@@ -216,3 +219,14 @@ async def test_a_run_on_a_text_that_is_no_symbol_is_refused(user_client: ApiClie
     for path, body in (("backtests", config), ("optimizations", {"backtest": config})):
         response = await user_client.post(f"{API}/{path}", json={"spec": spec(), "config": body})
         assert response.status_code == 422, (path, response.text)
+
+
+async def test_lists_show_the_outcome_of_a_run_whose_job_ended_without_it(user_client: ApiClient, context: AppContext):
+    """The job runner can stop a handler before it has recorded how its run ended."""
+    created = (await user_client.post(f"{API}/backtests", json={"spec": spec(), "config": BACKTEST_CONFIG})).json()
+    await wait_done(user_client, f"/backtests/{created['id']}")
+    async with context.db.write_session() as session:
+        await session.execute(update(Backtest).values(status="running"))
+        await session.execute(update(Job).values(status="failed", error="stopped"))
+    (listed,) = (await user_client.get(f"{API}/backtests")).json()["items"]
+    assert (listed["status"], listed["error"]) == ("failed", "stopped")
