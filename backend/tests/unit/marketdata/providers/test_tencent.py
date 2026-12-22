@@ -16,6 +16,7 @@ from app.marketdata.providers.base import (
     PRIORITY_INTERACTIVE,
     MarketDataProvider,
     NoDataError,
+    NotSupportedError,
     SchemaChangedError,
     SymbolNotSupportedError,
 )
@@ -32,13 +33,14 @@ from app.marketdata.providers.tencent import (
 )
 from app.marketdata.types import ActionData, InstrumentRef, epoch_to_date
 
-from .helpers import AAPL, BRK_B, BTC, FIXTURES, IXIC, SPY, SYNTHETIC, fixture_json, fixture_text
+from .helpers import AAPL, BRK_B, BTC, FIXTURES, IXIC, SPX, SPY, SYNTHETIC, fixture_json, fixture_text
 
 #: After the close of the day before the quotes were captured.
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
 GE = InstrumentRef(id=20, symbol="GE", asset_class="equity")
 QQQ = InstrumentRef(id=21, symbol="QQQ", asset_class="etf")
 BF_B = InstrumentRef(id=22, symbol="BF.B", asset_class="equity")
+RUT = InstrumentRef(id=24, symbol="^RUT", asset_class="index", tradable=False)
 UNKNOWN = InstrumentRef(id=23, symbol="ZZZZQ", asset_class="equity")
 
 
@@ -60,6 +62,8 @@ class Vendor:
         self.search = fixture_text("tencent_search_spy.txt")
         #: (basis, code, period) -> rows in the vendor's column order.
         self.rows: dict[tuple[str, str, str], list[list[Any]]] = {}
+        #: Minute line answers by code.
+        self.minutes: dict[str, Any] = {}
         self.calls: list[tuple[str, str, str]] = []
         self.headers: list[Mapping[str, str] | None] = []
 
@@ -97,6 +101,10 @@ class Vendor:
     ) -> Any:
         assert params is not None and group == tencent.GROUP_BARS
         self.headers.append(headers)
+        if url == tencent.MINUTE_URL:
+            code = str(params["code"])
+            self.calls.append((group, code, priority))
+            return self.minutes[code]
         param = str(params["param"])
         self.calls.append((group, param, priority))
         code, period, first, last, count, *adjust = param.split(",")
@@ -154,7 +162,9 @@ def test_symbol_mapping_both_ways() -> None:
     assert provider.provider_symbol(AAPL) == "usAAPL"
     assert provider.provider_symbol(BRK_B) == "usBRK.B"
     assert provider.provider_symbol(SPY) == "usSPY"
-    assert [provider.provider_symbol(ref) for ref in (IXIC, BTC, SYNTHETIC)] == [None, None, None]
+    assert [provider.provider_symbol(ref) for ref in (IXIC, SPX, RUT, BTC, SYNTHETIC)] == [
+        "us.IXIC", "us.INX", None, None, None,
+    ]  # fmt: skip
     assert to_provider_symbol("aapl,usMSFT", "equity") is None
     assert tencent.split_code("aapl.oq") == ("AAPL", "OQ")
     assert tencent.split_code("BRK.B.N") == ("BRK.B", "N")
@@ -170,7 +180,7 @@ def test_symbol_mapping_both_ways() -> None:
 
 async def test_quotes_in_one_batch() -> None:
     vendor = Vendor()
-    quotes = await make(vendor).quotes([AAPL, BF_B, QQQ, UNKNOWN, IXIC])
+    quotes = await make(vendor).quotes([AAPL, BF_B, QQQ, UNKNOWN, BTC])
     assert vendor.calls == [("qt.gtimg.cn", "usAAPL,usBF.B,usQQQ,usZZZZQ", "polling")]
     assert set(quotes) == {"AAPL", "BF.B", "QQQ"}
     apple = quotes["AAPL"]
@@ -186,7 +196,7 @@ async def test_unknown_symbols_are_not_an_error() -> None:
     assert await provider.quotes([UNKNOWN]) == {}
     assert await provider.quotes([IXIC]) == {}
     assert await provider.lookup("ZZZZQ") is None
-    assert await provider.lookup("^SPX") is None
+    assert await provider.lookup("^RUT") is None
     with pytest.raises(SymbolNotSupportedError):
         await provider.daily_bars(UNKNOWN, date(2026, 12, 1), date(2026, 12, 21))
 
@@ -223,6 +233,132 @@ async def test_lookup_and_search() -> None:
     for broken in ("", 'v_hint="a^b"', "<html>"):
         with pytest.raises(SchemaChangedError):
             parse_search(broken)
+
+
+# --------------------------------------------------------------- indices, minute line, names and key figures
+
+#: 10:03 in New York, when the session fixtures were captured.
+SESSION = datetime(2026, 12, 22, 15, 3, 30, tzinfo=UTC)
+ATT = InstrumentRef(id=25, symbol="T", asset_class="equity")
+
+
+def session_vendor() -> Vendor:
+    vendor = Vendor()
+    vendor.quotes = (FIXTURES / "tencent_quotes_session_gbk.txt").read_bytes().decode(tencent.QUOTE_ENCODING)
+    return vendor
+
+
+async def test_indices_have_quotes_and_history_but_no_actions() -> None:
+    vendor = session_vendor()
+    vendor.rows["raw", "us.INX", "day"] = rows_of("tencent_raw_day_INX.json")
+    provider = make(vendor, SESSION)
+    quotes = await provider.quotes([SPX, IXIC, AAPL, RUT])
+    assert vendor.calls == [("qt.gtimg.cn", "us.INX,us.IXIC,usAAPL", "polling")]
+    assert set(quotes) == {"^SPX", "^IXIC", "AAPL"}
+    index = quotes["^SPX"]
+    assert (index.symbol, index.price, index.prev_close) == ("^SPX", 7298.85, 7349.16)
+    assert index.change_pct == pytest.approx(-0.0068, abs=5e-5)
+    assert (index.bid, index.ask) == (None, None)  # nobody bids for an index
+    assert index.ts == datetime(2026, 12, 22, 15, 2, 21, tzinfo=UTC)
+
+    vendor.calls.clear()
+    bars = await provider.daily_bars(SPX, date(2026, 12, 17), date(2026, 12, 22))
+    assert vendor.params() == ["us.INX,day,2026-12-17,2026-12-22,2000"] and len(vendor.calls) == 1
+    assert [epoch_to_date(int(ts)) for ts in bars.ts] == [date(2026, 12, day) for day in (17, 18, 21)]
+    assert (bars.open[-1], bars.high[-1], bars.low[-1], bars.close[-1]) == (7345.25, 7366.67, 7316.62, 7349.16)
+
+    for method in (provider.splits, provider.dividends):
+        with pytest.raises(NotSupportedError):
+            await method(SPX, date(2020, 1, 1), date(2026, 12, 22))
+    assert len(vendor.calls) == 1
+
+
+async def test_minute_line_of_the_session() -> None:
+    vendor = session_vendor()
+    vendor.minutes = {
+        "usAAPL.OQ": fixture_json("tencent_minute_AAPL.json"),
+        "us.INX": fixture_json("tencent_minute_INX.json"),
+    }
+    provider = make(vendor, SESSION)
+    bars = await provider.intraday_bars(AAPL)
+    assert (bars.timeframe, bars.source, len(bars)) == ("1m", "tencent", 34)
+    assert bars.ts[0] == int(datetime(2026, 12, 22, 14, 30, tzinfo=UTC).timestamp())  # 09:30 in New York
+    assert np.all(np.diff(bars.ts) == 60)
+    assert bars.open[0] == bars.high[0] == bars.low[0] == bars.close[0] == 344.93
+    # The vendor counts the volume since the open.
+    assert list(bars.volume[:3]) == [441_574.0, 1_394_116.0 - 441_574.0, 1_578_674.0 - 1_394_116.0]
+    assert bars.volume.sum() == 3_652_920.0
+
+    assert len(await provider.intraday_bars(SPX, date(2026, 12, 22))) == 6
+    with pytest.raises(NoDataError):
+        await provider.intraday_bars(SPX, date(2026, 12, 21))
+
+
+def minute_answer(points: object, day: str = "20261222") -> dict[str, Any]:
+    return {"code": 0, "msg": "", "data": {"usX.N": {"data": {"data": points, "date": day}}}}
+
+
+def test_minute_line_edge_cases() -> None:
+    parse = tencent.parse_minutes
+    assert parse(minute_answer([]), "usX.N") == []
+    # Summer time, a dropped point and a counter that goes back.
+    bars = parse(
+        minute_answer(["0930 10 5", "0931 0 6", "0932 11 9", "0933 11.5 8", "1600 12 20"], "20260701"), "usX.N"
+    )
+    assert [row[4] for row in bars] == [10.0, 11.0, 11.5, 12.0]
+    assert [row[5] for row in bars] == [5.0, 4.0, 0.0, 11.0]
+    assert bars[-1][0] == int(datetime(2026, 7, 1, 20, 0, tzinfo=UTC).timestamp())
+    for broken in (
+        {"code": -1, "msg": "param error"},
+        minute_answer(None),
+        minute_answer(["0930 10 5"], ""),
+        minute_answer(["9:30 10 5", "x", None]),
+    ):
+        with pytest.raises(SchemaChangedError):
+            parse(broken, "usX.N")
+
+
+async def test_english_names_come_from_the_quote_line() -> None:
+    vendor = session_vendor()
+    provider = make(vendor, SESSION)
+    found = await provider.listings(["AAPL", "T", "SPY", "^DJI", "ZZZZQ"])
+    assert vendor.calls == [("qt.gtimg.cn", "usAAPL,usT,usSPY,us.DJI,usZZZZQ", "interactive")]
+    assert {symbol: hit.name for symbol, hit in found.items()} == {
+        "AAPL": "Apple Inc.",
+        "T": "AT&T Inc.",
+        "SPY": "State Street SPDR S&P 500 ETF",
+        "^DJI": "Dow Jones",
+    }
+    assert found["SPY"].asset_class == "etf" and found["^DJI"].asset_class == "index"
+    assert await provider.listings([]) == {} and len(vendor.calls) == 1
+
+
+async def test_key_figures_from_the_quote_line() -> None:
+    provider = make(session_vendor(), SESSION)
+    assert await provider.profile(BRK_B) == {
+        "symbol": "BRK.B",
+        "name": "Berkshire Hathaway Inc. New",
+        "exchange": "NYSE",
+        "market_cap": 1_237_064_847_000,
+        "pe_ratio": 16.3,
+        "week_52_high": 596.92,
+        "week_52_low": 464.01,
+        "volume": 363_320.0,
+        "as_of": "2026-12-22T15:02:21+00:00",
+        "source": "tencent",
+    }
+    fund = await provider.profile(SPY)  # neither a market value nor earnings
+    assert "market_cap" not in fund and "pe_ratio" not in fund and fund["week_52_high"] == 779.12
+    assert (await provider.profile(SPX))["week_52_low"] == 6316.91
+    with pytest.raises(SymbolNotSupportedError):
+        await provider.profile(UNKNOWN)
+
+
+def test_a_loss_has_no_price_earnings_ratio() -> None:
+    text = session_vendor().quotes
+    assert "pe_ratio" not in tencent.parse_profile(text.replace("~38.21~", "~-12.40~"), "AAPL")
+    with pytest.raises(SchemaChangedError):
+        tencent.parse_profile(text.replace("~360.83~242.57~", "~242.57~360.83~"), "AAPL")
 
 
 # ------------------------------------------------------------------------------------------------- bars

@@ -11,12 +11,13 @@ from typing import Any
 from app.api.registry import Registry
 from app.api.state import AppContext
 from app.jobs.runner import JobContext
+from app.marketdata.reference import MAIN_CRYPTO_PAIRS, MARKET_INDICES
 from app.sim.service import Simulator
 from app.workbench import backtests, optimizations
 from app.workbench.backtests import BacktestService
 from app.workbench.bots import BotService
 from app.workbench.optimizations import OptimizationService
-from app.workbench.screen import Screener
+from app.workbench.screen import INDEX_PROXIES, Screener
 from app.workbench.strategies import StrategyService
 
 __all__ = ["register"]
@@ -41,6 +42,9 @@ async def _start(ctx: AppContext) -> None:
     ctx.services["bots"] = bots
     ctx.services["screener"] = Screener(ctx.db)
     bots.attach()
+    # What the first pages show is loaded before anybody asks for it.
+    overview = [symbol for symbol, _ in (*INDEX_PROXIES, *MARKET_INDICES)]
+    ctx.market_data.preload([ctx.effective_settings.benchmark_symbol, *overview, *MAIN_CRYPTO_PAIRS])
     ctx.features["quant"] = True
     if ctx.settings.scheduler_enabled:
         await bots.resume_live()

@@ -488,7 +488,7 @@ def parse_profile(data: object, symbol: str) -> dict[str, Any]:
     filled = {key: value for key, value in profile.items() if value}
     if not filled:
         raise NoDataError("company profile: empty answer", provider=NAME)
-    return {"symbol": symbol, **filled}
+    return {"symbol": symbol, **filled, "source": NAME}
 
 
 def parse_financials(data: object, symbol: str) -> dict[str, Any]:

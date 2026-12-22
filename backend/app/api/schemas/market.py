@@ -308,6 +308,9 @@ class NewsOut(ApiModel):
     summary: str
 
 
+MissingDetail = Literal["sector", "description", "statements", "headlines"]
+
+
 class FundamentalsOut(ApiModel):
     symbol: str
     world_id: int
@@ -315,6 +318,8 @@ class FundamentalsOut(ApiModel):
     financials: dict[str, Any]
     #: Why figures are missing in a replay world (they are not stored point in time).
     withheld: list[str]
+    #: What no source that answers at the moment offers for this instrument.
+    missing: list[MissingDetail]
 
 
 class MoverOut(ApiModel):
@@ -328,10 +333,12 @@ class MoverOut(ApiModel):
 class OverviewOut(ApiModel):
     world_id: int
     now_ts: UtcDateTime
-    #: A fixed list of broad-market proxies; entries without a cached price are left out.
+    #: The main indices and a fixed list of broad-market proxies; entries without a cached price are left out.
     indices: list[MoverOut]
     #: The caller's watchlist symbols, biggest moves first.
     watchlist: list[MoverOut]
+    #: Entries of both lists whose first prices are still being loaded: ask again soon.
+    loading: int
 
 
 class ClockOut(ApiModel):

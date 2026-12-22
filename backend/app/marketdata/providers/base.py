@@ -170,6 +170,11 @@ class MarketDataProvider(Protocol):
         """Exact lookup of a canonical symbol (used when a symbol is seen for the first time)."""
         ...
 
+    async def listings(self, symbols: Sequence[str]) -> dict[str, SearchHit]:
+        """Reference data with English names of several canonical symbols from one request; what the source
+        does not know is omitted. Needed only of sources whose :meth:`search` answers in another language."""
+        ...
+
     async def universe(self) -> list[SearchHit]:
         """The source's full listing (used to seed the local instrument table)."""
         ...
@@ -228,6 +233,9 @@ class BaseProvider:
 
     async def lookup(self, symbol: str) -> SearchHit | None:
         raise self._unsupported("lookup")
+
+    async def listings(self, symbols: Sequence[str]) -> dict[str, SearchHit]:
+        raise self._unsupported("reference data in batches")
 
     async def universe(self) -> list[SearchHit]:
         raise self._unsupported("a universe listing")

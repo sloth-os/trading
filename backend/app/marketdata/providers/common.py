@@ -372,6 +372,11 @@ def clean_text(value: object, *, limit: int = 500) -> str:
     return text
 
 
+def is_latin_text(text: str) -> bool:
+    """False when ``text`` holds letters of another script, as the local names of an Asian source do."""
+    return all(ord(char) < 0x250 or not char.isalpha() for char in text)
+
+
 def clean_url(value: object, *, base: str = "", allowed_hosts: Iterable[str] | None = None) -> str:
     """An absolute ``https`` / ``http`` URL, or ``""``.
 

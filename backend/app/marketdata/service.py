@@ -23,6 +23,7 @@ Network I/O always happens outside database transactions: data is fetched first 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import inspect
 import json
@@ -30,7 +31,6 @@ import logging
 import math
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Hashable, Iterable, Mapping, Sequence
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final, Protocol, cast
@@ -47,7 +47,14 @@ from app.db.session import Database
 from app.marketdata import synthetic
 from app.marketdata.api import QuoteListener, TradingCalendar
 from app.marketdata.calendar import get_calendar
-from app.marketdata.pacing import CircuitOpenError, FairQueue, Pacer, QueueFullError
+from app.marketdata.pacing import (
+    CircuitOpenError,
+    FairQueue,
+    IdleWork,
+    Pacer,
+    QueueFullError,
+    idle_work_var,
+)
 from app.marketdata.providers.base import (
     BASIS_RAW,
     BASIS_TOTAL,
@@ -63,7 +70,8 @@ from app.marketdata.providers.base import (
     UnavailableError,
     UnknownBatchSymbolError,
 )
-from app.marketdata.providers.common import snap_ratio
+from app.marketdata.providers.common import is_latin_text, snap_ratio
+from app.marketdata.reference import BUILT_IN_SOURCE, WELL_KNOWN
 from app.marketdata.store import (
     INTERNAL_EXCHANGE,
     MarketStore,
@@ -147,6 +155,8 @@ _DIVIDEND_HISTORY: Final = "dividend_history"
 _NEWS_TTL: Final = 600.0
 _NEWS_RECENT: Final = timedelta(days=2)
 _PROFILE_TTL: Final = timedelta(days=30)
+#: Profiles with ``as_of`` hold prices and ratios of that moment.
+_FIGURES_TTL: Final = timedelta(minutes=15)
 _FINANCIALS_TTL: Final = timedelta(hours=24)
 _EMPTY_FUNDAMENTALS_TTL: Final = timedelta(hours=24)
 _SEARCH_TTL: Final = 300.0
@@ -162,6 +172,10 @@ _QUOTE_INTEREST_TTL: Final = 120.0
 _FUTURE_TOLERANCE: Final = timedelta(minutes=2)
 _FLUSH_SECONDS: Final = 30.0
 _FLUSH_ROWS: Final = 200
+#: How long a source that rejected a batch without an unknown symbol in it is not asked for batches again.
+_BATCH_BACKOFF_TTL: Final = 3600.0
+#: Instruments asked for one by one per round meanwhile.
+_MAX_SINGLE_QUOTES: Final = 3
 _SELF_TEST_TIMEOUT: Final = 25.0
 _CALENDAR_WARNING_DAYS: Final = 60
 _BARS_MANY_CONCURRENCY: Final = 8
@@ -452,6 +466,15 @@ class _Interest:
         return self.warm_until is not None and self.warm_until > now
 
 
+@dataclass(frozen=True, slots=True)
+class _Listing:
+    """Outcome of a first-use lookup: the listing and who vouches for it, or how many sources failed."""
+
+    hit: SearchHit | None
+    source: str = ""
+    errors: int = 0
+
+
 class _Closable(Protocol):
     async def aclose(self) -> None: ...
 
@@ -524,6 +547,10 @@ class MarketDataService:
 
         self._quotes: dict[str, QuoteData] = {}
         self._quote_flights: dict[str, asyncio.Future[None]] = {}
+        #: Symbols without a price although their sources were asked.
+        self._unquoted: _Expiring[str, bool] = _Expiring(self._now)
+        #: Symbols whose daily history is still to be loaded ahead of demand.
+        self._preloading: set[str] = set()
         self._dirty: dict[int, QuoteData] = {}
         self._flushed_at: datetime | None = None
         self._watch: dict[str, _Interest] = {}
@@ -536,6 +563,8 @@ class MarketDataService:
 
         self._stats: dict[str, _Stats] = {}
         self._flights: dict[Hashable, asyncio.Task[Any]] = {}
+        #: The idle work that started a flight nobody waited for.
+        self._idle_flights: dict[Hashable, IdleWork] = {}
         self._discovery = FairQueue(MAX_DISCOVERIES)
         self._tasks: set[asyncio.Task[Any]] = set()
         self._poller: asyncio.Task[None] | None = None
@@ -561,10 +590,20 @@ class MarketDataService:
         """Single flight: concurrent callers with the same key share one run of ``factory``. The work
         runs in its own task, so a cancelled caller does not cancel it for the others."""
         task = self._flights.get(key)
+        work = idle_work_var.get()
         if task is None:
             task = self._spawn(factory(), f"marketdata:{key[0]}")
             self._flights[key] = task
-            task.add_done_callback(lambda _done, key=key: self._flights.pop(key, None))  # type: ignore[misc]
+            if work is not None:
+                self._idle_flights[key] = work
+
+            def landed(_done: asyncio.Task[Any]) -> None:
+                self._flights.pop(key, None)
+                self._idle_flights.pop(key, None)
+
+            task.add_done_callback(landed)
+        elif (idle := self._idle_flights.get(key)) is not None and idle is not work:
+            idle.wanted = True
         return cast(T, await asyncio.shield(task))
 
     def _stats_for(self, name: str) -> _Stats:
@@ -592,7 +631,10 @@ class MarketDataService:
             value = await call()
         except SymbolNotSupportedError:
             if symbol is not None:
-                self._skip.put((provider.name, "*", symbol), True, _UNSUPPORTED_TTL)
+                # A source without a company page for a fund still has its prices.
+                prices = capability in (Capability.QUOTES, Capability.DAILY_BARS)
+                key = (provider.name, "*", symbol) if prices else (provider.name, capability.value, symbol, scope)
+                self._skip.put(key, True, _UNSUPPORTED_TTL)
             return _Outcome(_MISS)
         except UnknownBatchSymbolError:
             return _Outcome(_REJECTED)
@@ -666,7 +708,7 @@ class MarketDataService:
             return _Answer(provider, value, errors)
         return _Answer(None, None, errors)
 
-    @asynccontextmanager
+    @contextlib.asynccontextmanager
     async def _discover(self) -> AsyncIterator[None]:
         """The turn of a request about something new (a first-use lookup, a search) at the real sources."""
         try:
@@ -771,6 +813,10 @@ class MarketDataService:
     def _is_silent(self, provider_name: str) -> bool:
         since = self._stats_for(provider_name).silent_since
         return since is not None and (self._now() - since).total_seconds() < _SILENT_SOURCE_TTL
+
+    def _is_answering(self, provider_name: str) -> bool:
+        """False when the last request to the source went unanswered or it is cooling down."""
+        return self._stats_for(provider_name).silent_since is None and self._cooldown(provider_name)[0] is None
 
     async def self_test(self) -> str:
         """Probes the real sources once: a batch quote and a few daily bars of well-known symbols.
@@ -1068,12 +1114,15 @@ class MarketDataService:
             meta={"source": source},
         )
 
-    async def _lookup(self, symbol: str) -> _Answer[SearchHit | None]:
-        """Asks the lookup chain. The generator vouches for a real symbol only when it is the only
-        source (synthetic mode) or when the real sources could not be asked (hybrid mode)."""
+    async def _lookup(self, symbol: str) -> _Listing:
+        """The listing of a symbol: known here, or asked of the lookup chain. The generator vouches for a
+        real symbol only when it is the only source (synthetic mode) or when the real sources could not be
+        asked (hybrid mode)."""
         chain = self._chain(Capability.LOOKUP, symbol=symbol)
         real = [provider for provider in chain if provider.name != SYNTHETIC]
         generated = [provider for provider in chain if provider.name == SYNTHETIC]
+        if real and symbol in WELL_KNOWN:
+            return _Listing(WELL_KNOWN[symbol], BUILT_IN_SOURCE)
 
         async def call(provider: MarketDataProvider) -> SearchHit | None:
             return await provider.lookup(symbol)
@@ -1081,14 +1130,19 @@ class MarketDataService:
         def found(hit: SearchHit | None) -> bool:
             return hit is not None
 
-        answer: _Answer[SearchHit | None] = _Answer(None, None, 0)
+        errors = 0
         if real:
             async with self._discover():
                 answer = await self._first(Capability.LOOKUP, real, call, symbol=symbol, usable=found)
-        if answer.value is None and generated and (not real or answer.errors):
-            fallback = await self._first(Capability.LOOKUP, generated, call, symbol=symbol, usable=found)
-            answer = _Answer(fallback.provider, fallback.value, answer.errors + fallback.errors)
-        return answer
+            if answer.provider is not None:
+                return _Listing(answer.value, answer.provider.name, answer.errors)
+            errors = answer.errors
+        if generated and (not real or errors):
+            answer = await self._first(Capability.LOOKUP, generated, call, symbol=symbol, usable=found)
+            errors += answer.errors
+            if answer.provider is not None:
+                return _Listing(answer.value, answer.provider.name, errors)
+        return _Listing(None, errors=errors)
 
     async def _resolve_uncached(self, symbol: str) -> InstrumentRef | None:
         stored = await self._store.get_instrument(symbol)
@@ -1100,26 +1154,26 @@ class MarketDataService:
                     return None
                 stored = refreshed
             return self._remember(stored)
-        answer = await self._lookup(symbol)
-        if answer.value is None or answer.provider is None:
-            self._unknown.put(symbol, True, _UNCERTAIN_SYMBOL_TTL if answer.errors else _UNKNOWN_SYMBOL_TTL)
+        listing = await self._lookup(symbol)
+        if listing.hit is None:
+            self._unknown.put(symbol, True, _UNCERTAIN_SYMBOL_TTL if listing.errors else _UNKNOWN_SYMBOL_TTL)
             return None
-        created = await self._store.create_instrument(self._new_instrument(symbol, answer.value, answer.provider.name))
+        created = await self._store.create_instrument(self._new_instrument(symbol, listing.hit, listing.source))
         return self._remember(created)
 
     async def _refresh_reference(self, instrument: InstrumentRef) -> InstrumentRef | None:
         """Replaces the generator's stand-in reference data once real sources know the symbol; ``None`` in
         live mode when they answered that there is no such instrument."""
         try:
-            answer = await self._lookup(instrument.symbol)
+            listing = await self._lookup(instrument.symbol)
         except ServiceUnavailable:
             return instrument
-        if answer.value is None and not answer.errors and self.mode == MODE_LIVE:
+        if listing.hit is None and not listing.errors and self.mode == MODE_LIVE:
             return None
         self._reference_checked.add(instrument.symbol)
-        if answer.value is None or answer.provider is None or answer.provider.name == SYNTHETIC:
+        if listing.hit is None or listing.source == SYNTHETIC:
             return instrument
-        new = self._new_instrument(instrument.symbol, answer.value, answer.provider.name)
+        new = self._new_instrument(instrument.symbol, listing.hit, listing.source)
         updated = await self._store.update_instrument(
             instrument.id,
             {
@@ -1130,7 +1184,7 @@ class MarketDataService:
                 "timezone": new.timezone,
                 "tradable": new.tradable,
                 "shortable": new.shortable,
-                "meta": {**instrument.meta, "source": answer.provider.name},
+                "meta": {**instrument.meta, "source": listing.source},
             },
         )
         return updated or instrument
@@ -1280,10 +1334,30 @@ class MarketDataService:
                 continue
             cleaned.setdefault(symbol, replace(hit, symbol=symbol, name=" ".join(hit.name.split())[:200]))
         known = await self._store.get_instruments(cleaned) if cleaned else {}
-        result = [replace(hit, known=symbol in known) for symbol, hit in cleaned.items()][:limit]
+        result = [
+            replace(hit, known=True, name=known[hit.symbol].name or hit.name) if hit.symbol in known else hit
+            for hit in cleaned.values()
+        ][:limit]
+        if answer.provider is not None:
+            result = await self._with_english_names(answer.provider, result)
         if not refused:
             self._search_cache.put((needle.upper(), limit), result, _SEARCH_TTL)
         return result
+
+    async def _with_english_names(self, provider: MarketDataProvider, hits: list[SearchHit]) -> list[SearchHit]:
+        """Replaces names in another script by the English ones, with one request to the source of the hits.
+        Without an answer the source's own names stay."""
+        foreign = [hit.symbol for hit in hits if not is_latin_text(hit.name)][: provider.max_quote_batch]
+        if not foreign:
+            return hits
+        outcome = await self._invoke(provider, Capability.LOOKUP, lambda: provider.listings(foreign))
+        listings = outcome.value or {}
+        return [
+            replace(hit, name=listing.name, asset_class=listing.asset_class)
+            if hit.symbol in foreign and (listing := listings.get(hit.symbol)) is not None and listing.name
+            else hit
+            for hit in hits
+        ]
 
     async def seed_universe(self) -> int:
         """Stores the listings of every source that publishes one (existing rows are left untouched).
@@ -1413,6 +1487,8 @@ class MarketDataService:
         first bar after an unnoticed split would look like a crash. The source of the bars then counts as
         unavailable.
         """
+        if instrument.asset_class == "index":
+            return []
         needed = self._close_of(instrument, through)
         await self._refresh_actions(instrument, splits_since=needed)
         source, checked = self._history_mark(instrument, _SPLIT_HISTORY)
@@ -1685,7 +1761,7 @@ class MarketDataService:
 
         answer = await self._first(
             Capability.INTRADAY_BARS,
-            self._chain(Capability.INTRADAY_BARS, instrument),
+            await self._priced_chain(Capability.INTRADAY_BARS, instrument),
             call,
             symbol=instrument.symbol,
             scope=day,
@@ -1739,14 +1815,15 @@ class MarketDataService:
             and series.source != SYNTHETIC
         )
 
-    async def _quote_chain(self, instrument: InstrumentRef) -> list[MarketDataProvider]:
-        chain = self._chain(Capability.QUOTES, instrument)
+    async def _priced_chain(self, capability: Capability, instrument: InstrumentRef) -> list[MarketDataProvider]:
+        """The chain for present prices. Next to real bars or after a real quote generated prices would be on
+        a different level: the generator is left out then."""
+        chain = self._chain(capability, instrument)
         if self.mode != MODE_HYBRID or self._wants_synthetic(instrument):
             return chain
         series = await self._series_of(instrument)
         quote = self._quotes.get(instrument.symbol)
         if (series is not None and series.source != SYNTHETIC) or (quote is not None and quote.source != SYNTHETIC):
-            # A generated quote next to real bars or after a real quote would be on a different price level.
             chain = [provider for provider in chain if provider.name != SYNTHETIC]
         return chain
 
@@ -1807,7 +1884,7 @@ class MarketDataService:
     ) -> list[tuple[InstrumentRef, QuoteData]]:
         """Walks every instrument down its chain; instruments that share the next source are asked in
         batches, different sources concurrently."""
-        chains = {ref.symbol: await self._quote_chain(ref) for ref in instruments}
+        chains = {ref.symbol: await self._priced_chain(Capability.QUOTES, ref) for ref in instruments}
         position = dict.fromkeys(chains, 0)
         pending = {ref.symbol: ref for ref in instruments}
         accepted: list[tuple[InstrumentRef, QuoteData]] = []
@@ -1836,6 +1913,12 @@ class MarketDataService:
                     else:
                         accepted.append((instrument, quote))
                         del pending[instrument.symbol]
+        priced = {instrument.symbol for instrument, _ in accepted}
+        for symbol in chains:
+            if symbol in priced:
+                self._unquoted.discard(symbol)
+            else:
+                self._unquoted.put(symbol, True, _NO_DATA_TTL)
         return accepted
 
     async def _quote_group(
@@ -1843,21 +1926,34 @@ class MarketDataService:
     ) -> dict[str, QuoteData]:
         size = max(1, provider.max_quote_batch)
         found: dict[str, QuoteData] = {}
-        batches = [list(members[offset : offset + size]) for offset in range(0, len(members), size)]
-        while batches:
-            batch = batches.pop(0)
+        refuses_batches = (provider.name, "batch")
+
+        async def ask(batch: list[InstrumentRef]) -> bool:
+            """Collects the quotes of ``batch``. True when something in it explains the rejection of a larger
+            batch: an unknown symbol, or a failure that leaves the question open."""
             outcome = await self._invoke(
                 provider,
                 Capability.QUOTES,
-                lambda refs=batch: provider.quotes(refs, priority=priority),  # type: ignore[misc]
+                lambda: provider.quotes(batch, priority=priority),
                 symbol=batch[0].symbol if len(batch) == 1 else None,
             )
             if outcome.status == _REJECTED and len(batch) > 1:
                 # Halving isolates the unknown symbol; asked alone it is remembered as not supported.
                 middle = len(batch) // 2
-                batches[:0] = [batch[:middle], batch[middle:]]
+                explained = False
+                for half in (batch[:middle], batch[middle:]):
+                    explained = await ask(half) or explained
+                    if self._skip.has(refuses_batches):
+                        return True
+                if not explained:
+                    logger.warning(
+                        "market data provider %s rejects batches of quotes although it knows every symbol in them",
+                        provider.name,
+                    )
+                    self._skip.put(refuses_batches, True, _BATCH_BACKOFF_TTL)
+                return True
             if outcome.status != _OK or outcome.value is None:
-                continue
+                return True
             now = self._now()  # the request may have waited for its turn
             for instrument in batch:
                 quote = self._checked_quote(instrument, outcome.value.get(instrument.symbol), provider, now)
@@ -1867,7 +1963,28 @@ class MarketDataService:
                     )
                 else:
                     found[instrument.symbol] = quote
+            return False
+
+        batches = [list(members[offset : offset + size]) for offset in range(0, len(members), size)]
+        for batch in batches:
+            if len(batch) > 1 and self._skip.has(refuses_batches):
+                break
+            await ask(batch)
+        if self._skip.has(refuses_batches):
+            # Whoever has waited longest for a new price goes first; the others are left to the next source.
+            left = [
+                ref
+                for ref in members
+                if ref.symbol not in found and not self._skipped(provider, Capability.QUOTES, ref.symbol)
+            ]
+            left.sort(key=self._quote_age, reverse=True)
+            for instrument in left[:_MAX_SINGLE_QUOTES]:
+                await ask([instrument])
         return found
+
+    def _quote_age(self, instrument: InstrumentRef) -> timedelta:
+        quote = self._quotes.get(instrument.symbol)
+        return timedelta.max if quote is None else self._now() - quote.observed_at
 
     def _checked_quote(
         self, instrument: InstrumentRef, quote: QuoteData | None, provider: MarketDataProvider, now: datetime
@@ -1898,20 +2015,50 @@ class MarketDataService:
         )
 
     async def _own_prev_close(self, instrument: InstrumentRef, quote: QuoteData) -> float | None:
-        """Close of the session before the quote's session when it is stored (never fetches)."""
+        """Close of the session before the quote's session when it is stored. For an instrument that trades
+        around the clock a missing one is fetched in the background: its sources name no previous close, and
+        the stored history ends with the day it was last asked for."""
         calendar = self.calendar_for(instrument)
         day = quote.ts.astimezone(calendar.tz).date()
         cached = self._prev_close.get(instrument.symbol)
-        if cached is not None and cached[0] == day:
+        if cached is not None and cached[0] == day and cached[1] is not None:
             return cached[1]
-        value: float | None = None
+        if cached is None or cached[0] != day:
+            value = await self._stored_close_before(instrument, quote, day)
+            self._prev_close[instrument.symbol] = (day, value)
+            if value is not None:
+                return value
+        attempt = ("prev_close", instrument.id, day)
+        if instrument.is_24x7 and quote.source != SYNTHETIC and not self._attempts.has(attempt):
+            self._attempts.put(attempt, True, _NO_DATA_TTL)
+            self._spawn(
+                self._single(("prev_close", instrument.symbol), lambda: self._fetch_prev_close(instrument, day)),
+                "marketdata:prev_close",
+            )
+        return None
+
+    async def _stored_close_before(self, instrument: InstrumentRef, quote: QuoteData, day: date) -> float | None:
         series = await self._series_of(instrument)
         if series is not None and (series.source == SYNTHETIC) == (quote.source == SYNTHETIC):
-            previous = calendar.previous_session(day)
+            previous = self.calendar_for(instrument).previous_session(day)
             bars = await self._store.read_bars(instrument.id, instrument.symbol, start=previous, end=previous)
-            value = None if bars.is_empty else float(bars.close[-1])
-        self._prev_close[instrument.symbol] = (day, value)
-        return value
+            return None if bars.is_empty else float(bars.close[-1])
+        return None
+
+    async def _fetch_prev_close(self, instrument: InstrumentRef, day: date) -> None:
+        """Asks for the one bar before ``day`` and completes the quote that waits for it."""
+        previous = self.calendar_for(instrument).previous_session(day)
+        chain = self._bar_chain(instrument, generated=False)
+        answer = await self._fetch_daily(instrument, chain, previous, previous, PRIORITY_POLLING)
+        if answer.value is None:
+            return
+        close = float(answer.value.close[-1])
+        self._prev_close[instrument.symbol] = (day, close)
+        quote = self._quotes.get(instrument.symbol)
+        if quote is None or quote.prev_close is not None or quote.source == SYNTHETIC:
+            return
+        if quote.ts.astimezone(self.calendar_for(instrument).tz).date() == day:
+            self._quotes[instrument.symbol] = self._dirty[instrument.id] = replace(quote, prev_close=close)
 
     async def _ingest_quotes(self, accepted: Sequence[tuple[InstrumentRef, QuoteData]]) -> list[QuoteData]:
         updated: list[QuoteData] = []
@@ -2007,6 +2154,64 @@ class MarketDataService:
             await self._refresh_quotes(due, PRIORITY_POLLING)
         return len(due)
 
+    # ------------------------------------------------------------------ loading ahead
+
+    def preload(self, symbols: Iterable[str]) -> None:
+        canonical: list[str] = []
+        for symbol in symbols:
+            with contextlib.suppress(ValueError):
+                canonical.append(normalize_symbol(symbol))
+        wanted = [symbol for symbol in dict.fromkeys(canonical) if not is_synthetic_symbol(symbol)]
+        if not wanted or self.mode == MODE_SYNTHETIC or not self._settings.market_poller_enabled:
+            return
+        self._preloading.update(wanted)
+        self._spawn(self._preload(wanted), "marketdata:preload")
+
+    async def _preload(self, symbols: Sequence[str]) -> None:
+        """One instrument after the other, so that a user who opens the last of them waits for at most one
+        request of the others. Quotes come first: they are a single batch per source."""
+        started = self._now()
+        try:
+            instruments, _ = await self._resolve_known(symbols)
+            now = self._now()
+            await self._refresh_quotes(
+                [ref for ref in instruments.values() if not self._is_fresh(ref, self._quotes.get(ref.symbol), now, 0)],
+                PRIORITY_BACKFILL,
+            )
+            for symbol in symbols:
+                if symbol in instruments:
+                    await self._preload_bars(symbol)
+                self._preloading.discard(symbol)
+        except Exception:
+            logger.exception("loading market data ahead failed")
+        finally:
+            self._preloading.difference_update(symbols)
+        logger.info(
+            "loaded the market data of %d instruments ahead in %.0f s",
+            len(symbols),
+            (self._now() - started).total_seconds(),
+        )
+
+    async def _preload_bars(self, symbol: str) -> None:
+        token = idle_work_var.set(IdleWork())
+        try:
+            await self.bars(symbol, limit=1)
+        finally:
+            idle_work_var.reset(token)
+
+    def loading(self, symbols: Iterable[str], *, history: bool = False) -> set[str]:
+        if history:
+            return self._preloading.intersection(symbols)
+        if not self._settings.market_poller_enabled:
+            return set()  # nothing arrives unasked
+        return {symbol for symbol in symbols if self._awaits_quote(symbol)}
+
+    def _awaits_quote(self, symbol: str) -> bool:
+        quote = self._quotes.get(symbol)
+        if quote is None:
+            return not self._unquoted.has(symbol) and not self._unknown.has(symbol)
+        return quote.prev_close is None and ("prev_close", symbol) in self._flights
+
     async def _poll_loop(self) -> None:
         tick = max(1.0, self._settings.live_tick_seconds)
         while True:
@@ -2031,7 +2236,9 @@ class MarketDataService:
 
     async def _refresh_actions(self, instrument: InstrumentRef, *, splits_since: datetime | None = None) -> bool:
         """Makes sure the stored actions are current (and the split history not older than
-        ``splits_since``); False when the sources could not be asked."""
+        ``splits_since``); False when the sources could not be asked. An index has no corporate actions."""
+        if instrument.asset_class == "index":
+            return True
         series = await self._series_of(instrument)
         checked = None if series is None else series.actions_checked_at
         if checked is not None and self._now() - checked < _ACTIONS_TTL:
@@ -2138,6 +2345,9 @@ class MarketDataService:
 
     # ------------------------------------------------------------------ news
 
+    def has_news_source(self, instrument: InstrumentRef) -> bool:
+        return any(self._is_answering(provider.name) for provider in self._chain(Capability.NEWS, instrument))
+
     async def news(
         self, symbol: str | None = None, *, limit: int = 20, before: datetime | None = None
     ) -> list[NewsData]:
@@ -2221,6 +2431,8 @@ class MarketDataService:
             record = None
         if record is not None:
             lifetime = ttl if record.payload else min(ttl, _EMPTY_FUNDAMENTALS_TTL)
+            if "as_of" in record.payload:
+                lifetime = _FIGURES_TTL
             if self._now() - record.fetched_at < lifetime:
                 return dict(record.payload)
         if not self._attempts.has((kind, instrument.id)):

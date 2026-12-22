@@ -19,8 +19,10 @@ from app.marketdata.pacing import (
     CircuitPolicy,
     FairQueue,
     GroupLimits,
+    IdleWork,
     Pacer,
     QueueFullError,
+    idle_work_var,
 )
 from app.marketdata.providers.base import (
     PRIORITY_BACKFILL,
@@ -98,6 +100,37 @@ async def test_waiting_requests_are_served_by_priority() -> None:
         assert len(order) == served
     await asyncio.gather(*tasks)
     assert order == [PRIORITY_INTERACTIVE, PRIORITY_POLLING, PRIORITY_BACKFILL]
+
+
+async def test_idle_work_lets_everybody_pass_until_somebody_wants_it() -> None:
+    vt = VirtualTime(auto=False)
+    pacer = make_pacer(vt, GroupLimits(rate=1.0, burst=1))
+    await call(pacer)  # empties the bucket
+    order: list[str] = []
+    work = IdleWork()
+
+    async def tagged(name: str, priority: str, idle: IdleWork | None = None) -> None:
+        idle_work_var.set(idle)
+        async with pacer.slot(GROUP, priority):
+            order.append(name)
+            pacer.record_success(GROUP)
+
+    async def serve(count: int) -> None:
+        for _ in range(count):
+            vt.advance(1.0)
+            await settle()
+
+    tasks = [asyncio.create_task(tagged("ahead", PRIORITY_INTERACTIVE, work))]
+    await settle()
+    for number in range(8):
+        tasks.append(asyncio.create_task(tagged(f"user {number}", PRIORITY_BACKFILL)))
+    await settle()
+    await serve(5)  # more than any other request would let pass
+    assert order == [f"user {number}" for number in range(5)]
+    work.wanted = True  # it was there before the others
+    await serve(4)
+    assert order[5:] == ["user 5", "ahead", "user 6", "user 7"]
+    await asyncio.gather(*tasks)
 
 
 async def test_backfill_needs_a_half_full_bucket() -> None:

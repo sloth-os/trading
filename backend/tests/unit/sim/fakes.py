@@ -70,6 +70,7 @@ class FakeMarketData:
         self._quotes: dict[str, QuoteData] = {}
         self._split_listeners: list[Callable[[ActionData], Any]] = []
         self.profiles: dict[str, dict[str, Any]] = {}
+        self.news_source = True
         self.statements: dict[str, dict[str, Any]] = {}
         self.watched: dict[str, str] = {}
         #: While True the upstream is unreachable: ``quotes`` only returns what is cached.
@@ -276,6 +277,15 @@ class FakeMarketData:
     def watch(self, symbols: Iterable[str], *, tier: str = "hot", ttl: float = 180.0) -> None:
         for symbol in symbols:
             self.watched[symbol] = tier
+
+    def preload(self, symbols: Iterable[str]) -> None:
+        return None
+
+    def loading(self, symbols: Iterable[str], *, history: bool = False) -> set[str]:
+        return set()
+
+    def has_news_source(self, instrument: InstrumentRef) -> bool:
+        return self.news_source
 
     def add_quote_listener(self, listener: QuoteListener) -> None:
         return None

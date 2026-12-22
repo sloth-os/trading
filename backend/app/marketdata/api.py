@@ -200,6 +200,23 @@ class MarketData(Protocol):
         """Calls ``listener`` with every batch of refreshed quotes (after the cache was updated)."""
         ...
 
+    # ------------------------------------------------------------------ loading ahead
+
+    def preload(self, symbols: Iterable[str]) -> None:
+        """Loads quotes and daily history of ``symbols`` in the background, after everything somebody waits
+        for. Nothing to do in ``synthetic`` mode or without the poller. Returns at once."""
+        ...
+
+    def loading(self, symbols: Iterable[str], *, history: bool = False) -> set[str]:
+        """Those of ``symbols`` (canonical) whose first price is still being asked for; with ``history``,
+        those whose daily bars :meth:`preload` has not loaded yet. Never performs I/O."""
+        ...
+
+    def has_news_source(self, instrument: InstrumentRef) -> bool:
+        """Whether a source of headlines about ``instrument`` is in use and has not failed to answer when it
+        was last asked. Never performs I/O."""
+        ...
+
     # ------------------------------------------------------------------ corporate actions, reference data
 
     async def actions(

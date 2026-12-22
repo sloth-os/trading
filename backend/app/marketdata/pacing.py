@@ -6,7 +6,8 @@ Every upstream host belongs to a *host group* (usually the host name). Per group
   before ``polling`` requests, which go before ``backfill`` requests; a backfill request additionally only
   takes a token while the bucket is at least half full, so bulk downloads never drain the budget of
   user-facing work. After three requests in a row that overtook one of a lower priority, the oldest of
-  those goes first, so a flood of user requests cannot stop the poller;
+  those goes first, so a flood of user requests cannot stop the poller. Work under an :class:`IdleWork`
+  nobody waits for (loading data ahead) goes after all of them and has no such right;
 * a concurrency limit (plus one global limit across all groups). A token is taken only when the request
   can go out: requests that queue behind a slow answer do not leave as a burst afterwards;
 * a circuit breaker: rate limiting opens it at once (``Retry-After`` wins, otherwise an exponential
@@ -29,6 +30,7 @@ import itertools
 import time
 from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Hashable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Final
@@ -50,11 +52,24 @@ REASON_BLOCKED: Final = "blocked"
 REASON_FAILURES: Final = "failures"
 
 _PRIORITY_RANK: Final[Mapping[str, int]] = {PRIORITY_INTERACTIVE: 0, PRIORITY_POLLING: 1, PRIORITY_BACKFILL: 2}
+_IDLE_RANK: Final = 3
 #: Requests that may overtake waiting ones of a lower priority before the oldest of those is served.
 _MAX_OVERTAKING: Final = 3
 _TOKEN_EPSILON: Final = 1e-9
 _MIN_WAIT_SECONDS: Final = 0.001
 _MAX_ERROR_TEXT: Final = 300
+
+
+@dataclass(slots=True)
+class IdleWork:
+    """Work done ahead of any demand. Its requests go out only when no other request waits for the host,
+    until somebody asks for the result: then ``wanted`` is set and they count as ordinary backfill."""
+
+    wanted: bool = False
+
+
+#: The idle work the current task belongs to; tasks inherit it from the task that starts them.
+idle_work_var: Final[ContextVar[IdleWork | None]] = ContextVar("idle_work", default=None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,7 +312,7 @@ class Pacer:
         """The waiting request whose turn it is."""
         first = min(state.waiters)
         if state.overtaking >= _MAX_OVERTAKING:
-            overtaken = [ticket for ticket in state.waiters if ticket[0] > first[0]]
+            overtaken = [ticket for ticket in state.waiters if first[0] < ticket[0] < _IDLE_RANK]
             if overtaken:
                 return min(overtaken, key=lambda ticket: ticket[1])
         return first
@@ -312,13 +327,19 @@ class Pacer:
 
         Raises :class:`CircuitOpenError` when the circuit opens in the meantime.
         """
-        ticket = (_PRIORITY_RANK[priority], next(self._tickets))
+        work = idle_work_var.get()
+        idle = work is not None and not work.wanted
+        ticket = (_IDLE_RANK if idle else _PRIORITY_RANK[priority], next(self._tickets))
         # A backfill request needs the bucket at least half full (and at least one whole token).
-        needed = max(1.0, state.limits.burst / 2) if priority == PRIORITY_BACKFILL else 1.0
+        needed = max(1.0, state.limits.burst / 2) if idle or priority == PRIORITY_BACKFILL else 1.0
         state.waiters.append(ticket)
         try:
             while True:
                 self._check(state)
+                if work is not None and work.wanted and ticket[0] == _IDLE_RANK:
+                    state.waiters.remove(ticket)
+                    ticket = (_PRIORITY_RANK[PRIORITY_BACKFILL], ticket[1])
+                    state.waiters.append(ticket)
                 if self._head(state) != ticket or state.in_flight >= state.limits.concurrency:
                     await state.turn.wait()
                     continue
@@ -326,7 +347,9 @@ class Pacer:
                 if state.tokens + _TOKEN_EPSILON >= needed:
                     state.tokens = max(0.0, state.tokens - 1.0)
                     state.in_flight += 1
-                    overtook = ticket == min(state.waiters) and any(other[0] > ticket[0] for other in state.waiters)
+                    overtook = ticket == min(state.waiters) and any(
+                        ticket[0] < other[0] < _IDLE_RANK for other in state.waiters
+                    )
                     state.overtaking = state.overtaking + 1 if overtook else 0
                     return
                 await self._sleep(max(_MIN_WAIT_SECONDS, (needed - state.tokens) / state.limits.rate))

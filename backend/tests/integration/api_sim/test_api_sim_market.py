@@ -286,3 +286,50 @@ async def test_watchlists_crud_and_overview_movers(user_client: ApiClient) -> No
     deleted = await user_client.delete(f"{lists}/{second['id']}")
     assert deleted.status_code == 200
     assert [row["name"] for row in (await user_client.get(lists)).json()["items"]] == ["Core"]
+
+
+async def test_the_overview_says_what_is_still_being_loaded(
+    user_client: ApiClient, context: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready = (await user_client.get(f"{MARKET}/overview")).json()
+    assert ready["loading"] == 0
+    asked: list[tuple[set[str], bool]] = []
+
+    def loading(symbols: Any, *, history: bool = False) -> set[str]:
+        asked.append((set(symbols), history))
+        return {"^SPX", "BTC-USD"}
+
+    monkeypatch.setattr(context.market_data, "loading", loading)
+    assert (await user_client.get(f"{MARKET}/overview")).json()["loading"] == 2
+    assert asked[0][0] >= {"^SPX", "^DJI", "^IXIC", "SPY", "BTC-USD"} and asked[0][1] is False
+    world = await create_world(user_client)
+    await user_client.get(f"{MARKET}/overview", params={"world_id": world["id"]})
+    assert asked[1] == ({"SYN-MKTX"}, True)  # a replay world shows stored sessions, not quotes
+
+
+async def test_the_page_of_an_instrument_names_what_no_source_offers(
+    user_client: ApiClient, context: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"{MARKET}/fundamentals"
+    assert (await user_client.get(f"{url}/AAPL")).json()["missing"] == []  # generated data has nothing more to say
+    figures = {"market_cap": 5e12, "pe_ratio": 40.0, "source": "tencent", "as_of": "2026-12-18T21:00:00+00:00"}
+
+    async def profile(symbol: str) -> dict[str, Any]:
+        return figures
+
+    async def financials(symbol: str) -> dict[str, Any]:
+        return {}
+
+    market_data = context.market_data
+    monkeypatch.setattr(market_data, "_mode", "live")
+    monkeypatch.setattr(market_data, "profile", profile)
+    monkeypatch.setattr(market_data, "financials", financials)
+    monkeypatch.setattr(market_data, "has_news_source", lambda instrument: False)
+    stock = (await user_client.get(f"{url}/AAPL")).json()
+    assert stock["missing"] == ["sector", "description", "statements", "headlines"]
+    assert stock["profile"]["source"] == "tencent" and stock["withheld"] == []
+    assert (await user_client.get(f"{url}/SPY")).json()["missing"] == ["description", "headlines"]
+
+    figures.update(sector="Technology", description="Makes phones.")
+    monkeypatch.setattr(market_data, "has_news_source", lambda instrument: True)
+    assert (await user_client.get(f"{url}/AAPL")).json()["missing"] == ["statements"]

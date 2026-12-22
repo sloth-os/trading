@@ -3,7 +3,7 @@
 Undocumented website back-ends without a licence for redistribution. Three hosts are used:
 
 * ``qt.gtimg.cn``: batch quotes as GBK text, one ``v_usAAPL="…~…~…";`` statement per symbol,
-* ``web.ifzq.gtimg.cn``: daily and monthly bars as JSON,
+* ``web.ifzq.gtimg.cn``: daily and monthly bars and the minute line of the current session as JSON,
 * ``smartbox.gtimg.cn``: symbol search.
 
 **Price bases.** The ``kline`` endpoint returns prices **as traded** (:data:`BASIS_RAW`), back to
@@ -14,7 +14,8 @@ split ratio. Older splits and all spin-offs are not annotated; they are derived 
 two series (:func:`derive_splits`), which only changes on ex-dates.
 
 **Symbols.** Quotes take ``us`` + ticker (``usBRK.B``); bars need the exchange suffix as well
-(``usBRK.B.N``), which only the quote endpoint tells.
+(``usBRK.B.N``), which only the quote endpoint tells. Four US indices have codes of their own
+(``us.INX``), the same for quotes and bars.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from statistics import median
 from string import capwords
-from typing import ClassVar, Final, NamedTuple
+from typing import Any, ClassVar, Final, NamedTuple
 
 from app.core.clock import utcnow
 from app.core.config import Settings
@@ -42,11 +43,13 @@ from app.marketdata.providers.base import (
     Capability,
     Fetcher,
     NoDataError,
+    NotSupportedError,
     SchemaChangedError,
     SymbolNotSupportedError,
 )
 from app.marketdata.providers.common import (
     NEW_YORK,
+    RawBar,
     build_bars,
     build_quote,
     clean_text,
@@ -56,7 +59,15 @@ from app.marketdata.providers.common import (
     snap_ratio,
 )
 from app.marketdata.symbols import guess_asset_class
-from app.marketdata.types import ActionData, BarData, InstrumentRef, QuoteData, SearchHit, date_to_epoch
+from app.marketdata.types import (
+    ActionData,
+    BarData,
+    InstrumentRef,
+    QuoteData,
+    SearchHit,
+    date_to_epoch,
+    epoch_to_datetime,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +78,7 @@ GROUP_SEARCH: Final = "smartbox.gtimg.cn"
 
 RAW_URL: Final = f"https://{GROUP_BARS}/appstock/app/kline/kline"
 TOTAL_URL: Final = f"https://{GROUP_BARS}/appstock/app/usfqkline/get"
+MINUTE_URL: Final = f"https://{GROUP_BARS}/appstock/app/UsMinute/query"
 SEARCH_URL: Final = f"https://{GROUP_SEARCH}/s3/"
 
 #: The quote endpoint answers in GBK; GB18030 is its superset.
@@ -81,6 +93,7 @@ _HISTORY_START: Final = date(2007, 1, 1)
 
 _TICKER_RE: Final = re.compile(r"[A-Z]{1,6}(?:\.[A-Z])?")
 _QUOTE_RE: Final = re.compile(r'v_us([A-Z.]{1,12})="([^"]*)"')
+_MINUTE_RE: Final = re.compile(r"([01]\d|2[0-3])([0-5]\d) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)")
 _CODE_RE: Final = re.compile(r"([A-Z]{1,6}(?:\.[A-Z])?)\.([A-Z]{1,3})")
 _HINT_RE: Final = re.compile(r'v_hint=("(?:[^"\\]|\\.)*")')
 _FUND_RE: Final = re.compile(r"etf|\betns?\b", re.IGNORECASE)
@@ -92,8 +105,19 @@ _DIVIDEND_RE: Final = re.compile(r"每股分配(\d+(?:\.\d+)?)美元")
 _SPLIT_RE: Final = re.compile(r"每(\d+(?:\.\d+)?)股(?:拆分|拆|合并|合)成?(\d+(?:\.\d+)?)股")
 
 _EXCHANGES: Final = {"OQ": "NASDAQ", "N": "NYSE", "AM": "NYSE Arca", "PS": "OTC"}
+#: Canonical index symbol: the vendor's code and who publishes the index.
+_INDICES: Final = {
+    "^SPX": ("INX", "S&P Dow Jones"),
+    "^DJI": ("DJI", "S&P Dow Jones"),
+    "^IXIC": ("IXIC", "NASDAQ"),
+    "^NDX": ("NDX", "NASDAQ"),
+}
+#: Statement keys of the indices (``v_us.INX``).
+_INDEX_KEYS: Final = {f".{code}": symbol for symbol, (code, _) in _INDICES.items()}
 _QUOTE_FIELDS: Final = 50
 _ETF_MARK: Final = "GP-ETF"
+#: Market values are given in units of 100 million.
+_VALUE_UNIT: Final = 1e8
 
 #: Local time after which the bar of the current session counts as final.
 _SESSION_SETTLED: Final = time(16, 15)
@@ -125,8 +149,11 @@ def create(settings: Settings, fetcher: Fetcher) -> TencentProvider:
 
 
 def to_provider_symbol(symbol: str, asset_class: str) -> str | None:
-    """The quote symbol of a canonical symbol: ``usAAPL``, ``usBRK.B``; ``None`` for anything that is
-    not a US stock or fund."""
+    """The quote symbol of a canonical symbol: ``usAAPL``, ``usBRK.B``, ``us.INX``; ``None`` for anything
+    that is not a US stock, a fund or one of the known indices."""
+    if asset_class == "index":
+        listed = _INDICES.get(symbol)
+        return None if listed is None else f"us.{listed[0]}"
     if asset_class in ("equity", "etf") and _TICKER_RE.fullmatch(symbol):
         return f"us{symbol}"
     return None
@@ -144,8 +171,8 @@ def split_code(code: object) -> tuple[str, str] | None:
 
 
 def _statements(text: str) -> dict[str, list[str]]:
-    """Fields per ticker of a quote response; unknown tickers are simply missing from it."""
-    found = {match[1]: match[2].split("~") for match in _QUOTE_RE.finditer(text)}
+    """Fields per canonical symbol of a quote response; unknown tickers are simply missing from it."""
+    found = {_INDEX_KEYS.get(match[1], match[1]): match[2].split("~") for match in _QUOTE_RE.finditer(text)}
     if not found and _NO_MATCH not in text:
         raise SchemaChangedError("quotes: no statement found", provider=NAME)
     if found and all(len(fields) < _QUOTE_FIELDS or fields[0] != "200" for fields in found.values()):
@@ -180,6 +207,7 @@ def parse_quotes(text: str, wanted: Sequence[str], now: datetime) -> dict[str, Q
         if previous is not None and change is not None and abs(price - previous - change) > 0.011 + price * 1e-4:
             contradictions += 1
             continue
+        tradable = ticker not in _INDICES  # an index has a value, but nobody bids for it
         quote = build_quote(
             symbol=ticker,
             price=price,
@@ -187,8 +215,8 @@ def parse_quotes(text: str, wanted: Sequence[str], now: datetime) -> dict[str, Q
             now=now,
             source=NAME,
             delayed=TencentProvider.delayed,
-            bid=parse_positive(fields[9]),
-            ask=parse_positive(fields[19]),
+            bid=parse_positive(fields[9]) if tradable else None,
+            ask=parse_positive(fields[19]) if tradable else None,
             open=parse_positive(fields[5]),
             high=parse_positive(fields[33]),
             low=parse_positive(fields[34]),
@@ -202,21 +230,73 @@ def parse_quotes(text: str, wanted: Sequence[str], now: datetime) -> dict[str, Q
     return quotes
 
 
-def parse_listing(text: str, symbol: str) -> SearchHit | None:
-    """Reference data of one instrument from its quote statement."""
-    fields = _statements(text).get(symbol)
-    if fields is None or len(fields) < _QUOTE_FIELDS:
+def _title(text: str, symbol: str) -> str:
+    """The vendor's English name. It capitalizes every word (``Invesco Qqq Trust``, ``At&T Inc.``): the
+    ticker itself and the usual abbreviations get their capitals back."""
+    name = clean_text(text, limit=120)
+    return re.sub(
+        rf"\b(?:Etf|Spdr|Adr|\w{{1,2}}&\w{{1,2}}|{re.escape(symbol.capitalize())})\b",
+        lambda found: found[0].upper(),
+        name,
+    )
+
+
+def _listing(symbol: str, fields: Sequence[str]) -> SearchHit | None:
+    if len(fields) < _QUOTE_FIELDS or fields[35] != "USD":
         return None
+    if symbol in _INDICES:
+        return SearchHit(
+            symbol=symbol, name=clean_text(fields[46], limit=120), exchange=_INDICES[symbol][1], asset_class="index"
+        )
     parts = split_code(fields[2])
-    if parts is None or parts[0] != symbol or fields[35] != "USD":
+    if parts is None or parts[0] != symbol:
         return None
     is_fund = _ETF_MARK in fields or guess_asset_class(symbol) == "etf"
     return SearchHit(
         symbol=symbol,
-        name=clean_text(fields[46], limit=120),
+        name=_title(fields[46], symbol),
         exchange=_EXCHANGES.get(parts[1], ""),
         asset_class="etf" if is_fund else "equity",
     )
+
+
+def parse_listings(text: str) -> dict[str, SearchHit]:
+    """Reference data by canonical symbol, with the English names, from a quote answer."""
+    return {
+        symbol: hit for symbol, fields in _statements(text).items() if (hit := _listing(symbol, fields)) is not None
+    }
+
+
+def parse_profile(text: str, symbol: str) -> dict[str, Any]:
+    """What a quote statement tells about an instrument: name, exchange, market value in US dollars, ratio of
+    price to earnings, 52-week range and volume, as of the time of the quote. Entries the vendor leaves empty
+    (a fund has no earnings) or gives without meaning (a loss has no such ratio) are omitted."""
+    fields = _statements(text).get(symbol)
+    hit = None if fields is None else _listing(symbol, fields)
+    if fields is None or hit is None:
+        raise SymbolNotSupportedError(f"{NAME} does not list {symbol}", provider=NAME)
+    moment = parse_iso_instant(fields[30], naive_zone=NEW_YORK)
+    if moment is None:
+        raise SchemaChangedError("quotes: the time is missing", provider=NAME)
+    value = parse_positive(fields[45])
+    high, low = parse_positive(fields[48]), parse_positive(fields[49])
+    if high is not None and low is not None and high < low:
+        raise SchemaChangedError("quotes: the 52-week range contradicts itself", provider=NAME)
+    figures = {
+        "name": hit.name,
+        "exchange": hit.exchange,
+        "market_cap": None if value is None else round(value * _VALUE_UNIT),
+        "pe_ratio": parse_positive(fields[39]),
+        "week_52_high": high,
+        "week_52_low": low,
+        "volume": parse_positive(fields[6]),
+    }
+    return {
+        "symbol": symbol,
+        **{key: figure for key, figure in figures.items() if figure},
+        "as_of": moment.isoformat(),
+        "source": NAME,
+    }
 
 
 def parse_search(text: str) -> list[SearchHit]:
@@ -320,6 +400,37 @@ def parse_kline(payload: object, code: str, period: str) -> list[KlineRow]:
     if len(parsed) * 2 < len(rows):
         raise SchemaChangedError("k-line: most rows are malformed", provider=NAME)
     return [parsed[day] for day in sorted(parsed)]
+
+
+def parse_minutes(payload: object, code: str) -> list[RawBar]:
+    """One-minute points of the latest session (``"0931 344.93 1394116"``: New York time, price, volume since
+    the open). Each bar holds one price and the volume since the point before."""
+    data = payload.get("data") if isinstance(payload, Mapping) else None
+    body = data.get(code) if isinstance(data, Mapping) else None
+    line = body.get("data") if isinstance(body, Mapping) else None
+    points = line.get("data") if isinstance(line, Mapping) else None
+    if not isinstance(line, Mapping) or not isinstance(points, list):
+        raise SchemaChangedError("minute line: no point list", provider=NAME)
+    if not points:
+        return []
+    try:
+        day = datetime.strptime(str(line.get("date")), "%Y%m%d").date()
+    except ValueError:
+        raise SchemaChangedError("minute line: unreadable date", provider=NAME) from None
+    bars: list[RawBar] = []
+    before = 0.0
+    for point in points:
+        match = _MINUTE_RE.fullmatch(point) if isinstance(point, str) else None
+        price = None if match is None else parse_positive(match[3])
+        if match is None or price is None:
+            continue
+        moment = datetime.combine(day, time(int(match[1]), int(match[2])), tzinfo=NEW_YORK)
+        volume = float(match[4])
+        bars.append((int(moment.timestamp()), price, price, price, price, max(0.0, volume - before)))
+        before = max(before, volume)
+    if len(bars) * 2 < len(points):
+        raise SchemaChangedError("minute line: most points are malformed", provider=NAME)
+    return bars
 
 
 # ---------------------------------------------------------------------------------------------- splits
@@ -434,20 +545,22 @@ class _Download:
 
 
 class TencentProvider(BaseProvider):
-    """US stocks and funds from Tencent Finance; the platform's source of split history."""
+    """US stocks, funds and indices from Tencent Finance; the platform's source of split history."""
 
     name: ClassVar[str] = NAME
     capabilities: ClassVar[frozenset[Capability]] = frozenset(
         {
             Capability.QUOTES,
             Capability.DAILY_BARS,
+            Capability.INTRADAY_BARS,
             Capability.SEARCH,
             Capability.LOOKUP,
             Capability.SPLITS,
             Capability.DIVIDENDS,
+            Capability.PROFILE,
         }
     )
-    asset_classes: ClassVar[frozenset[str]] = frozenset({"equity", "etf"})
+    asset_classes: ClassVar[frozenset[str]] = frozenset({"equity", "etf", "index"})
     host_groups: ClassVar[tuple[str, ...]] = (GROUP_QUOTES, GROUP_BARS, GROUP_SEARCH)
     max_quote_batch: ClassVar[int] = 20
     bar_basis: ClassVar[str] = BASIS_RAW
@@ -478,10 +591,17 @@ class TencentProvider(BaseProvider):
         self._codes.update(parse_codes(text))
         return text
 
+    async def _action_code(self, instrument: InstrumentRef) -> str:
+        if instrument.asset_class == "index":
+            raise NotSupportedError(f"{instrument.symbol} is an index: it has no corporate actions", provider=NAME)
+        return await self._code(instrument, PRIORITY_BACKFILL)
+
     async def _code(self, instrument: InstrumentRef, priority: str = PRIORITY_INTERACTIVE) -> str:
         symbol = self.provider_symbol(instrument)
         if symbol is None:
             raise SymbolNotSupportedError(f"{NAME} does not serve {instrument.symbol}", provider=NAME)
+        if instrument.asset_class == "index":
+            return symbol  # the same code everywhere
         if instrument.symbol not in self._codes:
             await self._quote_text([symbol], priority)
         code = self._codes.get(instrument.symbol)
@@ -578,6 +698,21 @@ class TencentProvider(BaseProvider):
             raise NoDataError(f"k-line: no completed bars between {start} and {end}", provider=NAME)
         return bars
 
+    async def intraday_bars(self, instrument: InstrumentRef, day: date | None = None) -> BarData:
+        """The vendor's one-minute price line of the current session, or of the last one before the open.
+        Asking for another ``day`` raises :class:`NoDataError`."""
+        code = await self._code(instrument)
+        payload = await self._fetcher.get_json(MINUTE_URL, group=GROUP_BARS, params={"code": code})
+        bars = build_bars(
+            instrument.symbol, parse_minutes(payload, code), now=self._clock(), timeframe="1m", source=NAME
+        )
+        if bars.is_empty:
+            raise NoDataError("minute line: no points", provider=NAME)
+        session = epoch_to_datetime(int(bars.ts[-1])).astimezone(NEW_YORK).date()
+        if day is not None and day != session:
+            raise NoDataError(f"minute line: points exist for {session} only", provider=NAME)
+        return bars
+
     # ------------------------------------------------------------------ reference data
 
     async def search(self, query: str, *, limit: int = 12) -> list[SearchHit]:
@@ -590,10 +725,23 @@ class TencentProvider(BaseProvider):
         return parse_search(text)[:limit]
 
     async def lookup(self, symbol: str) -> SearchHit | None:
-        code = to_provider_symbol(symbol, "equity")
+        return (await self.listings([symbol])).get(symbol)
+
+    async def listings(self, symbols: Sequence[str]) -> dict[str, SearchHit]:
+        codes = [
+            code
+            for symbol in symbols[: self.max_quote_batch]
+            if (code := to_provider_symbol(symbol, "index" if symbol in _INDICES else "equity")) is not None
+        ]
+        return parse_listings(await self._quote_text(codes, PRIORITY_INTERACTIVE)) if codes else {}
+
+    async def profile(self, instrument: InstrumentRef) -> dict[str, Any]:
+        """Present figures from the quote statement (see :func:`parse_profile`); the vendor has no sector and
+        no description."""
+        code = self.provider_symbol(instrument)
         if code is None:
-            return None
-        return parse_listing(await self._quote_text([code], PRIORITY_INTERACTIVE), symbol)
+            raise SymbolNotSupportedError(f"{NAME} does not serve {instrument.symbol}", provider=NAME)
+        return parse_profile(await self._quote_text([code], PRIORITY_INTERACTIVE), instrument.symbol)
 
     # ------------------------------------------------------------------ corporate actions
 
@@ -601,7 +749,7 @@ class TencentProvider(BaseProvider):
         """Splits and spin-offs since March 2007 (a spin-off as the factor by which it changes the price
         basis). Long ranges are narrowed down with the monthly series (two requests); each month with an
         unexplained step costs one or two more."""
-        code = await self._code(instrument, PRIORITY_BACKFILL)
+        code = await self._action_code(instrument)
         start, end = max(start, _HISTORY_START), min(end, self._today())
         found: dict[date, float] = {}
         if end - start <= _SHORT_RANGE:
@@ -639,7 +787,7 @@ class TencentProvider(BaseProvider):
 
     async def dividends(self, instrument: InstrumentRef, start: date, end: date) -> list[ActionData]:
         """Cash dividends in US dollars per share, as paid."""
-        code = await self._code(instrument, PRIORITY_BACKFILL)
+        code = await self._action_code(instrument)
         rows = await self._daily(code, start, min(end, self._today()), PRIORITY_BACKFILL)
         if not rows:
             raise NoDataError(f"k-line: no bars between {start} and {end}", provider=NAME)

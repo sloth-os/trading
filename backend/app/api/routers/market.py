@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Annotated, Any, Final
 
@@ -33,6 +33,7 @@ from app.api.schemas.market import (
     IndicatorsIn,
     IndicatorsOut,
     InstrumentOut,
+    MissingDetail,
     MoverOut,
     NewsOut,
     OverviewOut,
@@ -51,8 +52,16 @@ from app.api.schemas.market import (
 from app.api.state import AppContext
 from app.core.errors import AppError, NotFound, ServiceUnavailable, ValidationFailed
 from app.db.models import User
+from app.marketdata.reference import MARKET_INDICES
 from app.marketdata.symbols import is_synthetic_symbol
-from app.marketdata.types import TIMEFRAME_DAILY, ActionData, BarData, QuoteData, date_to_epoch
+from app.marketdata.types import (
+    TIMEFRAME_DAILY,
+    ActionData,
+    BarData,
+    InstrumentRef,
+    QuoteData,
+    date_to_epoch,
+)
 from app.quant.expr import EvalContext, ExprError, evaluate, parse_expression
 from app.sim.market_view import WorldMarket
 from app.workbench.screen import (
@@ -453,15 +462,42 @@ async def list_news(
     ]
 
 
+def _missing_details(
+    instrument: InstrumentRef, profile: Mapping[str, Any], financials: Mapping[str, Any], *, has_news: bool
+) -> list[MissingDetail]:
+    """What a page about a real instrument would show but none of the answering sources offers."""
+    missing: list[MissingDetail] = []
+    if instrument.asset_class == "equity" and not profile.get("sector"):
+        missing.append("sector")
+    if instrument.asset_class in ("equity", "etf") and not profile.get("description"):
+        missing.append("description")
+    if instrument.asset_class == "equity" and not financials:
+        missing.append("statements")
+    if not has_news:
+        missing.append("headlines")
+    return missing
+
+
 @router.get("/fundamentals/{symbol}", response_model=FundamentalsOut, dependencies=[_market_limit()])
-async def get_fundamentals(symbol: str, market: Market) -> FundamentalsOut:
-    """Profile and key financial figures. Replay worlds withhold what is not stored point in time."""
+async def get_fundamentals(symbol: str, sim: Sim, market: Market) -> FundamentalsOut:
+    """Profile and key financial figures. Replay worlds withhold what is not stored point in time; `missing`
+    names what none of the sources that answer at the moment offers."""
     instrument = await market.resolve(symbol[:64])
     profile = dict(await market.profile(instrument.symbol))
     financials = dict(await market.financials(instrument.symbol))
     withheld = [str(reason) for part in (profile, financials) for reason in part.pop("withheld", None) or []]
+    md = sim.market_data
+    missing: list[MissingDetail] = []
+    # A replay world says in `withheld` what it hides; generated instruments have nothing more to show.
+    if market.view.is_live and md.mode != "synthetic" and not instrument.is_synthetic:
+        missing = _missing_details(instrument, profile, financials, has_news=md.has_news_source(instrument))
     return FundamentalsOut(
-        symbol=instrument.symbol, world_id=market.view.id, profile=profile, financials=financials, withheld=withheld
+        symbol=instrument.symbol,
+        world_id=market.view.id,
+        profile=profile,
+        financials=financials,
+        withheld=withheld,
+        missing=missing,
     )
 
 
@@ -514,17 +550,25 @@ async def _cached_movers(
 
 @router.get("/overview", response_model=OverviewOut, dependencies=[_market_limit()])
 async def get_market_overview(user: ReadUser, ctx: Context, sim: Sim, market: Market) -> OverviewOut:
-    """Broad-market proxies and the biggest moves on the caller's watchlists, from cached data only."""
+    """The main indices, broad-market proxies and the biggest moves on the caller's watchlists, from cached
+    data only. While `loading` is not 0, asking again soon returns more."""
     synthetic_only = market.view.synthetic_only
     async with ctx.db.read_session() as session:
         watched = await watched_instruments(session, user.id)
     if synthetic_only:
         watched = [(symbol, name) for symbol, name in watched if is_synthetic_symbol(symbol)]
-    indices = await _cached_movers(sim, market, user.id, SYNTHETIC_PROXIES if synthetic_only else INDEX_PROXIES)
+    proxies = SYNTHETIC_PROXIES if synthetic_only else (*MARKET_INDICES, *INDEX_PROXIES)
+    indices = await _cached_movers(sim, market, user.id, proxies)
     watchlist = await _cached_movers(sim, market, user.id, watched)
     watchlist.sort(key=lambda mover: abs(mover.change_pct or 0.0), reverse=True)
+    listed = {symbol for symbol, _ in (*proxies, *watched)}
+    loading = sim.market_data.loading(listed, history=not market.view.is_live)
     return OverviewOut(
-        world_id=market.view.id, now_ts=market.view.now, indices=indices, watchlist=watchlist[:_MAX_MOVERS]
+        world_id=market.view.id,
+        now_ts=market.view.now,
+        indices=indices,
+        watchlist=watchlist[:_MAX_MOVERS],
+        loading=len(loading),
     )
 
 

@@ -384,6 +384,7 @@ async def test_profile() -> None:
     assert await make(FakeFetcher().on("/company-profile", hostile)).profile(AAPL) == {
         "symbol": "AAPL",
         "name": "x Acme",
+        "source": "nasdaq",
     }
     with pytest.raises(NoDataError):
         await make(FakeFetcher().on("/company-profile", envelope({"Symbol": {"value": "AAPL"}}))).profile(AAPL)
