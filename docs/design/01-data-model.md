@@ -78,7 +78,7 @@ competition service, route or page.
 | `fills` | `id`, `order_id`, `account_id`, `instrument_id`, `symbol`, `side`, `qty`*, `price`*, `notional`*, `commission`*, `fees`*, `realized_pnl`*, `ts` (world), `market_ts` (timestamp of the quote/bar used), `created_at` | immutable |
 | `positions` | PK (`account_id`, `instrument_id`); `symbol`, `qty`* (signed), `cost_basis`* (≥ 0, opening notional of the open quantity), `realized_pnl`*, `opened_at`, `updated_at` | row is deleted when `qty` returns to zero |
 | `cash_transactions` | `id`, `account_id`, `ts` (world), `kind` (`deposit`\|`withdrawal`\|`trade`\|`commission`\|`fee`\|`dividend`\|`interest`\|`borrow_fee`\|`adjustment`\|`reset`), `amount`* (signed), `balance_after`*, `ref_type`, `ref_id`, `memo`, `created_at` | the cash ledger: `accounts.cash` always equals the last `balance_after` |
-| `equity_snapshots` | PK (`account_id`, `ts`); `equity`, `cash`, `long_value`, `short_value`, `kind` (`intraday`\|`eod`) | floats, analytics only; world time |
+| `equity_snapshots` | PK (`account_id`, `ts`); `equity`, `cash`, `long_value`, `short_value`, `kind` (`intraday`\|`eod`\|`flow`) | floats, analytics only; world time |
 | `competitions` | `id`, `name`, `description`, `world_id`, `created_by`, `starting_cash`*, `account_kind`, `rules` JSON, `start_at`, `end_at`, `visibility` (`public`\|`private`), `join_code_hash`, `status` (`scheduled`\|`running`\|`finished`), `created_at` | |
 | `competition_members` | PK (`competition_id`, `user_id`); `account_id`, `joined_at` | one account per member |
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from datetime import datetime
-from decimal import ROUND_CEILING, ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_UP, Decimal
 
 from app.core.money import CTX, ZERO, D, div, floor_to, is_multiple, money, mul
 from app.engine.costs import commission_for, price_tick, to_price
@@ -503,6 +503,12 @@ def cancel_all(
 # --------------------------------------------------------------------------------------------------
 
 
+def _notional(qty: Decimal, price: Decimal, buy: bool) -> Decimal:
+    """The cash value of a trade, rounded to cents away from the trader. Rounded to the nearest cent, a
+    purchase worth less than half a cent would be free, and any number of them can be made."""
+    return mul(qty, price).quantize(_CENT0, rounding=ROUND_UP if buy else ROUND_DOWN, context=CTX)
+
+
 def apply_fill(
     state: AccountState,
     order: Order,
@@ -513,9 +519,9 @@ def apply_fill(
     effects: Effects,
 ) -> Fill:
     """Book one execution: cash, ledger, position, realized P&L and the order's fill state."""
-    notional = money(mul(qty, price))
-    commission = commission_for(state.settings.commission, qty, price, notional)
     buy = order.side is Side.BUY
+    notional = _notional(qty, price, buy)
+    commission = commission_for(state.settings.commission, qty, price, notional)
     if state.kind != "margin":  # a cash account cannot owe money: the fee is limited to what is there
         commission = min(commission, max(_CENT0, state.cash - notional if buy else state.cash + notional))
     signed = qty if buy else -qty
@@ -530,7 +536,7 @@ def apply_fill(
     else:
         held = abs(pos.qty)
         closing = min(qty, held)
-        closing_notional = notional if closing == qty else money(mul(closing, price))
+        closing_notional = notional if closing == qty else _notional(closing, price, buy)
         removed = pos.cost_basis if closing == held else money(div(mul(pos.cost_basis, closing), held))
         realized = closing_notional - removed if pos.qty > 0 else removed - closing_notional
         pos.cost_basis -= removed
@@ -608,7 +614,7 @@ def _max_affordable(
             others_short += value
 
     def ok(q: Decimal) -> bool:
-        notional = money(mul(q, price))
+        notional = _notional(q, price, buy)
         fee = commission_for(s.commission, q, price, notional)
         cash_after = state.cash - notional - fee if buy else state.cash + notional - fee
         if state.kind != "margin":

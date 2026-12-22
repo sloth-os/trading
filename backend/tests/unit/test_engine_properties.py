@@ -172,7 +172,8 @@ def test_random_trading_never_breaks_the_books(kind: str, config: AccountSetting
             slip = max(slip, 1 + bps / 10_000 + D("0.0005"))
             assert low * (2 - slip) - tick <= fill.price <= high * slip + tick
             assert order.submitted_ts < close_ts or order.parent_order_id is not None
-            assert fill.notional == money(CTX.multiply(fill.qty, fill.price)) and fill.commission >= 0
+            loss = (fill.notional - CTX.multiply(fill.qty, fill.price)) * (1 if fill.side is Side.BUY else -1)
+            assert 0 <= loss < D("0.01") and fill.commission >= 0  # rounding never favours the trader
         for order in orders.values():
             if order.qty is not None and order.status is not OrderStatus.HELD:
                 assert 0 <= order.filled_qty <= order.qty

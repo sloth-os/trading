@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import pickle
 from datetime import date
+from decimal import ROUND_CEILING, Decimal
 
 import numpy as np
 import pytest
@@ -126,7 +127,9 @@ def test_equity_is_cash_plus_marked_positions_on_every_bar(spec, kind):
     for index, ts in enumerate(result.equity.ts):
         while pending is not None and pending.ts <= ts:
             signed = pending.qty if pending.side == "buy" else -pending.qty
-            cash += -round(signed * pending.price, 2) - pending.commission
+            # A purchase is rounded up to the cent, a sale down: against the trader both ways.
+            cost = Decimal(str(signed)) * Decimal(str(pending.price))
+            cash -= float(cost.quantize(Decimal("0.01"), rounding=ROUND_CEILING)) + pending.commission
             held[pending.symbol] = held.get(pending.symbol, 0.0) + signed
             pending = next(fills, None)
         today = epoch_to_date(int(ts))

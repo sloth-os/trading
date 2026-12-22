@@ -63,7 +63,7 @@ A scheduler loop (`live_tick`, default every 15 s, adaptive to provider pacing) 
 2. Fetch quotes (batched and paced, `02-market-data.md`) and publish `quote` events.
 3. For each account with working orders on symbols whose quote changed: match (§3.1) inside the account guard.
 4. On session boundaries per calendar: at the open, fill queued market orders at the official open; at the
-   close, expire `day` orders, apply the next session’s corporate actions, accrue financing, evaluate margin and
+   close, expire `day` orders, pay the next session’s dividends (splits: §6), accrue financing, evaluate margin and
    write end-of-day snapshots. Intraday equity snapshots are written every 5 minutes for accounts with
    positions. The close maintenance runs on the XNYS calendar for every account, including accounts that hold
    round-the-clock instruments; `day` orders follow their own instrument's session.
@@ -192,7 +192,8 @@ Further bar rules:
 Each position stores a signed quantity `q` and the total opening cost `B ≥ 0` of that quantity. A fill of
 quantity `f` at price `p` on side `s` with commission `c`:
 
-* notional `n = round(f × p, 0.01)`;
+* notional `n = f × p`, rounded to cents away from the trader (up for a buy, down for a sell), so that no
+  number of tiny fractional orders gains from rounding;
 * **cash**: buy `cash −= n + c`; sell `cash += n − c`. Short-sale proceeds are credited to cash and are locked
   by the margin requirement;
 * **opening or adding** (fill direction equals the sign of `q`, or `q = 0`): `q ± f`, `B += n`;
@@ -209,14 +210,17 @@ the running balance, in the same transaction as the fill.
 ### 4.2 Valuation
 
 `equity = cash + Σ q × mark`. The mark is the last price visible in the world (live: latest quote, falling back
-to the last close; replay: the cursor bar’s close). Unrealized P&L for a long is `q × mark − B`, for a short
+to the last close; replay: the cursor bar’s close, or the last close of an instrument that has stopped trading). Unrealized P&L for a long is `q × mark − B`, for a short
 `B − |q| × mark`.
 
-Account performance is time-weighted so that deposits and withdrawals do not distort it: for end-of-day
-snapshots `r_t = (E_t − F_t) / E_{t−1} − 1`, where `F_t` is the net external flow of day *t*. Return, CAGR,
+Account performance is time-weighted so that deposits and withdrawals do not distort it: over consecutive
+snapshots `r_t = (E_t − F_t) / E_{t−1} − 1`, where `F_t` is the net external flow since the previous one. The
+formula is exact only for a flow at the end of the interval, so the account is also valued right after every
+deposit and withdrawal (snapshot kind `flow`), and the return of a day is the product over its intervals. A
+deposit just before a gain therefore cannot multiply the return. Return, CAGR,
 volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison (indexed to the same start) are
 computed from these daily returns; trade statistics (win rate, profit factor, average holding time) come from
-round trips reconstructed from fills.
+round trips reconstructed from fills. A trade held across a split stays one round trip, on the new basis.
 
 ### 4.3 Funds check at fill time
 
@@ -257,7 +261,9 @@ trader rule, no intraday-versus-overnight margin distinction.
    accepted;
 2. if the deficit persists at the next evaluation point (live: the next session open or 60 minutes, whichever
    comes first; replay: the next bar), the system cancels all open orders that are not reduce-only and submits `system`
-   market orders that reduce positions pro rata until `equity ≥ 1.1 × maintenance`;
+   market orders that reduce positions pro rata until `equity ≥ 1.1 × maintenance`. The owner cannot cancel or
+   change these orders, but may close positions or deposit cash; they are cancelled (`margin_restored`) when the
+   margin call ends;
 3. if cash is still negative once every position is closed, it is set to zero with an `adjustment` ledger entry and the
    account is marked as *blown up* in its statistics (it stays usable; rankings show the event).
 
@@ -274,11 +280,15 @@ continuous across splits and dividends appear as explicit cash events.
 
 * **Cash dividend, ex-date *x***: before the open of *x*, each account receives `q × dividend` for a long
   position (a `dividend` ledger row) or pays it for a short. Total-return analytics therefore include dividends
-  without distorting the price chart.
+  without distorting the price chart. In the live world some sources publish a dividend only on or after its
+  ex-date: each session close looks back at least 10 days and pays every dividend once (ledger reference
+  `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex.
 * **Split, ex-date *x*** — relevant in the live world only, because replay worlds and backtests already use
-  split-adjusted history: before the open of *x*, position quantities are multiplied by the ratio (cost basis
+  split-adjusted history: when trading on *x* begins (its pre-market, or its open where there is none; never
+  earlier, because quotes are on the old basis until then), position quantities are multiplied by the ratio (cost basis
   unchanged, fractional remainders paid out in cash at the previous close when the account does not allow
-  fractions), and the quantities and prices of working orders are adjusted. Stored bars are refreshed with the
+  fractions), and the quantities and prices of working orders are adjusted. Announced splits wait in the live world's
+  settings. A split noticed late adjusts only shares bought and orders accepted before *x*. Stored bars are refreshed with the
   new adjustment.
 * Symbol changes, mergers, spin-offs and delistings are not automated. An instrument that stops receiving
   data matches nothing and stays valued at its last close. (A staleness mark and an administrator action that

@@ -178,3 +178,16 @@ def test_the_average_price_of_a_small_fill_is_the_price_it_traded_at() -> None:
     )
     assert order.avg_fill_price == D(60000)
     assert [leg.stop_price for leg in state.working_orders()] == [D(54000)]
+
+
+def test_rounding_to_cents_never_favours_the_trader() -> None:
+    """Each of these purchases is worth less than half a cent: rounded to the nearest cent it was free, and
+    a hundred of them raised an account of one dollar by half."""
+    state = account("1.00", commission=CommissionModel("none"))
+    for _ in range(100):
+        submit(state, OrderRequest("AAA", Side.BUY, qty=D("0.000049")))
+    step(state, 1, AAA=bar(1, 100, 100, 100, 100))
+    assert state.cash == 0 and state.positions["AAA"].qty == D("0.004900")
+    submit(state, OrderRequest("AAA", Side.SELL, qty=D("0.000099")), n=1)  # 0.0099 pays nothing
+    step(state, 2, AAA=bar(2, 100, 100, 100, 100))
+    assert state.cash == 0
