@@ -103,6 +103,16 @@ describe('StrategyEditor', () => {
       return { user, calls, name }
     }
 
+    it('asks before the edits that were set aside are left behind', async () => {
+      const { user } = await openAndSaveElsewhere(' edited')
+      await user.click(screen.getByRole('button', { name: 'Load version 2' }))
+      await user.click(screen.getByRole('link', { name: 'Strategies' }))
+      const question = await screen.findByRole('alertdialog', { name: 'Discard the unsaved changes?' })
+      await user.click(within(question).getByRole('button', { name: 'Keep editing' }))
+      await user.click(await screen.findByRole('button', { name: 'Take my edits back' }))
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('One edited')
+    })
+
     it('keeps the edits, loads the version on request and gives the edits back', async () => {
       const { user, name } = await openAndSaveElsewhere(' edited')
       expect(name).toHaveValue('One edited')

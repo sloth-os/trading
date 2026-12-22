@@ -166,7 +166,8 @@ export function ScorecardPage() {
         </Field>
       </div>
       <RefreshFailed queries={[scorecard]} />
-      {scorecard.isPending ? (
+      {/* The figures of another choice never stand under the name of this one, not even while it loads. */}
+      {scorecard.isPending || scorecard.isPlaceholderData ? (
         <Card>
           <SkeletonText lines={6} />
         </Card>
@@ -189,7 +190,7 @@ export function ScorecardPage() {
           )}
         </Card>
       ) : (
-        <Result card={card} refreshing={scorecard.isPlaceholderData} />
+        <Result card={card} refreshing={scorecard.isFetching} />
       )}
     </AiPage>
   )

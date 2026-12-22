@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { mockApi } from '@/features/trade/testing'
+import { mockApi, type MockReply } from '@/features/trade/testing'
 import { renderRoutes } from '@/test/render'
 
 import type { Outcome, Scorecard } from './api'
@@ -86,6 +86,21 @@ describe('the scorecard of the analyst', () => {
     await user.click(screen.getByRole('radio', { name: '5 sessions' }))
     await waitFor(() => expect(asked().at(-1)).toBe('sessions=5&model=model-a&world=live'))
     expect(router.state.location.search).toBe('?sessions=5&world=live&model=model-a')
+  })
+
+  it('does not show the figures of one choice under the name of the next', async () => {
+    let answer: (reply: MockReply) => void = () => {}
+    mockApi((call) => {
+      if (call.path !== '/ai/analyses/scorecard') return { body: { items: [] } }
+      return call.query.get('world') === 'live' ? new Promise<MockReply>((resolve) => { answer = resolve }) : { body: CARD }
+    })
+    show()
+    await screen.findByRole('table', { name: 'Returns by rating' })
+    await userEvent.setup().selectOptions(screen.getByLabelText('World'), 'live')
+    expect(screen.queryByRole('region', { name: 'Key figures' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('World')).toHaveValue('live')
+    answer({ body: { ...CARD, summary: { ...CARD.summary, measured: 21, symbols: 3 } } })
+    expect(await screen.findByRole('region', { name: 'Key figures' })).toHaveTextContent('Distinct symbols3')
   })
 
   it('shows counts only while there are fewer than twenty', async () => {

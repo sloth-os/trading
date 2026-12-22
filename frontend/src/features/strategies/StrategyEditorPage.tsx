@@ -154,16 +154,18 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
 
   const dirty = state.parseError !== null || !sameSpec(state.spec, base.spec)
   const isNew = strategy === null
+  // Edits that were set aside are not saved anywhere either.
+  const unsaved = dirty || setAside !== null
   useEffect(() => {
-    if (!dirty) return
+    if (!unsaved) return
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  }, [unsaved])
 
   // Leaving inside the application discards the edits as surely as closing the tab does.
   const leaving = useRef(false)
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !leaving.current && currentLocation.pathname !== nextLocation.pathname)
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !leaving.current && currentLocation.pathname !== nextLocation.pathname)
   useEffect(() => {
     if (blocker.state !== 'blocked') return
     void confirm({ title: 'Discard the unsaved changes?', description: 'The strategy has edits that are not saved as a version yet.', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', tone: 'danger' }).then((ok) => (ok ? blocker.proceed() : blocker.reset()))

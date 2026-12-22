@@ -47,7 +47,7 @@ export function CompetitionsPage() {
       <Card
         flush
         title="Competitions"
-        description="Everybody starts with the same simulated cash in the same market and is ranked by the return on it."
+        description="Everybody starts with the same simulated cash in the same market. The rules of each competition say what decides: the return on that cash, or its difference to the benchmark."
         actions={
           <>
             <SegmentedControl
