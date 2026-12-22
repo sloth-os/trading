@@ -68,6 +68,19 @@ Constraints and indexes: index (`user_id`, `ts`).
 
 Constraints and indexes: unique (`token_hash`).
 
+### `invite_uses`
+
+The account that was made with an invitation. ``Invite.uses`` also counts accounts that are gone since.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | BigInteger | no | primary key |
+| `invite_id` | BigInteger | no | → `invites.id`, on delete cascade; indexed |
+| `user_id` | BigInteger | no | → `users.id`, on delete cascade; unique |
+| `created_at` | UTCDateTime | no |  |
+
+Constraints and indexes: unique (`user_id`).
+
 ### `invites`
 
 | Column | Type | Null | Notes |
@@ -666,6 +679,7 @@ A rule-based bot: one strategy version bound to one paper account.
 | `progress` | Float | no |  |
 | `summary` | JSON | no |  |
 | `trials` | JSON | no |  |
+| `walk_forward` | JSON | yes |  |
 | `earlier_tries` | Integer | yes |  |
 | `own_tries` | Integer | no |  |
 | `error` | Text | no |  |

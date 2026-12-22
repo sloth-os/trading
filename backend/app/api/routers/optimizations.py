@@ -83,7 +83,7 @@ async def get_optimization(
     """The summary (best parameters, in-sample / out-of-sample table, warnings), every trial and, for a
     walk-forward analysis, its windows, parameter paths and joined out-of-sample curve. `tries` says how often the
     strategy had been tried up to this report."""
-    row = await optimizations.get(user.id, optimization_id)
+    row = await optimizations.get(user.id, optimization_id, report=True)
     return OptimizationDetailOut.of(row, await optimizations.tries(row))
 
 

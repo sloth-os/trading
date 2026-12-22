@@ -68,13 +68,14 @@ async def fork_note(session: AsyncSession, strategy_id: int | None) -> str:
     return note or ""
 
 
-def luck_of_search(summary: Mapping[str, Any], trials: Sequence[Mapping[str, Any]], tries: int) -> Luck | None:
+def luck_of_search(
+    summary: Mapping[str, Any], report: Mapping[str, Any] | None, trials: Sequence[Mapping[str, Any]], tries: int
+) -> Luck | None:
     """The yardstick stored with a search. One from before tries were counted has none: it is computed from the
     figures of its report, which do not tell the number of days."""
     if "luck" in summary:
         stored = summary["luck"]
         return None if stored is None else Luck(**stored)
-    report = summary.get("walk_forward_report")
     if report is not None:
         return luck_of_run(report["metrics"], tries)
     if not trials or not trials[0].get("eligible"):

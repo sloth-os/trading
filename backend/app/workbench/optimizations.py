@@ -14,6 +14,7 @@ from typing import Any, Final
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.core.clock import utcnow
 from app.core.config import Settings
@@ -45,15 +46,15 @@ from app.workbench.strategies import SavedStrategy, StrategyService
 from app.workbench.tries import Tries, count_tries, fork_note, luck_of_search
 from app.workbench.workers import SearchControl, run_search
 
-__all__ = ["JOB_KIND", "MAX_POOL_WORKERS", "WALK_FORWARD_REPORT", "OptimizationService", "WalkForwardPlan"]
+__all__ = ["JOB_KIND", "MAX_POOL_WORKERS", "OptimizationService", "WalkForwardPlan"]
 
 log = logging.getLogger(__name__)
 
 JOB_KIND: Final = "optimization"
 #: Upper bound of worker processes one optimization uses.
 MAX_POOL_WORKERS: Final = 8
-#: Key of the summary that holds the windows and the curve of a walk-forward analysis (too bulky for lists).
-WALK_FORWARD_REPORT: Final = "walk_forward_report"
+#: Columns that only the page of one optimization needs.
+_REPORT: Final = (undefer(Optimization.trials), undefer(Optimization.walk_forward))
 _PROGRESS_POLL_SECONDS: Final = 0.25
 
 
@@ -203,31 +204,36 @@ class OptimizationService:
     # ------------------------------------------------------------------ reads
 
     @staticmethod
-    async def _owned(session: AsyncSession, user_id: int, optimization_id: int) -> Optimization:
-        row = await session.get(Optimization, optimization_id)
+    async def _owned(
+        session: AsyncSession, user_id: int, optimization_id: int, *, report: bool = False
+    ) -> Optimization:
+        row = await session.get(Optimization, optimization_id, options=_REPORT if report else ())
         if row is None or row.user_id != user_id:
             raise NotFound("Optimization not found.", code="optimization_not_found")
         return row
 
-    async def get(self, user_id: int, optimization_id: int) -> Optimization:
+    async def get(self, user_id: int, optimization_id: int, *, report: bool = False) -> Optimization:
+        """One optimization of the user; ``trials`` and ``walk_forward`` are loaded only with ``report``."""
         async with self._db.read_session() as session:
-            row = await self._owned(session, user_id, optimization_id)
+            row = await self._owned(session, user_id, optimization_id, report=report)
         if row.status in ACTIVE_RUN_STATUSES:
-            row = await self._reconciled(user_id, optimization_id)
+            row = await self._reconciled(user_id, optimization_id, report=report)
         return row
 
     async def tries(self, row: Optimization) -> Tries | None:
-        """How often the strategy had been tried when this search was done (``None`` before)."""
+        """How often the strategy had been tried when this search was done (``None`` before).
+
+        ``row`` was read with its report."""
         if row.status != "done":
             return None
         async with self._db.read_session() as session:
             origin = await fork_note(session, row.strategy_id)
-        luck = luck_of_search(row.summary, row.trials, row.own_tries + (row.earlier_tries or 0))
+        luck = luck_of_search(row.summary, row.walk_forward, row.trials, row.own_tries + (row.earlier_tries or 0))
         return Tries(row.own_tries, row.earlier_tries, luck, origin)
 
-    async def _reconciled(self, user_id: int, optimization_id: int) -> Optimization:
+    async def _reconciled(self, user_id: int, optimization_id: int, *, report: bool = False) -> Optimization:
         async with self._db.write_session() as session:
-            row = await self._owned(session, user_id, optimization_id)
+            row = await self._owned(session, user_id, optimization_id, report=report)
             await reconcile_with_job(session, row)
             await session.flush()
             await session.refresh(row)
@@ -243,7 +249,7 @@ class OptimizationService:
         limit: int = 50,
         before_id: int | None = None,
     ) -> tuple[list[Optimization], int | None]:
-        """The user's optimizations, newest first."""
+        """The user's optimizations, newest first, without ``trials`` and ``walk_forward``."""
         statement = select(Optimization).where(Optimization.user_id == user_id)
         if strategy_id is not None:
             statement = statement.where(Optimization.strategy_id == strategy_id)
@@ -295,7 +301,7 @@ class OptimizationService:
         optimization is not bound to a strategy of the user (inline spec, strategy deleted), a new
         strategy is created instead, which takes over the tries of the search.
         """
-        row = await self.get(user_id, optimization_id)
+        row = await self.get(user_id, optimization_id, report=True)
         if row.status != "done":
             raise Conflict("The optimization has not finished.", code="optimization_not_done")
         if params is not None and rank is not None:
@@ -367,7 +373,7 @@ class OptimizationService:
         except Exception:
             await self._close(optimization_id, "failed", "The optimization failed because of an internal error.")
             raise
-        trials = document.pop("trials", [])
+        trials, walk_forward = document.pop("trials", []), document.pop("walk_forward_report", None)
         async with self._db.write_session() as session:
             row = await session.get(Optimization, optimization_id)
             if row is not None and row.status == "running":
@@ -376,6 +382,8 @@ class OptimizationService:
                 counted = outcome.counted(row.earlier_tries or 0)
                 counted["warnings"] = [*counted["warnings"], *data.notes]
                 row.summary, row.trials = {**document, **counted}, trials
+                if walk_forward is not None:
+                    row.walk_forward = walk_forward
                 row.status, row.progress, row.finished_at = "done", 1.0, utcnow()
         return {"optimization_id": optimization_id, "trials": len(trials)}
 

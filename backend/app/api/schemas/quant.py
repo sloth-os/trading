@@ -9,13 +9,12 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 from app.api.schemas.common import ApiModel, DailyRatio, RequestModel, UtcDateTime
 from app.db.models.quant import Backtest, Optimization
 from app.quant.metrics import MIN_RATIO_RETURNS
 from app.quant.spec import BacktestConfig, OptimizationConfig
-from app.workbench.optimizations import WALK_FORWARD_REPORT
 from app.workbench.tries import Tries
 
 __all__ = [
@@ -303,11 +302,6 @@ class OptimizationOut(ApiModel):
     started_at: UtcDateTime | None
     finished_at: UtcDateTime | None
 
-    @field_validator("summary")
-    @classmethod
-    def _without_report(cls, summary: dict[str, Any]) -> dict[str, Any]:
-        return {key: value for key, value in summary.items() if key != WALK_FORWARD_REPORT}
-
 
 class SampleStatsOut(ApiModel):
     """The figures of one parameter set over one part of the period (returns are fractions)."""
@@ -388,7 +382,7 @@ class OptimizationDetailOut(OptimizationOut):
         return cls(
             **listed,
             trials=row.trials,
-            walk_forward=row.summary.get(WALK_FORWARD_REPORT),
+            walk_forward=row.walk_forward,
             tries=None if tries is None else TriesOut.model_validate(tries),
         )
 

@@ -102,6 +102,16 @@ class Invite(Base, CreatedMixin):
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
+class InviteUse(Base, CreatedMixin):
+    """The account that was made with an invitation. ``Invite.uses`` also counts accounts that are gone since."""
+
+    __tablename__ = "invite_uses"
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True)
+    invite_id: Mapped[int] = mapped_column(ForeignKey("invites.id", ondelete="CASCADE"), index=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (Index("ix_audit_log_user_ts", "user_id", "ts"),)

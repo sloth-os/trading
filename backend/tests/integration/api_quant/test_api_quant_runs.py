@@ -8,7 +8,7 @@ import math
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import event, update
 
 from app.api.state import AppContext
 from app.db.models import Job
@@ -201,7 +201,9 @@ WALK_FORWARD = {
 }
 
 
-async def test_walk_forward_analysis_from_plan_to_applied_parameters(user_client: ApiClient) -> None:
+async def test_walk_forward_analysis_from_plan_to_applied_parameters(
+    user_client: ApiClient, context: AppContext
+) -> None:
     strategy = await create_strategy(user_client)
     body = {"strategy_id": strategy["id"], "config": WALK_FORWARD}
     planned = await user_client.post(f"{API}/optimizations/plan", json=body)
@@ -244,6 +246,22 @@ async def test_walk_forward_analysis_from_plan_to_applied_parameters(user_client
     (listed,) = (await user_client.get(f"{API}/optimizations")).json()["items"]
     assert listed["summary"]["walk_forward"] == figures and "walk_forward" not in listed
     assert "walk_forward_report" not in listed["summary"]
+    statements: list[str] = []
+
+    def record(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if "FROM optimizations" in statement:
+            statements.append(statement)
+
+    engine = context.db.read_engine.sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        await user_client.get(f"{API}/optimizations")
+        await user_client.get(f"{API}/optimizations/{done['id']}")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    in_list, on_page = statements
+    for column in ("optimizations.trials", "optimizations.walk_forward"):
+        assert column not in in_list and column in on_page
 
     applied = await user_client.post(f"{API}/optimizations/{done['id']}/apply")
     assert applied.status_code == 201, applied.text

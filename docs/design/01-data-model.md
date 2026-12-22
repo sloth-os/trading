@@ -38,7 +38,8 @@ portable to PostgreSQL, but version 1 is built and tested on SQLite only.
 | `auth_sessions` | `id`, `user_id`, `token_hash` (unique SHA-256 of the cookie value), `csrf_token`, `created_at`, `expires_at`, `last_seen_at`, `ip`, `user_agent`, `browser_id`, `revoked_at` | opaque server-side sessions |
 | `known_browsers` | `id`, `user_id`, `token_hash` (unique with `user_id`), `failed_logins`, `lock_rounds`, `locked_until`, `last_used_at`, `created_at` | browsers the user signed in with; each has its own lock |
 | `api_tokens` | `id`, `user_id`, `name`, `prefix`, `token_hash` (unique), `scopes` JSON, `created_at`, `last_used_at`, `expires_at`, `revoked_at` | bearer tokens for programmatic access; shown once |
-| `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `max_uses`, `uses`, `expires_at`, `revoked_at`, `created_at` | used when registration mode is `invite` |
+| `invites` | `id`, `code_hash` (unique), `note`, `created_by`, `max_uses`, `uses`, `expires_at`, `revoked_at`, `created_at` | used when registration mode is `invite`; good for `max_uses` accounts, `uses` counts those made with it, also ones deleted since |
+| `invite_uses` | `id`, `invite_id`, `user_id` (unique), `created_at` | the account made with an invitation; goes with either |
 | `audit_log` | `id`, `ts`, `user_id` (nullable), `action`, `target_type`, `target_id`, `ip`, `meta` JSON | security-relevant events; deleted after `SQ_RETENTION_AUDIT_DAYS` |
 | `notifications` | `id`, `user_id`, `kind`, `title`, `body`, `ref_type`, `ref_id`, `read_at`, `created_at` | in-app notifications |
 | `app_settings` | `key`, `value` JSON, `updated_at`, `updated_by` | admin-editable runtime settings (registration mode, defaults, quotas) |
@@ -101,7 +102,7 @@ with it. Its accounts carry `competition_id`. The rules are in `03-simulator.md`
 | `strategy_versions` | `id`, `strategy_id`, `version`, `spec` JSON, `note`, `source` (`user`\|`ai`\|`template`\|`fork`\|`optimizer`), `created_at`; unique (`strategy_id`, `version`) | immutable history |
 | `backtests` | `id`, `user_id`, `strategy_id` (nullable, `SET NULL`), `strategy_version`, `name`, `spec` JSON (snapshot), `config` JSON, `status` (`queued`\|`running`\|`done`\|`failed`\|`canceled`), `progress`, `metrics` JSON, `earlier_tries` (nullable), `error`, `job_id`, `created_at`, `started_at`, `finished_at` | |
 | `backtest_artifacts` | PK `backtest_id`; `equity` JSON, `trades` JSON, `orders` JSON, `series` JSON, `logs` JSON | large payloads, loaded on demand |
-| `optimizations` | `id`, `user_id`, `strategy_id`, `spec` JSON, `config` JSON, `status`, `progress`, `summary` JSON, `trials` JSON, `earlier_tries` (nullable), `own_tries`, `error`, `job_id`, `created_at`, `started_at`, `finished_at` | the report of a walk-forward analysis is stored in `summary` as `walk_forward_report` and left out of lists; `trials` then holds the last window |
+| `optimizations` | `id`, `user_id`, `strategy_id`, `spec` JSON, `config` JSON, `status`, `progress`, `summary` JSON, `trials` JSON, `walk_forward` JSON (nullable), `earlier_tries` (nullable), `own_tries`, `error`, `job_id`, `created_at`, `started_at`, `finished_at` | `walk_forward` holds windows, parameter paths, figures and curve of a walk-forward analysis; `trials` is then that of the last window. Lists read neither from the database |
 | `deployments` | `id`, `user_id`, `strategy_id`, `strategy_version`, `spec` JSON (snapshot), `account_id`, `name`, `symbols` JSON, `status` (`active`\|`paused`\|`stopped`\|`error`), `state` JSON, `last_run_ts` (world), `error`, `created_at`, `updated_at` | a rule-based bot bound to one account |
 | `deployment_runs` | `id`, `deployment_id`, `world_ts`, `status`, `signals` JSON, `order_ids` JSON, `log`, `started_at`, `finished_at` | |
 

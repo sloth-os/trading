@@ -429,6 +429,61 @@ async def test_accounts_learn_the_kind_of_their_prices_from_their_first_order(se
         await database.dispose()
 
 
+async def test_walk_forward_reports_move_into_their_own_column_and_back(settings: Settings) -> None:
+    def undo(connection: Connection) -> None:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        config = alembic_config()
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0008")
+
+    report = {"windows": [{"params": {"fast": 5}}], "metrics": {"sharpe": 1.5}}
+    plain, analysis = {"grid_size": 4}, {"grid_size": 4, "walk_forward": {"windows": 1}}
+    stored = [plain, {**analysis, "walk_forward_report": report}, {}]
+    ts = "2026-12-18 00:00:00.000000"
+    database = make_database(settings)
+    try:
+        await upgrade_database(database, "0008")
+        async with database.write_session() as session:
+            await session.execute(_INSERT_USER_AT_0001, {"username": "first"})
+            await session.execute(
+                text(
+                    "INSERT INTO invites (code_hash, note, created_by, max_uses, uses, created_at)"
+                    " VALUES ('hash', 'kept', 1, 1, 1, :ts)"
+                ),
+                {"ts": ts},
+            )
+            for summary in stored:
+                await session.execute(
+                    text(
+                        "INSERT INTO optimizations (user_id, name, spec, config, status, progress, summary, trials,"
+                        " error, created_at) VALUES (1, '', '{}', '{}', 'done', 1, :summary, '[]', '', :ts)"
+                    ),
+                    {"summary": json.dumps(summary), "ts": ts},
+                )
+        await upgrade_database(database)
+        async with database.write_session() as session:
+            rows = await session.execute(
+                select(models.Optimization.summary, models.Optimization.walk_forward).order_by(models.Optimization.id)
+            )
+            assert [tuple(row) for row in rows] == [(plain, None), (analysis, report), ({}, None)]
+            invite = (await session.scalars(select(models.Invite))).one()
+            assert (invite.note, invite.max_uses, invite.uses) == ("kept", 1, 1)
+            session.add(models.InviteUse(invite_id=invite.id, user_id=1))
+
+        engine = create_async_engine(database.url, poolclass=NullPool)
+        async with engine.connect() as connection:
+            await connection.run_sync(undo)
+            await connection.commit()
+        await engine.dispose()
+        async with database.read_engine.connect() as connection:
+            texts = (await connection.execute(text("SELECT summary FROM optimizations ORDER BY id"))).scalars().all()
+            assert [json.loads(item) for item in texts] == stored
+            assert (await connection.execute(text("SELECT note FROM invites"))).scalars().all() == ["kept"]
+        assert await upgrade_database(database) is True
+    finally:
+        await database.dispose()
+
+
 async def test_upgrade_is_idempotent(settings: Settings) -> None:
     database = make_database(settings)
     try:

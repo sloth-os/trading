@@ -94,7 +94,12 @@ class Optimization(Base, CreatedMixin):
     status: Mapped[str] = mapped_column(String(16), default="queued", nullable=False)
     progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     summary: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
-    trials: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
+    #: Large and only on the page of the search: read with ``undefer`` where it is shown.
+    trials: Mapped[list[Any]] = mapped_column(
+        JSONType, default=list, nullable=False, deferred=True, deferred_raiseload=True
+    )
+    #: Windows, parameter paths, figures and curve of a walk-forward analysis; read like ``trials``.
+    walk_forward: Mapped[dict[str, Any] | None] = mapped_column(JSONType, deferred=True, deferred_raiseload=True)
     #: As in ``backtests``, and the backtests of this search itself.
     earlier_tries: Mapped[int | None] = mapped_column(Integer)
     own_tries: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
