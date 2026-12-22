@@ -3,7 +3,8 @@
 `app.marketdata` gives the rest of the platform one interface to prices, corporate actions, reference data and
 trading calendars (`app/marketdata/api.py`: `MarketData`, `TradingCalendar`). Everything behind it is replaceable:
 public sources come and go, so each one is a small adapter and nothing outside the package knows which source
-answered. Evidence for every choice below is in `docs/research/01-market-data.md` (live-verified on 2026-12-10).
+answered. Evidence for every choice below is in `docs/research/01-market-data.md` (live-verified on 2026-12-10);
+the Tencent endpoints for as-traded bars were verified on 2026-12-18 and 2026-12-22.
 
 ## 1. Principles
 
@@ -28,8 +29,8 @@ answered. Evidence for every choice below is in `docs/research/01-market-data.md
 | Symbols | Upper case, class shares in dot style (`BRK.B`), indices with a caret (`^SPX`, `^IXIC`, `^NDX`, `^DJI`), crypto pairs as `BASE-QUOTE` (`BTC-USD`), synthetic instruments as `SYN-XXXX`. `normalize_symbol` accepts common spellings (`brk-b`, `BRK/B`, `^GSPC`, `btcusd`). Each adapter maps the canonical symbol to its own dialect with a pure function. |
 | Asset classes | `equity`, `etf`, `index` (not tradable), `crypto` (24×7 calendar, fractional to 1e-8), `synthetic` |
 | Daily bars | **Split-adjusted, not dividend-adjusted** — the basis of live quotes, so charts, indicators, orders and replay all share one price basis. Keyed by session date at 00:00 UTC. The still-forming session is never returned as a bar. |
-| Dividends | Separate cash events (`ActionData(kind="dividend")`), credited by the simulator and the backtester on the ex-date. Where a source has no dividend history for a symbol the UI says so instead of silently assuming zero. |
-| Splits | Recorded as `ActionData(kind="split")`. A new split rewrites the whole adjusted history upstream; the service detects it (§5), re-downloads the series and tells the simulator to adjust positions and open orders. |
+| Dividends | Separate cash events (`ActionData(kind="dividend")`), credited by the simulator and the backtester on the ex-date. Sources and the store hold the amount **as paid**; `MarketData.actions()` divides it by the ratios of all later splits that are effective today, so that amount × split-adjusted position is the cash really paid. Where a source has no dividend history for a symbol the UI says so instead of silently assuming zero. |
+| Splits | Recorded as `ActionData(kind="split")`, new shares per old share. A spin-off is recorded the same way with the factor by which it changed the price basis (GE 2023-01-04: 1.28). A new split rewrites the whole adjusted history upstream; the service detects it (§5), re-downloads the series and tells the simulator to adjust positions and open orders. |
 | Quotes | Last price with optional bid/ask, session open/high/low, previous close, volume, `market_state` (`pre`, `regular`, `post`, `closed`) and `delayed`. |
 | Calendars | `XNYS` (regular 09:30–16:00 New York, early closes, holidays from a generated data file with a rule-based fallback) and `24x7` (UTC day boundaries). |
 | Numbers | Market data is floating point (it feeds NumPy); it becomes `Decimal` at the fill boundary inside the engine, rounded to the price tick against the trader. |
@@ -41,23 +42,33 @@ Total-return series (dividend-adjusted) are derived on request from split-adjust
 
 | Data | Chain (first healthy source that supports the instrument answers) |
 |---|---|
-| Daily bars, US stocks and ETFs | Nasdaq chart API (split basis, back to 1990; `historical` endpoint for class shares) → Sina daily K (raw basis, adjusted with known splits) → synthetic (hybrid mode only) |
-| Quotes | Nasdaq watchlist batch ↔ Tencent batch ↔ Sina batch, polled alternately while healthy → synthetic (hybrid) |
-| Intraday chart of today | Nasdaq minute line → Sina 5-minute bars |
-| Search / first-use lookup | local instrument table (seeded from the Nasdaq Trader symbol directory) → Nasdaq autocomplete |
-| Dividends, splits | Nasdaq dividend history and split calendar → Tencent kline annotations |
+| Daily bars, US stocks and ETFs | Nasdaq chart API (split basis, back to 1990; `historical` endpoint for class shares) → Tencent k-line (raw basis, back to March 2007, adjusted with the split history) → synthetic (hybrid mode only) |
+| Quotes | Nasdaq watchlist batch → Tencent batch → synthetic (hybrid) |
+| Intraday chart of today | Nasdaq minute line |
+| Search / first-use lookup | local instrument table → Nasdaq autocomplete → Tencent symbol search / quote |
+| Dividends | Nasdaq dividend history (Nasdaq listings only) → Tencent k-line annotations (all US listings, back to 2007) |
+| Splits | history: Tencent (annotations, and the ratio of its raw and adjusted series); in addition the Nasdaq calendar of recent and announced splits |
 | Profile, financials, news | Nasdaq company endpoints |
 | Crypto | Coinbase Exchange public REST |
 | Risk-free rate | US Treasury daily bill rates (3-month) |
 | Synthetic instruments (`SYN-…`) | the synthetic generator only |
 
+The first chain rule has one exception: a source whose last request went unanswered (timeout, connection failure,
+HTTP 5xx) is asked after the others for five minutes, so that not every request waits for its timeout. Indices are
+served by Nasdaq only.
+
+**Why Tencent and not Sina.** Tencent alone gives batch quotes with class shares, as-traded bars, dividends of
+NYSE listings and a split history. Sina's raw bars reach further back, but cannot be adjusted without a split table
+for that time, and its quote host answers only requests that carry a forged `Referer`; it would add load and no
+independence. Its adapter is therefore not part of this version.
+
 Yahoo Finance is deliberately absent: it throttles datacenter addresses for long periods and has no documented
 terms for this use. Kraken, FRED and SEC EDGAR adapters are designed (same adapter contract) but not shipped
 in v1; SEC additionally requires the operator's declared contact string (`SQ_HTTP_CONTACT`).
 
-**Modes** (`SQ_MARKET_DATA_MODE`): `auto` (start-up self-test; `live` when a quote source and a history source
-answer, otherwise `synthetic` with a banner), `live`, `hybrid`, `synthetic`. Operators can switch off individual
-sources (`SQ_MARKET_PROVIDERS_DISABLED=sina,tencent`).
+**Modes** (`SQ_MARKET_DATA_MODE`): `auto` (start-up self-test; `live` when any quote source and any history source
+answer, otherwise `synthetic` with a banner; the history probe starts with the source that answered the quotes), `live`, `hybrid`, `synthetic`. Operators can switch off individual
+sources (`SQ_MARKET_PROVIDERS_DISABLED=tencent`).
 
 ## 4. Architecture
 
@@ -73,10 +84,11 @@ MarketDataService (facade: chains, single flight, caches, poller, mode)
 
 Adapters never pace, retry, cache or fall back. They raise `SymbolNotSupported` (negative-cached, no penalty),
 `NoData`, `SchemaChanged`, and the fetcher raises `RateLimited`, `Blocked`, `Unavailable`; the service decides
-what happens next.
+what happens next. The Tencent adapter keeps the last downloaded daily rows of a few instruments for five minutes,
+because one response carries bars, splits and dividends that the service asks for separately.
 
 **Pacing.** Conservative defaults per host group (for example one request per two seconds for Nasdaq, three for
-Sina and Tencent hosts), priorities `interactive > polling > backfill` (backfill only takes a token from a
+each Tencent host), priorities `interactive > polling > backfill` (backfill only takes a token from a
 bucket that is at least half full), a global concurrency cap, jitter on periodic work, and `Retry-After` always
 wins. Circuits: open on rate limiting with exponential cool-down, six hours on a block, half-open probes after
 ordinary failures.
@@ -102,8 +114,20 @@ symbols stop costing upstream requests. The number of hot symbols is capped (`SQ
   fresh ones by a common ratio, the series is re-downloaded, a `split` action is recorded and `market.split` is
   published so that the simulator multiplies position quantities, divides cost bases, order quantities and
   trigger prices accordingly.
-* Raw-basis sources are adjusted with the known split table before storing; dividend-adjusted sources are never
-  used for bars.
+  The ex-date comes from the split history when it explains the ratio; otherwise it is the first session after the
+  stored series, and the same split reported later under its true date is not recorded a second time.
+* **Raw basis.** As-traded bars are divided by the ratios of all later effective splits before they are stored. They
+  are refused while no source has delivered the split history, or when it was read before the close of their last
+  session: the first bar after an unnoticed split would look like a crash. Dividend-adjusted series are never used
+  for bars.
+* **Deriving splits.** `raw close / fully adjusted close` changes on ex-dates only. The adapter compares the monthly
+  series (two requests for the whole history), then the days of each month whose step ordinary dividends do not
+  explain. On a day, an annotated dividend explains its share of the step; an annotated split must show in the step
+  or in the traded price; a remaining step of at least 4 % that the following sessions confirm is an action the
+  vendor does not annotate (all splits before about 2020, all spin-offs). Ratios within 0.5 % of a simple split
+  ratio are snapped to it.
+* A source that delivered the whole split or dividend history of an instrument is asked for the last thirty days
+  afterwards (`Instrument.meta`: `split_history`, `dividend_history`).
 * A quote replaces the cached one only when it is newer; `prev_close` comes from our own bars when a source's
   value is unreliable outside regular hours.
 
