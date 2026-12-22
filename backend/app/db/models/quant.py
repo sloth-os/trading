@@ -25,6 +25,8 @@ class Strategy(Base, TimestampMixin):
     forked_from_id: Mapped[int | None] = mapped_column(ForeignKey("strategies.id", ondelete="SET NULL"))
     tags: Mapped[list[str]] = mapped_column(JSONType, default=list, nullable=False)
     archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    #: Backtests of all versions that ran to a result, those of parameter searches included. Never falls.
+    tries: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
 
 class StrategyVersion(Base, CreatedMixin):
@@ -57,6 +59,8 @@ class Backtest(Base, CreatedMixin):
     )  # queued|running|done|failed|canceled
     progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     metrics: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    #: ``strategies.tries`` before this one; NULL until it is done and for a strategy that was not saved.
+    earlier_tries: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str] = mapped_column(Text, default="", nullable=False)
     job_id: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -91,6 +95,9 @@ class Optimization(Base, CreatedMixin):
     progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     summary: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     trials: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
+    #: As in ``backtests``, and the backtests of this search itself.
+    earlier_tries: Mapped[int | None] = mapped_column(Integer)
+    own_tries: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     error: Mapped[str] = mapped_column(Text, default="", nullable=False)
     job_id: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

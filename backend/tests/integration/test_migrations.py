@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -218,6 +219,81 @@ async def test_known_browsers_come_and_go_without_touching_users_and_sessions(se
             rows = await connection.execute(text(f"SELECT {session_columns} FROM auth_sessions"))
             assert [tuple(row) for row in rows] == [(1, 1, "hash", "csrf")]
             assert (await connection.execute(text("SELECT username FROM users"))).scalars().all() == ["first"]
+        assert await upgrade_database(database) is True
+    finally:
+        await database.dispose()
+
+
+async def test_stored_reports_are_counted_as_tries_in_the_order_they_were_finished(settings: Settings) -> None:
+    def undo(connection: Connection) -> None:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        config = alembic_config()
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0006")
+
+    day = "2026-12-{:02d} 00:00:00.000000"
+    valid, invalid = {"params": {"fast": 5}, "error": None}, {"params": {"fast": 0}, "error": "a window of zero bars"}
+    database = make_database(settings)
+    try:
+        await upgrade_database(database, "0006")
+        async with database.write_session() as session:
+            await session.execute(_INSERT_USER_AT_0001, {"username": "first"})
+            await session.execute(
+                text(
+                    "INSERT INTO strategies (user_id, name, description, spec, version, visibility, tags, archived,"
+                    " updated_at, created_at) VALUES (1, 'mine', '', '{}', 1, 'private', '[]', 0, :ts, :ts)"
+                ),
+                {"ts": day.format(1)},
+            )
+            for strategy_id, status, finished in ((1, "done", 5), (1, "failed", 6), (None, "done", 7), (1, "done", 9)):
+                await session.execute(
+                    text(
+                        "INSERT INTO backtests (user_id, strategy_id, name, spec, config, status, progress, metrics,"
+                        " error, created_at, finished_at)"
+                        " VALUES (1, :strategy, '', '{}', '{}', :status, 1, '{}', '', :created, :finished)"
+                    ),
+                    {
+                        "strategy": strategy_id,
+                        "status": status,
+                        "created": day.format(2),
+                        "finished": day.format(finished),
+                    },
+                )
+            for summary, finished in (({}, 8), ({"walk_forward": {"windows": 3}}, 10)):
+                await session.execute(
+                    text(
+                        "INSERT INTO optimizations (user_id, strategy_id, name, spec, config, status, progress, summary,"
+                        " trials, error, created_at, finished_at)"
+                        " VALUES (1, 1, '', '{}', '{}', 'done', 1, :summary, :trials, '', :created, :finished)"
+                    ),
+                    {
+                        "summary": json.dumps(summary),
+                        "trials": json.dumps([valid, invalid, valid]),
+                        "created": day.format(2),
+                        "finished": day.format(finished),
+                    },
+                )
+        await upgrade_database(database)
+        async with database.read_session() as session:
+            assert await session.scalar(select(models.Strategy.tries)) == 10
+            backtests = await session.scalars(select(models.Backtest.earlier_tries).order_by(models.Backtest.id))
+            assert backtests.all() == [0, None, None, 3]
+            searches = await session.execute(
+                select(models.Optimization.earlier_tries, models.Optimization.own_tries).order_by(
+                    models.Optimization.id
+                )
+            )
+            assert [tuple(row) for row in searches] == [(1, 2), (4, 6)]
+
+        engine = create_async_engine(database.url, poolclass=NullPool)
+        async with engine.connect() as connection:
+            await connection.run_sync(undo)
+            await connection.commit()
+        await engine.dispose()
+        async with database.read_engine.connect() as connection:
+            assert (await connection.execute(text("SELECT name FROM strategies"))).scalars().all() == ["mine"]
+            assert (await connection.execute(text("SELECT count(*) FROM backtests"))).scalar_one() == 4
+            assert (await connection.execute(text("SELECT count(*) FROM optimizations"))).scalar_one() == 2
         assert await upgrade_database(database) is True
     finally:
         await database.dispose()

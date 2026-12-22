@@ -602,6 +602,7 @@ Large backtest outputs, loaded on demand.
 | `status` | String(16) | no |  |
 | `progress` | Float | no |  |
 | `metrics` | JSON | no |  |
+| `earlier_tries` | Integer | yes |  |
 | `error` | Text | no |  |
 | `job_id` | Integer | yes |  |
 | `started_at` | UTCDateTime | yes |  |
@@ -663,6 +664,8 @@ A rule-based bot: one strategy version bound to one paper account.
 | `progress` | Float | no |  |
 | `summary` | JSON | no |  |
 | `trials` | JSON | no |  |
+| `earlier_tries` | Integer | yes |  |
+| `own_tries` | Integer | no |  |
 | `error` | Text | no |  |
 | `job_id` | Integer | yes |  |
 | `started_at` | UTCDateTime | yes |  |
@@ -685,6 +688,7 @@ Constraints and indexes: index (`user_id`, `id`).
 | `forked_from_id` | BigInteger | yes | → `strategies.id`, on delete set null |
 | `tags` | JSON | no |  |
 | `archived` | Boolean | no |  |
+| `tries` | Integer | no |  |
 | `updated_at` | UTCDateTime | no |  |
 | `created_at` | UTCDateTime | no |  |
 
@@ -856,7 +860,30 @@ An AI analyst report for one symbol.
 | `finished_at` | UTCDateTime | yes |  |
 | `created_at` | UTCDateTime | no |  |
 
-Constraints and indexes: index (`user_id`, `id`).
+Constraints and indexes: index (`user_id`, `id`); index (`world_id`, `status`).
+
+### `analysis_outcomes`
+
+What the price did in the first ``sessions`` sessions after an analysis. Written once, when it is known.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | BigInteger | no | primary key |
+| `analysis_id` | BigInteger | no | → `analyses.id`, on delete cascade |
+| `sessions` | Integer | no |  |
+| `status` | String(16) | no |  |
+| `rating` | String(16) | no |  |
+| `confidence` | Double | no |  |
+| `entry_day` | Date | no |  |
+| `exit_day` | Date | no |  |
+| `entry_price` | Double | yes |  |
+| `exit_price` | Double | yes |  |
+| `symbol_return` | Double | yes |  |
+| `benchmark_symbol` | String(32) | no |  |
+| `benchmark_return` | Double | yes |  |
+| `created_at` | UTCDateTime | no |  |
+
+Constraints and indexes: unique (`analysis_id`, `sessions`).
 
 ### `chat_messages`
 

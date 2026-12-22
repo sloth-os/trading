@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, CreatedMixin, TimestampMixin
@@ -52,7 +52,10 @@ class Analysis(Base, CreatedMixin):
     """An AI analyst report for one symbol."""
 
     __tablename__ = "analyses"
-    __table_args__ = (Index("ix_analyses_user_id_id", "user_id", "id"),)
+    __table_args__ = (
+        Index("ix_analyses_user_id_id", "user_id", "id"),
+        Index("ix_analyses_world_id_status", "world_id", "status"),
+    )
 
     id: Mapped[int] = mapped_column(PK, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
@@ -73,6 +76,31 @@ class Analysis(Base, CreatedMixin):
     error: Mapped[str] = mapped_column(Text, default="", nullable=False)
     job_id: Mapped[int | None] = mapped_column(Integer)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class AnalysisOutcome(Base, CreatedMixin):
+    """What the price did in the first ``sessions`` sessions after an analysis. Written once, when it is known."""
+
+    __tablename__ = "analysis_outcomes"
+    __table_args__ = (UniqueConstraint("analysis_id", "sessions"),)
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True)
+    analysis_id: Mapped[int] = mapped_column(ForeignKey("analyses.id", ondelete="CASCADE"), nullable=False)
+    sessions: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)  # done|no_price
+    #: Copied from the signal, so that the scorecard need not read whole reports.
+    rating: Mapped[str] = mapped_column(String(16), nullable=False)
+    confidence: Mapped[float] = mapped_column(nullable=False)
+    #: The session whose open is the first price after the analysis, and the last one that counts.
+    entry_day: Mapped[date] = mapped_column(Date, nullable=False)
+    exit_day: Mapped[date] = mapped_column(Date, nullable=False)
+    #: Split-adjusted as of the day of writing.
+    entry_price: Mapped[float | None] = mapped_column()
+    exit_price: Mapped[float | None] = mapped_column()
+    #: Fractions with dividends reinvested.
+    symbol_return: Mapped[float | None] = mapped_column()
+    benchmark_symbol: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    benchmark_return: Mapped[float | None] = mapped_column()
 
 
 class Agent(Base, TimestampMixin):
