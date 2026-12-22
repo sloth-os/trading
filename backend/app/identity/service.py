@@ -30,7 +30,16 @@ from app.core.security import (
     new_token,
     verify_password,
 )
-from app.db.models import ApiToken, AuditLog, AuthSession, Invite, Notification, User
+from app.db.models import (
+    ApiToken,
+    AuditLog,
+    AuthSession,
+    Competition,
+    CompetitionMember,
+    Invite,
+    Notification,
+    User,
+)
 from app.db.session import Database
 from app.identity.schemas import (
     TOKEN_SCOPES,
@@ -495,8 +504,24 @@ class IdentityService:
             if row.role == "admin":
                 if not any(other.role == "admin" and other.status == "active" for other in others.values()):
                     raise Conflict("The only administrator cannot delete their account.", code="last_admin")
+            await self._leave_results(session, user_id)
             await session.delete(row)
             self._audit(session, "user.delete", None, target_type="user", target_id=str(user_id))
+
+    @staticmethod
+    async def _leave_results(session: AsyncSession, user_id: int) -> None:
+        """Final standings of competitions belong to the other members, too: the result stays, the name goes."""
+        competitions = await session.scalars(
+            select(Competition)
+            .join(CompetitionMember, CompetitionMember.competition_id == Competition.id)
+            .where(CompetitionMember.user_id == user_id)
+        )
+        for competition in competitions:
+            if competition.final_standings is not None:
+                competition.final_standings = [
+                    {**entry, "name": "Deleted user"} if entry["user_id"] == user_id else entry
+                    for entry in competition.final_standings
+                ]
 
     async def _require_user(self, session: AsyncSession, user_id: int) -> User:
         """The user's row, locked for the rest of the transaction (SQLite has one writer at a time anyway)."""

@@ -129,6 +129,30 @@ async def test_a_private_competition_from_the_code_to_the_final_standings(
     assert "place" in notices[0]["body"] and notices[0]["ref_id"] == str(created["id"])
 
 
+async def test_the_result_of_a_deleted_member_stays_without_the_name(
+    context: AppContext, user_client: ApiClient, other_client: ApiClient
+) -> None:
+    created = await create_competition(user_client, visibility="public")
+    await join(user_client, created["id"])
+    joined = await join(other_client, created["id"])
+    await step(user_client, created["world_id"])
+    await submit(other_client, joined["account_id"], qty="300")
+    await step(user_client, created["world_id"], 50)
+
+    async def stored() -> dict[bool, dict[str, Any]]:
+        async with context.db.read_session() as session:
+            row = await session.get(Competition, created["id"])
+            assert row is not None and row.final_standings is not None
+            return {entry["account_id"] == joined["account_id"]: entry for entry in row.final_standings}
+
+    before = await stored()
+    deleted = await other_client.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD})
+    assert deleted.status_code == 204, deleted.text
+    after = await stored()
+    assert after == {True: {**before[True], "name": "Deleted user"}, False: before[False]}
+    assert len((await _standings(user_client, created["id"]))["entries"]) == 2
+
+
 async def test_the_world_is_read_by_those_who_take_part_and_moved_by_its_managers(
     app: FastAPI,
     context: AppContext,

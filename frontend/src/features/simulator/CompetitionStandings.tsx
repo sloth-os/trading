@@ -30,7 +30,7 @@ export function CompetitionStandingsView({ competition, query }: { competition: 
       header: 'Member',
       cell: (row) => (
         <span className="flex flex-wrap items-center gap-1.5">
-          <span className="font-medium break-all">{row.name}</span>
+          <span className="font-medium wrap-anywhere">{row.name}</span>
           {row.is_me ? <Badge tone="accent">You</Badge> : null}
           {row.withdrawn ? <Badge>Withdrawn</Badge> : null}
         </span>
