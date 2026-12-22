@@ -16,7 +16,7 @@ import { FillsTable } from '../trade/ActivityTables'
 import { useAccountDetail, useEquityCurve } from '../trade/api'
 import { OrdersTable } from '../trade/OrdersTable'
 import { PositionsTable } from '../trade/PositionsTable'
-import { humanizeCode, type EquityPoint, type EquityRange } from '../trade/types'
+import { humanizeCode, type AccountDetail, type EquityPoint, type EquityRange } from '../trade/types'
 
 const RANGES: { value: EquityRange; label: string; title: string }[] = [
   { value: '1w', label: '1W', title: '1 week' },
@@ -34,23 +34,20 @@ export function equityPoints(points: readonly EquityPoint[]): SeriesPoint[] {
 }
 
 /**
- * Change of equity from the previous end-of-day snapshot to the latest snapshot, without the cash paid in
- * or out on that day. Snapshot values are analytics (floats), not ledger amounts.
+ * Change of the current equity since the previous close, without the cash paid in or out since then. After
+ * the day's own close it is measured from the close before. `points` are all end-of-day snapshots: their
+ * flows tell how much of the net deposits came after the last one. Analytics (floats), not ledger amounts.
  */
-export function dayChange(points: readonly EquityPoint[]): { amount: number; ratio: number | null } | null {
+export function dayChange(account: Pick<AccountDetail, 'equity' | 'net_deposits' | 'starting_cash' | 'world_now_ts'> | undefined, points: readonly EquityPoint[]): { amount: number; ratio: number | null } | null {
   const last = points[points.length - 1]
-  if (!last) return null
-  let previous: EquityPoint | null = null
-  for (let index = points.length - 2; index >= 0; index -= 1) {
-    const candidate = points[index] as EquityPoint
-    if (candidate.kind === 'eod') {
-      previous = candidate
-      break
-    }
-  }
-  if (!previous) return null
-  const amount = last.equity - previous.equity - (last.kind === 'eod' ? last.net_flow : 0)
-  return { amount, ratio: previous.equity > 0 ? amount / previous.equity : null }
+  if (!account || !last) return null
+  const closed = last.ts.slice(0, 10) === account.world_now_ts.slice(0, 10)
+  const base = closed ? points[points.length - 2] : last
+  if (!base) return null
+  const booked = points.reduce((total, point) => total + point.net_flow, 0)
+  const paidIn = Number(account.net_deposits) - Number(account.starting_cash) - booked + (closed ? last.net_flow : 0)
+  const amount = Number(account.equity) - base.equity - paidIn
+  return { amount, ratio: base.equity > 0 ? amount / base.equity : null }
 }
 
 export function DashboardPage() {
@@ -59,10 +56,10 @@ export function DashboardPage() {
   const [range, setRange] = useState<EquityRange>('3m')
   const detail = useAccountDetail(accountId)
   const curve = useEquityCurve(accountId, range)
-  const recent = useEquityCurve(accountId, '1m')
+  const closes = useEquityCurve(accountId, 'all')
   const currency = account?.currency ?? 'USD'
   const points = useMemo(() => equityPoints(curve.data?.points ?? []), [curve.data])
-  const change = useMemo(() => dayChange(recent.data?.points ?? []), [recent.data])
+  const change = useMemo(() => dayChange(detail.data, closes.data?.points ?? []), [detail.data, closes.data])
   const automation = detail.data?.automation ?? null
 
   useProvidePageContext({ page: 'Dashboard', accountId: accountId ?? undefined, worldId: worldId ?? undefined })
@@ -118,7 +115,7 @@ export function DashboardPage() {
                 <PositionsTable accountId={accountId} currency={currency} compact />
               </Card>
               <Card flush title="Open orders" actions={<Link to="/trade?tab=orders" className="text-xs font-medium text-accent-text hover:underline">All orders</Link>}>
-                <OrdersTable accountId={accountId} currency={currency} worldTime={isReplay} compact />
+                <OrdersTable key={accountId} accountId={accountId} currency={currency} worldTime={isReplay} compact />
               </Card>
               <Card flush title="Recent fills" actions={<Link to="/trade?tab=fills" className="text-xs font-medium text-accent-text hover:underline">All fills</Link>}>
                 <FillsTable accountId={accountId} currency={currency} worldTime={isReplay} compact />
