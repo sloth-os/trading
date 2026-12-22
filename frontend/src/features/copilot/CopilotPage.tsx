@@ -127,7 +127,7 @@ export function CopilotPage() {
   return (
     <AiPage fill>
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
-        <aside aria-label="Conversations" className="flex max-h-56 min-h-0 flex-col rounded-lg border border-line bg-surface p-3 lg:max-h-none">
+        <aside aria-label="Conversations" className="flex max-h-56 min-h-0 flex-col rounded-lg border border-line bg-surface p-3 lg:h-[calc(100dvh-15rem)] lg:max-h-none lg:min-h-[26rem]">
           <ThreadList activeId={threadId} />
         </aside>
         <div className="flex h-[calc(100dvh-15rem)] min-h-[26rem] flex-col overflow-hidden rounded-lg border border-line bg-surface">

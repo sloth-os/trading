@@ -92,8 +92,8 @@ export function SignalCard({ signal, symbol, demo }: { signal: Signal; symbol: s
         </dl>
         {signal.thesis ? <p className="text-sm leading-6 break-words">{signal.thesis}</p> : null}
         <div className="grid gap-5 md:grid-cols-2">
-          <Points title="Evidence for" items={signal.bullPoints} empty="The model found nothing that speaks for the instrument." />
-          <Points title="Evidence against" items={signal.bearPoints} empty="The model found nothing that speaks against the instrument." />
+          <Points title="Bullish evidence" items={signal.bullPoints} empty="The model found nothing that speaks for a higher price." />
+          <Points title="Bearish evidence" items={signal.bearPoints} empty="The model found nothing that speaks for a lower price." />
           <Points title="Risks" items={signal.risks} empty="No risks were named." />
           <Points title="Catalysts" items={signal.catalysts} empty="No catalysts were named." />
         </div>

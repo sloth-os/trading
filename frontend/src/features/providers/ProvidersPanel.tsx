@@ -189,7 +189,7 @@ export function ProvidersPanel({ scope = 'user' }: { scope?: ProviderScope }) {
         flush
       >
         {!system ? (
-          <div className="px-4 pt-3">
+          <div className="px-4 py-3">
             <Callout tone="info" title="Prompts are sent to the endpoint you configure">
               AI features send your instructions together with account, position and market data to the provider that answers. Use endpoints whose terms you accept. Keys are stored encrypted and can never be read back.
             </Callout>

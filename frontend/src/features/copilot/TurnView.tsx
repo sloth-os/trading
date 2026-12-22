@@ -24,9 +24,9 @@ const TOOL_TITLES: Record<string, string> = {
   get_strategy: 'Read a strategy',
   save_strategy: 'Save a strategy',
   preview_order: 'Preview an order',
-  place_order: 'Propose an order',
-  close_position: 'Propose closing a position',
-  cancel_order: 'Propose canceling an order',
+  place_order: 'Request an order',
+  close_position: 'Request closing a position',
+  cancel_order: 'Request canceling an order',
   write_journal: 'Write a journal note',
   finish_run: 'Report the run',
 }
