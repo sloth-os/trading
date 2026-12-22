@@ -464,10 +464,53 @@ than 1e-10 of the start is left (design 04 §3).
 | `zscore` | no single definition [I] | same mean and population deviation as the bands (:562) | platform definition; design 04 §2 |
 | `obv` | adds or subtracts the volume by the direction of the close; starts with the first volume ([TA](https://ta-lib.org/functions/obv.html)). Its level is "not relevant" ([SC](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-indicators/on-balance-volume-obv)) | starts at 0 (:521) | same shape, shifted by a constant; guide. Compare OBV only with itself |
 | `pct_rank` | four variants ([SciPy](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.percentileofscore.html)); "mean" counts ties half | "mean", among the n − 1 *earlier* values, without the current one (:570) | platform definition, 0 to 100 at the extremes; guide (I8) |
-| `supertrend_dir` | bands at the middle price ± k × ATR that only tighten; +1 up, −1 down; starts up; "published implementations differ" on the start, and TradingView uses the opposite signs ([TA](https://ta-lib.org/functions/supertrend.html)) | the same as TA (:477) | same (I9); start and sign are now in the guide |
+| `supertrend_dir` | bands at the middle price ± k × ATR that only tighten; +1 up, −1 down; starts up, where other programs may start down; TradingView uses the opposite signs ([TA](https://ta-lib.org/functions/supertrend.html)) | the same as TA (:477) | same (I9); start and sign are now in the guide |
 | `volatility` | × √252, no agreed deviation [I] | sample deviation of n returns (:602) | platform definition; guide. For round-the-clock instruments √365 would be right |
 
 **Two practical consequences.** First, a strategy copied from a TradingView script must reverse the sign of the Supertrend direction. Second,
 `volatility` always assumes 252 bars a year. For crypto it is about 17 % lower than with 365. Ranking and comparing are unaffected;
 a fixed threshold, such as "below 0.4", is not.
+
+## 5. Overfitting
+
+### 5.1 The problem in two numbers
+
+Try enough rules without any merit, and one of them will look good. The expected best annual Sharpe ratio of 45 independent useless rules over 5 years is
+about 1; seven rules are enough for that on 2 years ([Bailey, Borwein, López de Prado and Zhu 2014](https://carmamaths.org/jon/backtest.pdf)) [V]. The platform's own formula
+gives 1.00 and 0.98 for these two cases (vector O2). An optimization with the default limit of 200 tries on 10 years of data would expect a best value of about 0.87 from
+luck alone [I: same formula].
+
+### 5.2 Comparison
+
+| Formula or method | What the source says | What the code does | Verdict |
+|---|---|---|---|
+| Probabilistic Sharpe ratio | Φ((SR − SR\*) √(T − 1) ÷ √(1 − γ₃ SR + (γ₄ − 1)/4 × SR²)), with the Sharpe ratio per observation, skewness γ₃ and kurtosis γ₄ (3 for a normal distribution) ([Bailey and López de Prado 2014](https://www.davidhbailey.com/dhbpapers/deflated-sharpe.pdf), equation 2) [V] | the same, threshold 0 for a single backtest (`metrics.py:201`) | same (O1) |
+| Expected best of N tries | √V × ((1 − γ) Φ⁻¹(1 − 1/N) + γ Φ⁻¹(1 − 1/(N e))), γ = 0.5772, V = variance of the tries' Sharpe ratios (same paper, equation 1) [V] | the same (`metrics.py:210`) | same (O1, O2) |
+| Deflated Sharpe ratio | the probabilistic ratio with that value as threshold; accept above 0.95 in the paper's example [V] | the same, warning below 0.95 (`optimize.py:512`) | same (O1) |
+| Number of tries N | *independent* tries. Using all M dependent tries "will overstate" the threshold; the appendix estimates N from their average correlation [V] | all valid parameter sets (`optimize.py:521`) | simplified, stricter than the paper; design 04 §5, guide |
+| Hold-out period | applying it many times makes a false success likely; it does not count the tries [V, same paper] | the last 30 % by default; the ten best sets are measured on it (`optimize.py:316`) | usual method; the guide warns that every look uses it up |
+| Probability of backtest overfitting (PBO) | split the history into S blocks, choose the best rule on every half, and count how often it falls below the median on the other half ([Bailey, Borwein, López de Prado and Zhu 2015](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf)) [V] | not computed | not offered; see 5.4 |
+| Walk-forward analysis | optimize on one window, test on the next, move on; attributed to Pardo 1992 ([overview](https://en.wikipedia.org/wiki/Walk_forward_optimization)) [D] | being built while this report was written; design 04 §6 has its state | see 5.3 |
+
+### 5.3 What walk-forward analysis can and cannot show
+
+It answers a better question than a single hold-out: would the habit of re-optimizing every few months have worked? Each result comes from data that was not used
+to choose the parameters, and almost the whole history is tested. One vendor's rule of thumb asks for a *walk-forward efficiency* (annual return out of sample ÷ in sample)
+of at least 50 % ([TradeStation](https://help.tradestation.com/09_01/tswfo/topics/walk-forward_summary_out-of-sample.htm)) [V]. That is a convention and not a test.
+
+Its limits:
+
+- It gives one path. "A single walk-forward path … gives exactly one out-of-sample (OOS) performance estimate", so nothing shows how much depended on where the windows began
+  ([documentation of a research library](https://fynance.readthedocs.io/en/latest/generated/fynance.data.combinatorial_purged_cv.html)) [D].
+- The window lengths and the strategy itself are choices too. Whoever tries several and keeps the best walk-forward result has overfitted again [I].
+- Early windows are short and contain few trades, so their winners are mostly noise [I].
+
+### 5.4 What a user should take from this
+
+1. Look at the out-of-sample column first and at the Deflated Sharpe Ratio second. Both must hold.
+2. Count all tries, including last week's. The platform counts those of one optimization only.
+3. Prefer more history to more parameters. Two parameters with ten values each are already 100 tries.
+
+**Why there is no PBO.** It needs the daily returns of *every* try, which are not kept, and it judges the selection procedure, not the chosen rule. The Deflated Sharpe
+Ratio needs only a few figures per try. With at most 1,000 tries the memory would be manageable [I], so PBO is a possible addition, not an omission by mistake.
 
