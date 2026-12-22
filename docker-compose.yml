@@ -1,5 +1,5 @@
 # SlothQuant as one container with SQLite in a named volume.
-#   cp .env.example .env    # set SQ_SECRET_KEY, SQ_PUBLIC_URL and SQ_REGISTRATION_MODE
+#   cp .env.example .env    # set SQ_SECRET_KEY, SQ_PUBLIC_URL, SQ_REGISTRATION_MODE and SQ_ADMIN_*
 #   docker compose up -d
 # The service must stay at ONE replica and one process: schedulers and locks live in the application.
 name: slothquant

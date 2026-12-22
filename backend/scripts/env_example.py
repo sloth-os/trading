@@ -84,7 +84,10 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
                 REQ,
                 value="invite",
             ),
-            Entry("admin_username", "Bootstrap administrator created (or promoted) at start-up."),
+            Entry(
+                "admin_username",
+                "Bootstrap administrator created (or promoted) at start-up; in production the only way to the first administrator.",
+            ),
             Entry("admin_password", "Its initial password; an existing user's password is never changed.", SECRET),
             Entry("session_ttl_hours", "Sliding session lifetime."),
             Entry("session_absolute_ttl_hours", "Absolute session lifetime."),

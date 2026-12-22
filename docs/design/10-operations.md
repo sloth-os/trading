@@ -12,7 +12,7 @@ The process must run with **one worker**. CPU-bound work (backtests, optimizatio
 processes managed by the job runner, so the event loop stays responsive.
 
 ```bash
-cp .env.example .env            # set SQ_SECRET_KEY (make secret-key), SQ_PUBLIC_URL, SQ_REGISTRATION_MODE
+cp .env.example .env            # set SQ_SECRET_KEY (make secret-key), SQ_PUBLIC_URL, SQ_REGISTRATION_MODE, SQ_ADMIN_*
 docker compose up -d            # builds the image, serves 127.0.0.1:8000 for the reverse proxy
 ```
 
@@ -24,6 +24,13 @@ Put a TLS-terminating reverse proxy in front, set `SQ_PUBLIC_URL` to the public 
 cookies and strict `Origin` checks) and list the proxy in `SQ_TRUSTED_PROXIES`. Response buffering must be off
 for `/api/v1/stream` and the streaming POST endpoints. For a trial on one machine over plain HTTP, set
 `SQ_ENV=dev` in `.env`: nothing is refused then, and cookies are not marked `Secure`.
+
+### First administrator
+
+In production registering never grants the administrator role, so set `SQ_ADMIN_USERNAME` and
+`SQ_ADMIN_PASSWORD` for the first start. This is not checked at start-up: with `invite` or `closed` registration
+and no administrator the server runs, but nobody can sign in or issue an invitation. Setting both and
+restarting repairs that.
 
 ### Production start-up checks
 
@@ -56,7 +63,7 @@ usually touch:
 | `SQ_SECRET_KEY` | generated on first start (required in production) | Fernet key(s) for stored LLM keys; comma-separated for rotation, first one encrypts |
 | `SQ_PUBLIC_URL` | empty | public origin of the deployment |
 | `SQ_REGISTRATION_MODE` | `open` (must be set in production) | `open`, `invite`, `closed` |
-| `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | bootstrap administrator |
+| `SQ_ADMIN_USERNAME`, `SQ_ADMIN_PASSWORD` | empty | bootstrap administrator; set both for the first production start |
 | `SQ_MARKET_DATA_MODE` | `auto` | `auto`, `live`, `hybrid`, `synthetic` |
 | `SQ_MARKET_PROVIDERS_DISABLED` | empty | for example `sina,tencent` |
 | `SQ_HTTP_CONTACT` | empty | contact string for sources that require a declared client |
