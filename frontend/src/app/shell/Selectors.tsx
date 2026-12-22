@@ -1,4 +1,6 @@
 import { cn } from '@/lib/cn'
+import { DEFAULT_EXCHANGE_ZONE, formatDateTime, formatTime, isSameClock, toIsoDate } from '@/lib/format'
+import { usePreferences } from '@/lib/preferences'
 import { Button, ChevronDownIcon, DropdownMenu, GlobeIcon, TrophyIcon, WalletIcon, type MenuItem } from '@/ui'
 
 import { useSelection } from '../selection'
@@ -52,6 +54,23 @@ export function WorldAccountSelectors({ className }: { className?: string }) {
   )
 }
 
+/** The simulated time on the exchange's clock and, when it differs, on the user's, which the pages use. */
+function WorldClock({ value }: { value: string }) {
+  const { timeZone } = usePreferences()
+  return (
+    <time dateTime={value} className="tnum font-medium text-fg">
+      {formatDateTime(value, { timeZone: DEFAULT_EXCHANGE_ZONE, zone: true })}
+      {isSameClock(timeZone) ? null : <span className="font-normal"> ({ownTime(value, timeZone)})</span>}
+    </time>
+  )
+}
+
+/** With the date only where it is another day than at the exchange. */
+function ownTime(value: string, timeZone: string): string {
+  const sameDay = toIsoDate(value, timeZone) === toIsoDate(value, DEFAULT_EXCHANGE_ZONE)
+  return `${sameDay ? formatTime(value, { timeZone, zone: true }) : formatDateTime(value, { timeZone, zone: true })} on your clock`
+}
+
 /** Persistent notice while a replay world is selected: simulated time must be unmistakable. */
 export function ReplayBanner() {
   const { world, isReplay } = useSelection()
@@ -65,17 +84,5 @@ export function ReplayBanner() {
         {(world.now_ts ?? world.cursor_ts) ? <WorldClock value={(world.now_ts ?? world.cursor_ts) as string} /> : ' has not started'}. Prices, orders and fills follow this world&apos;s clock, not today&apos;s market.
       </span>
     </div>
-  )
-}
-
-function WorldClock({ value }: { value: string }) {
-  const date = new Date(value)
-  const text = Number.isNaN(date.getTime())
-    ? value
-    : new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/New_York', timeZoneName: 'short' }).format(date)
-  return (
-    <time dateTime={value} className="tnum font-medium text-fg">
-      {text}
-    </time>
   )
 }

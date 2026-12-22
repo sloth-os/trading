@@ -29,7 +29,7 @@ export function FillsTable({ accountId, currency = 'USD', worldTime = false, com
   const pager = useCursorPagination(compact ? 8 : 25)
   const fills = useFills(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<Fill>[] = [
-    { id: 'ts', header: 'Time', nowrap: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
+    { id: 'ts', header: 'Time', nowrap: true, times: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
     { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <SymbolLink symbol={row.symbol} /> },
     { id: 'side', header: 'Side', cell: (row) => (row.side === 'buy' ? 'Buy' : 'Sell') },
     { id: 'qty', header: 'Quantity', align: 'right', cell: (row) => formatQty(row.qty) },
@@ -73,7 +73,7 @@ export function LedgerTable({ accountId, currency = 'USD', worldTime = false }: 
   const pager = useCursorPagination(25)
   const ledger = useLedger(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<LedgerEntry>[] = [
-    { id: 'ts', header: 'Time', nowrap: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
+    { id: 'ts', header: 'Time', nowrap: true, times: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
     { id: 'kind', header: 'Entry', cell: (row) => LEDGER_LABELS[row.kind] ?? humanizeCode(row.kind) },
     { id: 'memo', header: 'Memo', hideBelow: 'md', cell: (row) => <span className="break-words text-muted">{row.memo || (row.ref_type ? `${humanizeCode(row.ref_type)} ${row.ref_id}` : '')}</span> },
     { id: 'amount', header: 'Amount', align: 'right', cell: (row) => <Change value={row.amount} kind="money" currency={currency} noArrow /> },
@@ -104,8 +104,8 @@ export function RoundTripsTable({ accountId, currency = 'USD', worldTime = false
     { id: 'qty', header: 'Quantity', align: 'right', cell: (row) => formatQty(row.qty) },
     { id: 'entry', header: 'Entry', align: 'right', cell: (row) => formatPrice(row.entry_price, { currency }) },
     { id: 'exit', header: 'Exit', align: 'right', cell: (row) => (row.is_open ? <Badge tone="info">Open</Badge> : formatPrice(row.exit_price, { currency })) },
-    { id: 'opened', header: 'Opened', nowrap: true, hideBelow: 'lg', cell: (row) => <Time value={row.entry_ts} world={worldTime} /> },
-    { id: 'closed', header: 'Closed', nowrap: true, hideBelow: 'lg', cell: (row) => <Time value={row.exit_ts} world={worldTime} /> },
+    { id: 'opened', header: 'Opened', nowrap: true, times: true, hideBelow: 'lg', cell: (row) => <Time value={row.entry_ts} world={worldTime} /> },
+    { id: 'closed', header: 'Closed', nowrap: true, times: true, hideBelow: 'lg', cell: (row) => <Time value={row.exit_ts} world={worldTime} /> },
     { id: 'held', header: 'Held', align: 'right', hideBelow: 'md', cell: (row) => (row.holding_seconds === null ? '—' : formatDuration(row.holding_seconds * 1000)) },
     { id: 'fees', header: 'Fees', align: 'right', hideBelow: 'md', cell: (row) => formatMoney(row.fees, { currency }) },
     { id: 'pnl', header: 'Net P&L', headerLabel: 'Net profit and loss', align: 'right', cell: (row) => <Pnl value={row.net_pnl} currency={currency} /> },

@@ -94,8 +94,8 @@ const SESSION_COLUMNS: Column<AuthSession>[] = [
   },
   { id: 'ip', header: 'Address', hideBelow: 'md', nowrap: true, cell: (row) => <span className="tnum font-mono text-xs">{row.ip || '\u2014'}</span> },
   { id: 'seen', header: 'Last active', nowrap: true, sortValue: (row) => row.last_seen_at, cell: (row) => <Time value={row.last_seen_at} format="relative" /> },
-  { id: 'created', header: 'Signed in', hideBelow: 'lg', nowrap: true, sortValue: (row) => row.created_at, cell: (row) => <Time value={row.created_at} /> },
-  { id: 'expires', header: 'Expires', hideBelow: 'lg', nowrap: true, cell: (row) => <Time value={row.expires_at} /> },
+  { id: 'created', header: 'Signed in', hideBelow: 'lg', nowrap: true, times: true, sortValue: (row) => row.created_at, cell: (row) => <Time value={row.created_at} /> },
+  { id: 'expires', header: 'Expires', hideBelow: 'lg', nowrap: true, times: true, cell: (row) => <Time value={row.expires_at} /> },
 ]
 
 function SessionsCard() {

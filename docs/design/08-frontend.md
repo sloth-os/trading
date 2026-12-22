@@ -82,7 +82,9 @@ event stream and stays usable; results are addressable by URL.
 * Exact numbers (cash, quantities, fill prices) arrive as decimal strings and are formatted without converting
   through binary floats where precision matters; market data and analytics are plain numbers.
 * All times are shown in the user's time zone with the exchange time zone available on hover; world times are
-  visually distinguished from wall-clock times.
+  visually distinguished from wall-clock times. When the clocks of the two zones differ, the zone is named: behind a
+  single time (`22:00 GMT+1`), and once in the header of a table column (`Time (Berlin time)`, column flag `times`)
+  instead of in every row. The notice of a replay world gives both clocks. A user in the exchange's zone sees no zone.
 * When a refresh in the background fails, a page keeps its data and says so in one quiet line with the time of the data
   and a retry (`RefreshFailed` in `ui/`). Only a page without data shows the error in its place.
 * The outcome of an action is announced wherever the user is by then: notices go through `announce`

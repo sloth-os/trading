@@ -253,7 +253,7 @@ function BotView({ id }: { id: number }) {
         </div>
       ),
     },
-    { id: 'ran', header: 'Ran', hideBelow: 'md', nowrap: true, cell: (row) => <Time value={row.started_at} /> },
+    { id: 'ran', header: 'Ran', hideBelow: 'md', nowrap: true, times: true, cell: (row) => <Time value={row.started_at} /> },
   ]
 
   return (

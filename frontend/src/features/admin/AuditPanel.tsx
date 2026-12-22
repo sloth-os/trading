@@ -20,7 +20,7 @@ export function AuditPanel() {
   const audit = useAudit({ action, cursor: pager.cursor, limit: pager.limit })
 
   const columns: Column<AuditEntry>[] = [
-    { id: 'ts', header: 'When', nowrap: true, cell: (row) => <Time value={row.ts} seconds /> },
+    { id: 'ts', header: 'When', nowrap: true, times: true, cell: (row) => <Time value={row.ts} seconds /> },
     { id: 'action', header: 'Action', cell: (row) => <span className="font-mono text-xs">{row.action}</span> },
     { id: 'user', header: 'By', nowrap: true, cell: (row) => (row.user_id === null ? <span className="text-muted">System</span> : `User ${row.user_id}`) },
     { id: 'target', header: 'Target', hideBelow: 'md', cell: (row) => (row.target_type ? `${row.target_type} ${row.target_id}`.trim() : <span className="text-muted">None</span>) },

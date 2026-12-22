@@ -27,6 +27,7 @@ function RunsTab({ agent, replay }: { agent: Agent; replay: boolean }) {
       id: 'started',
       header: 'Started',
       nowrap: true,
+      times: true,
       cell: (row) => (
         <Link to={`/ai/agents/${agent.id}/runs/${row.id}`} className="font-medium text-accent-text hover:underline">
           <Time value={row.started_at} />
@@ -35,7 +36,7 @@ function RunsTab({ agent, replay }: { agent: Agent; replay: boolean }) {
     },
     { id: 'status', header: 'Status', cell: (row) => <RunStatusBadge status={row.status} /> },
     { id: 'trigger', header: 'Trigger', hideBelow: 'md', cell: (row) => TRIGGERS[row.trigger] ?? row.trigger },
-    { id: 'world', header: replay ? 'Simulated time' : 'Market time', hideBelow: 'lg', nowrap: true, cell: (row) => <Time value={row.world_ts} world={replay} /> },
+    { id: 'world', header: replay ? 'Simulated time' : 'Market time', hideBelow: 'lg', nowrap: true, times: true, cell: (row) => <Time value={row.world_ts} world={replay} /> },
     { id: 'summary', header: 'Summary', cell: (row) => <p className="line-clamp-2 max-w-xl text-sm break-words">{row.summary || row.error || <span className="text-muted">No summary</span>}</p> },
     { id: 'steps', header: 'Steps', align: 'right', hideBelow: 'md', cell: (row) => row.steps },
     { id: 'orders', header: 'Orders', align: 'right', cell: (row) => row.order_ids.length },

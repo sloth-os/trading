@@ -1,9 +1,9 @@
 /** Static display pieces: Badge, Card, StatTile, Skeleton, EmptyState, ErrorState, KeyValueList, Change, Time. */
-import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
-import { formatDate, formatDateTime, formatInExchangeZone, formatRelative, toDate, type DateInput } from '@/lib/format/datetime'
+import { formatDate, formatDateTime, formatInExchangeZone, formatRelative, isSameClock, toDate, zoneAbbreviation, type DateInput } from '@/lib/format/datetime'
 import type { DecimalInput } from '@/lib/format/decimal'
 import { formatChange, type ChangeFormatOptions } from '@/lib/format/number'
 import { usePreferences } from '@/lib/preferences'
@@ -303,12 +303,17 @@ export interface TimeProps {
   className?: string
 }
 
+/** True where something else names the zone already: the header of a table column, for example. */
+export const ZoneNamedContext = createContext(false)
+
 /**
- * A point in time in the user's zone. Hovering shows the same instant on the exchange's clock. World times
- * carry a "sim" tag and a dotted underline.
+ * A point in time in the user's zone. When the exchange's clock shows another time, the zone is named behind it,
+ * unless the surroundings do that. Hovering shows the same instant on the exchange's clock. World times carry a "sim"
+ * tag and a dotted underline.
  */
 export function Time({ value, format = 'datetime', seconds = false, exchangeZone, world = false, className }: TimeProps) {
   const { timeZone } = usePreferences()
+  const zoneNamed = useContext(ZoneNamedContext)
   const date = toDate(value)
   if (!date) return <span className={cn('text-subtle', className)}>—</span>
   const dateOnly = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -316,10 +321,12 @@ export function Time({ value, format = 'datetime', seconds = false, exchangeZone
     format === 'relative' ? formatRelative(date) : format === 'date' || dateOnly ? formatDate(value, { timeZone }) : formatDateTime(date, { timeZone, seconds })
   const local = dateOnly ? '' : formatDateTime(date, { timeZone, seconds: true, zone: true })
   const exchange = formatInExchangeZone(value, exchangeZone)
+  const zone = format !== 'datetime' || dateOnly || zoneNamed || isSameClock(timeZone, exchangeZone) ? '' : zoneAbbreviation(date, timeZone)
   const title = [world ? 'Simulated world time' : null, format === 'relative' ? local : null, exchange || null].filter(Boolean).join(' · ') || undefined
   return (
     <time dateTime={dateOnly ? (value as string) : date.toISOString()} title={title} className={cn('tnum whitespace-nowrap', world && 'underline decoration-dotted underline-offset-2', className)}>
       {text}
+      {zone ? <span className="text-muted"> {zone}</span> : null}
       {world ? <span className="ml-1 rounded-xs bg-warning-soft px-1 text-2xs font-medium text-warning no-underline">sim</span> : null}
     </time>
   )

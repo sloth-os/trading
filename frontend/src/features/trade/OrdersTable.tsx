@@ -312,7 +312,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
 
   const columns = useMemo<Column<Order>[]>(() => {
     const all: Column<Order>[] = [
-      { id: 'submitted', header: 'Submitted', nowrap: true, hideBelow: 'md', cell: (row) => <Time value={row.submitted_ts} world={worldTime} /> },
+      { id: 'submitted', header: 'Submitted', nowrap: true, times: true, hideBelow: 'md', cell: (row) => <Time value={row.submitted_ts} world={worldTime} /> },
       {
         id: 'symbol',
         header: 'Symbol',

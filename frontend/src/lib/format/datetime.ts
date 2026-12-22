@@ -163,12 +163,39 @@ export function instantFromLocal(local: string, timeZone?: string | null): strin
   return new Date(exact ?? before).toISOString()
 }
 
+/** The short name of a zone at an instant: `GMT+1`, `EST`. */
+export function zoneAbbreviation(value: DateInput, timeZone?: string | null): string {
+  const date = toDate(value)
+  if (!date) return ''
+  return formatter({ timeZone: timeZone ?? undefined, timeZoneName: 'short' }).formatToParts(date).find((part) => part.type === 'timeZoneName')?.value ?? ''
+}
+
+/** A zone in words, the same in summer and winter: `Berlin time`, `UTC`. */
+export function zoneLabel(timeZone: string): string {
+  const [area, ...place] = timeZone.split('/')
+  const city = place.at(-1)
+  return !city || area === 'Etc' ? (city ?? timeZone) : `${city.replace(/_/g, ' ')} time`
+}
+
+const sameClocks = new Map<string, boolean>()
+
+/** Whether the clocks of two zones show the same all year: a time then needs no word about its zone. */
+export function isSameClock(timeZone: string, exchangeZone: string = DEFAULT_EXCHANGE_ZONE): boolean {
+  const key = `${timeZone} ${exchangeZone}`
+  let same = sameClocks.get(key)
+  if (same === undefined) {
+    const year = new Date().getUTCFullYear()
+    same = Array.from({ length: 12 }, (_, month) => new Date(Date.UTC(year, month, 15))).every((date) => localFromInstant(date, timeZone) === localFromInstant(date, exchangeZone))
+    sameClocks.set(key, same)
+  }
+  return same
+}
+
 /** The label for the hover title: the same instant on the exchange's clock. */
 export function formatInExchangeZone(value: DateInput, exchangeZone: string = DEFAULT_EXCHANGE_ZONE): string {
   const date = toDate(value)
   if (!date || isDateOnly(value)) return ''
-  const city = exchangeZone.split('/').pop()?.replace(/_/g, ' ') ?? exchangeZone
-  return `${formatDateTime(date, { timeZone: exchangeZone, zone: true })} (${city} time)`
+  return `${formatDateTime(date, { timeZone: exchangeZone, zone: true })} (${zoneLabel(exchangeZone)})`
 }
 
 const RELATIVE_STEPS: ReadonlyArray<[unit: Intl.RelativeTimeFormatUnit, seconds: number]> = [

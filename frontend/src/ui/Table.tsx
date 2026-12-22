@@ -2,9 +2,11 @@
 import { useCallback, useMemo, useState, type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from 'react'
 
 import { cn } from '@/lib/cn'
+import { isSameClock, zoneLabel } from '@/lib/format/datetime'
+import { usePreferences } from '@/lib/preferences'
 
 import { Button, IconButton } from './Button'
-import { EmptyState, ErrorState, Skeleton } from './Display'
+import { EmptyState, ErrorState, Skeleton, ZoneNamedContext } from './Display'
 import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, MoreIcon } from './icons'
 import { Select } from './Input'
 import { DropdownMenu, type MenuItem } from './Overlays'
@@ -61,6 +63,8 @@ export interface Column<T> {
   hideBelow?: 'md' | 'lg' | 'xl'
   /** Do not wrap the cell content. */
   nowrap?: boolean
+  /** The cells are times of day: the header names their zone when it is not the exchange's. */
+  times?: boolean
 }
 
 export interface RowAction {
@@ -248,6 +252,7 @@ export function DataTable<T>({
   skeletonRows = 5,
   className,
 }: DataTableProps<T>) {
+  const { timeZone } = usePreferences()
   const controlled = sort !== undefined
   const [localSort, setLocalSort] = useState<SortState | null>(defaultSort ?? null)
   const activeSort = controlled ? sort : localSort
@@ -291,6 +296,7 @@ export function DataTable<T>({
                 const sortable = Boolean(column.sortValue) || column.sortable === true
                 const direction = activeSort?.columnId === column.id ? activeSort.direction : null
                 const align = column.align ?? 'left'
+                const header = column.times && !isSameClock(timeZone) ? <>{column.header} <span className="font-normal">({zoneLabel(timeZone)})</span></> : column.header
                 return (
                   <th
                     key={column.id}
@@ -305,12 +311,12 @@ export function DataTable<T>({
                         onClick={() => toggleSort(column)}
                         className={cn('inline-flex items-center gap-1 rounded-xs font-medium hover:text-fg', align === 'right' && 'flex-row-reverse', direction && 'text-fg')}
                       >
-                        <span>{column.header}</span>
+                        <span>{header}</span>
                         {direction === 'asc' ? <ArrowUpIcon size={12} /> : direction === 'desc' ? <ArrowDownIcon size={12} /> : <ChevronsUpDownIcon size={12} className="opacity-60" />}
                         <span className="sr-only">{direction === 'asc' ? ', sorted ascending' : direction === 'desc' ? ', sorted descending' : ', not sorted'}</span>
                       </button>
                     ) : (
-                      column.header
+                      header
                     )}
                   </th>
                 )
@@ -360,7 +366,7 @@ export function DataTable<T>({
                         const align = column.align ?? 'left'
                         return (
                           <td key={column.id} className={cn(cellPad, 'align-middle', ALIGN[align], align === 'right' && 'tnum', column.nowrap && 'whitespace-nowrap', column.hideBelow && HIDE[column.hideBelow])}>
-                            {column.cell(row, index)}
+                            {column.times ? <ZoneNamedContext value>{column.cell(row, index)}</ZoneNamedContext> : column.cell(row, index)}
                           </td>
                         )
                       })}

@@ -37,7 +37,7 @@ export function CompetitionsPage() {
     },
     { id: 'state', header: 'Status', cell: (row) => <CompetitionState state={row.state} /> },
     { id: 'market', header: 'Market', hideBelow: 'md', cell: (row) => MARKET_LABEL[row.market] },
-    { id: 'window', header: 'Window', hideBelow: 'lg', cell: (row) => <CompetitionWindow competition={row} /> },
+    { id: 'window', header: 'Window', hideBelow: 'lg', times: true, cell: (row) => <CompetitionWindow competition={row} /> },
     { id: 'members', header: 'Members', align: 'right', cell: (row) => `${row.members} of ${row.max_members}` },
     { id: 'organizer', header: 'Organized by', hideBelow: 'xl', cell: (row) => <span className="break-all text-muted">{row.organizer ?? 'A deleted user'}</span> },
   ]

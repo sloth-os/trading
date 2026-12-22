@@ -84,7 +84,7 @@ export function AnalystPage() {
     },
     { id: 'status', header: 'Status', cell: (row) => <AnalysisStatusBadge status={row.status} /> },
     { id: 'model', header: 'Model', hideBelow: 'lg', cell: (row) => <span className="font-mono text-xs">{row.model || 'Default'}</span> },
-    { id: 'as_of', header: 'Data as of', hideBelow: 'lg', nowrap: true, cell: (row) => <Time value={row.as_of} world={selection.isReplay} /> },
+    { id: 'as_of', header: 'Data as of', hideBelow: 'lg', nowrap: true, times: true, cell: (row) => <Time value={row.as_of} world={selection.isReplay} /> },
     { id: 'created', header: 'Requested', nowrap: true, cell: (row) => <Time value={row.created_at} format="relative" /> },
   ]
 

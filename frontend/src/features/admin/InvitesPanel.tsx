@@ -118,7 +118,7 @@ export function InvitesPanel() {
     { id: 'state', header: 'State', cell: stateBadge },
     { id: 'uses', header: 'Used', align: 'right', cell: (row) => `${row.uses} of ${row.max_uses}` },
     { id: 'created', header: 'Created', nowrap: true, hideBelow: 'md', cell: (row) => <Time value={row.created_at} format="date" /> },
-    { id: 'expires', header: 'Expires', nowrap: true, cell: (row) => (row.expires_at ? <Time value={row.expires_at} /> : <span className="text-muted">Never</span>) },
+    { id: 'expires', header: 'Expires', nowrap: true, times: true, cell: (row) => (row.expires_at ? <Time value={row.expires_at} /> : <span className="text-muted">Never</span>) },
   ]
 
   return (

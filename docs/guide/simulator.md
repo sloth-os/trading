@@ -32,7 +32,8 @@ valuations, backtests and the AI features never use preliminary bars.
 While Nasdaq does not answer, symbol pages of the live world have no sector, description, annual statements or headlines
 and say so. Everything else on them comes from a second source.
 
-Playing speed is 0.1 to 50 sessions per second; one step command advances at most 260 sessions. The clock never moves backwards. If you
+Playing speed is 0.1 to 50 sessions per second; one step command advances at most 260 sessions. The clock never moves backwards.
+The notice at the top gives the time in New York and, if your clock shows another time, yours as well; the pages below use yours. If you
 want another try, create another world: with the same start the same prices come back.
 
 **Nothing in a replay world can see the future.** The server filters every bar, quote, screen and AI tool by the

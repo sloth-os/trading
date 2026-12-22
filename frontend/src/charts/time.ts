@@ -1,6 +1,6 @@
 import type { Time, UTCTimestamp } from 'lightweight-charts'
 
-import { formatDate, formatDateTime, formatTime, toIsoDate } from '@/lib/format/datetime'
+import { formatDate, formatDateTime, formatTime, isSameClock, toIsoDate } from '@/lib/format/datetime'
 
 /** Epoch seconds (UTC) or a calendar date `YYYY-MM-DD`. */
 export type ChartTime = number | string
@@ -25,7 +25,7 @@ export function formatChartTime(time: ChartTime | Time, daily: boolean, timeZone
   const seconds = timeToSeconds(time)
   if (!Number.isFinite(seconds)) return ''
   if (daily) return formatDate(toIsoDate(seconds * 1000, 'UTC'))
-  return formatDateTime(seconds * 1000, { timeZone })
+  return formatDateTime(seconds * 1000, { timeZone, zone: !isSameClock(timeZone) })
 }
 
 /** Axis tick labels in the user's zone (the library's own labels are always UTC). */

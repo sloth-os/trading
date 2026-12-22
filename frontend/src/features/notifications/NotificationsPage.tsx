@@ -26,7 +26,7 @@ const COLUMNS: Column<Notification>[] = [
     ),
   },
   { id: 'kind', header: 'Kind', hideBelow: 'md', nowrap: true, cell: (row) => <span className="text-muted">{row.kind.replaceAll('_', ' ').replaceAll('.', ' · ')}</span> },
-  { id: 'created', header: 'Received', nowrap: true, align: 'right', cell: (row) => <Time value={row.created_at} /> },
+  { id: 'created', header: 'Received', nowrap: true, times: true, align: 'right', cell: (row) => <Time value={row.created_at} /> },
 ]
 
 export function NotificationsPage() {
