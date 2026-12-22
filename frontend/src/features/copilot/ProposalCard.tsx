@@ -119,12 +119,25 @@ export function ProposalCard({ proposal, showSource = false }: { proposal: Propo
   const submits = entries.filter((entry) => entry.action !== 'cancel').length
   const approveLabel = submits === 0 ? 'Approve' : submits === 1 ? 'Approve and submit order' : `Approve and submit ${submits} orders`
 
-  const onApprove = () =>
-    approve.mutate(proposal.id, {
-      onSuccess: (decided) => (decided.status === 'executed' ? toast.success('Proposal approved', 'The orders were submitted to the simulator.') : toast.error('The proposal was approved, but not every order was accepted', undefined)),
-      onError: (error) => toast.error('The proposal could not be approved', error),
-    })
-  const onReject = () => reject.mutate(proposal.id, { onSuccess: () => toast.info('Proposal rejected', 'Nothing was traded.'), onError: (error) => toast.error('The proposal could not be rejected', error) })
+  // A decided proposal leaves the list of waiting ones, and this card with it, before callbacks of `mutate`
+  // would run: the promise settles either way.
+  const onApprove = async () => {
+    try {
+      const decided = await approve.mutateAsync(proposal.id)
+      if (decided.status === 'executed') toast.success('Proposal approved', 'The orders were submitted to the simulator.')
+      else toast.error('The proposal was approved, but not every order was accepted', undefined)
+    } catch (error) {
+      toast.error('The proposal could not be approved', error)
+    }
+  }
+  const onReject = async () => {
+    try {
+      await reject.mutateAsync(proposal.id)
+      toast.info('Proposal rejected', 'Nothing was traded.')
+    } catch (error) {
+      toast.error('The proposal could not be rejected', error)
+    }
+  }
 
   return (
     <article aria-label={`Trade proposal ${proposal.id}`} className="flex flex-col gap-3 rounded-md border border-line-strong bg-surface p-3 text-sm">
@@ -196,10 +209,10 @@ export function ProposalCard({ proposal, showSource = false }: { proposal: Propo
         <>
           <p className="text-xs text-muted">Nothing has been traded. Approving submits the orders above to the simulator after the usual checks; prices may have moved since the proposal was written.</p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" size="sm" onClick={onApprove} loading={approve.isPending} disabled={busy}>
+            <Button variant="primary" size="sm" onClick={() => void onApprove()} loading={approve.isPending} disabled={busy}>
               {approveLabel}
             </Button>
-            <Button size="sm" onClick={onReject} loading={reject.isPending} disabled={busy}>
+            <Button size="sm" onClick={() => void onReject()} loading={reject.isPending} disabled={busy}>
               Reject
             </Button>
           </div>

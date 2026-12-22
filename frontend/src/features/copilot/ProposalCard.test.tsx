@@ -1,12 +1,13 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { renderRoutes } from '@/test/render'
+import { createTestQueryClient, renderRoutes } from '@/test/render'
 
 import { apiError, mockApi } from '../trade/testing'
-import type { Proposal } from './api'
+import { proposalKeys, type Proposal } from './api'
 import { entryHeadline, entryTerms, ProposalCard, proposalEntries } from './ProposalCard'
+import { ProposalsPage } from './ProposalsPage'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -46,6 +47,35 @@ describe('proposal entries', () => {
     if (!notional) throw new Error('expected an entry')
     expect(entryHeadline(notional)).toMatch(/^Sell .*500\.00 of SPY$/)
     expect(entryTerms(notional)).toContain('reduces a position only')
+  })
+})
+
+describe('ProposalsPage', () => {
+  it.each([
+    { button: 'Approve and submit order', path: 'approve', status: 'executed', notice: 'Proposal approved' },
+    { button: 'Approve and submit order', path: 'approve', status: 'failed', notice: 'The proposal was approved, but not every order was accepted' },
+    { button: 'Reject', path: 'reject', status: 'rejected', notice: 'Proposal rejected' },
+  ] as const)('says what became of a decision ($status) when the event stream takes the proposal off the list first', async ({ button, path, status, notice }) => {
+    let decided = false
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    mockApi(async (call) => {
+      if (call.method === 'POST' && call.path === `/proposals/7/${path}`) {
+        decided = true
+        await answered
+        return { body: makeProposal({ status }) }
+      }
+      if (call.path === '/proposals') return { body: { items: decided ? [] : [makeProposal()], next_cursor: null } }
+      return undefined
+    })
+    const queryClient = createTestQueryClient()
+    renderRoutes([{ path: '/', element: <ProposalsPage /> }], { queryClient })
+    await userEvent.setup().click(await screen.findByRole('button', { name: button }))
+    await waitFor(() => expect(decided).toBe(true))
+    await act(() => queryClient.invalidateQueries({ queryKey: proposalKeys.all }))
+    expect(await screen.findByText('Nothing waits for your decision')).toBeInTheDocument()
+    answer()
+    expect(await screen.findByText(notice)).toBeInTheDocument()
   })
 })
 
