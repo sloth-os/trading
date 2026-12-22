@@ -23,6 +23,10 @@ crash, the 2022 bear market and the 2017 bull run. Start dates reach back to 199
 source covers the instrument: of the real sources only Nasdaq has prices before March 2007. While it does not answer, a world that starts
 earlier has nothing to trade; the synthetic market covers every date.
 
+Indices such as `^SPX` have charts and quotes but cannot be traded; use a fund that follows them (`SPY`, `DIA`, `QQQ`).
+While Nasdaq does not answer, symbol pages of the live world have no sector, description, annual statements or headlines
+and say so. Everything else on them comes from a second source.
+
 Playing speed is 0.1 to 50 sessions per second; one step command advances at most 260 sessions. The clock never moves backwards. If you
 want another try, create another world: with the same start the same prices come back.
 

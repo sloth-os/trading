@@ -44,18 +44,31 @@ Total-return series (dividend-adjusted) are derived on request from split-adjust
 |---|---|
 | Daily bars, US stocks and ETFs | Nasdaq chart API (split basis, back to 1990; `historical` endpoint for class shares) → Tencent k-line (raw basis, back to March 2007, adjusted with the split history) → synthetic (hybrid mode only) |
 | Quotes | Nasdaq watchlist batch → Tencent batch → synthetic (hybrid) |
-| Intraday chart of today | Nasdaq minute line |
+| Indices `^SPX`, `^DJI`, `^IXIC`, `^NDX`: quotes and daily bars | Nasdaq (what it has) → Tencent (since March 2007, `^DJI` since 29 May 2009) → synthetic (hybrid) |
+| Intraday chart of today | Nasdaq minute line → Tencent minute line → synthetic (hybrid) |
 | Search / first-use lookup | local instrument table → Nasdaq autocomplete → Tencent symbol search / quote |
 | Dividends | Nasdaq dividend history (Nasdaq listings only) → Tencent k-line annotations (all US listings, back to 2007) |
 | Splits | history: Tencent (annotations, and the ratio of its raw and adjusted series); in addition the Nasdaq calendar of recent and announced splits |
-| Profile, financials, news | Nasdaq company endpoints |
+| Profile and key figures | Nasdaq company endpoints → Tencent quote line (English name, exchange, market value, P/E, 52-week range, volume) |
+| Financials, news | Nasdaq company endpoints |
 | Crypto | Coinbase Exchange public REST |
 | Risk-free rate | US Treasury daily bill rates (3-month) |
 | Synthetic instruments (`SYN-…`) | the synthetic generator only |
 
 The first chain rule has one exception: a source whose last request went unanswered (timeout, connection failure,
-HTTP 5xx) is asked after the others for five minutes, so that not every request waits for its timeout. Indices are
-served by Nasdaq only.
+HTTP 5xx) is asked after the others for five minutes, so that not every request waits for its timeout.
+
+**Without Nasdaq** (it has not answered since 2026-12-18) quotes, daily and minute charts, indices and key figures come
+from Tencent. No source then offers sector, description, annual statements and headlines:
+`GET /market/fundamentals/{symbol}` lists them in `missing`, and the symbol page says so in one sentence. Key figures
+carry their `source` and `as_of`; figures of two sources are not mixed. Replay worlds withhold them as before.
+
+**Indices** cannot be traded, have no corporate actions and need no split history, so their as-traded bars are stored
+as they are.
+
+**Names.** Tencent's search answers with Chinese names for many listings. A search result shows the stored name, else
+the English name from the quote line, for which one batch request covers all results that need it. The instruments of
+the market overview and the main crypto pairs are listed in `marketdata/reference.py`; using them needs no lookup.
 
 **Why Tencent and not Sina.** Tencent alone gives batch quotes with class shares, as-traded bars, dividends of
 NYSE listings and a split history. Sina's raw bars reach further back, but cannot be adjusted without a split table
@@ -95,6 +108,8 @@ wins. A request takes its token only when it can go out, so requests that queue 
 a burst, and after three requests that overtook one of a lower priority the oldest of those goes first. First-use
 lookups and searches go to the real sources one at a time, and users take turns: one user may have 200 of them
 waiting, further ones are answered with 503 `lookup_busy`, and nobody else waits longer for it.
+History loaded ahead (below) ranks after backfill: every other waiting request goes first, and it takes the rank of
+backfill as soon as somebody asks for the same data.
 Circuits: open on rate limiting with exponential cool-down, six hours on a block, half-open probes after
 ordinary failures.
 
@@ -106,11 +121,23 @@ ordinary failures.
 | Quotes of *warm* symbols (watchlists) | memory | about once a minute |
 | Intraday bars | memory only, 60 s for today and an hour for past days; there is no recorder that builds up an intraday history (deferred) | on request |
 | Daily bars | SQL, immutable once stored | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20); afterwards one incremental fetch after each session close, retried until the new bar is published |
-| Corporate actions, profile, financials, news | SQL with `fetched_at` | TTLs from hours (news) to weeks (profile) |
+| Corporate actions, profile, financials, news | SQL with `fetched_at` | TTLs from hours (news) to weeks (profile); 15 minutes for key figures from a quote line |
 | Risk-free rate | SQL | daily, forward-filled |
 
 A symbol becomes hot or warm through `watch(symbols, tier, ttl)`; interest expires unless renewed, so abandoned
 symbols stop costing upstream requests. The number of hot symbols is capped (`SQ_MARKET_MAX_HOT_SYMBOLS`).
+
+**Loading ahead.** After start-up the quotes and the daily history of the overview's instruments, the default benchmark
+and the main crypto pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`) are loaded in the background. Start-up does not wait for
+it; a user's request waits for at most the one request that is already out. `synthetic` mode and a server without the
+poller load nothing ahead. While first prices are on their way, `GET /market/overview` counts them in `loading`, and the
+page says so and asks again every three seconds. The first chart of any other symbol still takes as long as its paced
+downloads: about 17 seconds for a stock listed since 2007 that comes from Tencent (six requests, three seconds apart).
+
+**Quote batches.** When a source rejects a batch because of a symbol, the batch is halved until the culprit is found,
+and the culprit is not asked for again for a day. When every part is rejected although its symbols are accepted alone,
+the source refuses batches: for an hour it is asked for three single symbols per round, those with the oldest quotes
+first, and the next source for the rest.
 
 "No data" is remembered per question (source, capability, symbol and query, day or range), so an empty answer to one
 caller never hides data from another. Daily history is not asked for before 1980, and a series that has already been
@@ -141,9 +168,10 @@ extended once is extended to all there is, so ever earlier start dates cost one 
 * A source that delivered the whole split or dividend history of an instrument is asked for the last thirty days
   afterwards (`Instrument.meta`: `split_history`, `dividend_history`).
 * A quote replaces the cached one only when it is newer; `prev_close` comes from our own bar of the previous session
-  when a source does not give it, and stays empty when that bar is not stored.
+  when a source does not give it. For instruments that trade around the clock it is the close of the previous UTC day,
+  downloaded as a single bar when it is not stored; for the others it stays empty then.
 * In `hybrid` mode a generated quote is never served for a symbol that has real bars or had a real quote: the two are
-  on different price levels, and orders would fill at the wrong one. A generated quote served before real bars
+  on different price levels, and orders would fill at the wrong one. The same holds for a generated minute line. A generated quote served before real bars
   arrived is dropped with their arrival and is not restored after a restart.
 * In `live` mode a ticker that was only ever a generated stand-in (looked up in `synthetic` mode) is unknown once the
   real sources have answered that they do not have it.
