@@ -475,6 +475,77 @@ export async function run(h) {
     checkEqual((await quentin.list(`/strategies/${strategy.id}/versions`))[0].source, 'optimizer', 'source of version 3')
   })
 
+  await h.step('a walk-forward analysis: windows counted in the form, the report against the API', async () => {
+    await quentin.goto(`/backtests/${backtest.id}`)
+    await more('Optimize parameters')
+    const ranges = page.getByRole('list', { name: 'Parameter ranges' })
+    await ranges.getByRole('checkbox', { name: /rsi_len/ }).waitFor()
+    await ranges.getByRole('checkbox', { name: /exit_level/ }).click()
+    await ranges.getByRole('checkbox', { name: /oversold/ }).click()
+    await page.getByLabel('Minimum trades').fill('2')
+    await page.getByRole('radio', { name: /Walk-forward analysis/ }).click()
+    const size = page.getByRole('status', { name: 'Size of the analysis' })
+    await page.getByLabel('Training part').fill('900')
+    await page.getByLabel('Test part').fill('250')
+    await size.getByText('The period is too short').waitFor()
+    await page.getByLabel('Training part').fill('252')
+    await page.getByLabel('Test part').fill('126')
+    await size.getByText('6 windows').waitFor()
+    checkEqual((await size.innerText()).trim(), '6 windows in 1,006 sessions, 7 parameter sets each: 42 backtests of at most 5,000.', 'the size of the analysis')
+    await quentin.shot('walk-forward-form')
+    await quentin.checkLayout('the form of a walk-forward analysis')
+    await page.getByRole('button', { name: 'Run optimization' }).click()
+    await page.waitForURL(/\/optimizations\/\d+$/)
+    const analysis = await finished(`/optimizations/${idInAddress()}`, 180_000)
+    checkEqual(analysis.status, 'done', `status of the analysis (${analysis.error})`)
+    const { walk_forward: report, summary } = analysis
+    const figures = summary.walk_forward
+    checkEqual(report.windows.length, 6, 'windows of the report')
+
+    const table = page.getByRole('table', { name: 'Windows of the walk-forward analysis' })
+    await table.waitFor({ timeout: 30_000 })
+    const label = (params) => Object.entries(params).map(([name, value]) => `${name} = ${value}`).join(', ')
+    const rows = await cells(table)
+    checkEqual(rows.length, 6, 'rows of the table of windows')
+    report.windows.forEach((item, index) => {
+      const [, training, test, params, inObjective, outObjective, inReturn, outReturn, benchmark, trades] = rows[index]
+      const what = `window ${index + 1}`
+      checkEqual(training, `${item.train_start} to ${item.train_end}`, `training part of ${what}`)
+      check(test.startsWith(`${item.test_start} to ${item.test_end}`), `test part of ${what}: "${test}"`)
+      check(params.startsWith(item.params ? label(item.params) : 'In cash'), `parameters of ${what}: "${params}"`)
+      checkFigure(inObjective, item.in_sample_objective, 2, `training objective of ${what}`)
+      checkFigure(outObjective, item.out_of_sample_objective, 2, `test objective of ${what}`)
+      checkFigure(inReturn, item.in_sample?.total_return, 2, `training return of ${what}`)
+      checkFigure(outReturn, item.out_of_sample.total_return, 2, `test return of ${what}`)
+      checkFigure(benchmark, item.benchmark_return, 2, `benchmark of ${what}`)
+      checkFigure(trades, item.out_of_sample.trades, 0, `trades of ${what}`)
+      if (index > 0) check(report.windows[index - 1].test_end < item.test_start, `${what} overlaps the one before`)
+    })
+    const grown = report.windows.reduce((level, item) => level * (1 + item.out_of_sample.total_return), 1)
+    check(Math.abs(grown - 1 - figures.total_return) < 1e-4, `the windows grow to ${grown}, the curve returns ${figures.total_return}`)
+
+    // Each tile starts with its label; the figure follows it.
+    const tiles = (await page.getByRole('region', { name: 'Key figures' }).locator(':scope > div').allInnerTexts()).map((text) => text.split('\n').map((line) => line.trim()).filter(Boolean))
+    const tile = (name) => tiles.find(([first]) => first === name)?.slice(1).join(' ') ?? ''
+    checkFigure(tile('Walk-forward efficiency'), figures.efficiency, 0, 'efficiency')
+    checkFigure(tile('Return a year, unseen data'), figures.out_of_sample_annual_return, 2, 'yearly return on unseen data')
+    checkFigure(tile('Total return, unseen data'), figures.total_return, 2, 'total return on unseen data')
+    checkFigure(tile('Stability of the parameters'), figures.stability, 0, 'stability')
+    checkFigure(tile('Closed trades'), figures.trades, 0, 'trades')
+
+    const curve = page.getByRole('figure', { name: /Unseen data only/ })
+    await curve.getByRole('button', { name: 'Show data table' }).click()
+    const points = await cells(curve.getByRole('table'))
+    const last = report.curve.equity.at(-1)
+    const shownLevels = points.map(([, strategyLevel]) => shown(strategyLevel))
+    check(shownLevels.some((level) => Math.abs(level - (100 * last) / report.curve.equity[0]) <= 0.05 + 1e-7), 'the end of the joined curve is not in the data table')
+    await page.getByRole('figure', { name: /Path of rsi_len/ }).waitFor()
+    checkEqual((await page.getByRole('list', { name: 'Optimization warnings' }).getByRole('listitem').allInnerTexts()).join('|'), summary.warnings.join('|'), 'remarks of the analysis')
+    await quentin.shot('walk-forward-result')
+    await quentin.checkLayout('the walk-forward report')
+    checkEqual((await refreshStrategy()).version, 3, 'version after the analysis: nothing was applied')
+  })
+
   await h.step('deploy a bot on a replay account', async () => {
     world = await quentin.call('POST', '/worlds', { name: 'Bot world', start: WORLD_START, data_mode: 'synthetic' })
     account = await quentin.call('POST', '/accounts', { name: 'Bot account', world_id: world.id, starting_cash: '100000' })
