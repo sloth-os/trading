@@ -60,8 +60,6 @@ export interface Column<T> {
   hideBelow?: 'md' | 'lg' | 'xl'
   /** Do not wrap the cell content. */
   nowrap?: boolean
-  /** Keep the column at the right edge while a narrow table scrolls sideways: for the last column, on rows without a hover colour. */
-  pinned?: boolean
 }
 
 export interface RowAction {
@@ -297,7 +295,7 @@ export function DataTable<T>({
                     scope="col"
                     aria-sort={sortable ? (direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none') : undefined}
                     style={column.width ? { width: column.width } : undefined}
-                    className={cn('h-8 font-medium whitespace-nowrap', dense ? 'px-2.5' : 'px-3', ALIGN[align], column.hideBelow && HIDE[column.hideBelow], column.pinned && 'sticky right-0 bg-surface-2')}
+                    className={cn('h-8 font-medium whitespace-nowrap', dense ? 'px-2.5' : 'px-3', ALIGN[align], column.hideBelow && HIDE[column.hideBelow])}
                   >
                     {sortable ? (
                       <button
@@ -359,7 +357,7 @@ export function DataTable<T>({
                       {columns.map((column) => {
                         const align = column.align ?? 'left'
                         return (
-                          <td key={column.id} className={cn(cellPad, 'align-middle', ALIGN[align], align === 'right' && 'tnum', column.nowrap && 'whitespace-nowrap', column.hideBelow && HIDE[column.hideBelow], column.pinned && 'sticky right-0 bg-surface')}>
+                          <td key={column.id} className={cn(cellPad, 'align-middle', ALIGN[align], align === 'right' && 'tnum', column.nowrap && 'whitespace-nowrap', column.hideBelow && HIDE[column.hideBelow])}>
                             {column.cell(row, index)}
                           </td>
                         )

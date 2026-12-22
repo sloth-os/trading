@@ -47,11 +47,13 @@ describe('PositionsTable', () => {
     expect(await screen.findByText('Closing order submitted')).toBeInTheDocument()
   })
 
-  it('keeps the buttons of a row in view when the figures are wider than the card', async () => {
-    mockApi(() => ({ body: [makePosition()] }))
-    renderRoutes([{ path: '/', element: <PositionsTable accountId={12} onTrade={vi.fn()} /> }])
-    const close = await screen.findByRole('button', { name: 'Close AAPL position' })
-    expect(close.closest('td')).toHaveClass('sticky', 'right-0')
+  it('shows the average cost below the price where the card has no room for its column', async () => {
+    mockApi(() => ({ body: [makePosition({ avg_cost: '180.00', mark: '187.50' })] }))
+    renderRoutes([{ path: '/', element: <PositionsTable accountId={12} /> }])
+    const below = await screen.findByText('avg. $180.00')
+    expect(below).toHaveClass('@min-[54rem]:hidden')
+    expect(below.closest('td')).toHaveTextContent('$187.50')
+    expect(screen.getByRole('columnheader', { name: 'Avg. cost' })).toHaveClass('hidden', '@min-[54rem]:table-cell')
   })
 
   it('explains the empty state and shows a load failure with its code', async () => {
