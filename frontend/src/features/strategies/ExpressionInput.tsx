@@ -6,7 +6,7 @@
  * An expression is one line of text. The field wraps it and grows with it, so all of it can be read; the keyboard
  * behaves as in a one-line field.
  */
-import { createContext, useContext, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import { cn } from '@/lib/cn'
 import { Textarea, type TextareaProps } from '@/ui'
@@ -38,6 +38,7 @@ export function ExpressionInput({ value, onValueChange, className, onBlur, ...re
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [caret, setCaret] = useState<number | null>(null)
   const [active, setActive] = useState(0)
+  const [inserted, setInserted] = useState<{ caret: number } | null>(null)
   const matches = useMemo(() => (caret === null ? [] : matchSuggestions(all, wordAt(value, caret).prefix)), [all, value, caret])
   const open = matches.length > 0
   const current = matches[Math.min(active, matches.length - 1)]
@@ -48,11 +49,15 @@ export function ExpressionInput({ value, onValueChange, className, onBlur, ...re
     onValueChange(next.text)
     setCaret(next.caret)
     setActive(0)
-    requestAnimationFrame(() => {
-      inputRef.current?.focus()
-      inputRef.current?.setSelectionRange(next.caret, next.caret)
-    })
+    setInserted({ caret: next.caret })
   }
+
+  // With the render that shows the inserted text, so that the next key already finds the caret in its place.
+  useLayoutEffect(() => {
+    if (!inserted) return
+    inputRef.current?.focus()
+    inputRef.current?.setSelectionRange(inserted.caret, inserted.caret)
+  }, [inserted])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!open) {

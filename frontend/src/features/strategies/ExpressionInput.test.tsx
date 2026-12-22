@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Button } from '@/ui'
 
@@ -29,6 +29,8 @@ function setup({ initial = '', disabled = false } = {}) {
   render(<Form />)
   return { user: userEvent.setup(), field: screen.getByRole<HTMLTextAreaElement>('combobox', { name: 'Rule' }), submit }
 }
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('ExpressionInput', () => {
   it('wraps a long rule in a field that is as high as the text', async () => {
@@ -72,5 +74,14 @@ describe('ExpressionInput', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(field).toHaveValue('smooth(sm')
+  })
+
+  it('has the caret behind an inserted suggestion before the next key, however late the next frame is', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0)
+    const { user, field } = setup({ initial: 's + 1' })
+    await user.click(field)
+    field.setSelectionRange(1, 1)
+    await user.keyboard('m{ArrowDown}{Enter}x')
+    expect(field).toHaveValue('smooth(x + 1')
   })
 })
