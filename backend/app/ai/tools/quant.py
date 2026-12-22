@@ -203,7 +203,7 @@ class ValidateStrategyArgs(ToolArgs):
 
 
 async def validate_strategy(ctx: ToolContext, args: ValidateStrategyArgs) -> dict[str, Any]:
-    issues = validate_spec(args.spec)
+    issues = await asyncio.to_thread(validate_spec, args.spec)
     if not has_errors(issues):
         universe = [str(symbol).upper() for symbol in args.spec.get("universe", []) if isinstance(symbol, str)]
         known = await ctx.market.resolve_many(universe)

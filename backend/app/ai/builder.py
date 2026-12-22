@@ -6,6 +6,7 @@ errors go back to the model verbatim. The result is a draft for the editor: noth
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -192,7 +193,7 @@ class StrategyBuilder:
                 provider=provider,
                 model=call.model,
             )
-        issues = validate_spec(outcome.spec)
+        issues = await asyncio.to_thread(validate_spec, outcome.spec)
         spec = require_spec(outcome.spec).model_dump(mode="json", exclude_none=True)
         status("checking_data")
         found = issue_dicts(issues) + await self._data_issues(user_id, spec)
