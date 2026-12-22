@@ -221,6 +221,57 @@ export async function run(h) {
     await page.getByRole('link', { name: SYMBOL }).first().waitFor()
   })
 
+  await h.step('the scorecard follows the analyses as the clock of their world moves', async () => {
+    const past = await user.call('POST', '/worlds', { name: 'Scorecard world', start: START, data_mode: 'synthetic' })
+    const finishedAnalysis = (id) =>
+      until(async () => {
+        const item = await user.get(`/ai/analyses/${id}`)
+        return ['queued', 'running'].includes(item.status) ? null : item
+      }, `analysis ${id} to finish`)
+    const asked = []
+    for (const symbol of [SYMBOL, OTHER_SYMBOL, SYMBOL]) {
+      const item = await user.call('POST', '/ai/analyses', { symbol, world_id: past.id })
+      asked.push(await finishedAnalysis(item.id))
+    }
+    const card = (sessions) => user.get('/ai/analyses/scorecard', { sessions, world_id: past.id })
+    await user.call('POST', `/worlds/${past.id}/step`, { steps: 4 })
+    const early = await card(5)
+    checkEqual([early.analyses, early.open, early.summary.measured].join(), '3,3,0', 'finished, open and measured before the fifth session is over')
+
+    // Many sessions at once: what became due on the way is measured.
+    await user.call('POST', `/worlds/${past.id}/step`, { steps: 20 })
+    const measured = await until(async () => {
+      const item = await card(21)
+      return item.summary.measured === 3 ? item : null
+    }, 'the analyses to be measured after 21 sessions')
+    checkEqual([measured.summary.symbols, measured.open, (await card(63)).open].join(), '2,0,3', 'symbols, open after 21 and after 63 sessions')
+
+    // Without dividends the return is the last close against the open of the next session.
+    const followed = await user.get(`/ai/analyses/${asked[0].id}`)
+    const outcome = followed.outcomes.find((item) => item.sessions === 5)
+    const { bars } = await user.get('/market/bars', { symbol: SYMBOL, world_id: past.id, start: outcome.entry_day, end: outcome.exit_day })
+    checkEqual(bars.length, 5, 'sessions of the first measurement')
+    check(Math.abs(outcome.entry_price - bars[0].o) < 1e-6 && Math.abs(outcome.exit_price - bars.at(-1).c) < 1e-6, `measured ${JSON.stringify(outcome)}, the bars say ${bars[0].o} and ${bars.at(-1).c}`)
+    check(outcome.symbol_return >= outcome.exit_price / outcome.entry_price - 1 - 1e-6, 'the return is below that of the price alone')
+    check(followed.outcomes.find((item) => item.sessions === 63).symbol_return === null, 'a return from after the clock of the world')
+
+    await user.goto(`/ai/analyst/${asked[0].id}`)
+    await page.getByRole('table', { name: `Returns after the analysis of ${SYMBOL}` }).getByText(/Due after the close of/).waitFor()
+    await user.shot('analysis-outcomes')
+    await user.checkLayout('an analysis with its outcomes')
+    await user.goto('/ai/analyst')
+    await page.getByRole('link', { name: 'Scorecard', exact: true }).click()
+    await page.getByRole('combobox', { name: 'World' }).selectOption({ label: 'Scorecard world' })
+    await page.getByText('Too few cases for a verdict').waitFor()
+    const ratings = page.getByRole('table', { name: 'Returns by rating' })
+    const numbers = await ratings.locator('tbody tr').evaluateAll((rows) => rows.map((row) => Number(row.cells[1].innerText)))
+    checkEqual(numbers.join(), measured.summary.ratings.map((item) => item.count).join(), 'number of analyses by rating')
+    await page.getByRole('radio', { name: '63 sessions' }).click()
+    await page.getByText('Nothing measured yet').waitFor()
+    await user.shot('scorecard')
+    await user.checkLayout('the scorecard')
+  })
+
   await h.step('the strategy builder writes a draft that validates and backtests', async () => {
     await user.goto('/strategies/new')
     await page.getByRole('tab', { name: 'AI builder' }).click()

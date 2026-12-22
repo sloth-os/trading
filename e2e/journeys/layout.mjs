@@ -121,7 +121,7 @@ export async function run(h) {
     ]),
   )
   await h.step('copilot, analyst and agents', () =>
-    checkPages(['/ai/copilot', `/ai/copilot/${ids.thread}`, '/ai/proposals', '/ai/analyst', `/ai/analyst/${ids.analysis}`, '/ai/agents', '/ai/agents/new', `/ai/agents/${ids.agent}`, `/ai/agents/${ids.agent}/runs/${ids.run}`, `/ai/agents/${ids.agent}/trials/new`, '/ai/agents/trials', `/ai/agents/trials/${ids.trial}`]),
+    checkPages(['/ai/copilot', `/ai/copilot/${ids.thread}`, '/ai/proposals', '/ai/analyst', '/ai/analyst/scorecard', `/ai/analyst/${ids.analysis}`, '/ai/agents', '/ai/agents/new', `/ai/agents/${ids.agent}`, `/ai/agents/${ids.agent}/runs/${ids.run}`, `/ai/agents/${ids.agent}/trials/new`, '/ai/agents/trials', `/ai/agents/trials/${ids.trial}`]),
   )
   await h.step('settings, administration and notifications', () =>
     checkPages([...['profile', 'appearance', 'providers', 'security', 'tokens', 'account'].map((name) => `/settings/${name}`), ...['users', 'invites', 'settings', 'providers', 'market-data', 'jobs', 'audit'].map((name) => `/admin/${name}`), '/notifications']),

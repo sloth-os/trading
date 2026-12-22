@@ -546,6 +546,33 @@ export async function run(h) {
     checkEqual((await refreshStrategy()).version, 3, 'version after the analysis: nothing was applied')
   })
 
+  await h.step('every report counts the tries of the strategy; deleting one does not lower the number', async () => {
+    // Two finished backtests, 42 parameter sets of the search, 6 windows of 7 sets.
+    checkEqual((await refreshStrategy()).tries, 86, 'tries of the strategy so far')
+    const [analysis] = await quentin.list('/optimizations', { strategy_id: strategy.id })
+    await quentin.call('DELETE', `/optimizations/${analysis.id}`)
+    checkEqual((await refreshStrategy()).tries, 86, 'tries after deleting the walk-forward analysis')
+    const again = await quentin.call('POST', '/backtests', { strategy_id: strategy.id, version: 1, config: backtest.config })
+    const report = await finished(`/backtests/${again.id}`)
+    checkEqual([report.tries.own, report.tries.earlier, report.tries.total].join(), '1,86,87', 'tries up to the new report')
+    await quentin.goto(`/backtests/${again.id}`)
+    await page.getByText('This strategy has been tried 87 times up to this report.').waitFor()
+    const luck = report.tries.luck
+    check(luck.lucky_sharpe > 0 && luck.spread === 'sampling', `the yardstick of a single backtest: ${JSON.stringify(luck)}`)
+    const sentence = await page.getByText(/^If 87 strategies without any merit were tried/).innerText()
+    check(sentence.includes(luck.lucky_sharpe.toFixed(2)) && sentence.includes(luck.sharpe.toFixed(2).replace('-', '\u2212')), `the page says "${sentence}", the API ${JSON.stringify(luck)}`)
+    await page.getByText('What is counted, and what is assumed').click()
+    await page.getByText(/assumes independent tries/).waitFor()
+    await quentin.shot('tries')
+    await quentin.checkLayout('a backtest with the count of its tries')
+
+    // The report from before the other tries still says what was known then; a fork begins at zero.
+    checkEqual((await quentin.get(`/backtests/${backtest.id}`)).tries.total, 1, 'tries up to the first report')
+    const fork = await quentin.call('POST', `/strategies/${strategy.id}/fork`, {})
+    checkEqual(fork.tries, 0, 'tries of a fork')
+    await quentin.call('DELETE', `/strategies/${fork.id}`)
+  })
+
   await h.step('deploy a bot on a replay account', async () => {
     world = await quentin.call('POST', '/worlds', { name: 'Bot world', start: WORLD_START, data_mode: 'synthetic' })
     account = await quentin.call('POST', '/accounts', { name: 'Bot account', world_id: world.id, starting_cash: '100000' })
