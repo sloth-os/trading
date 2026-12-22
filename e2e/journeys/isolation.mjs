@@ -23,7 +23,7 @@ const STRATEGY = {
 const BACKTEST = { start: '2021-01-04', end: '2021-12-30', benchmark: 'SYN-MKTX', data_mode: 'synthetic' }
 
 /** Every route below these paths that names an object must be in the list of attempts. */
-const COVERED = /^\/(worlds|accounts|watchlists|jobs|auth|strategies|backtests|market)\//
+const COVERED = /^\/(worlds|accounts|competitions|watchlists|jobs|auth|strategies|backtests|market)\//
 
 /** Requests of an intruder on the owner's objects, one per route: `[method, route, ids, body, query]`. */
 function attempts(ids) {
@@ -58,8 +58,16 @@ function attempts(ids) {
     ['PATCH', '/accounts/{account_id}/orders/{order_id}', order, { qty: '1' }],
     ['DELETE', '/accounts/{account_id}/orders/{order_id}', order],
     ['POST', '/accounts/{account_id}/positions/{symbol}/close', { ...account, symbol: SYMBOL }, {}],
+    ['GET', '/competitions/{competition_id}', { competition_id: ids.competition }],
+    ['GET', '/competitions/{competition_id}/standings', { competition_id: ids.competition }],
+    ['PATCH', '/competitions/{competition_id}', { competition_id: ids.competition }, { name: 'mine now' }],
+    ['DELETE', '/competitions/{competition_id}', { competition_id: ids.competition }],
+    ['POST', '/competitions/{competition_id}/join', { competition_id: ids.competition }],
+    ['POST', '/competitions/{competition_id}/leave', { competition_id: ids.competition }],
+    ['POST', '/competitions/{competition_id}/join-code', { competition_id: ids.competition }],
     ['PATCH', '/watchlists/{watchlist_id}', { watchlist_id: ids.watchlist }, { name: 'mine now' }],
     ['DELETE', '/watchlists/{watchlist_id}', { watchlist_id: ids.watchlist }],
+    ['POST', '/watchlists/{watchlist_id}/items', { watchlist_id: ids.watchlist }, { symbols: ['SYN-BYTE'] }],
     ['PUT', '/watchlists/{watchlist_id}/items/{symbol}', { watchlist_id: ids.watchlist, symbol: 'SYN-BYTE' }],
     ['DELETE', '/watchlists/{watchlist_id}/items/{symbol}', { watchlist_id: ids.watchlist, symbol: SYMBOL }],
     ['GET', '/jobs/{job_id}', { job_id: ids.job }],
@@ -129,13 +137,14 @@ export async function run(h) {
     await alice.stepWorld(world.id)
     const working = await alice.call('POST', `/accounts/${account.id}/orders`, { symbol: SYMBOL, side: 'sell', type: 'limit', qty: '10', limit_price: '900', tif: 'gtc' })
     const watchlist = await alice.call('POST', '/watchlists', { name: 'Alice picks', symbols: [SYMBOL] })
+    const competition = await alice.call('POST', '/competitions', { name: 'Alice cup', market: 'generated', visibility: 'private', start: '2024-01-02', end: '2024-01-31' })
     const strategy = await alice.call('POST', '/strategies', { spec: STRATEGY })
     const backtest = await alice.call('POST', '/backtests', { strategy_id: strategy.id, config: BACKTEST })
     const token = await alice.call('POST', '/auth/tokens', { name: 'alice script', scopes: ['read'] })
     const [session] = await alice.get('/auth/sessions')
     const listed = (await alice.get('/auth/tokens')).find((item) => item.name === 'alice script')
     check(token.token.startsWith('sqt_'), 'the API token was not created')
-    Object.assign(ids, { world: world.id, account: account.id, order: working.id, watchlist: watchlist.id, strategy: strategy.id, backtest: backtest.id, job: backtest.job_id, session: session.id, token: listed.id })
+    Object.assign(ids, { world: world.id, account: account.id, order: working.id, watchlist: watchlist.id, competition: competition.id, strategy: strategy.id, backtest: backtest.id, job: backtest.job_id, session: session.id, token: listed.id })
     for (const [name, id] of Object.entries(ids)) check(id !== undefined && id !== null, `no id for ${name}`)
     await until(async () => (await alice.get(`/backtests/${backtest.id}`)).status === 'done', 'the backtest to finish', { timeoutMs: 60_000 })
   })
@@ -176,7 +185,7 @@ export async function run(h) {
     }
     checkEqual(await page.getByRole('button', { name: /^Notifications/ }).getAttribute('aria-label').then((label) => /\d/.test(label)), false, 'an unread count for the neighbour')
     checkEqual((await bob.list('/worlds')).map((world) => world.id).join(), '1', 'worlds listed for the neighbour')
-    for (const path of ['/accounts', '/watchlists', '/notifications', '/jobs', '/strategies', '/backtests', '/strategies/public']) {
+    for (const path of ['/accounts', '/competitions', '/watchlists', '/notifications', '/jobs', '/strategies', '/backtests', '/strategies/public']) {
       checkEqual((await bob.list(path)).length, 0, `items of GET ${path} for the neighbour`)
     }
     check(!(await bob.get('/auth/tokens')).some((token) => token.id === ids.token), 'the neighbour sees the owner’s API token')
@@ -222,6 +231,7 @@ export async function run(h) {
     checkEqual((await alice.get('/auth/tokens')).length, 1, 'API tokens of the owner')
     checkEqual((await alice.list('/watchlists'))[0].items.map((item) => item.symbol).join(), SYMBOL, 'symbols of the watchlist')
     checkEqual((await alice.list('/strategies')).map((strategy) => strategy.name).join(), STRATEGY.name, 'strategies of the owner')
+    checkEqual((await alice.list('/competitions')).map((competition) => `${competition.name}: ${competition.members}`).join(), 'Alice cup: 0', 'competitions of the owner')
   })
 
   await h.step('pages opened with a foreign id show nothing', async () => {
