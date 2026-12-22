@@ -107,6 +107,8 @@ export function FormDialog({ title, description, formId, submitLabel, pending, d
   return (
     <Dialog
       open
+      // A long form is not thrown away by a click beside it.
+      modalOnly={size === 'lg'}
       onOpenChange={(open) => !open && onClose()}
       title={title}
       description={description}

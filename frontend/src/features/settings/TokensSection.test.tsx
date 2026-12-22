@@ -1,10 +1,10 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { makeUser, renderRoutes } from '@/test/render'
 
-import { apiError, mockApi } from '../trade/testing'
+import { apiError, mockApi, type MockReply } from '../trade/testing'
 import { TokensSection } from './TokensSection'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -54,5 +54,22 @@ it('asks for the password, says why, and lets a new token end after 90 days', as
   await userEvent.type(password, 'my-own-password')
   await userEvent.click(submit)
   expect(await screen.findByRole('dialog', { name: 'Copy your new token' })).toHaveTextContent('sqt_secret')
+  expect(screen.queryByText(/You had closed the dialog/)).not.toBeInTheDocument()
   expect(calls.filter((call) => call.method === 'POST').at(-1)?.body).toEqual({ name: 'backup script', scopes: ['read'], expires_in_days: 90, current_password: 'my-own-password' })
+})
+
+it('says so when a token was created after the dialog had been closed', async () => {
+  let answer: (reply: MockReply) => void = () => {}
+  mockApi((call) => (call.method === 'POST' ? new Promise<MockReply>((resolve) => { answer = resolve }) : { body: [] }))
+  renderRoutes([{ path: '/', element: <TokensSection /> }], { session: { user: makeUser() } })
+  await userEvent.click((await screen.findAllByRole('button', { name: /create token/i }))[0]!)
+  const dialog = await screen.findByRole('dialog')
+  await userEvent.type(within(dialog).getByLabelText(/^Name/), 'backup script')
+  await userEvent.type(within(dialog).getByLabelText(/Your password/), 'my-own-password')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Create token' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  answer({ status: 201, body: { ...token(5, inDays(90)), name: 'backup script', token: 'sqt_secret' } })
+  expect(await screen.findByText('The token “backup script” was created')).toBeInTheDocument()
+  expect(screen.queryByText(/sqt_secret/)).not.toBeInTheDocument()
 })

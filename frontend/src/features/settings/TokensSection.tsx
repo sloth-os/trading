@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { TOKEN_SCOPES, type ApiToken, type CreatedApiToken, type TokenScope } from '@/lib/api/types'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, Field, Input, KeyIcon, PlusIcon, Select, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
 
 import { PasswordAgainField, passwordProblem } from '../auth/PasswordAgain'
@@ -66,6 +66,8 @@ const COLUMNS: Column<ApiToken>[] = [
 
 function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (token: CreatedApiToken) => void }) {
   const create = useCreateToken()
+  const toast = useToast()
+  const whenGone = useWhenGone(open)
   const [name, setName] = useState('')
   const [scopes, setScopes] = useState<Set<TokenScope>>(new Set(['read']))
   const [expiry, setExpiry] = useState<Expiry>('90')
@@ -94,7 +96,7 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
     if (!password) missing.current_password = 'Enter your password to create a token.'
     setFields(missing)
     if (Object.keys(missing).length > 0) return
-    create.mutate(
+    const answer = create.mutateAsync(
       { name: name.trim(), scopes: TOKEN_SCOPES.filter((scope) => scopes.has(scope)), expires_in_days: expiry === 'never' ? null : Number(expiry), current_password: password },
       {
         onSuccess: (token) => {
@@ -109,6 +111,10 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
         },
       },
     )
+    announce(answer, {
+      onSuccess: whenGone(({ name }) => toast.toast({ tone: 'warning', title: `The token “${name}” was created`, description: 'You had closed the dialog, so the token was not shown. Revoke it: nobody can use it.' })),
+      onError: whenGone((error) => toast.error('Could not create the token', error)),
+    })
   }
 
   return (

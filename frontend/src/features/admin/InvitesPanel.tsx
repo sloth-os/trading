@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from 'react'
 
 import { useMeta } from '@/app/meta'
-import { announce } from '@/lib/mutations'
+import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, NumberInput, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
 import { useInviteMutations, useInvites, useInviteUses, type CreatedInvite, type Invite, type InviteUse } from './api'
@@ -40,6 +40,7 @@ function stateBadge(invite: Invite) {
 function CreateDialog({ onClose }: { onClose: () => void }) {
   const { create } = useInviteMutations()
   const toast = useToast()
+  const whenGone = useWhenGone()
   const [note, setNote] = useState('')
   const [accounts, setAccounts] = useState('1')
   const [hours, setHours] = useState<(typeof EXPIRY_OPTIONS)[number]['value']>('168')
@@ -49,11 +50,18 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (countError) return
-    announce(create.mutateAsync({ note: note.trim(), expires_in_hours: Number(hours), max_uses: count }), { onSuccess: setCreated, onError: (error) => toast.error('Could not create the invitation', error) })
+    announce(create.mutateAsync({ note: note.trim(), expires_in_hours: Number(hours), max_uses: count }), {
+      onSuccess: (invite) => {
+        setCreated(invite)
+        whenGone(() => toast.toast({ tone: 'warning', title: 'An invitation was created', description: 'You had closed the dialog, so its code was not shown. Revoke the invitation if you do not need it.' }))(invite)
+      },
+      onError: (error) => toast.error('Could not create the invitation', error),
+    })
   }
   return (
     <Dialog
       open
+      modalOnly={created !== null}
       onOpenChange={(open) => {
         if (!open) onClose()
       }}

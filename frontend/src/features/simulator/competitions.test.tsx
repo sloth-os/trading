@@ -85,6 +85,8 @@ describe('one competition', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'New join code' }))
     await user.click(await screen.findByRole('button', { name: 'Make a new code' }))
     expect(await screen.findByTestId('join-code')).toHaveTextContent('ABCD-EFGH-JKMN-PQRS')
+    await user.keyboard('{Escape}')
+    expect(screen.getByTestId('join-code')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(screen.queryByText('ABCD-EFGH-JKMN-PQRS')).not.toBeInTheDocument())
     expect(calls.filter((call) => call.path === '/competitions/5/join-code')).toHaveLength(1)
@@ -204,6 +206,9 @@ describe('the list', () => {
     // Pasted: one input event per text. Each event renders the whole dialog, and single keys are not what is tested.
     await user.click(await screen.findByLabelText(/^Name/))
     await user.paste('Spring cup')
+    // What was typed is not thrown away by a stray key.
+    await user.keyboard('{Escape}')
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('Spring cup')
     const submit = screen.getByRole('button', { name: 'Create competition' })
     expect(submit).toBeDisabled()
     await user.type(screen.getByLabelText(/^First day/), '2024-01-02')

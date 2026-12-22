@@ -1,10 +1,10 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { makeUser, renderRoutes } from '@/test/render'
 
-import { mockApi } from '../trade/testing'
+import { mockApi, type MockReply } from '../trade/testing'
 import type { Invite, InviteUse } from './api'
 import { InvitesPanel } from './InvitesPanel'
 
@@ -44,5 +44,23 @@ it('makes one code for a class and shows who used it', async () => {
   await user.click(within(form).getByRole('button', { name: 'Create invitation' }))
   expect(await screen.findByDisplayValue('code-of-the-class')).toBeInTheDocument()
   expect(screen.getByRole('dialog')).toHaveTextContent('30 accounts can be made with it')
+  // The code cannot be asked for again: a stray key does not close its dialog.
+  await user.keyboard('{Escape}')
+  expect(screen.getByDisplayValue('code-of-the-class')).toBeInTheDocument()
+  expect(screen.queryByText('An invitation was created')).not.toBeInTheDocument()
   expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ note: '', expires_in_hours: 168, max_uses: 30 })
+})
+
+it('says so when an invitation was created after its dialog had been closed', async () => {
+  let answer: (reply: MockReply) => void = () => {}
+  mockApi((call) => (call.method === 'POST' ? new Promise<MockReply>((resolve) => { answer = resolve }) : { body: { items: [], next_cursor: null } }))
+  renderRoutes([{ path: '/', element: <InvitesPanel /> }], { session: { user: makeUser({ role: 'admin' }) } })
+  const user = userEvent.setup()
+  await user.click((await screen.findAllByRole('button', { name: 'New invitation' }))[0] as HTMLElement)
+  await user.click(await screen.findByRole('button', { name: 'Create invitation' }))
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  answer({ status: 201, body: { ...invite({ id: 2 }), code: 'nobody-saw-it' } })
+  expect(await screen.findByText('An invitation was created')).toBeInTheDocument()
+  expect(screen.queryByText(/nobody-saw-it/)).not.toBeInTheDocument()
 })

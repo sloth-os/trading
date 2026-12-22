@@ -51,6 +51,7 @@ export function JoinCodeDialog({ code, onClose }: { code: string; onClose: () =>
   return (
     <Dialog
       open
+      modalOnly
       onOpenChange={(open) => !open && onClose()}
       title="Join code"
       description="Give it to the people who shall take part. They enter it under Simulator, Competitions."
