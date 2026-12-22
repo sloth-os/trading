@@ -94,7 +94,14 @@ class ProfileUpdate(RequestModel):
     @field_validator("settings")
     @classmethod
     def _bounded(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        if value is not None and len(json.dumps(value)) > _PREFERENCES_MAX_BYTES:
+        if value is None:
+            return value
+        try:
+            # Strict JSON in valid UTF-8: anything else could be stored but never be sent back.
+            document = json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (ValueError, RecursionError) as exc:
+            raise ValueError("must be plain JSON: finite numbers and valid Unicode text") from exc
+        if len(document) > _PREFERENCES_MAX_BYTES:
             raise ValueError("preferences are too large")
         return value
 

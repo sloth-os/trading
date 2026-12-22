@@ -20,10 +20,11 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from sqlalchemy import event
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import ExceptionContext, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import Settings
+from app.core.errors import ValidationFailed
 
 
 def _configure_sqlite(engine: AsyncEngine, *, immediate: bool) -> None:
@@ -46,6 +47,15 @@ def _configure_sqlite(engine: AsyncEngine, *, immediate: bool) -> None:
         conn.exec_driver_sql(begin_sql)
 
 
+def _reject_unrepresentable_numbers(engine: AsyncEngine) -> None:
+    """A number beyond 64 bits (an id or a cursor from a request) is the caller's mistake: answer 422, not 500."""
+
+    @event.listens_for(engine.sync_engine, "handle_error")
+    def _on_error(context: ExceptionContext) -> None:
+        if isinstance(context.original_exception, OverflowError):
+            raise ValidationFailed("A number in the request is out of range.", code="number_out_of_range")
+
+
 class Database:
     """Owns the engines and hands out sessions."""
 
@@ -63,6 +73,8 @@ class Database:
         else:
             self.write_engine = create_async_engine(url, echo=echo, pool_size=10, max_overflow=20, pool_pre_ping=True)
             self.read_engine = self.write_engine
+        for engine in {self.write_engine, self.read_engine}:
+            _reject_unrepresentable_numbers(engine)
         self._write_factory = async_sessionmaker(self.write_engine, expire_on_commit=False, autoflush=False)
         self._read_factory = async_sessionmaker(self.read_engine, expire_on_commit=False, autoflush=False)
 

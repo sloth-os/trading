@@ -90,7 +90,7 @@ async def login(body: LoginRequest, request: Request, response: Response, ctx: C
     return _signed_in(grant)
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(enforce_origin)])
 async def logout(request: Request, response: Response, ctx: Context) -> None:
     """End the current session. Succeeds (and clears the cookie) even when the session already expired."""
     try:
@@ -123,8 +123,8 @@ async def update_me(body: ProfileUpdate, principal: CurrentPrincipal, ctx: Conte
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(rate_limit_ip("auth"))])
 async def delete_me(body: AccountDeletion, principal: CurrentPrincipal, response: Response, ctx: Context) -> None:
     """Delete the account and everything it owns. The current password is required."""
-    await ctx.jobs.cancel_user_jobs(principal.user.id)
     await ctx.identity.delete_account(principal.user.id, body.password)
+    ctx.jobs.interrupt_user_jobs(principal.user.id)
     _clear_session_cookie(response, ctx)
 
 

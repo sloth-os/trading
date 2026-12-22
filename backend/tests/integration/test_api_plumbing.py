@@ -142,6 +142,28 @@ def test_forwarded_addresses_are_honoured_only_from_trusted_proxies() -> None:
     assert client_address(_request("10.1.2.3", "garbage"), proxied) == "10.1.2.3"
     assert client_address(_request("10.1.2.3"), proxied) == "10.1.2.3"
 
+    # A proxy that appends its hop as a second header line: the client's own line must not win.
+    lines = [(b"x-forwarded-for", b"6.6.6.6"), (b"x-forwarded-for", b"203.0.113.9")]
+    spoofed = Request({"type": "http", "method": "GET", "path": "/", "headers": lines, "client": ("10.1.2.3", 5000)})
+    assert client_address(spoofed, proxied) == "203.0.113.9"
+    # On a dual-stack socket an IPv4 proxy has an IPv4-mapped address.
+    assert client_address(_request("::ffff:10.1.2.3", "203.0.113.9"), proxied) == "203.0.113.9"
+
+
+async def test_one_ipv6_network_shares_the_sign_in_limit(app: FastAPI) -> None:
+    """A subscriber can take a new address of its /64 for every request."""
+    statuses = []
+    for n in range(40):
+        transport = httpx2.ASGITransport(app=app, client=(f"2001:db8:1:2::{n:x}", 5000))
+        async with httpx2.AsyncClient(transport=transport, base_url=BASE_URL) as http:
+            answer = await http.post(f"{API}/auth/login", json={"username": "nobody", "password": "guess"})
+            statuses.append(answer.status_code)
+    assert statuses.count(429) == 10
+    transport = httpx2.ASGITransport(app=app, client=("2001:db8:1:3::1", 5000))
+    async with httpx2.AsyncClient(transport=transport, base_url=BASE_URL) as http:
+        other_network = await http.post(f"{API}/auth/login", json={"username": "nobody", "password": "guess"})
+    assert other_network.status_code == 401
+
 
 def test_cursors_are_opaque_and_validated() -> None:
     cursor = encode_cursor({"id": 41, "ts": "2026-01-02T00:00:00Z"})

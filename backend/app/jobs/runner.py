@@ -290,12 +290,21 @@ class JobRunner:
                 return job
         entry = self._running.get(job_id)
         if entry is not None:
-            task, ctx = entry
-            if not ctx.cancel_event.is_set():
-                ctx.cancel_event.set()
-                asyncio.get_running_loop().call_later(self.cancel_grace_seconds, task.cancel)
+            self._interrupt(*entry)
         self._announce(job)
         return job
+
+    def _interrupt(self, task: asyncio.Task[None], ctx: JobContext) -> None:
+        """Ask a running handler to stop, and stop it for good after the grace period."""
+        if not ctx.cancel_event.is_set():
+            ctx.cancel_event.set()
+            asyncio.get_running_loop().call_later(self.cancel_grace_seconds, task.cancel)
+
+    def interrupt_user_jobs(self, user_id: int) -> None:
+        """Stop the running jobs of a user whose account, and with it every job row, was just deleted."""
+        for task, ctx in tuple(self._running.values()):
+            if ctx.user_id == user_id:
+                self._interrupt(task, ctx)
 
     async def cancel_user_jobs(self, user_id: int) -> int:
         """Cancel every queued or running job of one user. Returns how many were affected."""

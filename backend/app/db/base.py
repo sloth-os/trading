@@ -23,6 +23,14 @@ NAMING_CONVENTION = {
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        table = getattr(cls, "__table__", None)
+        if table is not None and [column.name for column in table.primary_key] == ["id"]:
+            # SQLite would give the id of a deleted last row to the next one: whatever still refers to the old
+            # row (an open event stream, a running job, a link) would then reach the new one.
+            table.dialect_options["sqlite"]["autoincrement"] = True
+
     def __repr__(self) -> str:
         ident = getattr(self, "id", None)
         return f"<{type(self).__name__} {ident}>" if ident is not None else f"<{type(self).__name__}>"

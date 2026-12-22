@@ -139,9 +139,10 @@ class IdentityService:
         password_hash = await self._hash(data.password)
         try:
             async with self._db.write_session() as session:
-                await self._ensure_unique(session, data.username, data.email)
+                # The invitation first: without a valid one nobody learns which names are taken.
                 if mode == "invite":
                     await self._consume_invite(session, data.invite_code or "")
+                await self._ensure_unique(session, data.username, data.email)
                 is_first_user = settings.env != "prod" and await session.scalar(select(User.id).limit(1)) is None
                 user = User(
                     username=data.username,
@@ -166,7 +167,8 @@ class IdentityService:
         """Verify credentials and start a session.
 
         Unknown users cost the same hashing work as known ones. Repeated failures lock the account for
-        ``login_lock_minutes``.
+        ``login_lock_minutes``. Checking the password takes a while: a password change or a lock that happened
+        meanwhile counts.
         """
         settings = self._settings()
         async with self._db.read_session() as session:
@@ -175,14 +177,11 @@ class IdentityService:
             await asyncio.to_thread(verify_password, DUMMY_PASSWORD_HASH, password, None)
             raise _invalid_credentials()
         now = utcnow()
-        if user.locked_until is not None and user.locked_until > now:
-            raise Forbidden(
-                "Too many failed sign-in attempts. The account is locked for a while.", code="account_locked"
-            )
+        self._check_not_locked(user)
         matches, needs_rehash = await self._verify(user.password_hash, password)
         if not matches:
             async with self._db.write_session() as session:
-                row = await session.get(User, user.id)
+                row = await session.get(User, user.id, with_for_update=True)
                 if row is not None:
                     row.failed_logins += 1
                     if row.failed_logins >= settings.login_max_failures:
@@ -194,19 +193,31 @@ class IdentityService:
             raise Forbidden("This account is disabled.", code="account_disabled")
         new_hash = await self._hash(password) if needs_rehash else None
         async with self._db.write_session() as session:
-            row = await session.get(User, user.id)
+            row = await session.get(User, user.id, with_for_update=True)
             if row is None or row.status != "active":
                 raise _invalid_credentials()
-            row.failed_logins = 0
-            row.locked_until = None
-            row.last_login_at = now
-            if new_hash is not None:
-                row.password_hash = new_hash
-            await self._trim_sessions(session, row.id)
-            auth_session, token = self._new_session(session, row.id, ip, user_agent)
-            self._audit(session, "user.login", row.id, ip=ip)
-            await session.flush()
+            self._check_not_locked(row)
+            verified = row.password_hash == user.password_hash
+            if verified:
+                row.failed_logins = 0
+                row.locked_until = None
+                row.last_login_at = now
+                if new_hash is not None:
+                    row.password_hash = new_hash
+                await self._trim_sessions(session, row.id)
+                auth_session, token = self._new_session(session, row.id, ip, user_agent)
+                self._audit(session, "user.login", row.id, ip=ip)
+                await session.flush()
+        if not verified:  # the stored hash is another one now: check against that
+            return await self.login(username, password, ip=ip, user_agent=user_agent)
         return SessionGrant(row, auth_session, token)
+
+    @staticmethod
+    def _check_not_locked(user: User) -> None:
+        if user.locked_until is not None and user.locked_until > utcnow():
+            raise Forbidden(
+                "Too many failed sign-in attempts. The account is locked for a while.", code="account_locked"
+            )
 
     async def logout(self, user_id: int, session_id: int) -> None:
         await self.revoke_session(user_id, session_id)
@@ -409,6 +420,8 @@ class IdentityService:
         new_hash = await self._hash(new)
         async with self._db.write_session() as session:
             row = await self._require_user(session, user_id)
+            if row.password_hash != user.password_hash:  # changed meanwhile: ``current`` is not the password any more
+                raise _invalid_credentials()
             row.password_hash = new_hash
             row.failed_logins = 0
             row.locked_until = None
@@ -628,9 +641,16 @@ class IdentityService:
             return await _page(session, statement, User.id, limit, before_id)
 
     async def admin_update_user(self, admin_id: int, user_id: int, changes: AdminUserUpdate, *, ip: str = "") -> User:
-        """Change a user's role, status or model quota. Administrators cannot change themselves."""
+        """Change a user's role, status or model quota. Administrators cannot change themselves.
+
+        The acting administrator's rights are checked again inside the transaction: two administrators who
+        remove each other at the same time would otherwise leave none.
+        """
         provided = changes.model_fields_set
         async with self._db.write_session() as session:
+            acting = await session.get(User, admin_id, with_for_update=True)
+            if acting is None or acting.role != "admin" or acting.status != "active":
+                raise Forbidden("Administrator rights are required.")
             user = await self._require_user(session, user_id)
             if user_id == admin_id and (
                 (changes.role is not None and changes.role != user.role)

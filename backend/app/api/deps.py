@@ -113,10 +113,13 @@ def _trusted_networks(entries: tuple[str, ...]) -> tuple[ipaddress.IPv4Network |
 
 
 def _parse_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address, or ``None``. An IPv4 peer of a dual-stack socket (``::ffff:10.0.0.1``) counts as IPv4."""
     try:
-        return ipaddress.ip_address(value.strip())
+        address = ipaddress.ip_address(value.strip())
     except ValueError:
         return None
+    mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+    return address if mapped is None else mapped
 
 
 def client_address(request: HTTPConnection, settings: Settings) -> str:
@@ -124,14 +127,15 @@ def client_address(request: HTTPConnection, settings: Settings) -> str:
 
     ``X-Forwarded-For`` is honoured only when the direct peer is one of ``settings.trusted_proxies``
     (addresses or networks). The header is read from the right: the first address that is not a trusted
-    proxy is the client, so a client cannot spoof its address by sending the header itself.
+    proxy is the client, so a client cannot spoof its address by sending the header itself. A proxy may add
+    its hop as a further header line; all lines together are the list.
     """
     peer = request.client.host if request.client else ""
     networks = _trusted_networks(tuple(settings.trusted_proxies))
     peer_ip = _parse_ip(peer)
     if not networks or peer_ip is None or not any(peer_ip in network for network in networks):
         return peer
-    forwarded = request.headers.get("x-forwarded-for", "")
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
     for hop in reversed([part for part in forwarded.split(",") if part.strip()]):
         hop_ip = _parse_ip(hop)
         if hop_ip is None:
@@ -300,11 +304,20 @@ AdminUser = Annotated[User, Depends(require_admin)]
 # --- rate limits ------------------------------------------------------------------------------------
 
 
+def _address_key(address: str) -> str:
+    """The bucket of a client address. One IPv6 subscriber holds at least a /64 and can use a new address for
+    every request, so the whole network shares a bucket."""
+    parsed = _parse_ip(address)
+    if isinstance(parsed, ipaddress.IPv6Address):
+        return f"ip:{ipaddress.ip_network((parsed, 64), strict=False).network_address}/64"
+    return f"ip:{address if parsed is None else parsed}"
+
+
 def rate_limit_ip(name: str = "auth", *, cost: float = 1.0) -> Callable[..., Awaitable[None]]:
     """Dependency: take ``cost`` tokens from the bucket ``name``, keyed by client address."""
 
     async def dependency(request: Request, ctx: Context) -> None:
-        ctx.limits.get(name).check(f"ip:{client_address(request, ctx.settings)}", cost)
+        ctx.limits.get(name).check(_address_key(client_address(request, ctx.settings)), cost)
 
     return dependency
 
@@ -321,7 +334,7 @@ def rate_limit_user(name: str = "write", *, cost: float = 1.0) -> Callable[..., 
         if principal is not None:
             key = f"user:{principal.user.id}"
         else:
-            key = f"ip:{client_address(request, ctx.settings)}"
+            key = _address_key(client_address(request, ctx.settings))
         ctx.limits.get(name).check(key, cost)
 
     return dependency

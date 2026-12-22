@@ -251,6 +251,15 @@ async def _shutdown_step(what: str, step: Awaitable[None]) -> None:
         log.exception("stopping the %s failed", what)
 
 
+def _file_below(root: Path, relative: str) -> Path | None:
+    """The existing file ``relative`` names inside ``root``; never one outside it, whatever the path says."""
+    try:
+        candidate = (root / relative).resolve()
+        return candidate if candidate.is_relative_to(root) and candidate.is_file() else None
+    except (OSError, ValueError):  # not a file name at all: too long, or with a null byte
+        return None
+
+
 def _install_static_client(app: FastAPI, static_dir: Path) -> None:
     """Serve the built web client: real files as they are, ``index.html`` for client-side routes."""
     root = static_dir.resolve()
@@ -259,8 +268,7 @@ def _install_static_client(app: FastAPI, static_dir: Path) -> None:
     async def serve_client(full_path: str) -> Response:
         if full_path == "api" or full_path.startswith("api/"):
             raise NotFound("Not found.")
-        candidate = (root / full_path).resolve()
-        if full_path and candidate.is_relative_to(root) and candidate.is_file():
+        if (candidate := _file_below(root, full_path)) is not None:
             immutable = full_path.startswith("assets/")
             cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
             return FileResponse(candidate, headers={"Cache-Control": cache})
