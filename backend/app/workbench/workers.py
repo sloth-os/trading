@@ -21,11 +21,15 @@ from app.quant import (
     BacktestCancelled,
     BacktestConfig,
     OptimizationConfig,
-    Trial,
+    OptimizationResult,
+    StitchTask,
     TrialBatch,
+    WalkForwardResult,
     run_backtest,
     run_optimization,
+    run_stitched,
     run_trial_batch,
+    run_walk_forward,
 )
 from app.workbench.common import json_safe
 from app.workbench.data import RunData
@@ -71,18 +75,18 @@ def _install_shared(
     _shared = (bars, actions, instruments)
 
 
-def _run_shared_batch(batch: TrialBatch) -> list[Trial]:
+def _run_shared(function: Callable[[Any], Any], task: TrialBatch | StitchTask) -> Any:
     if _shared is None:
         raise RuntimeError("the worker process was not initialized with market data")
     bars, actions, instruments = _shared
-    return run_trial_batch(dataclasses.replace(batch, bars=bars, actions=actions, instruments=instruments))
+    return function(dataclasses.replace(task, bars=bars, actions=actions, instruments=instruments))
 
 
 class SharedDataExecutor(Executor):
-    """A spawned process pool for optimizer trials.
+    """A spawned process pool for optimizer trials and the account of a walk-forward analysis.
 
-    The bars, corporate actions and instruments are sent to each worker once, when it starts. A trial
-    batch submitted afterwards travels without them and is completed inside the worker, so the cost of
+    The bars, corporate actions and instruments are sent to each worker once, when it starts. A task
+    submitted afterwards travels without them and is completed inside the worker, so the cost of
     a trial does not grow with the amount of market data.
     """
 
@@ -96,11 +100,11 @@ class SharedDataExecutor(Executor):
         )
 
     def submit[**P, T](self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> Future[T]:
-        if fn is run_trial_batch and len(args) == 1 and not kwargs:
-            batch = args[0]
-            if isinstance(batch, TrialBatch) and batch.bars is self._bars:
-                light = dataclasses.replace(batch, bars={}, actions=(), instruments=None)
-                future: Future[Any] = self._pool.submit(_run_shared_batch, light)
+        if fn in (run_trial_batch, run_stitched) and len(args) == 1 and not kwargs:
+            task = args[0]
+            if isinstance(task, TrialBatch | StitchTask) and task.bars is self._bars:
+                light = dataclasses.replace(task, bars={}, actions=(), instruments=None)
+                future: Future[Any] = self._pool.submit(_run_shared, fn, light)
                 return future
         return self._pool.submit(fn, *args, **kwargs)
 
@@ -121,8 +125,9 @@ class SearchControl:
     def __init__(self, budget_seconds: float) -> None:
         self._cancel = threading.Event()
         self._deadline = time.monotonic() + budget_seconds
-        #: Completed fraction in ``[0, 1]``, written by the coordinating thread.
+        #: Completed fraction in ``[0, 1]`` and what is being done, written by the coordinating thread.
         self.progress = 0.0
+        self.message = "Running trials."
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -138,25 +143,28 @@ class SearchControl:
     def should_stop(self) -> bool:
         return self.canceled or self.timed_out
 
-    def report(self, fraction: float) -> None:
-        self.progress = fraction
+    def report(self, fraction: float, message: str = "Running trials.") -> None:
+        self.progress, self.message = fraction, message
 
 
 def run_search(
     spec: dict[str, Any], config: dict[str, Any], data: RunData, workers: int, control: SearchControl
 ) -> dict[str, Any]:
-    """Run an optimization, fanning the trials out to ``workers`` processes. Blocking: call in a thread.
+    """Run an optimization or a walk-forward analysis, fanning the trials out to ``workers`` processes. Blocking: call in a thread.
 
     Raises :class:`~app.quant.BacktestCancelled` when ``control`` asks to stop (cancel or time budget);
     the worker processes are stopped with it.
     """
+    request = OptimizationConfig.model_validate(config)
+    run: Callable[..., OptimizationResult | WalkForwardResult]
+    run = run_optimization if request.walk_forward is None else run_walk_forward
     executor = SharedDataExecutor(workers, data)
     finished = False
     try:
-        result = run_optimization(
+        result = run(
             spec,
             None,
-            OptimizationConfig.model_validate(config),
+            request,
             data.bars,
             actions=data.actions,
             instruments=data.instruments,

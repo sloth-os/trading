@@ -46,6 +46,14 @@ from app.quant.runner import (
 from app.quant.spec import BacktestConfig, OptimizationConfig, StrategySpec
 from app.quant.templates import TEMPLATES, Template, get_template, template_catalog
 from app.quant.validate import has_errors, validate_spec
+from app.quant.walk_forward import (
+    StitchTask,
+    WalkForwardResult,
+    WalkForwardTooShort,
+    plan_windows,
+    run_stitched,
+    run_walk_forward,
+)
 
 __all__ = [
     "TEMPLATES",
@@ -70,6 +78,7 @@ __all__ = [
     "Prepared",
     "SegmentStats",
     "SpecError",
+    "StitchTask",
     "StrategyRunner",
     "StrategySpec",
     "Submission",
@@ -80,16 +89,21 @@ __all__ = [
     "Trade",
     "Trial",
     "TrialBatch",
+    "WalkForwardResult",
+    "WalkForwardTooShort",
     "WorkingOrderView",
     "compute_metrics",
     "expected_proceeds",
     "get_template",
     "has_errors",
     "parameter_grid",
+    "plan_windows",
     "portfolio_view",
     "run_backtest",
     "run_optimization",
+    "run_stitched",
     "run_trial_batch",
+    "run_walk_forward",
     "submit_intents",
     "template_catalog",
     "to_order_request",
