@@ -18,6 +18,7 @@ export type Stats = Schemas['StatsOut']
 export type SharedUsage = Schemas['SharedUsageOut']
 export type SharedUsageRow = Schemas['SharedUsageRowOut']
 export type MarketSource = Schemas['MarketSourceOut']
+export type MarketPrices = Schemas['MarketPricesOut']
 export type RegistrationMode = RuntimeSettings['registration_mode']
 export type JobStatus = AdminJob['status']
 
@@ -154,5 +155,24 @@ export function useResetMarketSource() {
   return useMutation({
     mutationFn: (name: string): Promise<MarketSource> => unwrap(api.POST('/api/v1/admin/market/providers/{name}/reset', { params: { path: { name } } })),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: adminKeys.scope('market-sources') }),
+  })
+}
+
+/** Whether the server runs on real or generated prices, why, and what a change would mean. */
+export function useMarketPrices() {
+  return useQuery({
+    queryKey: adminKeys.scope('market-prices'),
+    queryFn: (): Promise<MarketPrices> => unwrap(api.GET('/api/v1/admin/market/prices')),
+    refetchInterval: 60_000,
+  })
+}
+
+/** Changes from generated to real prices for good. */
+export function useRealPrices() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (): Promise<MarketPrices> => unwrap(api.POST('/api/v1/admin/market/real-prices')),
+    // Every price and valuation is another one now.
+    onSettled: () => void queryClient.invalidateQueries(),
   })
 }

@@ -502,6 +502,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/market/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Market Prices
+         * @description Whether the installation runs on real or generated prices, and what a change would mean.
+         */
+        get: operations["get_market_prices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/market/providers": {
         parameters: {
             query?: never;
@@ -536,6 +556,28 @@ export interface paths {
          * @description End a source's cool-down: its circuit breakers are closed and it is asked again at once.
          */
         post: operations["reset_market_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/market/real-prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Use Real Prices
+         * @description Change from generated to real prices without a restart, for good. Accounts that trade at generated prices of
+         *     real symbols stand still from then on. Mode `auto` only (409 `market_mode_configured`), and only while the
+         *     sources answer (409 `real_prices_unavailable`).
+         */
+        post: operations["use_real_prices"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3051,6 +3093,8 @@ export interface components {
             positions: components["schemas"]["PositionOut"][];
             /** Positions Count */
             positions_count: number;
+            /** Price Kind */
+            price_kind: ("real" | "generated" | "mixed") | null;
             /**
              * Realized Pnl
              * @example 1250.00
@@ -3074,6 +3118,7 @@ export interface components {
             short_value: string;
             /** Stale Symbols */
             stale_symbols: string[];
+            standstill: components["schemas"]["StandstillOut"] | null;
             /**
              * Starting Cash
              * @example 1250.00
@@ -3192,6 +3237,8 @@ export interface components {
             open_orders: number;
             /** Positions Count */
             positions_count: number;
+            /** Price Kind */
+            price_kind: ("real" | "generated" | "mixed") | null;
             /**
              * Realized Pnl
              * @example 1250.00
@@ -3215,6 +3262,7 @@ export interface components {
             short_value: string;
             /** Stale Symbols */
             stale_symbols: string[];
+            standstill: components["schemas"]["StandstillOut"] | null;
             /**
              * Starting Cash
              * @example 1250.00
@@ -4740,6 +4788,7 @@ export interface components {
              * @enum {string}
              */
             ranked_by: "return" | "excess_return";
+            standstill: components["schemas"]["StandstillOut"] | null;
             /**
              * State
              * @enum {string}
@@ -5156,6 +5205,11 @@ export interface components {
              */
             market_data: string;
             /**
+             * Sources Answering
+             * @description As in `GET /meta`. A server without an answer is healthy, too.
+             */
+            sources_answering: boolean;
+            /**
              * Status
              * @constant
              */
@@ -5545,6 +5599,31 @@ export interface components {
             sessions: number;
         };
         /**
+         * MarketPricesOut
+         * @description Whether the installation runs on real or generated prices, why, and what a change would mean.
+         */
+        MarketPricesOut: {
+            /** Accounts Generated */
+            accounts_generated: number;
+            /** Accounts Real */
+            accounts_real: number;
+            /** Accounts Standing Still */
+            accounts_standing_still: number;
+            /**
+             * Configured Mode
+             * @enum {string}
+             */
+            configured_mode: "auto" | "live" | "hybrid" | "synthetic";
+            /** Data Mode */
+            data_mode: string;
+            /** Real Prices Available */
+            real_prices_available: boolean;
+            /** Reason */
+            reason: string;
+            /** Sources Answering */
+            sources_answering: boolean;
+        };
+        /**
          * MarketSourceOut
          * @description Health of one market data source, for administrators.
          */
@@ -5605,6 +5684,11 @@ export interface components {
              * @enum {string}
              */
             registration_mode: "open" | "invite" | "closed";
+            /**
+             * Sources Answering
+             * @description `false` while no source of prices for US stocks answers: prices keep their last value, orders wait, and work goes on by itself when the sources answer again.
+             */
+            sources_answering: boolean;
             /** Token Scopes */
             token_scopes: string[];
             /** Version */
@@ -7598,6 +7682,27 @@ export interface components {
             low: number;
             /** Median */
             median: number;
+        };
+        /**
+         * StandstillOut
+         * @description The account trades at another kind of prices than the server has now. Nothing happens on it, and it is valued
+         *     at the prices of its latest snapshot; its owner can read, close or reset it.
+         */
+        StandstillOut: {
+            /** As Of Ts */
+            as_of_ts: string | null;
+            /**
+             * Current
+             * @enum {string}
+             */
+            current: "real" | "generated" | "mixed";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "real" | "generated" | "mixed";
+            /** Message */
+            message: string;
         };
         /** StatsOut */
         StatsOut: {
@@ -10234,6 +10339,44 @@ export interface operations {
             };
         };
     };
+    get_market_prices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketPricesOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_market_sources: {
         parameters: {
             query?: never;
@@ -10290,6 +10433,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketSourceOut"];
+                };
+            };
+            /** @description The request was rejected; see `error.code`. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server or an upstream service failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    use_real_prices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketPricesOut"];
                 };
             };
             /** @description The request was rejected; see `error.code`. */

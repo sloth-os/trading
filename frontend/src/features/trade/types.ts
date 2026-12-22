@@ -13,6 +13,8 @@ export type StepResult = Schemas['StepOut']
 
 export type Account = Schemas['AccountOut']
 export type AccountDetail = Schemas['AccountDetailOut']
+/** Set while an account trades at another kind of prices than the server has now. */
+export type Standstill = Schemas['StandstillOut']
 export type AccountCreate = Schemas['AccountCreateIn']
 export type AccountUpdate = Schemas['AccountUpdateIn']
 export type Position = Schemas['PositionOut']

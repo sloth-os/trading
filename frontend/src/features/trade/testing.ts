@@ -190,6 +190,8 @@ export function makeAccount(overrides: Partial<AccountDetail> = {}): AccountDeta
     blown_up_count: 0,
     settings: {},
     automation: null,
+    price_kind: 'real',
+    standstill: null,
     created_at: '2026-03-01T10:00:00Z',
     positions: [makePosition()],
     ...overrides,

@@ -17,6 +17,7 @@ const META: Meta = {
   version: '0.1.0',
   registration_mode: 'open',
   data_mode: 'synthetic',
+  sources_answering: true,
   features: {},
   token_scopes: ['read', 'trade', 'quant', 'ai'],
   password_min_length: 10,

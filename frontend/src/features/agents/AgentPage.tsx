@@ -12,6 +12,7 @@ import { useProposals } from '../copilot/api'
 import { providerLabel, resolveDefaultProvider } from '../providers/ProviderPicker'
 import { useProviders } from '../providers/api'
 import { useAccounts } from '../simulator/api'
+import { StandstillNotice } from '../trade/StandstillNotice'
 import { useAgent, useAgentMemories, useAgentMutations, useAgentRuns, type Agent, type AgentMemory, type AgentRun } from './api'
 import { describeSchedule, ORDER_TYPES, startConfirmation } from './form'
 import { AgentStatusBadge, AUTONOMY, RunStatusBadge, TRIGGERS } from './Status'
@@ -206,6 +207,7 @@ function AgentView({ id }: { id: number }) {
         }
       />
       <RefreshFailed queries={[agent, accounts]} />
+      <StandstillNotice standstill={account?.standstill} competitionId={account?.competition_id} />
       {data.error ? (
         <Callout tone={data.status === 'error' ? 'danger' : 'warning'} title={data.status === 'error' ? 'The agent paused itself' : 'Last problem'}>
           {data.error}

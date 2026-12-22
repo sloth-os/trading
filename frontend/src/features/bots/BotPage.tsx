@@ -8,6 +8,7 @@ import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, PageHeader, PauseIcon, PlayIcon, RefreshFailed, RefreshIcon, Skeleton, Time, useCursorPagination, useToast, type Column, type MenuItem, type Tone } from '@/ui'
 
 import { useAccounts } from '../simulator/api'
+import { StandstillNotice } from '../trade/StandstillNotice'
 import { useDeployment, useDeploymentMutations, useDeploymentRuns } from './api'
 import { BarDay, BotStatusBadge, botStatusHint } from './BotStatus'
 import { RemoveBotDialog } from './RemoveBotDialog'
@@ -216,7 +217,8 @@ function BotView({ id }: { id: number }) {
   }
   if (!data) return <ErrorState error={bot.error} title="Could not load the bot" onRetry={() => void bot.refetch()} />
 
-  const accountName = (accounts.data ?? []).find((account) => account.id === data.account_id)?.name ?? `Account ${data.account_id}`
+  const account = (accounts.data ?? []).find((item) => item.id === data.account_id)
+  const accountName = account?.name ?? `Account ${data.account_id}`
   const setStatus = (status: 'active' | 'paused' | 'stopped') =>
     announce(update.mutateAsync({ id: data.id, status }), {
         onSuccess: () => toast.success(status === 'active' ? 'Bot resumed' : status === 'paused' ? 'Bot paused' : 'Bot stopped'),
@@ -296,6 +298,7 @@ function BotView({ id }: { id: number }) {
       />
       <div className="flex flex-col gap-4">
         <RefreshFailed queries={[bot, runs]} />
+        <StandstillNotice standstill={account?.standstill} competitionId={account?.competition_id} />
         {data.error ? (
           <Callout tone={data.status === 'error' ? 'danger' : 'warning'} title={data.status === 'error' ? 'The bot stopped itself' : `Last run failed (${data.consecutive_failures} in a row)`}>
             {data.error}

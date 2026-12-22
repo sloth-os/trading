@@ -7,7 +7,8 @@ import { TimeSeriesChart, type SeriesPoint, type TimeSeries } from '@/charts'
 import { formatMoney, formatNumber, formatPercent, MISSING_RATIO_REASON, shortHistoryReason } from '@/lib/format'
 import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, NotGiven, RefreshFailed, StatTile, Time } from '@/ui'
 
-import { usePerformance } from '../trade/api'
+import { useAccountDetail, usePerformance } from '../trade/api'
+import { StandstillNotice } from '../trade/StandstillNotice'
 import type { Performance } from '../trade/types'
 import { HabitsCard } from './HabitsCard'
 
@@ -34,6 +35,7 @@ const ratio = (value: number | null | undefined) => (value === null || value ===
 export function PerformancePage() {
   const { accountId, account, world, isReplay, loading } = useSelection()
   const report = usePerformance(accountId)
+  const detail = useAccountDetail(accountId).data
   const data = report.data
   const currency = account?.currency ?? 'USD'
   const series = useMemo(() => (data ? performanceSeries(data, account?.name ?? 'Account') : []), [data, account?.name])
@@ -79,6 +81,7 @@ export function PerformancePage() {
         ) : null}
       </p>
       <RefreshFailed queries={[report]} />
+      <StandstillNotice standstill={detail?.standstill} competitionId={detail?.competition_id} />
       {short ? (
         <Callout tone="info" title="Not enough history yet">
           The report needs at least two end-of-day snapshots. {isReplay ? 'Step the world forward to build a track record.' : 'Figures appear after the next market close.'}

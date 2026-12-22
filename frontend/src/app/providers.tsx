@@ -17,6 +17,8 @@ export function registerCoreInvalidations(): () => void {
     eventStream.invalidateOn('notification', () => [notificationKeys.all]),
     eventStream.invalidateOn('world', () => [worldKeys.all]),
     eventStream.invalidateOn('account', () => [accountKeys.all]),
+    // Every price, valuation and standing on the screen may be of another kind now: the empty key matches all.
+    eventStream.invalidateOn('market_mode', () => [[]]),
   ]
   return () => off.forEach((remove) => remove())
 }

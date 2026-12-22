@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeUser, renderRoutes } from '@/test/render'
 
 import { apiError, mockApi, type MockCall, type MockReply } from '../trade/testing'
-import type { MarketSource } from './api'
+import type { MarketPrices, MarketSource } from './api'
 import { MarketDataPanel, sourceHealth } from './MarketDataPanel'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -89,5 +89,36 @@ describe('market data page', () => {
   it('reports a server error instead of an empty list', async () => {
     renderPanel((call) => (call.path === '/admin/market/providers' ? apiError(404, 'not_found', 'No such route') : undefined))
     expect(await screen.findByText('No such route')).toBeInTheDocument()
+  })
+
+  it('changes to real prices with one action, after it has said what stands still', async () => {
+    let real = false
+    const calls = renderPanel((call) => {
+      const prices: MarketPrices = {
+        data_mode: real ? 'live' : 'synthetic',
+        configured_mode: 'auto',
+        reason: 'accounts in use trade at generated prices',
+        sources_answering: true,
+        real_prices_available: !real,
+        accounts_real: 0,
+        accounts_generated: 2,
+        accounts_standing_still: real ? 2 : 0,
+      }
+      if (call.path === '/admin/market/real-prices') {
+        real = true
+        return { body: { ...prices, data_mode: 'live' } }
+      }
+      if (call.path === '/admin/market/prices') return { body: prices }
+      return call.path === '/admin/market/providers' ? { body: [makeSource()] } : undefined
+    })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Change to real prices' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText(/^2 accounts opened on generated prices of real symbols will stand still/)).toBeInTheDocument()
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+    await user.click(within(dialog).getByRole('button', { name: 'Change to real prices' }))
+    expect(await screen.findByText(/^2 accounts stand still/)).toBeInTheDocument()
+    expect(screen.queryByText('Real prices are available')).not.toBeInTheDocument()
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
 })

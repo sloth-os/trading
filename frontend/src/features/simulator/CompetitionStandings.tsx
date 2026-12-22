@@ -1,7 +1,7 @@
 /** The ranking of a competition and the equity lines of its leaders and of the user. */
 import { TimeSeriesChart, type TimeSeries } from '@/charts'
 import { formatMoney } from '@/lib/format'
-import { Badge, Card, Change, DataTable, EmptyState, NotGiven, Time, type Column } from '@/ui'
+import { Badge, Callout, Card, Change, DataTable, EmptyState, NotGiven, Time, type Column } from '@/ui'
 
 import type { Competition, CompetitionStanding, CompetitionStandings } from '../trade/types'
 import type { useCompetitionStandings } from './competitionApi'
@@ -58,6 +58,11 @@ export function CompetitionStandingsView({ competition, query }: { competition: 
   ]
   return (
     <>
+      {standings?.standstill ? (
+        <Callout tone="warning" title="This competition stands still">
+          Its accounts trade at {standings.standstill.kind === 'real' ? 'real prices' : 'generated prices'}, but the server has others now. The standings are the last ones at its own prices; it goes on, and is settled, when the prices are of its kind again.
+        </Callout>
+      ) : null}
       <Card
         flush
         title={standings?.final ? 'Final standings' : 'Standings'}

@@ -47,6 +47,8 @@ export interface OrderTicketProps {
   onSymbolChange?: (symbol: string) => void
   /** Open positions of the account, to show what is held in the symbol. */
   positions?: readonly Position[]
+  /** The account stands still: it takes no orders at present. */
+  still?: boolean
   className?: string
 }
 
@@ -136,7 +138,7 @@ function CompetitionRules({ competitionId, currency }: { competitionId: number; 
   )
 }
 
-export function OrderTicket({ accountId, worldId, currency = 'USD', competitionId = null, symbol, onSymbolChange, positions, className }: OrderTicketProps) {
+export function OrderTicket({ accountId, worldId, currency = 'USD', competitionId = null, symbol, onSymbolChange, positions, still = false, className }: OrderTicketProps) {
   const [state, setState] = useState<TicketState>({ ...EMPTY_TICKET, symbol: symbol ?? '' })
   const [touched, setTouched] = useState<Partial<Record<TicketField, boolean>>>({})
   const [showAll, setShowAll] = useState(false)
@@ -219,6 +221,10 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
       {accountId === null ? (
         <Callout tone="info" title="No account selected">
           Create a paper account under Simulator, or pick one in the header, to place orders.
+        </Callout>
+      ) : still ? (
+        <Callout tone="info" title="No orders at present">
+          The account takes orders again when the prices of the server are of its kind.
         </Callout>
       ) : (
         <form id={formId} onSubmit={onSubmit} noValidate className="flex flex-col gap-3" aria-label="Order ticket">

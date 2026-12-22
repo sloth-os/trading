@@ -199,6 +199,11 @@ export function AccountsPage() {
           <span className="font-medium">{row.name}</span>
           {row.id === selection.accountId ? <Badge tone="accent">Selected</Badge> : null}
           {row.status === 'closed' ? <Badge>Closed</Badge> : null}
+          {row.standstill ? (
+            <Badge tone="warning" title={row.standstill.message}>
+              Stands still
+            </Badge>
+          ) : null}
           {row.margin_call ? <Badge tone="danger">Margin call</Badge> : null}
           {row.is_public ? <Badge tone="info">Public</Badge> : null}
           {row.automation ? <Badge tone="info">Automated</Badge> : null}
@@ -249,8 +254,8 @@ export function AccountsPage() {
               ? []
               : [
                   { label: 'Use this account', onSelect: () => select(row), disabled: row.id === selection.accountId },
-                  { label: 'Settings and rules', onSelect: () => setDialog({ kind: 'settings', account: row }) },
-                  { label: 'Deposit or withdraw', onSelect: () => setDialog({ kind: 'cash', account: row }), disabled: row.competition_id !== null },
+                  { label: 'Settings and rules', onSelect: () => setDialog({ kind: 'settings', account: row }), disabled: row.standstill !== null },
+                  { label: 'Deposit or withdraw', onSelect: () => setDialog({ kind: 'cash', account: row }), disabled: row.competition_id !== null || row.standstill !== null },
                   { label: 'Reset', tone: 'danger', onSelect: () => setDialog({ kind: 'reset', account: row }), disabled: row.competition_id !== null },
                   { label: 'Close account', tone: 'danger', onSelect: () => setDialog({ kind: 'close', account: row }), disabled: row.competition_id !== null },
                 ]

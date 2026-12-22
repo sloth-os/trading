@@ -2,15 +2,15 @@
 import { useMeta } from '@/app/meta'
 import { formatNumber } from '@/lib/format'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Card, EmptyState, ErrorState, KeyValueList, RefreshIcon, SkeletonText, Time, useToast, type KeyValueItem, type Tone } from '@/ui'
+import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, RefreshIcon, SkeletonText, Time, useConfirm, useToast, type KeyValueItem, type Tone } from '@/ui'
 
-import { useMarketSources, useResetMarketSource, type MarketSource } from './api'
+import { useMarketPrices, useMarketSources, useRealPrices, useResetMarketSource, type MarketSource } from './api'
 
 const MODE_TEXT: Record<string, { label: string; description: string }> = {
   connecting: { label: 'Connecting', description: 'The server has just started and waits for the first answer of its sources. Trading, bots and jobs begin after that.' },
   synthetic: { label: 'Synthetic', description: 'Prices, bars and news are generated on this server. Nothing is fetched from outside; the numbers are not real market data.' },
   live: { label: 'Live', description: 'Delayed public market data is fetched from the configured sources, with fallbacks when one fails.' },
-  hybrid: { label: 'Live with synthetic fallback', description: 'Public sources are tried first; generated data fills in when none answers.' },
+  hybrid: { label: 'Live with synthetic fallback', description: 'For demonstrations: public sources are tried first; generated data fills in for symbols that none of them has.' },
 }
 
 const CAPABILITY_LABEL: Record<string, string> = {
@@ -99,6 +99,59 @@ function SourceCard({ source }: { source: MarketSource }) {
   )
 }
 
+const accountCount = (count: number) => `${formatNumber(count, { decimals: 0 })} ${count === 1 ? 'account' : 'accounts'}`
+
+/** Which prices accounts trade at, and the change to real prices when they can be had. */
+function PricesCard() {
+  const prices = useMarketPrices()
+  const change = useRealPrices()
+  const confirm = useConfirm()
+  const toast = useToast()
+  const data = prices.data
+  const onChange = async () => {
+    const ok = await confirm({
+      title: 'Change to real prices?',
+      description: `${accountCount(data?.accounts_generated ?? 0)} opened on generated prices of real symbols will stand still: no orders, fills or valuations until the owner closes or resets the account. Accounts that hold generated instruments (SYN-…) only go on as before. The server stays on real prices after a restart, too.`,
+      confirmLabel: 'Change to real prices',
+      tone: 'danger',
+    })
+    if (ok) announce(change.mutateAsync(), { onSuccess: () => toast.success('The server runs on real prices'), onError: (error) => toast.error('Could not change to real prices', error) })
+  }
+  if (prices.error && !data) return <ErrorState error={prices.error} title="Could not load the kinds of prices" onRetry={() => void prices.refetch()} />
+  return (
+    <Card title="Prices of accounts" description="An account is only valued and traded at the kind of prices it was opened with.">
+      {data ? (
+        <div className="flex flex-col gap-3">
+          {data.real_prices_available ? (
+            <Callout tone="info" title="Real prices are available">
+              <p>The server started while no source answered and runs on generated prices. The sources answer now, but {accountCount(data.accounts_generated)} in use would stand still after a change.</p>
+              <Button variant="primary" size="sm" className="mt-2" loading={change.isPending} onClick={() => void onChange()}>
+                Change to real prices
+              </Button>
+            </Callout>
+          ) : null}
+          {data.accounts_standing_still > 0 ? (
+            <Callout tone="warning">
+              {accountCount(data.accounts_standing_still)} {data.accounts_standing_still === 1 ? 'stands' : 'stand'} still, because the prices are of another kind than when the account was opened. Set SQ_MARKET_DATA_MODE back to continue with them.
+            </Callout>
+          ) : null}
+          <KeyValueList
+            items={[
+              { label: 'Setting', value: data.configured_mode },
+              { label: 'Decided by', value: label(data.reason) },
+              { label: 'Sources', value: data.sources_answering ? 'Answering' : 'Not answering' },
+              { label: 'Accounts on real prices', value: formatNumber(data.accounts_real, { decimals: 0 }) },
+              { label: 'Accounts on generated prices of real symbols', value: formatNumber(data.accounts_generated, { decimals: 0 }) },
+            ]}
+          />
+        </div>
+      ) : (
+        <SkeletonText lines={3} />
+      )}
+    </Card>
+  )
+}
+
 export function MarketDataPanel() {
   const meta = useMeta()
   const sources = useMarketSources()
@@ -106,7 +159,7 @@ export function MarketDataPanel() {
   const text = mode ? (MODE_TEXT[mode] ?? { label: label(mode), description: 'The data mode is set in the server configuration (SQ_MARKET_DATA_MODE).' }) : null
   return (
     <div className="flex flex-col gap-4">
-      <Card title="Data mode" description="Set in the server configuration (SQ_MARKET_DATA_MODE); changing it needs a restart.">
+      <Card title="Data mode" description="Set in the server configuration (SQ_MARKET_DATA_MODE); changing the setting needs a restart.">
         {meta.error && !meta.data ? <ErrorState compact error={meta.error} onRetry={() => void meta.refetch()} /> : text ? (
           <div className="flex flex-col gap-2">
             <p>
@@ -120,6 +173,7 @@ export function MarketDataPanel() {
           <SkeletonText lines={2} />
         )}
       </Card>
+      <PricesCard />
       {sources.isPending ? (
         <Card title="Sources">
           <SkeletonText lines={4} />

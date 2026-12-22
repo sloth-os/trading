@@ -20,6 +20,7 @@ import { DataModeBadges } from './DataModeBadges'
 import { Footer } from './Footer'
 import { ReplayBanner, WorldAccountSelectors } from './Selectors'
 import { SidebarNav } from './Sidebar'
+import { SourcesNotice } from './SourcesNotice'
 import { UserMenu } from './UserMenu'
 
 function HeaderSearch({ symbolPath }: { symbolPath: (symbol: string) => string }) {
@@ -93,6 +94,7 @@ export function AppShell({ registry }: { registry: Registry }) {
             <NotificationBell />
             <UserMenu />
           </header>
+          <SourcesNotice />
           <ReplayBanner />
           <div className="flex min-h-0 flex-1">
             <aside className="hidden w-14 shrink-0 overflow-y-auto border-r border-line bg-surface md:block lg:w-52">

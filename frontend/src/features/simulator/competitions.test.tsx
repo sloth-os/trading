@@ -25,6 +25,7 @@ const STANDINGS: CompetitionStandings = {
     { rank: 2, name: 'Alice', is_me: true, withdrawn: false, equity: '99000.00', return_pct: -0.01, max_drawdown: -0.02, trades: 1, unranked: null, trades_missing: 0, excess_return: -0.02 },
     { rank: null, name: 'Zoe', is_me: false, withdrawn: true, equity: '100000.00', return_pct: 0, max_drawdown: 0, trades: 0, unranked: 'withdrawn', trades_missing: 0, excess_return: null },
   ],
+  standstill: null,
   lines: [
     { entry: 0, points: [{ ts: '2024-01-02T21:00:00Z', equity: 100000 }, { ts: '2024-01-03T21:00:00Z', equity: 101500 }] },
     { entry: 1, points: [{ ts: '2024-01-02T21:00:00Z', equity: 100000 }, { ts: '2024-01-03T21:00:00Z', equity: 99000 }] },
@@ -112,6 +113,14 @@ describe('one competition', () => {
     expect(await screen.findByText('Final standings')).toBeInTheDocument()
     expect(screen.getByText(/This result does not change any more/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Trade' })).not.toBeInTheDocument()
+  })
+
+  it('says that the standings are the last ones at its own prices while it stands still', async () => {
+    const standstill = { kind: 'real' as const, current: 'generated' as const, as_of_ts: null, message: 'This account trades at real prices.' }
+    server(makeCompetition(), (call) => (call.path === '/competitions/5/standings' ? { body: { ...STANDINGS, standstill } } : undefined))
+    openPage()
+    expect(await screen.findByText('This competition stands still')).toBeInTheDocument()
+    expect(screen.getByText(/trade at real prices, but the server has others now/)).toBeInTheDocument()
   })
 
   it('asks again until the final standings are there', async () => {

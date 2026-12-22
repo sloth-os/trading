@@ -8,7 +8,7 @@ import { Card, PageHeader, Tabs } from '@/ui'
 import { WorldClockControls } from '../simulator/WorldClockControls'
 import { AccountSummary } from './AccountSummary'
 import { FillsTable, LedgerTable, RoundTripsTable } from './ActivityTables'
-import { usePositions } from './api'
+import { useAccountDetail, usePositions } from './api'
 import { NoAccount } from './NoAccount'
 import { OrdersTable } from './OrdersTable'
 import { OrderTicket } from './OrderTicket'
@@ -21,6 +21,7 @@ export function TradePage() {
   const symbol = (params.get('symbol') ?? '').toUpperCase()
   const tab = params.get('tab') ?? 'positions'
   const positions = usePositions(accountId)
+  const still = Boolean(useAccountDetail(accountId).data?.standstill)
   const currency = account?.currency ?? 'USD'
 
   useProvidePageContext({ page: 'Trade', symbol: symbol || undefined, accountId: accountId ?? undefined, worldId: worldId ?? undefined })
@@ -47,7 +48,7 @@ export function TradePage() {
         <div className="flex flex-col gap-4">
           <AccountSummary accountId={accountId} />
           <div className="grid items-start gap-4 xl:grid-cols-[20rem_minmax(0,1fr)] 2xl:grid-cols-[22rem_minmax(0,1fr)]">
-            <OrderTicket accountId={accountId} worldId={worldId} currency={currency} competitionId={account?.competition_id ?? null} symbol={symbol} onSymbolChange={(next) => setParam('symbol', next)} positions={positions.data} />
+            <OrderTicket accountId={accountId} worldId={worldId} currency={currency} competitionId={account?.competition_id ?? null} symbol={symbol} onSymbolChange={(next) => setParam('symbol', next)} positions={positions.data} still={still} />
             {/* Keyed by account: pages, filters and an open order belong to the account they were chosen in. */}
             <Card key={accountId} flush className="min-w-0">
               <Tabs
