@@ -10,6 +10,10 @@ import { usageKeys } from '../providers/api'
 
 type Schemas = components['schemas']
 export type Analysis = Schemas['AnalysisOut']
+export type Outcome = Schemas['AnalysisOutcomeOut']
+/** The page of one analysis also gets what the price did; the answer to a new request does not have it yet. */
+export type AnalysisDetail = Analysis & { outcomes?: Outcome[] }
+export type Scorecard = Schemas['ScorecardOut']
 export type Job = Schemas['JobOut']
 export type Horizon = 'swing' | 'position' | 'long_term'
 
@@ -51,9 +55,29 @@ export function useAnalyses(params: { symbol?: string; cursor?: string; limit?: 
 export function useAnalysis(analysisId: number | null) {
   return useQuery({
     queryKey: analysisKeys.detail(analysisId ?? 0),
-    queryFn: (): Promise<Analysis> => unwrap(api.GET('/api/v1/ai/analyses/{analysis_id}', { params: { path: { analysis_id: analysisId as number } } })),
+    queryFn: (): Promise<AnalysisDetail> => unwrap(api.GET('/api/v1/ai/analyses/{analysis_id}', { params: { path: { analysis_id: analysisId as number } } })),
     enabled: analysisId !== null,
     refetchInterval: (query) => (isRunning(query.state.data) ? 2000 : false),
+  })
+}
+
+export type FollowedSessions = 5 | 21 | 63
+/** All worlds, one kind of them, or the id of one. */
+export type WorldFilter = 'all' | 'live' | 'replay' | number
+
+export interface ScorecardFilter {
+  sessions: FollowedSessions
+  /** Empty for all models. */
+  model: string
+  world: WorldFilter
+}
+
+export function useScorecard({ sessions, model, world }: ScorecardFilter) {
+  return useQuery({
+    queryKey: analysisKeys.scope('scorecard', { sessions, model, world }),
+    queryFn: (): Promise<Scorecard> =>
+      unwrap(api.GET('/api/v1/ai/analyses/scorecard', { params: { query: { sessions, model: model || undefined, ...(typeof world === 'number' ? { world_id: world } : { world }) } } })),
+    placeholderData: keepPreviousData,
   })
 }
 

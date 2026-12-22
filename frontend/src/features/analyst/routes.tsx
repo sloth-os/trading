@@ -10,6 +10,7 @@ export default defineFeature({
   id: 'analyst',
   routes: [
     { path: 'ai/analyst', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./AnalystPage')).AnalystPage }) },
+    { path: 'ai/analyst/scorecard', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./ScorecardPage')).ScorecardPage }) },
     { path: 'ai/analyst/:analysisId', hydrateFallbackElement: <PageLoading />, lazy: async () => ({ Component: (await import('./AnalysisPage')).AnalysisPage }) },
   ],
 })

@@ -10,6 +10,7 @@ import { Markdown } from '@/ui/Markdown'
 import { AiPage } from '../copilot/AiNav'
 import { horizonLabel, isRunning, useAnalysis, useAnalysisJob, useAnalysisMutations } from './api'
 import { DataPack } from './DataPack'
+import { OutcomesCard } from './OutcomesCard'
 import { parseSignal } from './signal'
 import { SignalCard } from './SignalCard'
 import { AnalysisStatusBadge, isDemoAnalysis } from './Status'
@@ -62,7 +63,7 @@ export function AnalysisPage() {
   const progress = Math.round(Math.min(1, Math.max(0, job.data?.progress ?? (data.status === 'running' ? 0.1 : 0))) * 100)
 
   const onDelete = async () => {
-    const ok = await confirm({ title: `Delete the ${data.symbol} analysis?`, description: 'The report, its signal and its data pack are deleted.', confirmLabel: 'Delete analysis', tone: 'danger' })
+    const ok = await confirm({ title: `Delete the ${data.symbol} analysis?`, description: 'The report, its signal and its data pack are deleted, and it no longer counts in the scorecard.', confirmLabel: 'Delete analysis', tone: 'danger' })
     if (!ok) return
     announce(remove.mutateAsync(data.id, { onSuccess: () => void navigate('/ai/analyst') }), { onSuccess: () => toast.success('Analysis deleted'), onError: (error) => toast.error('Could not delete the analysis', error) })
   }
@@ -120,6 +121,7 @@ export function AnalysisPage() {
         </Callout>
       ) : null}
       {signal ? <SignalCard signal={signal} symbol={data.symbol} demo={demo} /> : null}
+      {signal && data.outcomes && data.outcomes.length > 0 ? <OutcomesCard outcomes={data.outcomes} rating={signal.rating} symbol={data.symbol} /> : null}
       {data.report_md ? (
         <Card
           title={

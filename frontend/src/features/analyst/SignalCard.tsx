@@ -69,7 +69,7 @@ export function SignalCard({ signal, symbol, demo }: { signal: Signal; symbol: s
           {demo ? <Badge tone="warning">Demo output</Badge> : null}
         </span>
       }
-      description="A model’s reading of the data pack below. The confidence is the model’s own statement, not a measured probability."
+      description="A model’s reading of the data pack below. The confidence is the model’s own statement, not a measured probability; the scorecard compares it with what happened."
     >
       <div className="flex flex-col gap-5">
         <dl className="grid gap-4 sm:grid-cols-3">

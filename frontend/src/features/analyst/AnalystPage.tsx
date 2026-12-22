@@ -48,7 +48,7 @@ export function AnalystPage() {
   }
 
   const onDelete = async (row: Analysis) => {
-    const ok = await confirm({ title: `Delete the ${row.symbol} analysis?`, description: 'The report, its signal and its data pack are deleted.', confirmLabel: 'Delete analysis', tone: 'danger' })
+    const ok = await confirm({ title: `Delete the ${row.symbol} analysis?`, description: 'The report, its signal and its data pack are deleted, and it no longer counts in the scorecard.', confirmLabel: 'Delete analysis', tone: 'danger' })
     if (!ok) return
     announce(remove.mutateAsync(row.id), { onSuccess: () => toast.success('Analysis deleted'), onError: (error) => toast.error('Could not delete the analysis', error) })
   }
@@ -90,7 +90,15 @@ export function AnalystPage() {
 
   return (
     <AiPage>
-      <PageHeader title="Analyst" description="A report on one symbol: the platform prepares a data pack (prices, technicals, fundamentals, headlines), a model reads it and returns a structured signal. You can see exactly what the model saw." />
+      <PageHeader
+        title="Analyst"
+        description="A report on one symbol: the platform prepares a data pack (prices, technicals, fundamentals, headlines), a model reads it and returns a structured signal. You can see exactly what the model saw."
+        actions={
+          <Button asChild>
+            <Link to="/ai/analyst/scorecard">Scorecard</Link>
+          </Button>
+        }
+      />
       <Card title="Request a report">
         <form onSubmit={submit} noValidate className="flex flex-col gap-4">
           {failure ? <Callout tone="danger">{failure}</Callout> : null}
