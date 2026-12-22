@@ -74,6 +74,7 @@ async def _start(ctx: AppContext) -> None:
     automation = AgentAutomation(agents, ctx.db, proposals=proposals)
     simulator.automation.register(AUTOMATION_KIND, automation, timeout_seconds=_AGENT_BAR_TIMEOUT_SECONDS)
     await agents.recover()
+    await proposals.recover()
     ctx.services["proposals"] = proposals
     ctx.services["chat"] = ChatService(
         ctx.db, llm, simulator, proposals, strategies=ctx.services.get("strategies"), screener=screener

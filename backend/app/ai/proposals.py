@@ -22,11 +22,12 @@ from sqlalchemy import select, update
 
 from app.ai.context import RiskLimits, TradePermission, build_tool_context
 from app.ai.risk import check_order
+from app.ai.settling import uninterrupted
 from app.ai.tools.trading import request_from_entry
 from app.core.clock import iso_z, utcnow
 from app.core.errors import AppError, Conflict, NotFound
 from app.core.events import Event, EventBus
-from app.db.models import TradeProposal
+from app.db.models import Order, TradeProposal
 from app.db.session import Database
 from app.sim.service import Simulator
 
@@ -240,8 +241,12 @@ class ProposalService:
         Every ``submit`` entry is previewed and risk-checked against the account as it is now, then
         submitted (idempotently) with the proposal's source; ``cancel`` entries cancel the order. The
         outcome of each entry is stored in ``result["entries"]``. The proposal ends as ``executed`` when
-        at least one entry went through and as ``failed`` when none did.
+        at least one entry went through and as ``failed`` when none did. Once claimed, the approval runs to
+        its end even when the request is cancelled.
         """
+        return await uninterrupted(self._approve(user_id, proposal_id))
+
+    async def _approve(self, user_id: int, proposal_id: int) -> TradeProposal:
         row = await self._decide(user_id, proposal_id, "approved")
         self._announce(user_id, row.id, "approved")
         try:
@@ -258,18 +263,40 @@ class ProposalService:
                     "error": {"code": "internal_error", "message": "The proposal could not be executed."},
                 }
             ]
-        succeeded = any(outcome["status"] != "failed" for outcome in outcomes)
-        status = "executed" if succeeded else "failed"
-        order_ids = [outcome["order_id"] for outcome in outcomes if outcome.get("order_id") is not None]
         async with self._db.write_session() as session:
             stored = await session.get(TradeProposal, proposal_id)
             if stored is None:
                 raise NotFound("Proposal not found.", code="proposal_not_found")
-            stored.status = status
-            stored.result = {"entries": outcomes, "order_ids": order_ids}
-            await session.flush()
+            _close(stored, outcomes)
+            status = stored.status
         self._announce(user_id, proposal_id, status)
         return await self.get(user_id, proposal_id)
+
+    async def recover(self) -> int:
+        """Close proposals a previous process was carrying out when it ended; returns how many. The orders
+        that reached the book are found by the client order ids of their entries."""
+        async with self._db.write_session() as session:
+            rows = list(await session.scalars(select(TradeProposal).where(TradeProposal.status == "approved")))
+            for row in rows:
+                names = {_client_order_id(row.id, index): index for index in range(len(row.orders))}
+                placed = {
+                    names[order.client_order_id]: order.id
+                    for order in await session.scalars(
+                        select(Order).where(Order.account_id == row.account_id, Order.client_order_id.in_(names))
+                    )
+                    if order.client_order_id is not None
+                }
+                outcomes: list[dict[str, Any]] = []
+                for index, entry in enumerate(row.orders):
+                    outcome: dict[str, Any] = {"index": index, "action": str(entry.get("action", ""))}
+                    if index in placed:
+                        outcome.update(status="submitted", order_id=placed[index])
+                    else:
+                        error = {"code": "interrupted", "message": "A restart interrupted the approval."}
+                        outcome.update(status="failed", error=error)
+                    outcomes.append(outcome)
+                _close(row, outcomes)
+            return len(rows)
 
     async def _limits(self, user_id: int, row: TradeProposal) -> tuple[RiskLimits | None, float | None]:
         if row.source_type == "agent" and self._agent_risk is not None:
@@ -311,7 +338,7 @@ class ProposalService:
                         request = request_from_entry(entry, source=source, source_ref=row.source_id, note=row.rationale)
                     except (ValueError, KeyError, TypeError) as exc:
                         raise AppError("The proposal entry is not a valid order.", code="invalid_entry") from exc
-                    request = dataclasses.replace(request, client_order_id=f"proposal-{row.id}-{index}")
+                    request = dataclasses.replace(request, client_order_id=_client_order_id(row.id, index))
                     detail = await self._sim.accounts.detail(user_id, account.id)
                     preview = await self._sim.orders.preview(user_id, account.id, request)
                     if not preview.accepted:
@@ -329,6 +356,17 @@ class ProposalService:
                 outcome.update(status="failed", error=_error(exc))
             outcomes.append(outcome)
         return outcomes
+
+
+def _client_order_id(proposal_id: int, index: int) -> str:
+    return f"proposal-{proposal_id}-{index}"
+
+
+def _close(row: TradeProposal, outcomes: list[dict[str, Any]]) -> None:
+    """Store the outcome of every entry and the status that follows from them."""
+    row.status = "executed" if any(outcome["status"] != "failed" for outcome in outcomes) else "failed"
+    order_ids = [outcome["order_id"] for outcome in outcomes if outcome.get("order_id") is not None]
+    row.result = {"entries": outcomes, "order_ids": order_ids}
 
 
 def _error(exc: AppError) -> dict[str, Any]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -16,7 +17,9 @@ from app.core.clock import utcnow
 from app.core.config import Settings
 from app.core.errors import Conflict, NotFound
 from app.core.events import Event
+from app.db.models import TradeProposal
 from app.db.session import Database
+from app.engine.types import OrderRequest, Side
 from app.llm.types import ToolCallPart
 from tests.unit.ai.agents_support import SESSIONS, Env, make_env, order_args, price
 from tests.unit.sim.fakes import received
@@ -141,3 +144,48 @@ async def test_approval_checks_the_order_again_against_the_account_as_it_is_now(
     assert error["code"] == "risk_limit" and error["details"]["limit"] == "max_position_pct"
     orders, _next = await env.h.sim.orders.list(alice, account_id)
     assert len(orders) == 2
+
+
+async def test_an_approval_that_is_cancelled_still_records_what_was_traded(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = env.h.alice
+    account_id = await env.account(alice)
+    proposal_id = await _propose(env, alice, account_id)
+    submitting = asyncio.Event()
+    submit = env.h.sim.orders.submit
+
+    async def slow_submit(*args: Any, **options: Any) -> Any:
+        submitting.set()
+        await asyncio.sleep(0.05)
+        return await submit(*args, **options)
+
+    monkeypatch.setattr(env.h.sim.orders, "submit", slow_submit)
+    approval = asyncio.create_task(env.proposals.approve(alice, proposal_id))
+    await submitting.wait()
+    approval.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await approval
+    (order,) = (await env.h.sim.orders.list(alice, account_id))[0]
+    row = await env.proposals.get(alice, proposal_id)
+    assert row.status == "executed" and row.result["order_ids"] == [order.id]
+
+
+async def test_approvals_interrupted_by_a_restart_are_closed(env: Env) -> None:
+    alice = env.h.alice
+    account_id = await env.account(alice)
+    traded, untouched = [await _propose(env, alice, account_id, quantity=quantity) for quantity in (2, 3)]
+    request = OrderRequest(symbol="AAA", side=Side.BUY, qty=Decimal(2), client_order_id=f"proposal-{traded}-0")
+    result = await env.h.sim.orders.submit(alice, account_id, request)
+    waiting = await _propose(env, alice, account_id, quantity=4)
+    async with env.h.db.write_session() as session:
+        for proposal_id in (traded, untouched):
+            row = await session.get(TradeProposal, proposal_id)
+            assert row is not None
+            row.status = "approved"
+    assert await env.proposals.recover() == 2
+    first = await env.proposals.get(alice, traded)
+    assert first.status == "executed" and first.result["order_ids"] == [result.order.id]
+    second = await env.proposals.get(alice, untouched)
+    assert second.status == "failed" and second.result["entries"][0]["error"]["code"] == "interrupted"
+    assert (await env.proposals.get(alice, waiting)).status == "pending"
