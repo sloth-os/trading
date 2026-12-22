@@ -61,8 +61,8 @@ Paths are relative to `/api/v1`. 🔓 = no authentication. 🛡 = admin.
 
 | Method & path | Purpose |
 |---|---|
-| 🔓 `GET /health` | liveness and database check |
-| 🔓 `GET /meta` | product name and version, registration mode, feature flags, data mode, disclaimers |
+| 🔓 `GET /health` | liveness and database check; names the data mode, which does not decide whether the server is healthy |
+| 🔓 `GET /meta` | product name and version, registration mode, feature flags, data mode (`connecting` for the first seconds after a start in `auto` mode), disclaimers |
 
 ### Authentication and profile
 

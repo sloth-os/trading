@@ -34,6 +34,7 @@ class ServiceRegistration:
     name: str
     start: ServiceHook
     stop: ServiceHook | None
+    begin: ServiceHook | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,11 +59,18 @@ class Registry:
     jobs: list[JobRegistration] = field(default_factory=list)
     periodic: list[PeriodicRegistration] = field(default_factory=list)
 
-    def add_service(self, name: str, start: ServiceHook, stop: ServiceHook | None = None) -> None:
-        """Register a start-up hook (and its shutdown counterpart)."""
+    def add_service(
+        self, name: str, start: ServiceHook, stop: ServiceHook | None = None, *, begin: ServiceHook | None = None
+    ) -> None:
+        """Register a start-up hook (and its shutdown counterpart).
+
+        The server answers requests as soon as every ``start`` has returned, so none may wait for a data source.
+        ``begin`` starts the work that needs market data: it runs after all ``start`` hooks, once it is decided
+        whether prices are real or generated.
+        """
         if any(service.name == name for service in self.services):
             raise ValueError(f"service {name!r} is already registered")
-        self.services.append(ServiceRegistration(name, start, stop))
+        self.services.append(ServiceRegistration(name, start, stop, begin))
 
     def add_job_handler(self, kind: str, handler: JobHandler, *, timeout_seconds: float | None = None) -> None:
         """Register the handler of a job kind (see :class:`app.jobs.runner.JobRunner`)."""

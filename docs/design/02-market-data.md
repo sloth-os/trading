@@ -81,8 +81,23 @@ terms for this use. Kraken, FRED, SEC EDGAR and Nasdaq Trader adapters and the o
 settings for them.
 
 **Modes** (`SQ_MARKET_DATA_MODE`): `auto` (start-up self-test; `live` when any quote source and any history source
-answer, otherwise `synthetic` with a banner; the history probe starts with the source that answered the quotes), `live`, `hybrid`, `synthetic`. Operators can switch off individual
+answer, otherwise `synthetic` with a banner), `live`, `hybrid`, `synthetic`. Operators can switch off individual
 sources (`SQ_MARKET_PROVIDERS_DISABLED=tencent`).
+
+**Start.** The start waits for no source. In `auto` mode every source is asked at the same time for the quotes of three
+well-known symbols and, once some source has quotes, for a few daily bars; the first quotes and the first bars decide.
+Without both within eight seconds the mode is `synthetic`, and a later answer does not change that before the next
+start: accounts must not move from generated to real prices. Rules until the decision:
+
+* The mode reads `connecting` (`GET /meta`, `GET /health`, the badge in the client). Sign-in and everything without
+  market data work; a request that needs a price waits for the decision, so no price is generated or refused on a guess.
+* Live matching, bots, playing worlds, competitions, the job queue and the scheduler begin after the decision, loading
+  ahead waits for it (`Registry.add_service(begin=...)`). In `live`, `hybrid` and `synthetic` mode there is nothing
+  to wait for, and all of it begins with the start.
+* The decision of the previous start is not used meanwhile. The wait is short, and a wrong guess could not be taken
+  back: orders filled at prices of the wrong kind, or generated stand-ins for real instruments.
+* A source that has not answered when the decision falls counts as silent and is asked after the others for five
+  minutes, like one that stops answering later. An answer that still arrives takes that back.
 
 ## 4. Architecture
 

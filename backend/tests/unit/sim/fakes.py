@@ -153,6 +153,9 @@ class FakeMarketData:
     def mode(self) -> str:
         return "synthetic"
 
+    async def ready(self) -> str:
+        return self.mode
+
     async def start(self) -> None:
         return None
 

@@ -130,7 +130,6 @@ async def _start(ctx: AppContext) -> None:
         market_data = build_market_data(ctx.settings, ctx.db, ctx.bus)
         await market_data.start()
         ctx.market_data = market_data
-        ctx.data_mode = market_data.mode
         ctx.services[_OWNED_MARKET_DATA] = market_data
 
     async def notify(user_id: int, kind: str, title: str, body: str, account_id: int) -> None:

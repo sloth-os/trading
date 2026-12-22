@@ -150,7 +150,9 @@ and agents keep their settings and go on when the user is enabled again.
 
 * Logs to stdout, optionally JSON (`SQ_LOG_JSON`), with request ids and redaction of key-like values. A record is one line:
   control characters in it are escaped, and a traceback follows on indented lines, so text from outside cannot forge a record.
-* `GET /api/v1/health` checks the database; the admin pages show market-data source health (per-source circuit
+* `GET /api/v1/health` checks the database. It answers as soon as the database is migrated, a few seconds after the
+  start: the server does not wait for its market data sources, and `market_data` is `connecting` until they have answered
+  (at most eight seconds; [02](02-market-data.md) section 3). The health check of the container is content with that; the admin pages show market-data source health (per-source circuit
   state, last success and last error), job queue state and the total model usage; a user sees their own usage under Settings → Model providers.
 * The usage ledger records every model request (tokens, duration, status) without prompt or completion text.
 

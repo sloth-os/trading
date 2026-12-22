@@ -32,13 +32,13 @@ def product_version() -> str:
 
 @router.get("/health", response_model=HealthOut)
 async def get_health(ctx: Context) -> HealthOut:
-    """Liveness plus a database round trip."""
+    """Liveness plus a database round trip. The data sources are named, but do not decide."""
     try:
         async with ctx.db.read_session() as session:
             await session.execute(text("SELECT 1"))
     except Exception as exc:
         raise ServiceUnavailable("The database is not reachable.", code="database_unavailable") from exc
-    return HealthOut(status="ok", database="ok", time=utcnow())
+    return HealthOut(status="ok", database="ok", market_data=ctx.data_mode, time=utcnow())
 
 
 @router.get("/meta", response_model=MetaOut)

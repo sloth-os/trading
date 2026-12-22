@@ -98,11 +98,18 @@ class MarketData(Protocol):
 
     @property
     def mode(self) -> str:
-        """Effective mode: ``live`` | ``hybrid`` | ``synthetic``."""
+        """Effective mode: ``live`` | ``hybrid`` | ``synthetic``; ``connecting`` while it is not decided yet
+        whether real sources answer."""
+        ...
+
+    async def ready(self) -> str:
+        """Waits until the effective mode is decided and returns it. Every read that waits for a source does
+        this by itself; code that acts on :attr:`mode` calls it first."""
         ...
 
     async def start(self) -> None:
-        """Starts background work (quote poller, refresh jobs, self-test). Idempotent."""
+        """Starts background work (quote poller, refresh jobs, self-test) and does not wait for any source.
+        Idempotent."""
         ...
 
     async def stop(self) -> None: ...

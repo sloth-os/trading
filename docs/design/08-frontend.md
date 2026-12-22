@@ -45,7 +45,8 @@ account) and a form library. Internationalization is **deferred**: all interface
   selected world (live, or one of the user's replay worlds) and account. A persistent banner shows the virtual
   date of a replay world on every page; the clock controls are at the top of the Dashboard, Trade and Simulator
   worlds pages.
-* A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply.
+* A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply, and `Connecting to market data`
+  after a start of the server until its sources have answered.
 * The copilot panel can be docked beside any page and receives the page's context (symbol, account, strategy).
 * On a narrow screen (below 768 px) the navigation opens as a drawer, the badges stand above the page and the copilot
   panel covers the page: it opens only on demand and closes when the page changes. On a phone the world and account

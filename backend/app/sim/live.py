@@ -194,6 +194,7 @@ class LiveCycle:
         self._wake.set()
 
     async def _run(self) -> None:
+        await self._deps.market_data.ready()
         while True:
             try:
                 await self.tick()

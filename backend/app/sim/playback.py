@@ -19,6 +19,10 @@ __all__ = ["register"]
 
 
 async def _start(ctx: AppContext) -> None:
+    """Nothing to prepare: worlds and competitions go on with :func:`_begin`."""
+
+
+async def _begin(ctx: AppContext) -> None:
     if isinstance(ctx.simulator, Simulator):
         ctx.simulator.follow_competitions()
         await ctx.simulator.replay.resume()
@@ -30,4 +34,4 @@ async def _stop(ctx: AppContext) -> None:
 
 
 def register(registry: Registry) -> None:
-    registry.add_service("replay_worlds", _start, _stop)
+    registry.add_service("replay_worlds", _start, _stop, begin=_begin)

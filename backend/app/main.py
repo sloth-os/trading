@@ -47,6 +47,7 @@ from app.identity.service import IdentityService
 from app.jobs.procpool import ProcessRunner
 from app.jobs.runner import JobRunner
 from app.jobs.scheduler import Scheduler
+from app.marketdata.types import MODE_CONNECTING
 
 __all__ = ["PLUGIN_MODULES", "build_registry", "create_app"]
 
@@ -204,6 +205,25 @@ async def _build_context(settings: Settings) -> AppContext:
         raise
 
 
+async def _begin_work(ctx: AppContext, registry: Registry) -> None:
+    """Start what trades, computes or records with market prices: it must know whether they are real."""
+    for service in registry.services:
+        if service.begin is not None:
+            await service.begin(ctx)
+    await ctx.jobs.start(ctx)
+    await ctx.scheduler.start()
+
+
+async def _begin_when_ready(ctx: AppContext, registry: Registry) -> None:
+    """:func:`_begin_work` as soon as the data sources have answered; requests are served meanwhile."""
+    try:
+        await ctx.market_data.ready()
+        await _begin_work(ctx, registry)
+    except Exception:
+        # The same failure while nobody is served yet ends the start.
+        log.critical("the background work could not be started: restart the server", exc_info=True)
+
+
 @contextlib.asynccontextmanager
 async def _running_context(
     settings: Settings, registry: Registry, overrides: dict[str, Any]
@@ -211,6 +231,7 @@ async def _running_context(
     ctx = await _build_context(settings)
     owned_db = ctx.db
     started: list[ServiceRegistration] = []
+    waiting: asyncio.Task[None] | None = None
     try:
         # Overrides are applied before the hooks (so hooks see the fakes) and again afterwards (so a
         # hook cannot replace them).
@@ -231,10 +252,15 @@ async def _running_context(
             await service.start(ctx)
             started.append(service)
         ctx.apply_overrides(overrides)
-        await ctx.jobs.start(ctx)
-        await ctx.scheduler.start()
+        if ctx.data_mode == MODE_CONNECTING:
+            waiting = asyncio.create_task(_begin_when_ready(ctx, registry), name="begin-work")
+        else:
+            await _begin_work(ctx, registry)
         yield ctx
     finally:
+        if waiting is not None:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
         await _shutdown_step("scheduler", ctx.scheduler.stop())
         await _shutdown_step("job runner", ctx.jobs.stop())
         for service in reversed(started):

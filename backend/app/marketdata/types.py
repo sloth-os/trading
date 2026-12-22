@@ -30,6 +30,10 @@ TIMEFRAME_DAILY = "1d"
 TIMEFRAMES = ("1d", "5m", "1m")
 
 ASSET_CLASSES = ("equity", "etf", "index", "crypto", "synthetic")
+
+#: The market data mode until it is decided whether real sources answer.
+MODE_CONNECTING = "connecting"
+
 CALENDAR_XNYS = "XNYS"
 CALENDAR_24X7 = "24x7"
 

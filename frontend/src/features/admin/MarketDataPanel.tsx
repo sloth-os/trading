@@ -7,6 +7,7 @@ import { Badge, Button, Card, EmptyState, ErrorState, KeyValueList, RefreshIcon,
 import { useMarketSources, useResetMarketSource, type MarketSource } from './api'
 
 const MODE_TEXT: Record<string, { label: string; description: string }> = {
+  connecting: { label: 'Connecting', description: 'The server has just started and waits for the first answer of its sources. Trading, bots and jobs begin after that.' },
   synthetic: { label: 'Synthetic', description: 'Prices, bars and news are generated on this server. Nothing is fetched from outside; the numbers are not real market data.' },
   live: { label: 'Live', description: 'Delayed public market data is fetched from the configured sources, with fallbacks when one fails.' },
   hybrid: { label: 'Live with synthetic fallback', description: 'Public sources are tried first; generated data fills in when none answers.' },

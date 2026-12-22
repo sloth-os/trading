@@ -79,5 +79,6 @@ package, get a newer version of the platform or update that package in the lockf
 
 ## Health
 
-`GET /api/v1/health` answers `{"status": "ok", ...}` when the database works. If quotes are missing, look at **Admin → Market
+`GET /api/v1/health` answers `{"status": "ok", ...}` when the database works. After a start its `market_data` is `connecting` for up to
+eight seconds: pages open, prices follow, and trading, bots and jobs begin when it is decided whether the prices are real or generated. If quotes are missing, look at **Admin → Market
 data**: a source that refuses requests is left alone for a while and is tried again later. Do not work around that.

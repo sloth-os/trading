@@ -14,7 +14,8 @@
   expiring interest), a poller task and snapshots flushed to the database in batches;
 * **mode resolution**: ``synthetic`` (the generator serves every symbol), ``live`` (never generated data
   for real symbols), ``hybrid`` (generated data as the labelled last resort) and ``auto`` (a start-up
-  self-test picks ``live`` or ``synthetic``). Instruments of asset class ``synthetic`` are served by the
+  self-test picks ``live`` or ``synthetic``; the start does not wait for it, whoever needs data does).
+  Instruments of asset class ``synthetic`` are served by the
   generator in every mode.
 
 Network I/O always happens outside database transactions: data is fetched first and stored afterwards.
@@ -84,6 +85,7 @@ from app.marketdata.types import (
     ASSET_CLASSES,
     CALENDAR_24X7,
     CALENDAR_XNYS,
+    MODE_CONNECTING,
     SECONDS_PER_DAY,
     TIMEFRAME_DAILY,
     TIMEFRAMES,
@@ -176,7 +178,8 @@ _FLUSH_ROWS: Final = 200
 _BATCH_BACKOFF_TTL: Final = 3600.0
 #: Instruments asked for one by one per round meanwhile.
 _MAX_SINGLE_QUOTES: Final = 3
-_SELF_TEST_TIMEOUT: Final = 25.0
+#: Without a quote and a history by then ``auto`` means generated data.
+_SELF_TEST_TIMEOUT: Final = 8.0
 _CALENDAR_WARNING_DAYS: Final = 60
 _BARS_MANY_CONCURRENCY: Final = 8
 _MAX_ERROR_TEXT: Final = 300
@@ -483,6 +486,14 @@ def _usable_always(value: object) -> bool:
     return True
 
 
+async def _first_name(probes: Iterable[asyncio.Task[str]]) -> str:
+    """The first name one of ``probes`` returns; empty when none does. The others go on."""
+    for finished in asyncio.as_completed(list(probes)):
+        if name := await finished:
+            return name
+    return ""
+
+
 # --------------------------------------------------------------------------- the service
 
 
@@ -723,8 +734,8 @@ class MarketDataService:
 
     @property
     def mode(self) -> str:
-        """Effective mode. ``auto`` reads as ``synthetic`` until the self-test has decided."""
-        return self._mode or MODE_SYNTHETIC
+        """Effective mode; ``connecting`` until the self-test of ``auto`` has decided (see :meth:`ready`)."""
+        return self._mode or MODE_CONNECTING
 
     @property
     def configured_mode(self) -> str:
@@ -735,10 +746,18 @@ class MarketDataService:
         """Why the effective mode is what it is (for the status page banner)."""
         return self._mode_reason
 
-    async def _ensure_mode(self) -> str:
+    async def ready(self) -> str:
         if self._mode is None:
-            await self._single(("self-test",), self.self_test)
+            await self._single(("self-test",), self._connect)
         return self.mode
+
+    async def _connect(self) -> None:
+        await self.self_test()
+        if self._started:
+            try:
+                await self._warm_quotes()
+            except Exception:
+                logger.exception("could not read the stored quotes")
 
     def _set_mode(self, mode: str) -> None:
         if mode == self._mode:
@@ -806,9 +825,11 @@ class MarketDataService:
             if instrument is not None and provider.provider_symbol(instrument) is None:
                 continue
             (generated if is_generator else real).append(provider)
-        # Waiting for the timeout of a source that has just not answered would delay every request.
-        real.sort(key=lambda provider: self._is_silent(provider.name))
-        return real + generated
+        return self._silent_last(real) + generated
+
+    def _silent_last(self, providers: Iterable[MarketDataProvider]) -> list[MarketDataProvider]:
+        """Waiting for the timeout of a source that has just not answered would delay every request."""
+        return sorted(providers, key=lambda provider: self._is_silent(provider.name))
 
     def _is_silent(self, provider_name: str) -> bool:
         since = self._stats_for(provider_name).silent_since
@@ -819,23 +840,37 @@ class MarketDataService:
         return self._stats_for(provider_name).silent_since is None and self._cooldown(provider_name)[0] is None
 
     async def self_test(self) -> str:
-        """Probes the real sources once: a batch quote and a few daily bars of well-known symbols.
+        """Probes the real sources once, all at the same time: a batch quote and a few daily bars of
+        well-known symbols.
 
-        In ``auto`` mode the result decides the effective mode: ``live`` when a quote source and a
-        history source answered, otherwise ``synthetic``. Returns the effective mode.
+        In ``auto`` mode the result decides the effective mode: ``live`` as soon as one source has answered
+        with quotes and one with a history, otherwise ``synthetic``, at the latest after the time limit. A
+        source that has not answered by then counts as silent. Returns the effective mode.
         """
         real = [provider for provider in self._providers if provider.name != SYNTHETIC]
+        quotes = {provider.name: self._spawn(self._probe_quotes(provider), "marketdata:probe") for provider in real}
+        histories: dict[str, asyncio.Task[str]] = {}
+        decided = False
+
+        async def history(provider: MarketDataProvider) -> str:
+            await quotes[provider.name]
+            # A source that has just not answered is not made to delay the decision a second time.
+            return "" if decided or self._is_silent(provider.name) else await self._probe_history(provider)
+
         quote_source = history_source = ""
         try:
             async with asyncio.timeout(self._self_test_timeout):
-                quote_source = await self._probe_quotes(real)
+                quote_source = await _first_name(quotes.values())
                 if quote_source or self._configured_mode != MODE_AUTO:
-                    # The source that answered goes first: waiting for a silent one again costs the time budget.
-                    history_source = await self._probe_history(
-                        sorted(real, key=lambda provider: provider.name != quote_source)
-                    )
+                    histories = {provider.name: self._spawn(history(provider), "marketdata:probe") for provider in real}
+                    history_source = await _first_name(histories.values())
         except TimeoutError:
             logger.warning("market data self-test timed out after %.0f s", self._self_test_timeout)
+        decided = True
+        for provider in real:
+            if any(not probes[provider.name].done() for probes in (quotes, histories) if provider.name in probes):
+                # Its late answer takes this back.
+                self._stats_for(provider.name).silent_since = self._now()
         if quote_source and history_source:
             reason = f"self-test passed: quotes from {quote_source}, history from {history_source}"
         else:
@@ -851,44 +886,32 @@ class MarketDataService:
             self._mode_reason = f"configured; {reason}"
         return self.mode
 
-    async def _probe_quotes(self, real: Sequence[MarketDataProvider]) -> str:
-        for provider in real:
-            if Capability.QUOTES not in provider.capabilities:
-                continue
-            probes = [ref for ref in _PROBES if provider.provider_symbol(ref) is not None]
-            if not probes:
-                continue
-            outcome = await self._invoke(
-                provider,
-                Capability.QUOTES,
-                lambda p=provider, refs=probes: p.quotes(refs, priority=PRIORITY_INTERACTIVE),  # type: ignore[misc]
-            )
-            quotes = outcome.value or {}
-            if outcome.status == _OK and any(_positive(quote.price) for quote in quotes.values()):
-                return provider.name
-        return ""
+    async def _probe_quotes(self, provider: MarketDataProvider) -> str:
+        """The name of the source when it has prices for the probes, otherwise empty."""
+        probes = [ref for ref in _PROBES if provider.provider_symbol(ref) is not None]
+        if Capability.QUOTES not in provider.capabilities or not probes:
+            return ""
+        outcome = await self._invoke(
+            provider, Capability.QUOTES, lambda: provider.quotes(probes, priority=PRIORITY_INTERACTIVE)
+        )
+        answered = outcome.status == _OK and any(_positive(quote.price) for quote in (outcome.value or {}).values())
+        return provider.name if answered else ""
 
-    async def _probe_history(self, real: Sequence[MarketDataProvider]) -> str:
-        now = self._now()
-        for provider in real:
-            if Capability.DAILY_BARS not in provider.capabilities or provider.bar_basis == BASIS_TOTAL:
-                continue
-            probe = next((ref for ref in _PROBES if provider.provider_symbol(ref) is not None), None)
-            if probe is None:
-                continue
-            end = self.calendar_for(probe).last_completed_session(now)
-            if end is None:
-                continue
-            outcome = await self._invoke(
-                provider,
-                Capability.DAILY_BARS,
-                lambda p=provider, ref=probe, last=end: p.daily_bars(  # type: ignore[misc]
-                    ref, last - 10 * _DAY, last, priority=PRIORITY_INTERACTIVE
-                ),
-            )
-            if outcome.status == _OK and outcome.value is not None and not outcome.value.is_empty:
-                return provider.name
-        return ""
+    async def _probe_history(self, provider: MarketDataProvider) -> str:
+        """The name of the source when it has recent daily bars of a probe, otherwise empty."""
+        probe = next((ref for ref in _PROBES if provider.provider_symbol(ref) is not None), None)
+        if Capability.DAILY_BARS not in provider.capabilities or provider.bar_basis == BASIS_TOTAL or probe is None:
+            return ""
+        last = self.calendar_for(probe).last_completed_session(self._now())
+        if last is None:
+            return ""
+        outcome = await self._invoke(
+            provider,
+            Capability.DAILY_BARS,
+            lambda: provider.daily_bars(probe, last - 10 * _DAY, last, priority=PRIORITY_INTERACTIVE),
+        )
+        answered = outcome.status == _OK and outcome.value is not None and not outcome.value.is_empty
+        return provider.name if answered else ""
 
     # ------------------------------------------------------------------ lifecycle and status
 
@@ -904,8 +927,10 @@ class MarketDataService:
             stats.last_error_at = record.last_error_at
             stats.last_error = record.last_error
         self._warn_about_calendar_data()
-        await self._ensure_mode()
-        await self._warm_quotes()
+        if self._mode is None:
+            self._spawn(self.ready(), "marketdata:connect")
+        else:
+            await self._warm_quotes()
         if self._settings.market_poller_enabled:
             self._poller = asyncio.create_task(self._poll_loop(), name="marketdata:poller")
             self._spawn(self._seed_quietly(), "marketdata:universe")
@@ -1133,7 +1158,10 @@ class MarketDataService:
         errors = 0
         if real:
             async with self._discover():
-                answer = await self._first(Capability.LOOKUP, real, call, symbol=symbol, usable=found)
+                # A source may have fallen silent while this request waited for its turn.
+                answer = await self._first(
+                    Capability.LOOKUP, self._silent_last(real), call, symbol=symbol, usable=found
+                )
             if answer.provider is not None:
                 return _Listing(answer.value, answer.provider.name, answer.errors)
             errors = answer.errors
@@ -1198,7 +1226,7 @@ class MarketDataService:
             canonical = normalize_symbol(symbol)
         except ValueError:
             raise self._unknown_symbol(symbol.strip()) from None
-        await self._ensure_mode()
+        await self.ready()
         cached = self._instruments.get(canonical)
         if cached is not None:
             return cached
@@ -1221,7 +1249,7 @@ class MarketDataService:
         self, symbols: Sequence[str]
     ) -> tuple[dict[str, InstrumentRef], ServiceUnavailable | None]:
         """The instruments found, and the refusal when a lookup was not possible right now."""
-        await self._ensure_mode()
+        await self.ready()
         canonical: dict[str, str] = {}
         for given in symbols:
             try:
@@ -1263,7 +1291,7 @@ class MarketDataService:
         needle = " ".join(query.split())[:_MAX_QUERY]
         if not needle or limit <= 0:
             return []
-        await self._ensure_mode()
+        await self.ready()
         try:
             exact: str | None = normalize_symbol(needle)
         except ValueError:
@@ -1315,7 +1343,9 @@ class MarketDataService:
         if real:
             try:
                 async with self._discover():
-                    answer = await self._first(Capability.SEARCH, real, call, scope=needle.upper(), usable=bool)
+                    answer = await self._first(
+                        Capability.SEARCH, self._silent_last(real), call, scope=needle.upper(), usable=bool
+                    )
             except ServiceUnavailable:
                 refused = True
         found = list(answer.value or [])
@@ -1362,7 +1392,7 @@ class MarketDataService:
     async def seed_universe(self) -> int:
         """Stores the listings of every source that publishes one (existing rows are left untouched).
         Returns the number of listings read."""
-        await self._ensure_mode()
+        await self.ready()
         listings: dict[str, NewInstrument] = {}
         for provider in self._providers:
             if Capability.UNIVERSE not in provider.capabilities:
@@ -1391,8 +1421,12 @@ class MarketDataService:
     # ------------------------------------------------------------------ daily bars
 
     async def _series_of(self, instrument: InstrumentRef, *, reload: bool = False) -> SeriesCoverage | None:
-        if reload or instrument.id not in self._series:
+        if reload:
             self._series[instrument.id] = await self._store.get_series(instrument.id)
+        elif instrument.id not in self._series:
+            stored = await self._store.get_series(instrument.id)
+            # A download may have ended while the database was read: its series is the newer one.
+            return self._series.setdefault(instrument.id, stored)
         return self._series[instrument.id]
 
     def _series_changed(self, instrument: InstrumentRef, series: SeriesCoverage | None) -> None:
@@ -2163,15 +2197,17 @@ class MarketDataService:
                 canonical.append(normalize_symbol(symbol))
         wanted = [symbol for symbol in dict.fromkeys(canonical) if not is_synthetic_symbol(symbol)]
         if not wanted or self.mode == MODE_SYNTHETIC or not self._settings.market_poller_enabled:
-            return
+            return  # while connecting the decision is waited for in the background
         self._preloading.update(wanted)
         self._spawn(self._preload(wanted), "marketdata:preload")
 
     async def _preload(self, symbols: Sequence[str]) -> None:
         """One instrument after the other, so that a user who opens the last of them waits for at most one
         request of the others. Quotes come first: they are a single batch per source."""
-        started = self._now()
         try:
+            if await self.ready() == MODE_SYNTHETIC:
+                return
+            started = self._now()
             instruments, _ = await self._resolve_known(symbols)
             now = self._now()
             await self._refresh_quotes(
@@ -2182,15 +2218,15 @@ class MarketDataService:
                 if symbol in instruments:
                     await self._preload_bars(symbol)
                 self._preloading.discard(symbol)
+            logger.info(
+                "loaded the market data of %d instruments ahead in %.0f s",
+                len(symbols),
+                (self._now() - started).total_seconds(),
+            )
         except Exception:
             logger.exception("loading market data ahead failed")
         finally:
             self._preloading.difference_update(symbols)
-        logger.info(
-            "loaded the market data of %d instruments ahead in %.0f s",
-            len(symbols),
-            (self._now() - started).total_seconds(),
-        )
 
     async def _preload_bars(self, symbol: str) -> None:
         token = idle_work_var.set(IdleWork())
@@ -2354,7 +2390,7 @@ class MarketDataService:
         if limit <= 0:
             return []
         instrument = None if symbol is None else await self.resolve(symbol)
-        await self._ensure_mode()
+        await self.ready()
         now = self._now()
         cutoff = None if before is None else ensure_utc(before)
         generated = self.mode == MODE_SYNTHETIC if instrument is None else self._wants_synthetic(instrument)
@@ -2492,7 +2528,7 @@ class MarketDataService:
     async def _load_rates(self) -> None:
         """Fetches the observations since the last stored one (at most once per day) and loads the
         whole history into memory."""
-        await self._ensure_mode()
+        await self.ready()
         now = self._now()
         today = now.date()
         holder = await self._rates_ref()

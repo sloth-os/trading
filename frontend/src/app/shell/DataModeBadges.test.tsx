@@ -27,4 +27,17 @@ describe('DataModeBadges', () => {
     await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0))
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(labels)
   })
+
+  it('says that the server is still connecting to its sources until it knows them', async () => {
+    let asked = 0
+    mockApi((call) => {
+      if (call.path === '/meta') return { body: { data_mode: asked++ === 0 ? 'connecting' : 'live', features: {} } }
+      if (call.path === '/llm/providers') return { body: [] }
+      return undefined
+    })
+    renderWithProviders(<DataModeBadges />)
+    expect(await screen.findByText('Connecting to market data')).toBeInTheDocument()
+    expect(await screen.findByText('Live data (delayed)', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(screen.queryByText('Connecting to market data')).not.toBeInTheDocument()
+  })
 })

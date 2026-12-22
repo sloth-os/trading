@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from typing import Literal
 
+from pydantic import Field
+
 from app.api.schemas.common import ApiModel, UtcDateTime
 
 
 class HealthOut(ApiModel):
     status: Literal["ok"]
     database: Literal["ok"]
+    market_data: str = Field(description="The data mode, as in `GET /meta`. `connecting` is healthy.")
     time: UtcDateTime
 
 
@@ -17,8 +20,9 @@ class MetaOut(ApiModel):
     name: str
     version: str
     registration_mode: Literal["open", "invite", "closed"]
-    #: ``live``, ``hybrid``, ``synthetic``, or ``auto`` while the sources are still being probed.
-    data_mode: str
+    data_mode: str = Field(
+        description="`live`, `hybrid` or `synthetic`; `connecting` while the server still waits for its data sources."
+    )
     features: dict[str, bool]
     token_scopes: list[str]
     password_min_length: int

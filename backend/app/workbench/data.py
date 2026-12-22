@@ -71,7 +71,7 @@ async def load_run_data(market_data: MarketData, spec: StrategySpec, config: Bac
     symbols = list(runner.data_symbols)
     if len(symbols) > MAX_SYMBOLS:
         raise ValidationFailed(f"A run uses at most {MAX_SYMBOLS} symbols.", code="too_many_symbols")
-    generated = market_data.mode == "synthetic"
+    generated = await market_data.ready() == "synthetic"
     benchmark_symbol = config.benchmark
     if config.data_mode == "synthetic" and not generated:
         real = [symbol for symbol in symbols if not is_synthetic_symbol(symbol)]

@@ -46,7 +46,11 @@ async def _start(ctx: AppContext) -> None:
     overview = [symbol for symbol, _ in (*INDEX_PROXIES, *MARKET_INDICES)]
     ctx.market_data.preload([ctx.effective_settings.benchmark_symbol, *overview, *MAIN_CRYPTO_PAIRS])
     ctx.features["quant"] = True
-    if ctx.settings.scheduler_enabled:
+
+
+async def _begin(ctx: AppContext) -> None:
+    bots = ctx.services.get("bots")
+    if isinstance(bots, BotService) and ctx.settings.scheduler_enabled:
         await bots.resume_live()
 
 
@@ -70,6 +74,6 @@ async def _run_optimization(job: JobContext) -> dict[str, Any] | None:
 
 
 def register(registry: Registry) -> None:
-    registry.add_service("workbench", _start, _stop)
+    registry.add_service("workbench", _start, _stop, begin=_begin)
     registry.add_job_handler(backtests.JOB_KIND, _run_backtest)
     registry.add_job_handler(optimizations.JOB_KIND, _run_optimization)

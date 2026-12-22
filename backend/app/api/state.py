@@ -24,6 +24,7 @@ from app.identity.service import IdentityService
 from app.jobs.procpool import ProcessRunner
 from app.jobs.runner import JobRunner
 from app.jobs.scheduler import Scheduler
+from app.marketdata.api import MarketData
 
 __all__ = ["AppContext", "RateLimits"]
 
@@ -85,8 +86,6 @@ class AppContext:
     user_end_hooks: list[Callable[[int], Awaitable[None]]] = field(default_factory=list)
     #: Feature flags reported by ``GET /meta``; packages add their own.
     features: dict[str, bool] = field(default_factory=dict)
-    #: The market data mode in effect (``live``, ``hybrid`` or ``synthetic``); ``auto`` until resolved.
-    data_mode: str = ""
     #: ``app.marketdata.api.MarketData`` implementation, set by the market data package.
     market_data: Any = None
     #: The simulator service, set by the simulation package.
@@ -96,9 +95,12 @@ class AppContext:
     #: Anything else, by name (``ctx.services["quant"]``); see :meth:`service`.
     services: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self) -> None:
-        if not self.data_mode:
-            self.data_mode = self.settings.market_data_mode
+    @property
+    def data_mode(self) -> str:
+        """The market data mode in effect: ``live``, ``hybrid`` or ``synthetic``, and ``connecting`` while the
+        sources have not answered yet."""
+        market_data = self.market_data
+        return market_data.mode if isinstance(market_data, MarketData) else self.settings.market_data_mode
 
     @property
     def effective_settings(self) -> Settings:

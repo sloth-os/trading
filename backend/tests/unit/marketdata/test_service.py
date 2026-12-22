@@ -647,9 +647,9 @@ async def test_auto_mode_falls_back_to_synthetic(db: Database, clock: FakeClock)
     real = fake("real", clock)
     real.errors["quotes"] = UnavailableError("no route to host")
     service = make_service(db, [real, SyntheticProvider(7, clock)], clock, mode="auto")
-    assert service.mode == "synthetic" and service.configured_mode == "auto"
+    assert service.mode == "connecting" and service.configured_mode == "auto"
     await service.start()
-    assert service.mode == "synthetic" and "no quote and history source" in service.mode_reason
+    assert await service.ready() == service.mode == "synthetic" and "no quote and history source" in service.mode_reason
     bars = await service.bars("AAPL")
     assert bars.source == "synthetic" and bars.last_date == THURSDAY
     assert (await service.quotes(["AAPL"]))["AAPL"].source == "synthetic"
