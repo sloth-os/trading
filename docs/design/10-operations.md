@@ -5,7 +5,7 @@
 | Shape | When | Notes |
 |---|---|---|
 | **Single container, SQLite** (default) | personal use, classrooms, small teams | one process serves the API, the web client, the scheduler and the job runner; data in one volume |
-| Single container, PostgreSQL | larger installs | `SQ_DATABASE_URL=postgresql+asyncpg://…`; still one application process. The lockfile and the image ship no PostgreSQL driver and the test suite runs on SQLite only: this shape needs `asyncpg` added and is not part of the verified configuration |
+| Single container, PostgreSQL | larger installs | `SQ_DATABASE_URL=postgresql+asyncpg://…`; still one application process. The lockfile and the image ship no PostgreSQL driver and the test suite runs on SQLite only: this shape needs `asyncpg` added and is not part of the verified configuration (`tests/integration/test_api_postgres_races.py` checks the account races there when `TEST_POSTGRES_URL` names a server) |
 | Several replicas | not supported in v1 | the event bus, rate limits and quote cache are in-process; the scheduler lease only prevents double scheduling |
 
 The process must run with **one worker**. CPU-bound work (backtests, optimizations) runs in spawned worker
