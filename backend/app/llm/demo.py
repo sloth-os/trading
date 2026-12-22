@@ -539,7 +539,7 @@ def chat_reply(request: LLMRequest) -> DemoReply:
             return DemoReply(text=f"**{DEMO_LABEL}.** Looking up {', '.join(symbols)}.", tool_calls=calls)
     hint = "Mention a ticker such as AAPL and I will look it up with the platform's tools. " if request.tools else ""
     return DemoReply(
-        text=f"**{DEMO_LABEL}.** {hint}Connect your own model in Settings → AI providers for real answers."
+        text=f"**{DEMO_LABEL}.** {hint}Connect your own model in Settings → Model providers for real answers."
     )
 
 

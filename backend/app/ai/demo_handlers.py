@@ -51,7 +51,7 @@ __all__ = [
 ToolCall = tuple[str, Mapping[str, Any]]
 
 _NOTE: Final = f"**{DEMO_LABEL}.**"
-_ADVICE: Final = "Connect your own model in Settings → AI providers for real answers."
+_ADVICE: Final = "Connect your own model in Settings → Model providers for real answers."
 _PAIR_SYMBOL: Final = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,6}-[A-Z0-9]{2,6})(?![A-Za-z0-9])")
 _NUMBER: Final = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)(?![\w.]|\s*%)")
 _PERCENT: Final = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|percent)")

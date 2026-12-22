@@ -691,7 +691,7 @@ class ProviderService:
                     .limit(1)
                 )
         if row is None:
-            raise Conflict("No model is configured. Add a provider in Settings → AI providers.", code="no_llm_provider")
+            raise Conflict("No model is configured. Add a provider in Settings → Model providers.", code="no_llm_provider")
         return self._resolved(row, None)
 
     async def record_learned(self, provider_id: int | None, learned: Mapping[str, Any]) -> None:
