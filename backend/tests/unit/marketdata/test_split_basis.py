@@ -179,6 +179,38 @@ async def test_as_traded_bars_survive_a_split_that_the_table_did_not_know_yet(
     assert (await service.bars("AAPL")).last_date == FRIDAY
 
 
+@pytest.mark.parametrize("basis", ["as traded", "adjusted on time", "adjusted days before", "adjusted a day late"])
+async def test_bars_change_to_the_new_basis_on_the_ex_date_whenever_they_were_downloaded(
+    clock: FakeClock, build: Callable[..., MarketDataService], basis: str
+) -> None:
+    """Dividends, quotes and books change then, whether or not anybody downloaded the bars again."""
+    ex_date = date(2026, 12, 16)
+    if basis == "as traded":
+        source: FakeProvider = TradedProvider("bars", BARS, clock=clock)
+        source.traded_splits = [(ex_date, 2.0)]  # type: ignore[attr-defined]
+        rewritten = None
+    else:
+        source = FakeProvider("bars", BARS, clock=clock)
+        days = {"adjusted on time": 0, "adjusted days before": -2, "adjusted a day late": 1}[basis]
+        rewritten = datetime(2026, 12, 16, 5, 0, tzinfo=UTC) + timedelta(days=days)
+    actions = FakeProvider("actions", ACTIONS, clock=clock)
+    actions.split_list = [split(ex_date, 2.0)]
+    service = build([source, actions])
+    clock.set(datetime(2026, 12, 11, 22, 0, tzinfo=UTC))
+    known = (await service.bars("AAPL")).close[-1]
+    await service.actions("AAPL")
+    for day in range(12, 19):
+        for hour in (3, 8, 15, 22):  # New York: the evening before, night, morning, after the close
+            clock.set(datetime(2026, 12, day, hour, 0, tzinfo=UTC))
+            if rewritten is not None:
+                source.divisor = 2.0 if clock() >= rewritten else 1.0
+            bars = await service.bars("AAPL")
+            today = clock().astimezone(get_calendar("XNYS").tz).date()
+            factor = 2.0 if today >= ex_date else 1.0
+            old = bars.window(end=date(2026, 12, 11))
+            assert old.close[-1] == pytest.approx(known / factor), clock()
+
+
 async def test_a_calendar_of_recent_splits_is_no_split_history(
     clock: FakeClock, build: Callable[..., MarketDataService]
 ) -> None:

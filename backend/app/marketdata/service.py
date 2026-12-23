@@ -297,6 +297,11 @@ def adjust_for_splits(bars: BarData, splits: Iterable[ActionData]) -> BarData:
     )
 
 
+def before_splits(bars: BarData, splits: Iterable[ActionData]) -> BarData:
+    """The reverse of :func:`adjust_for_splits`: prices before each ex-date per share of that time."""
+    return adjust_for_splits(bars, [replace(split, value=1.0 / split.value) for split in splits])
+
+
 def restate_dividends(actions: Iterable[ActionData], splits: Sequence[ActionData], today: date) -> list[ActionData]:
     """Puts dividends paid per share of their day on the split-adjusted basis: each amount is divided by the
     ratios of the later splits that are effective ``today``. Generated dividends are on that basis already."""
@@ -591,6 +596,8 @@ class MarketDataService:
         #: Instruments whose chart somebody is looking at.
         self._charted: _Expiring[int, bool] = _Expiring(self._now, 2_000)
         self._prev_close: dict[str, tuple[date, float | None]] = {}
+        #: By instrument, the splits its stored bars do not carry yet, for a day and a refresh of the series.
+        self._uncarried: dict[int, tuple[date, datetime, list[ActionData]]] = {}
 
         self._quotes: dict[str, QuoteData] = {}
         self._quote_flights: dict[str, asyncio.Future[None]] = {}
@@ -1800,6 +1807,43 @@ class MarketDataService:
             instrument.id, instrument.symbol, end=self._local_today(instrument), kinds=("split",), synthetic=False
         )
 
+    async def _uncarried_splits(self, instrument: InstrumentRef, series: SeriesCoverage) -> list[ActionData]:
+        """The effective splits that the stored bars do not carry. A series is stored on the basis of the day of its
+        download, and nobody downloads it again on an ex-date for that reason alone."""
+        today = self._local_today(instrument)
+        if series.refreshed_at is None or series.source == SYNTHETIC:
+            return []
+        carried = series.refreshed_at.astimezone(self.calendar_for(instrument).tz).date()
+        if carried >= today:
+            return []
+        known = self._uncarried.get(instrument.id)
+        if known is None or known[:2] != (today, series.refreshed_at):
+            splits = [split for split in await self._effective_splits(instrument) if split.ex_date > carried]
+            known = self._uncarried[instrument.id] = (today, series.refreshed_at, splits)
+        return known[2]
+
+    async def _read_series(
+        self,
+        instrument: InstrumentRef,
+        series: SeriesCoverage,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        limit: int | None = None,
+    ) -> BarData:
+        """The stored bars on the basis of today: they carry exactly the splits that are effective."""
+        while True:
+            splits = await self._uncarried_splits(instrument, series)
+            bars = await self._store.read_bars(
+                instrument.id, instrument.symbol, start=start, end=end, limit=limit, source=series.source
+            )
+            if not splits:
+                return bars
+            present = await self._store.get_series(instrument.id)
+            if present is None or present.refreshed_at == series.refreshed_at:
+                return adjust_for_splits(bars, splits)
+            series = present  # downloaded again meanwhile: the bars may carry the splits already
+
     async def _store_series(
         self,
         instrument: InstrumentRef,
@@ -1868,6 +1912,16 @@ class MarketDataService:
             return
         stored = await self._store.read_bars(instrument.id, instrument.symbol, start=overlap_start, end=end)
         check = compare_overlap(stored, fresh)
+        reported: list[ActionData] = []
+        if check.verdict == VERDICT_SPLIT:
+            reported = await self._reported_splits(instrument, check.ratio, overlap_start, last)
+        # Some sources rewrite their history days before the ex-date. It is stored as it is until then.
+        ahead = [split for split in reported if split.ex_date > self._local_today(instrument)]
+        if ahead and len(ahead) == len(reported):
+            fresh = before_splits(fresh, ahead)
+            check = compare_overlap(stored, fresh)
+            for split in ahead:
+                await self._announce_split(split)
         new = fresh.window(start=end + _DAY)
         if check.verdict == VERDICT_CONSISTENT:
             if new.is_empty:
@@ -1876,8 +1930,11 @@ class MarketDataService:
                 retry = _BAR_RETRY_TTL if gap <= 3 else _BAR_RETRY_SLOW_TTL
                 self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, retry)
                 return
+            # Others rewrite it late: the bars before the ex-date stay on the basis they were stored on.
+            late = bool(await self._uncarried_splits(instrument, series))
             await self._store.upsert_bars(instrument.id, new)
-            updated = await self._store.set_series(instrument.id, coverage_end=new.last_date, refreshed_at=self._now())
+            refreshed_at = series.refreshed_at if late else self._now()
+            updated = await self._store.set_series(instrument.id, coverage_end=new.last_date, refreshed_at=refreshed_at)
             self._series_changed(instrument, updated)
             if new.last_date is not None and new.last_date < last:
                 self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
@@ -1888,9 +1945,8 @@ class MarketDataService:
         if full.provider is None or full.value is None:
             self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
             return
-        splits: list[ActionData] = []
+        splits = reported
         if check.verdict == VERDICT_SPLIT:
-            splits = await self._reported_splits(instrument, check.ratio, overlap_start, last)
             if not splits:
                 ex_date = check.ex_date or new.first_date or calendar.next_session(end)
                 splits = [ActionData(instrument.symbol, ex_date, "split", check.ratio, provider.name)]
@@ -1901,7 +1957,7 @@ class MarketDataService:
                 provider.name,
                 check.verdict,
             )
-        await self._store_series(instrument, provider, full.value, start, last, splits=splits)
+        await self._store_series(instrument, provider, before_splits(full.value, ahead), start, last, splits=splits)
         for split in splits:
             await self._announce_split(split)
 
@@ -1956,7 +2012,8 @@ class MarketDataService:
             self._bar_retry.put((instrument.id, _STEP_EXTEND), True, retry)
             return
         if not answer.value.is_empty:
-            await self._store.upsert_bars(instrument.id, answer.value)
+            older = before_splits(answer.value, await self._uncarried_splits(instrument, series))
+            await self._store.upsert_bars(instrument.id, older)
         updated = await self._store.set_series(instrument.id, coverage_start=want_start)
         self._series_changed(instrument, updated)
 
@@ -2011,9 +2068,7 @@ class MarketDataService:
             return BarData(symbol=instrument.symbol)
         # The session in progress is never served as a bar.
         upper = last if end is None else min(end, last)
-        return await self._store.read_bars(
-            instrument.id, instrument.symbol, start=start, end=upper, limit=limit, source=series.source
-        )
+        return await self._read_series(instrument, series, start=start, end=upper, limit=limit)
 
     async def chart_bars(self, symbol: str, *, end: date | None = None, limit: int | None = None) -> ChartBars:
         instrument = await self.resolve(symbol)
@@ -2370,7 +2425,7 @@ class MarketDataService:
         series = await self._series_of(instrument)
         if series is not None and (series.source == SYNTHETIC) == (quote.source == SYNTHETIC):
             previous = self.calendar_for(instrument).previous_session(day)
-            bars = await self._store.read_bars(instrument.id, instrument.symbol, start=previous, end=previous)
+            bars = await self._read_series(instrument, series, start=previous, end=previous)
             return None if bars.is_empty else float(bars.close[-1])
         return None
 
@@ -2646,6 +2701,7 @@ class MarketDataService:
         new_splits = without_known_splits(splits, stored)
         new_splits += without_known_splits(announced, [*stored, *splits])
         await self._store.upsert_actions(instrument.id, [*new_splits, *dividends])
+        self._uncarried.pop(instrument.id, None)
         if marks:
             current = self._instruments.get(instrument.symbol, instrument)
             updated = await self._store.update_instrument(instrument.id, {"meta": {**current.meta, **marks}})

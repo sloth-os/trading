@@ -218,6 +218,10 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   stored series, and the same split reported later under its true date is not recorded a second time.
   History that a source rewrites for a split of the running session, or up to seven days ahead of an announced one,
   is recorded under the reported ex-date.
+* **The basis changes at midnight of the ex-date**, New York time, whenever the bars were downloaded: `bars()` serves prices that carry
+  exactly the splits with an ex-date up to today, like the dividends of `actions()`. A stored series is on the basis of the day of its last
+  refresh; splits that became effective since then are applied when it is read, until the next refresh rewrites it. A history that
+  a source rewrites days ahead is put back on the present basis before it is stored, and one that it rewrites late is adjusted here.
 * **Raw basis.** As-traded bars are divided by the ratios of all later effective splits before they are stored. They
   are refused while no source has delivered the split history, or when it was read before the close of their last
   session: the first bar after an unnoticed split would look like a crash. Dividend-adjusted series are never used
