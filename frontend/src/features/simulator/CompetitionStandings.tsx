@@ -25,7 +25,7 @@ const missingTrades = (missing: number): string => `${missing} more ${missing ==
 function describe(standings: CompetitionStandings, competition: Competition): string {
   const by = standings.ranked_by === 'excess_return' ? 'the difference to the benchmark' : 'the return on the starting cash'
   const waiting = competition.rules.rank_by !== standings.ranked_by ? ' until the benchmark has a price for every member' : ''
-  return `Ranked by ${by}${waiting}. The benchmark is ${standings.benchmark}, measured since each member joined. Positions and orders of others are never shown.`
+  return `Ranked by ${by}${waiting}. The benchmark is ${standings.benchmark}, measured from the start or, for those who joined later, from then on. Positions and orders of others are never shown.`
 }
 
 export function CompetitionStandingsView({ competition, query }: { competition: Competition; query: ReturnType<typeof useCompetitionStandings> }) {
