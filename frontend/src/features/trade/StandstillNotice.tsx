@@ -9,10 +9,12 @@ export interface StandstillNoticeProps {
   standstill: Standstill | null | undefined
   /** Set for the accounts of a competition: they can be left, but neither reset nor closed. */
   competitionId?: Account['competition_id']
+  /** The time of its figures is a simulated one in a replay. */
+  worldKind?: Account['world_kind']
   className?: string
 }
 
-export function StandstillNotice({ standstill, competitionId = null, className }: StandstillNoticeProps) {
+export function StandstillNotice({ standstill, competitionId = null, worldKind, className }: StandstillNoticeProps) {
   if (!standstill) return null
   return (
     <Callout tone="warning" title="This account stands still" className={className}>
@@ -20,7 +22,7 @@ export function StandstillNotice({ standstill, competitionId = null, className }
       <p className="mt-1">
         {standstill.as_of_ts ? (
           <>
-            Its figures are those of <Time value={standstill.as_of_ts} />.{' '}
+            Its figures are those of <Time value={standstill.as_of_ts} world={worldKind === 'replay'} />.{' '}
           </>
         ) : null}
         No order is filled, and bots and agents rest.{' '}

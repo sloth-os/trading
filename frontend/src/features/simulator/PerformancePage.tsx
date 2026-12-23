@@ -185,7 +185,7 @@ export function PerformancePage() {
   }
   return (
     <div className="flex flex-col gap-4">
-      <StandstillNotice standstill={detail?.standstill} competitionId={detail?.competition_id} />
+      <StandstillNotice standstill={detail?.standstill} competitionId={detail?.competition_id} worldKind={detail?.world_kind} />
       <PerformanceReport accountId={accountId} name={account?.name} worldName={world?.name} worldTime={isReplay} />
     </div>
   )

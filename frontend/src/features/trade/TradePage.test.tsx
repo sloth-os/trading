@@ -41,12 +41,12 @@ it('starts at the newest orders after another account was selected', async () =>
   expect(other.map((call) => call.query.get('cursor'))).toEqual([null])
 })
 
-it('takes no order for an account that stands still, and says why and since when', async () => {
+it.each(['live', 'replay'] as const)('takes no order for an account that stands still, and says why and since when: %s', async (worldKind) => {
   const message = 'This account trades at real prices, but the server runs on generated prices now.'
   let still = true
   mockApi((call) => {
     if (call.path.endsWith('/positions')) return { body: [] }
-    if (call.path === '/accounts/12') return { body: makeAccount({ standstill: still ? { kind: 'real', current: 'generated', as_of_ts: '2026-03-02T21:00:00Z', message } : null }) }
+    if (call.path === '/accounts/12') return { body: makeAccount({ world_kind: worldKind, standstill: still ? { kind: 'real', current: 'generated', as_of_ts: '2026-03-02T21:00:00Z', message } : null }) }
     return undefined
   })
   const queryClient = createTestQueryClient()
@@ -57,7 +57,8 @@ it('takes no order for an account that stands still, and says why and since when
   )
   renderRoutes([{ path: '/trade', element: page }], { path: '/trade', queryClient })
   expect(await screen.findByText(message)).toBeInTheDocument()
-  expect(screen.getByText(/Its figures are those of/)).toBeInTheDocument()
+  // The time of a replay is a simulated one, and marked as such.
+  expect(within(screen.getByText(/Its figures are those of/)).queryAllByText('sim')).toHaveLength(worldKind === 'replay' ? 1 : 0)
   expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute('href', '/simulator/accounts')
   expect(screen.queryByRole('form', { name: 'Order ticket' })).not.toBeInTheDocument()
 

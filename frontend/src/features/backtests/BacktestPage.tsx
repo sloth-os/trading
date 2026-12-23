@@ -75,9 +75,13 @@ function Result({ backtest }: { backtest: BacktestDetail }) {
   )
 }
 
+/** Keyed by backtest: what was chosen, or is under way, for one does not belong to the next. */
 export function BacktestPage() {
-  const params = useParams()
-  const id = Number(params.backtestId)
+  const { backtestId } = useParams()
+  return <BacktestView key={backtestId} id={Number(backtestId)} />
+}
+
+function BacktestView({ id }: { id: number }) {
   const valid = Number.isInteger(id) && id > 0
   const backtest = useBacktest(valid ? id : null)
   const navigate = useNavigate()

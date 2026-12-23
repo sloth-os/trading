@@ -208,7 +208,7 @@ function AgentView({ id }: { id: number }) {
         }
       />
       <RefreshFailed queries={[agent, accounts]} />
-      <StandstillNotice standstill={account?.standstill} competitionId={account?.competition_id} />
+      <StandstillNotice standstill={account?.standstill} competitionId={account?.competition_id} worldKind={account?.world_kind} />
       {data.error ? (
         <Callout tone={data.status === 'error' ? 'danger' : 'warning'} title={data.status === 'error' ? 'The agent paused itself' : 'Last problem'}>
           {data.error}

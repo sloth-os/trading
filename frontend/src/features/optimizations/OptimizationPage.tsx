@@ -200,9 +200,13 @@ function Result({ optimization, onApply }: { optimization: OptimizationDetail; o
   )
 }
 
+/** Keyed by optimization: what was chosen, or is under way, for one does not belong to the next. */
 export function OptimizationPage() {
-  const params = useParams()
-  const id = Number(params.optimizationId)
+  const { optimizationId } = useParams()
+  return <OptimizationView key={optimizationId} id={Number(optimizationId)} />
+}
+
+function OptimizationView({ id }: { id: number }) {
   const valid = Number.isInteger(id) && id > 0
   const optimization = useOptimization(valid ? id : null)
   const navigate = useNavigate()

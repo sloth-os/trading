@@ -20,13 +20,17 @@ function count(value: unknown): string {
   return typeof value === 'number' ? value.toLocaleString('en-US') : '0'
 }
 
+/** Keyed by analysis: what is under way for one does not belong to the next. */
 export function AnalysisPage() {
-  const params = useParams()
+  const { analysisId } = useParams()
+  return <AnalysisView key={analysisId} id={Number(analysisId)} />
+}
+
+function AnalysisView({ id }: { id: number }) {
   const navigate = useNavigate()
   const toast = useToast()
   const confirm = useConfirm()
-  const parsed = Number(params.analysisId)
-  const analysisId = Number.isInteger(parsed) && parsed > 0 ? parsed : null
+  const analysisId = Number.isInteger(id) && id > 0 ? id : null
   const analysis = useAnalysis(analysisId)
   const data = analysis.data
   const running = isRunning(data)

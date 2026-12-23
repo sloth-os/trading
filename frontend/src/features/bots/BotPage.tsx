@@ -304,7 +304,7 @@ function BotView({ id }: { id: number }) {
       />
       <div className="flex flex-col gap-4">
         <RefreshFailed queries={[bot, runs]} />
-        <StandstillNotice standstill={account?.standstill} competitionId={account?.competition_id} />
+        <StandstillNotice standstill={account?.standstill} competitionId={account?.competition_id} worldKind={account?.world_kind} />
         {data.error ? (
           <Callout tone={data.status === 'error' ? 'danger' : 'warning'} title={data.status === 'error' ? 'The bot stopped itself' : `Last run failed (${data.consecutive_failures} in a row)`}>
             {data.error}

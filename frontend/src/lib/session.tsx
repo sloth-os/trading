@@ -236,9 +236,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       changePassword: async (currentPassword, newPassword, { keepTokens = false } = {}) => {
         const body = { current_password: currentPassword, new_password: newPassword, revoke_tokens: !keepTokens }
+        const owner = queryClient.getQueryData<Me | null>(ME_KEY)?.user.id
         const result = await unwrap(api.POST('/api/v1/auth/password', { body }))
         const current = queryClient.getQueryData<Me | null>(ME_KEY)
-        if (current?.user.must_change_password) putMe({ ...current, user: { ...current.user, must_change_password: false } })
+        if (current?.user.must_change_password && current.user.id === owner) putMe({ ...current, user: { ...current.user, must_change_password: false } })
         return result
       },
       deleteAccount: async (password) => {

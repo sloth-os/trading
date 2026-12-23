@@ -24,7 +24,7 @@ export function AccountSummary({ accountId, dayChange, narrow = false, className
   if (detail.error && !account) return <ErrorState error={detail.error} title="Could not load the account" onRetry={() => void detail.refetch()} compact className={className} />
   return (
     <div className={className}>
-      <StandstillNotice standstill={closed ? null : account?.standstill} competitionId={account?.competition_id} className="mb-3" />
+      <StandstillNotice standstill={closed ? null : account?.standstill} competitionId={account?.competition_id} worldKind={account?.world_kind} className="mb-3" />
       <div className={cn('grid grid-cols-2 gap-3', narrow ? '2xl:grid-cols-4' : 'lg:grid-cols-4')}>
         <StatTile
           label="Equity"

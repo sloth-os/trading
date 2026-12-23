@@ -166,6 +166,27 @@ describe('session', () => {
     expect(screen.getByText('user: nobody')).toBeInTheDocument()
   })
 
+  it('leaves the temporary password of the next user alone when a change is answered after another sign-in', async () => {
+    const temporary = (me: typeof alice) => ({ ...me, user: { ...me.user, must_change_password: true } })
+    let current = temporary(alice)
+    let answer: (reply: MockReply) => void = () => {}
+    const { user } = setup((call) => {
+      if (call.path === '/auth/me') return { body: current }
+      if (call.path === '/auth/password') return new Promise<MockReply>((resolve) => { answer = resolve })
+      return undefined
+    })
+    await screen.findByText('password: temporary')
+    await user.click(screen.getByRole('button', { name: 'Change password' }))
+    current = temporary(bob)
+    act(() => void window.dispatchEvent(new Event('focus')))
+    await screen.findByText('user: bob')
+    await act(async () => {
+      answer({ body: { revoked_sessions: 0, revoked_tokens: 0 } })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(screen.getByText('password: temporary')).toBeInTheDocument()
+  })
+
   it('opens the event stream only after a temporary password was replaced', async () => {
     SilentSource.latest = null
     const { user } = setup((call) => {
