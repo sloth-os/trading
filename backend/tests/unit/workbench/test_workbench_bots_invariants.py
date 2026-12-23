@@ -120,8 +120,8 @@ class Scenario:
     split: Split | None = None
     dividend: tuple[str, int, int] | None = None  # symbol, day of the ex-date, percent of the price
     events: tuple[Event, ...] = ()
-    #: At a stop of the clock the waiting bots look before the live cycle does.
-    bots_first: bool = False
+    #: Who comes first at a stop of the clock: the live cycle, the bots that wait, or the users.
+    order: tuple[str, ...] = ("cycle", "bots", "users")
 
 
 def in_new_york(day: date) -> bool:
@@ -707,14 +707,17 @@ class Lab:
         self.h.clock.set(moment)
         self.deliver()
         loop.ahead += seconds
-        if not self.scenario.bots_first:
-            await self.tick()
-        self.attempts.set()
-        await self.settle()
-        for event in events:
-            await self.apply(event)
-            await self.settle()
-        if events or self.scenario.bots_first:
+        for turn in self.scenario.order:
+            if turn == "cycle":
+                await self.tick()
+            elif turn == "bots":
+                self.attempts.set()
+                await self.settle()
+            else:
+                for event in events:
+                    await self.apply(event)
+                    await self.settle()
+        if events or self.scenario.order[0] != "cycle":
             await self.tick()
         self.attempts.clear()
         await self.check()
@@ -1062,40 +1065,25 @@ async def play(scenario: Scenario, db: Database, config: Settings) -> None:
 MINUTES = (15 * 60 + 30, 21 * 60 + 10, 23 * 60, 10, 3 * 60 + 5, MIDNIGHT_NY + 30, 7 * 60, PRE_MARKET + 20, 12 * 60)
 #: Those at which the bars carry a split of the day and the account does not, or has just taken it.
 NIGHT = (MIDNIGHT_NY + 30, 7 * 60, PRE_MARKET + 20)
-KINDS = tuple(
-    [
-        "restart",
-        "run",
-        "crash",
-        "trade",
-        "off",
-        "on",
-        "silence",
-        "answers",
-        "stop",
-        "pause",
-        "start",
-        "edit",
-        "reset",
-        "withdraw",
-        "disable",
-        "enable",
-        "close",
-    ]
+KINDS = (
+    *("restart", "crash", "off", "silence"),
+    *("run", "stop", "pause", "start", "edit"),
+    *("trade", "reset", "withdraw", "close", "disable"),
 )
-
-
-def series(horizon: int) -> st.SearchStrategy[Series]:
-    return st.builds(
-        Series,
-        moves=st.lists(st.integers(-4, 4), min_size=1, max_size=6).map(tuple),
-        delays=st.lists(
-            st.sampled_from((0, 0, 0, 10, 65, 200, 350, 420, 800, 1500, NEVER)), min_size=1, max_size=3
-        ).map(tuple),
-        last=st.sampled_from((None, None, None, None, None, None, -40, -9, -8, -3, 0, 1)),
-        quoted=st.booleans(),
-        hole=st.sampled_from((None, None, None, None, -3, 0, 1)),
-    )
+ORDERS = (("cycle", "bots", "users"), ("bots", "users", "cycle"), ("users", "cycle", "bots"))
+#: What ends some of them, and after how many minutes: before and after the end of a wait, the next day.
+ENDS = {"off": "on", "silence": "answers", "stop": "start", "pause": "start", "disable": "enable"}
+SPELLS = (30, 200, 400, 600, 900, 1500)
+#: Minutes by which a bar comes late: within the wait, after it, a day, never.
+DELAYS = (0, 0, 0, 9, 65, 200, 350, 420, 800, 1500, NEVER)
+MARKETS = st.builds(
+    Series,
+    moves=st.lists(st.integers(-4, 4), min_size=1, max_size=6).map(tuple),
+    delays=st.just((0,)) | st.lists(st.sampled_from(DELAYS), min_size=1, max_size=3).map(tuple),
+    last=st.sampled_from((None, None, None, None, None, None, -40, -20, -9, -8, -3, 0, 1)),
+    quoted=st.booleans(),
+    hole=st.sampled_from((None, None, None, None, -3, 0, 1)),
+)
 
 
 @st.composite
@@ -1107,7 +1095,7 @@ def scenarios(draw: st.DrawFn) -> Scenario:
     days = draw(st.integers(1, 3))
     split = None
     stocks = [symbol for symbol in symbols if symbol in STOCKS]
-    markets = {symbol: draw(series(days)) for symbol in dict.fromkeys([*symbols, *([reference] if reference else [])])}
+    markets = {symbol: draw(MARKETS) for symbol in dict.fromkeys([*symbols, *([reference] if reference else [])])}
     if stocks and draw(st.booleans()):
         split = draw(
             st.builds(
@@ -1132,12 +1120,20 @@ def scenarios(draw: st.DrawFn) -> Scenario:
         value=st.sampled_from((0, 1, 2, 10, 30, -50, -100)),
         symbol=st.sampled_from(symbols),
     )
-    events = draw(st.lists(event, max_size=5))
-    held = draw(st.dictionaries(st.sampled_from(symbols), st.sampled_from((10, 24, 30, 49)), max_size=2))
+    events = draw(st.lists(event, max_size=4))
+    for item in list(events):
+        if item.kind in ENDS and draw(st.booleans()):
+            later, minute = divmod(item.minute + draw(st.sampled_from(SPELLS)), 24 * 60)
+            events.append(replace(item, day=item.day + later, minute=minute, kind=ENDS[item.kind]))
+    amounts = st.dictionaries(st.sampled_from(symbols), st.sampled_from((10, 24, 30, 70)), max_size=2)
+    held = draw(amounts.filter(lambda held: sum(held.values()) <= 100))
     if split is not None and draw(st.booleans()):
-        held = {split.symbol: 30} | held
+        held = {split.symbol: 30}
         kinds = st.sampled_from(("run", "run", "restart"))
         events.append(Event(split.day, draw(st.sampled_from(NIGHT)), draw(kinds), 30, split.symbol))
+    if draw(st.integers(0, 4)) == 0:  # off at a close, and for longer than a bot waits
+        day, minute = draw(st.integers(0, days - 1)), draw(st.sampled_from((15 * 60 + 30, 21 * 60 + 10)))
+        events += [Event(day, minute, "off"), Event(day + 1, draw(st.sampled_from((7 * 60, 12 * 60))), "on")]
     return Scenario(
         rule=rule,
         symbols=symbols,
@@ -1149,7 +1145,7 @@ def scenarios(draw: st.DrawFn) -> Scenario:
         split=split,
         dividend=dividend,
         events=tuple(sorted(events, key=lambda e: (e.day, e.minute))),
-        bots_first=draw(st.booleans()),
+        order=draw(st.sampled_from(ORDERS)),
     )
 
 
@@ -1256,6 +1252,12 @@ def backtested(scenario: Scenario) -> None:
     assert not problems, "\n".join(problems)
 
 
+#: Nothing to buy on the first two days.
+LATER = Scenario(
+    rule="dual_momentum",
+    series={"AAA": Series(moves=(-3, 1, 4, -2)), "BBB": Series(last=-9)},
+)
+
 EXAMPLES = int(os.environ.get("BOT_INVARIANT_EXAMPLES", "60"))
 SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
 
@@ -1309,11 +1311,68 @@ SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
         events=(Event(0, 21 * 60 + 10, "off"), Event(1, 12 * 60, "on")),
     )
 )
-# Money that leaves is no loss, and the account after a reset is another one.
-@example(scenario=Scenario(days=1, symbols=("AAA",), events=(Event(1, 12 * 60, "reset"),)))
-@example(scenario=Scenario(days=1, symbols=("AAA",), held={"AAA": 30}, events=(Event(1, 12 * 60, "withdraw"),)))
-# Shares of before a split, on the evening of the last day before it and on its ex-date.
-@example(scenario=Scenario(held={"AAA": 10}, split=Split(day=1, known=-4000)))
+# Money that leaves is no loss, and the account after a reset is another one: neither stops a rule that buys later.
+@example(scenario=replace(LATER, events=(Event(2, 12 * 60, "withdraw"),)))
+@example(scenario=replace(LATER, events=(Event(2, 12 * 60, "reset"),)))
+# Shares of before a split and bars of after it, in the night of its ex-date.
+@example(
+    scenario=Scenario(
+        days=1,
+        held={"AAA": 30},
+        split=Split(day=1, known=-4000),
+        events=(Event(1, MIDNIGHT_NY + 30, "run"),),
+    )
+)
+# A symbol whose bars ended a week ago, or are not there at all, while there is a price; and while nobody answers.
+@example(scenario=Scenario(days=1, series={"BBB": Series(last=-9, quoted=True)}))
+@example(scenario=Scenario(days=1, series={"BBB": Series(last=-40, quoted=True)}))
+@example(
+    scenario=Scenario(
+        days=1,
+        series={"BBB": Series(last=-9)},
+        events=(Event(0, 21 * 60 + 10, "silence"), Event(0, 23 * 60, "run")),
+    )
+)
+# A holding that stopped trading so long ago that no rule reads its bars: the others share the rest.
+@example(scenario=Scenario(days=1, series={"BBB": Series(last=-20)}, held={"BBB": 70}))
+# A run by hand before the bar has arrived leaves the bar to the scheduled one.
+@example(
+    scenario=Scenario(days=1, series={"AAA": Series(delays=(200, 0))}, events=(Event(0, 21 * 60 + 10, "run"),)),
+)
+# Killed after the first of two orders: the second is what it would have been.
+@example(scenario=Scenario(days=1, events=(Event(0, 15 * 60 + 30, "crash", 1),)))
+# A bar that a run by hand has decided on while the scheduled run waited for its next look.
+@example(
+    scenario=Scenario(
+        days=1,
+        symbols=("AAA",),
+        series={"AAA": Series(delays=(9, 0))},
+        events=(Event(0, 21 * 60 + 10, "run"),),
+        order=("users", "cycle", "bots"),
+    )
+)
+# A split that was reported just before a restart, and a run by hand before the next close.
+@example(
+    scenario=Scenario(
+        days=1,
+        held={"AAA": 30},
+        split=Split(day=1, known=29),
+        events=(Event(1, MIDNIGHT_NY + 30, "restart"), Event(1, 12 * 60, "run")),
+        order=("bots", "users", "cycle"),
+    )
+)
+# From stocks to stocks and coins on a Sunday: the bar of Saturday was complete before.
+@example(
+    scenario=Scenario(
+        symbols=("BTC-USD", "AAA", "BBB"),
+        start=3,
+        events=(
+            Event(0, 15 * 60 + 30, "edit"),
+            Event(2, 12 * 60, "edit", 1),
+            Event(2, 15 * 60 + 30, "restart"),
+        ),
+    )
+)
 # A coin without the bar of a Sunday is a coin, also on Thanksgiving.
 @example(
     scenario=Scenario(
