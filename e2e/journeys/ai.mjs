@@ -261,7 +261,10 @@ export async function run(h) {
     await user.checkLayout('an analysis with its outcomes')
     await user.goto('/ai/analyst')
     await page.getByRole('link', { name: 'Scorecard', exact: true }).click()
+    // The figures of the choice before make way while the next ones load, and both look alike: only the answer tells them apart.
+    const answered = page.waitForResponse((response) => response.url().includes('/ai/analyses/scorecard') && response.url().includes(past.id))
     await page.getByRole('combobox', { name: 'World' }).selectOption({ label: 'Scorecard world' })
+    await answered
     await page.getByText('Too few cases for a verdict').waitFor()
     const ratings = page.getByRole('table', { name: 'Returns by rating' })
     const numbers = await ratings.locator('tbody tr').evaluateAll((rows) => rows.map((row) => Number(row.cells[1].innerText)))
