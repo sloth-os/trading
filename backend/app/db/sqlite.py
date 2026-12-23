@@ -4,7 +4,8 @@
 execute, to fetch and to close, four changes of thread that cost more processor time than the small queries of this
 application themselves. :func:`connect` returns a connection whose cursors do all four at once.
 
-``BEGIN`` (deferred) does nothing in SQLite until the first statement, so it travels with that one.
+``BEGIN`` and ``BEGIN IMMEDIATE`` travel with the first statement of the transaction. Nothing happens in between: the
+first does nothing in SQLite until then, and the write lock that the second takes protects what is read after it.
 """
 
 from __future__ import annotations
@@ -12,11 +13,13 @@ from __future__ import annotations
 import sqlite3
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any
+from typing import Any, Final
 
 import aiosqlite
 
 __all__ = ["connect"]
+
+_BEGINNINGS: Final = ("BEGIN", "BEGIN IMMEDIATE")
 
 
 class _Result:
@@ -44,8 +47,8 @@ class _Cursor:
         return self
 
     async def execute(self, sql: str, parameters: Sequence[Any] = ()) -> _Cursor:
-        if sql == "BEGIN":
-            self._connection.begin_with_next()
+        if sql in _BEGINNINGS:
+            self._connection.begin_with_next(sql)
             return self
         self._result = await self._connection.run(lambda cursor: cursor.execute(sql, parameters))
         return self
@@ -84,24 +87,24 @@ class _Cursor:
 
 
 class _Connection(aiosqlite.Connection):
-    #: A ``BEGIN`` that has not been sent yet.
-    _begin_due = False
+    #: The beginning of a transaction that has not been sent yet.
+    _begin_due: str | None = None
 
     def cursor(self) -> _Cursor:  # type: ignore[override]  # a cursor that needs no call to open
         return _Cursor(self)
 
-    def begin_with_next(self) -> None:
-        self._begin_due = True
+    def begin_with_next(self, sql: str) -> None:
+        self._begin_due = sql
 
     async def run(self, statement: Callable[[sqlite3.Cursor], object]) -> _Result:
         """Run ``statement`` on a cursor of its own on the worker thread and bring back the outcome."""
-        begin, self._begin_due = self._begin_due, False
+        begin, self._begin_due = self._begin_due, None
 
         def work() -> _Result:
             cursor = self._conn.cursor()
             try:
-                if begin:
-                    cursor.execute("BEGIN")
+                if begin is not None:
+                    cursor.execute(begin)
                 statement(cursor)
                 return _Result(cursor)
             finally:
@@ -110,8 +113,13 @@ class _Connection(aiosqlite.Connection):
         result: _Result = await self._execute(work)  # type: ignore[no-untyped-call]
         return result
 
+    async def commit(self) -> None:
+        self._begin_due = None
+        if self.in_transaction:
+            await super().commit()
+
     async def rollback(self) -> None:
-        self._begin_due = False
+        self._begin_due = None
         if self.in_transaction:  # the pool asks once more after the session did
             await super().rollback()
 

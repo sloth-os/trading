@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -116,4 +117,27 @@ async def test_a_statement_needs_one_trip_to_the_thread(shelf: Database, monkeyp
     assert len(trips) == 4  # three statements and the end of the transaction
     async with shelf.read_session():
         pass
+    async with shelf.write_session():  # nothing to begin, nothing to commit
+        pass
     assert len(trips) == 4
+    async with shelf.write_session() as session:
+        await session.execute(text("UPDATE books SET pages = 0"))
+        await session.execute(text("DELETE FROM books WHERE id = 1"))
+    assert len(trips) == 7  # two statements and the commit
+
+
+async def test_a_transaction_that_may_write_holds_the_lock_from_its_first_statement_on(
+    shelf: Database, tmp_path: Path
+) -> None:
+    other = sqlite3.connect(tmp_path / "shelf.db", timeout=0, isolation_level=None)
+    try:
+        async with shelf.write_session() as session:
+            assert await session.scalar(text("SELECT count(*) FROM books")) == 200  # only read so far
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("BEGIN IMMEDIATE")
+            await session.execute(text("DELETE FROM books WHERE id = 1"))
+        other.execute("BEGIN IMMEDIATE")  # free again, and the change is there
+        assert other.execute("SELECT count(*) FROM books").fetchone() == (199,)
+        other.execute("ROLLBACK")
+    finally:
+        other.close()
