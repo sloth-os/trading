@@ -29,8 +29,8 @@ describe('CandidatesTable', () => {
     const onApply = vi.fn()
     renderWithProviders(<CandidatesTable rows={[best, second, thin]} objective="calmar" inSample={['2019-01-01', '2022-06-30']} outOfSample={['2022-07-01', '2023-12-31']} benchmark={{ in_sample: 0.3, out_of_sample: 0.11 }} onApply={onApply} />)
     const table = screen.getByRole('table', { name: 'In-sample and out-of-sample results of the top candidates' })
-    expect(within(table).getByRole('columnheader', { name: /In sample 2019-01-01 to 2022-06-30/ })).toBeInTheDocument()
-    expect(within(table).getByRole('columnheader', { name: /Out of sample 2022-07-01 to 2023-12-31/ })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: /In sample Jan 1, 2019 to Jun 30, 2022/ })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: /Out of sample Jul 1, 2022 to Dec 31, 2023/ })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'Calmar ratio (in sample)' })).toBeInTheDocument()
 
     const rows = within(table).getAllByRole('row').slice(2)

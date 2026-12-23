@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react'
 
 import { BarList, HeatmapGrid, PriceChart, TimeSeriesChart, type Candle } from '@/charts'
-import { fewTradesReason, formatMoney, formatNumber, formatPercent, formatQty } from '@/lib/format'
+import { fewTradesReason, formatDate, formatMoney, formatNumber, formatPercent, formatQty } from '@/lib/format'
 import { Badge, Callout, Card, Change, DataTable, EmptyState, KeyValueList, NotGiven, Select, StatTile, Tooltip, type Column, type SortState } from '@/ui'
 
 import { useSymbolBars } from './api'
@@ -165,14 +165,14 @@ export function TradesTable({ trades, currency = 'USD', loading, error, onRetry,
         ),
     },
     { id: 'side', header: 'Side', cell: (row) => (row.side === 'short' ? 'Short' : 'Long'), hideBelow: 'md' },
-    { id: 'entry', header: 'Entry', nowrap: true, sortValue: (row) => row.entry_t, cell: (row) => <span className="tnum">{dayOf(row.entry_t)}</span> },
+    { id: 'entry', header: 'Entry', nowrap: true, sortValue: (row) => row.entry_t, cell: (row) => <span className="tnum">{formatDate(dayOf(row.entry_t))}</span> },
     { id: 'entry_price', header: 'Entry price', align: 'right', hideBelow: 'md', cell: (row) => formatMoney(row.entry_price, { currency }) },
     {
       id: 'exit',
       header: 'Exit',
       nowrap: true,
       sortValue: (row) => row.exit_t ?? Number.MAX_SAFE_INTEGER,
-      cell: (row) => (row.open || row.exit_t === null ? <Badge tone="info">Open</Badge> : <span className="tnum">{dayOf(row.exit_t)}</span>),
+      cell: (row) => (row.open || row.exit_t === null ? <Badge tone="info">Open</Badge> : <span className="tnum">{formatDate(dayOf(row.exit_t))}</span>),
     },
     { id: 'exit_price', header: 'Exit price', align: 'right', hideBelow: 'md', cell: (row) => (row.exit_price === null ? '—' : formatMoney(row.exit_price, { currency })) },
     { id: 'qty', header: 'Quantity', align: 'right', hideBelow: 'lg', cell: (row) => formatQty(row.qty, { maxDecimals: 4 }) },

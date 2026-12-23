@@ -101,7 +101,7 @@ describe('backtest result sections', () => {
     expect(await screen.findByRole('figure', { name: /AAPL with trades/ })).toBeInTheDocument()
     const table = screen.getByRole('table', { name: 'Trades' })
     const apple = within(table).getByRole('button', { name: 'Show AAPL on the price chart' }).closest('tr') as HTMLElement
-    expect(apple).toHaveTextContent('2024-01-02')
+    expect(apple).toHaveTextContent('Jan 2, 2024')
     expect(apple).toHaveTextContent('+$90.00')
     expect(apple).toHaveTextContent('\u25B2')
     const microsoft = within(table).getByRole('button', { name: 'Show MSFT on the price chart' }).closest('tr') as HTMLElement

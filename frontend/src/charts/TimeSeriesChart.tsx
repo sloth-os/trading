@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { formatNumber } from '@/lib/format/number'
 import { usePreferences } from '@/lib/preferences'
 
-import { wholeTimeLabels } from './axisLabels'
+import { axisSteps, wholeTimeLabels } from './axisLabels'
 import { ChartFrame, limitRows, type LegendItem } from './ChartFrame'
 import { categoricalColor, MAX_CATEGORICAL_SERIES } from './palette'
 import { useChartTheme, type ChartTheme } from './theme'
@@ -194,10 +194,12 @@ export function TimeSeriesChart({
     }
     setFailed(false)
     chartRef.current = chart
+    const priceFormat = axisSteps(formatValue, prepared.flatMap((item) => item.data.map((point) => point.value)))
     seriesApis.current = prepared.map((item, index) => {
       const color = colors[index] ?? theme.other
       if (item.style === 'area') {
         return chart.addSeries(BaselineSeries, {
+          priceFormat,
           baseValue: { type: 'price', price: baseline ?? 0 },
           topLineColor: color,
           bottomLineColor: color,
@@ -214,6 +216,7 @@ export function TimeSeriesChart({
         })
       }
       return chart.addSeries(LineSeries, {
+        priceFormat,
         color,
         lineWidth: item.weight === 'thin' ? 1 : item.weight === 'strong' ? 3 : 2,
         priceLineVisible: false,

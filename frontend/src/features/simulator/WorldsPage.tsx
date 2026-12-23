@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { useMeta } from '@/app/meta'
 import { useSelection } from '@/app/selection'
 import { errorMessage } from '@/lib/api'
+import { formatDate, formatPeriod } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, ConfirmDialog, DataTable, DateInput, Dialog, EmptyState, Field, Input, PlusIcon, SegmentedControl, Select, Time, useToast, type Column } from '@/ui'
 
@@ -95,7 +96,7 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
             </Field>
           </div>
         ) : (
-          <Field label="Scenario" required error={touched ? scenarioError : (scenarios.error ? errorMessage(scenarios.error) : undefined)} hint={chosen ? `${chosen.description} ${chosen.start} to ${chosen.end}.` : undefined}>
+          <Field label="Scenario" required error={touched ? scenarioError : (scenarios.error ? errorMessage(scenarios.error) : undefined)} hint={chosen ? `${chosen.description} ${formatPeriod(chosen.start, chosen.end)}.` : undefined}>
             <Select value={scenario} onValueChange={setScenario} placeholder={scenarios.isPending ? 'Loading scenarios…' : 'Choose a scenario'} options={(scenarios.data ?? []).map((item) => ({ value: item.key, label: item.name }))} />
           </Field>
         )}
@@ -204,7 +205,7 @@ export function WorldsPage() {
     { id: 'kind', header: 'Kind', cell: (row) => (row.kind === 'live' ? 'Live' : 'Replay') },
     { id: 'data', header: 'Data', hideBelow: 'md', cell: (row) => (row.data_mode === 'synthetic' ? 'Synthetic market' : 'Real history') },
     { id: 'now', header: 'World time', nowrap: true, times: true, cell: (row) => <Time value={row.now_ts} world={row.kind === 'replay'} /> },
-    { id: 'window', header: 'Window', hideBelow: 'lg', nowrap: true, cell: (row) => (row.kind === 'live' ? 'Follows the real clock' : `${row.start ?? '—'} to ${row.end ?? 'the present'}`) },
+    { id: 'window', header: 'Window', hideBelow: 'lg', nowrap: true, cell: (row) => (row.kind === 'live' ? 'Follows the real clock' : `${formatDate(row.start)} to ${row.end ? formatDate(row.end) : 'the present'}`) },
     { id: 'status', header: 'Status', cell: (row) => <Badge tone={row.status === 'running' ? 'info' : row.status === 'finished' ? 'success' : 'neutral'}>{row.kind === 'live' ? 'Live' : row.status === 'running' ? 'Playing' : row.status === 'finished' ? 'Finished' : 'Paused'}</Badge> },
     { id: 'accounts', header: 'Accounts', align: 'right', hideBelow: 'md', cell: (row) => accountCount(row.id) },
   ]

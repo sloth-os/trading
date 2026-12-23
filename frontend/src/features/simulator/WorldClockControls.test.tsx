@@ -112,7 +112,7 @@ describe('WorldClockControls', () => {
 
     worldServer(makeWorld({ status: 'finished', end: '2024-01-03' }))
     const finished = renderWithProviders(<WorldClockControls worldId={2} />)
-    expect(await screen.findByText(/This world reached its end/)).toBeInTheDocument()
+    expect(await screen.findByText(/This world reached its end \(Jan 3, 2024\)\./)).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
     // The end is no warning: the badge wears the check mark of something that is complete.
     expect(screen.getByText('Finished')).toHaveClass('text-success')

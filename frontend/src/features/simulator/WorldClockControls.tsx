@@ -6,7 +6,7 @@ import { useState } from 'react'
 
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { counted } from '@/lib/format'
+import { counted, formatDate } from '@/lib/format'
 import { Badge, Button, Callout, ClockIcon, DateInput, ErrorState, Field, NumberInput, PauseIcon, PlayIcon, RefreshFailed, Select, Skeleton, Time, type Tone } from '@/ui'
 
 import type { World } from '../trade/types'
@@ -152,7 +152,7 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
 
       {finished ? (
         <p className="mt-2 text-xs text-muted">
-          This world reached its end{world.end ? ` (${world.end})` : ''}. {world.competition_id === null ? 'Create a new world to keep practising.' : 'The competition is over.'}
+          This world reached its end{world.end ? ` (${formatDate(world.end)})` : ''}. {world.competition_id === null ? 'Create a new world to keep practising.' : 'The competition is over.'}
         </p>
       ) : null}
       {lastStep && !failure && lastStep.at_present ? <p className="mt-2 text-xs text-muted">The world caught up with the present: there is no later market data yet.</p> : null}

@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
-import { formatNumber } from '@/lib/format'
+import { formatDate, formatNumber } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Button, Card, Change, DataTable, EmptyState, NotGiven, PageHeader, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
@@ -15,8 +15,8 @@ import { isActive, type Backtest, type Metrics, type RunStatus } from './types'
 type Filter = 'all' | RunStatus
 
 export function periodOf(config: Record<string, unknown>): string {
-  const start = typeof config.start === 'string' ? config.start : '?'
-  const end = typeof config.end === 'string' ? config.end : 'latest'
+  const start = typeof config.start === 'string' ? formatDate(config.start) : '?'
+  const end = typeof config.end === 'string' ? formatDate(config.end) : 'latest'
   return `${start} to ${end}`
 }
 

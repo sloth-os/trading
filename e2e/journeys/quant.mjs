@@ -369,14 +369,14 @@ export async function run(h) {
     checkEqual(body.length, listed.length, 'trades on the first page')
     // Trades entered on one day may come in any order: compare per symbol and day.
     for (const row of body) {
-      const trade = listed.find((item) => item.symbol === row[column('Symbol')] && dayOf(item.entry_t) === row[column('Entry')])
+      const trade = listed.find((item) => item.symbol === row[column('Symbol')] && sessionText(dayOf(item.entry_t)) === row[column('Entry')])
       check(trade, `the page lists a trade the API does not have: ${row.join(' | ')}`)
       const what = `trade in ${trade.symbol} of ${dayOf(trade.entry_t)}`
       checkFigure(row[column('Entry price')], trade.entry_price, 2, `entry price of the ${what}`)
       checkFigure(row[column('Exit price')], trade.exit_price, 2, `exit price of the ${what}`)
       checkFigure(row[column('Profit / loss')], trade.pnl, 2, `result of the ${what}`)
       checkFigure(row[column('Return')], trade.return, 2, `return of the ${what}`)
-      checkEqual(row[column('Exit')], trade.open ? 'Open' : dayOf(trade.exit_t), `exit of the ${what}`)
+      checkEqual(row[column('Exit')], trade.open ? 'Open' : sessionText(dayOf(trade.exit_t)), `exit of the ${what}`)
     }
 
     const statistics = await cells(page.getByRole('table', { name: 'Statistics per symbol' }))
@@ -516,8 +516,8 @@ export async function run(h) {
     report.windows.forEach((item, index) => {
       const [, training, test, params, inObjective, outObjective, inReturn, outReturn, benchmark, trades] = rows[index]
       const what = `window ${index + 1}`
-      checkEqual(training, `${item.train_start} to ${item.train_end}`, `training part of ${what}`)
-      check(test.startsWith(`${item.test_start} to ${item.test_end}`), `test part of ${what}: "${test}"`)
+      checkEqual(training, `${sessionText(item.train_start)} to ${sessionText(item.train_end)}`, `training part of ${what}`)
+      check(test.startsWith(`${sessionText(item.test_start)} to ${sessionText(item.test_end)}`), `test part of ${what}: "${test}"`)
       check(params.startsWith(item.params ? label(item.params) : 'In cash'), `parameters of ${what}: "${params}"`)
       checkFigure(inObjective, item.in_sample_objective, 2, `training objective of ${what}`)
       checkFigure(outObjective, item.out_of_sample_objective, 2, `test objective of ${what}`)

@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 
-import { counted, formatPrice } from '@/lib/format'
+import { counted, formatDate, formatPrice } from '@/lib/format'
 import { Button, Callout, Card, Change, DataTable, EmptyState, PlusIcon, Spinner, Time, type Column } from '@/ui'
 
 import { AddToWatchlistDialog } from './AddToWatchlistDialog'
@@ -42,7 +42,7 @@ function rowColumns(result: ScreenResult): Column<ScreenRow>[] {
         cell: (row) => formatValue(row.values[index]),
       }),
     ),
-    { id: 'bar', header: 'Bar of', align: 'right', hideBelow: 'lg', nowrap: true, sortValue: (row) => row.bar_date, cell: (row) => <span className="text-muted">{row.bar_date}</span> },
+    { id: 'bar', header: 'Bar of', align: 'right', hideBelow: 'lg', nowrap: true, sortValue: (row) => row.bar_date, cell: (row) => <span className="text-muted">{formatDate(row.bar_date)}</span> },
   ]
 }
 

@@ -5,7 +5,7 @@
 import { Fragment } from 'react'
 
 import { cn } from '@/lib/cn'
-import { formatNumber, formatPercent, MISSING_RATIO_REASON } from '@/lib/format'
+import { formatNumber, formatPercent, formatPeriod, MISSING_RATIO_REASON } from '@/lib/format'
 import { Badge, Button, Change, EmptyState, NotGiven, Table, TBody, Td, Th, THead, Tr } from '@/ui'
 
 import { paramsLabel, weakerOutOfSample } from './search'
@@ -51,7 +51,7 @@ const ACTION_CELL = 'sticky right-0 shadow-[inset_1px_0_0_var(--color-line)]'
 /** A heading of two or three words above short figures: one word per line. */
 const NARROW = 'inline-block w-min whitespace-normal'
 
-const period = (range: readonly [string, string] | null | undefined) => (range ? `${range[0]} to ${range[1]}` : '')
+const period = (range: readonly [string, string] | null | undefined) => (range ? formatPeriod(range[0], range[1]) : '')
 
 export function CandidatesTable({ rows, objective, inSample, outOfSample, benchmark, onApply }: CandidatesTableProps) {
   if (rows.length === 0) return <EmptyState compact title="No candidate" description="No parameter set made enough trades to be ranked. Lower the minimum number of trades or widen the period." />

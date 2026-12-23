@@ -167,9 +167,9 @@ describe('screener page', () => {
   })
 
   it('puts a result of more than 100 symbols into a new watchlist with one request', async () => {
-    const rows = Array.from({ length: 150 }, (_, index) => ({ ...makeResult().rows[0]!, symbol: `SYM${index}` }))
+    const rows = Array.from({ length: 101 }, (_, index) => ({ ...makeResult().rows[0]!, symbol: `SYM${index}` }))
     const { calls } = renderScreener('?rank=roc(close,+126)', (call) => {
-      if (call.path === '/market/screen') return { body: makeResult({ rows, passed: 150, evaluated: 150 }) }
+      if (call.path === '/market/screen') return { body: makeResult({ rows, passed: 101, evaluated: 101 }) }
       if (call.method === 'POST' && call.path === '/watchlists') return { status: 201, body: { ...WATCHLIST, id: 6 } }
       return undefined
     })

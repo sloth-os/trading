@@ -81,7 +81,7 @@ describe('the walk-forward report', () => {
     const rows = within(screen.getByRole('table', { name: 'Windows of the walk-forward analysis' })).getAllByRole('row').slice(1)
     expect(rows).toHaveLength(4)
     expect(rows[0]).toHaveTextContent('In cash')
-    expect(rows[1]).toHaveTextContent(/2024-03-01 to 2024-03-28.*fast = 10/)
+    expect(rows[1]).toHaveTextContent(/Mar 1, 2024 to Mar 28, 2024.*fast = 10/)
     expect(rows[1]).toHaveTextContent('+20.00%')
     expect(rows[1]).toHaveTextContent('+3.00%')
     expect(rows[2]).toHaveTextContent('Kept')

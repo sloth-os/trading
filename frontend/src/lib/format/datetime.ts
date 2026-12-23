@@ -119,6 +119,11 @@ export function formatDate(value: DateInput, options: { timeZone?: string | null
   }).format(date)
 }
 
+/** `Jan 2, 2020 to Dec 29, 2023`: the first and the last day of a period. */
+export function formatPeriod(first: DateInput, last: DateInput): string {
+  return `${formatDate(first)} to ${formatDate(last)}`
+}
+
 /** `15:04` (or `15:04:05`). */
 export function formatTime(value: DateInput, options: DateTimeOptions = {}): string {
   const date = toDate(value)

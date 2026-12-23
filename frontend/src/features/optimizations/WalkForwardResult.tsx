@@ -2,7 +2,7 @@
 import { Fragment, useMemo, type ReactNode } from 'react'
 
 import { TimeSeriesChart } from '@/charts'
-import { counted, formatDecimal, formatNumber, formatPercent, shortHistoryReason } from '@/lib/format'
+import { counted, formatDate, formatDecimal, formatNumber, formatPercent, shortHistoryReason } from '@/lib/format'
 import { Badge, Button, Callout, Card, Change, DataTable, NotGiven, StatTile, type Column } from '@/ui'
 
 import { DrawdownSection } from '../backtests/ResultSections'
@@ -43,7 +43,7 @@ function Tiles({ figures }: { figures: WalkForwardFigures }) {
 function Period({ start, end }: { start: string; end: string }) {
   return (
     <span className="tnum">
-      <span className="whitespace-nowrap">{start}</span> to <span className="whitespace-nowrap">{end}</span>
+      <span className="whitespace-nowrap">{formatDate(start)}</span> to <span className="whitespace-nowrap">{formatDate(end)}</span>
     </span>
   )
 }

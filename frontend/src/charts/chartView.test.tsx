@@ -2,7 +2,9 @@ import { render } from '@testing-library/react'
 import type { ISeriesPrimitive, Time } from 'lightweight-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { wholeLabelCentre, wholeTimeLabels } from './axisLabels'
+import { formatDecimal, formatMoney, formatNumber, formatPercent, formatPrice } from '@/lib/format'
+
+import { axisSteps, wholeLabelCentre, wholeTimeLabels } from './axisLabels'
 import { PriceChart, type Candle } from './PriceChart'
 import { tickLabel } from './time'
 
@@ -131,5 +133,21 @@ describe('the labels of the time axis', () => {
     paint()
     paint()
     expect(painted).toEqual([['Jul', 10], ['Jul', 10]])
+  })
+})
+
+describe('the steps of a value axis', () => {
+  it.each([
+    ['a drawdown of a quiet account, two decimals', (value: number) => formatPercent(value), [0, -0.0031, -0.006], 4],
+    ['returns with one decimal', (value: number) => formatPercent(value, { decimals: 1, sign: 'always' }), [0.002, -0.0065015], 3],
+    ['returns above ten percent', (value: number) => formatPercent(value, { decimals: 1 }), [0.12, -0.31], 3],
+    ['a strategy parameter', (value: number) => formatDecimal(value, { maxDecimals: 4 }), [0.002, 0.01], 4],
+    ['money', (value: number) => formatMoney(value), [50_249.65, 50_581.19], 2],
+    ['curves that start at 100', (value: number) => formatNumber(value, { decimals: 1 }), [100, 112.4], 2],
+    ['prices of a share', (value: number) => formatPrice(value, { currency: 'USD' }), [91.5, 91.52], 2],
+    ['prices of a coin', (value: number) => formatPrice(value, { currency: 'USD' }), [0.3512, 0.3498], 4],
+    ['prices of a coin far below a cent', (value: number) => formatPrice(value, { currency: 'USD' }), [0.00001234], 8],
+  ])('are as fine as the labels tell apart: %s', (_name, format, values, decimals) => {
+    expect(axisSteps(format, values)).toEqual({ type: 'price', precision: decimals, minMove: 10 ** -decimals, base: 10 ** decimals })
   })
 })

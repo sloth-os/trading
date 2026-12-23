@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatDate, formatDateTime, formatDuration, formatRelative, instantFromLocal, localFromInstant, toIsoDate } from './datetime'
+import { formatDate, formatDateTime, formatDuration, formatPeriod, formatRelative, instantFromLocal, localFromInstant, toIsoDate } from './datetime'
 import { counted, EMPTY, formatChange, formatCompact, formatDecimal, formatMoney, formatPercent, formatPrice, formatQty } from './number'
 
 const MINUS = '\u2212'
@@ -94,6 +94,7 @@ describe('dates and durations', () => {
 
   it('keeps a calendar date on its day in every zone', () => {
     expect(formatDate('2026-03-09', { timeZone: 'America/Los_Angeles' })).toBe('Mar 9, 2026')
+    expect(formatPeriod('2020-01-02', '2023-12-29')).toBe('Jan 2, 2020 to Dec 29, 2023')
   })
 
   it('formats durations and relative times', () => {

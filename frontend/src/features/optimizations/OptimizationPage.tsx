@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { HeatmapGrid } from '@/charts'
 import { isApiError } from '@/lib/api'
-import { formatNumber, formatPercent, MISSING_RATIO_REASON } from '@/lib/format'
+import { formatNumber, formatPercent, formatPeriod, MISSING_RATIO_REASON } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, NotGiven, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
 
@@ -164,8 +164,8 @@ function Result({ optimization, onApply }: { optimization: OptimizationDetail; o
             { label: 'Best parameters', value: best ? <span className="font-mono text-xs">{paramsLabel(best)}</span> : 'None qualified' },
             { label: 'Objective', value: objectiveLabel(summary.objective) },
             { label: 'Trials', value: `${formatNumber(trials.length, { decimals: 0 })} of ${formatNumber(summary.grid_size ?? trials.length, { decimals: 0 })} in the grid${summary.method === 'random' ? ' (random sample)' : ''}` },
-            { label: 'In sample', value: summary.in_sample ? `${summary.in_sample[0]} to ${summary.in_sample[1]}` : '—' },
-            { label: 'Out of sample', value: summary.out_of_sample ? `${summary.out_of_sample[0]} to ${summary.out_of_sample[1]}` : 'Nothing held out' },
+            { label: 'In sample', value: summary.in_sample ? formatPeriod(summary.in_sample[0], summary.in_sample[1]) : '—' },
+            { label: 'Out of sample', value: summary.out_of_sample ? formatPeriod(summary.out_of_sample[0], summary.out_of_sample[1]) : 'Nothing held out' },
             {
               label: 'Deflated Sharpe',
               hint: 'Probability the best result beats luck after correcting for all tries of the strategy so far.',
