@@ -1,7 +1,7 @@
 """In-process publish/subscribe used to feed Server-Sent Events.
 
-Events are small notifications ("order 345 changed"); clients re-fetch the affected resources, so a
-dropped event is harmless. Publishing never blocks: a slow subscriber loses its oldest events.
+Events are small notifications ("order 345 changed"); clients re-fetch the affected resources. Publishing never
+blocks: a slow subscriber loses its oldest events, which the stream tells its reader (``missed``).
 """
 
 from __future__ import annotations

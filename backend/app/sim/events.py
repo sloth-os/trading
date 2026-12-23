@@ -14,7 +14,9 @@ from app.core.events import Event, EventBus
 from app.core.money import to_text
 from app.db.models.sim import LIVE_WORLD_ID, Fill, Order, World
 from app.marketdata.types import QuoteData
+from app.sim.deps import SimDeps
 from app.sim.mapping import Persisted
+from app.sim.worlds import WorldView, build_view
 
 __all__ = [
     "account_event",
@@ -51,18 +53,26 @@ def fill_event(user_id: int, fill: Fill) -> Event:
     )
 
 
-def account_event(user_id: int, account_id: int) -> Event:
-    return Event("account", {"account_id": account_id}, user_id)
+def account_event(user_id: int, account_id: int, *, listed: bool = True) -> Event:
+    """``listed``: not only the books have changed, but also what a list of accounts says about this one, such as its
+    name, its status or the automation that trades it."""
+    return Event("account", {"account_id": account_id, "listed": listed}, user_id)
 
 
-def world_event(user_id: int, world: World) -> Event:
+def world_event(user_id: int, view: WorldView) -> Event:
+    """Everything about a world that can change, so that nobody has to ask for it after each session."""
     return Event(
         "world",
         {
-            "world_id": world.id,
-            "cursor_ts": None if world.cursor_ts is None else iso_z(world.cursor_ts),
-            "status": world.status,
-            "phase": world.phase,
+            "world_id": view.id,
+            "name": view.name,
+            "cursor_ts": None if view.cursor_ts is None else iso_z(view.cursor_ts),
+            "now_ts": iso_z(view.now),
+            "last_session": None if view.last_session is None else view.last_session.isoformat(),
+            "end": None if view.end is None else view.end.isoformat(),
+            "speed": view.speed,
+            "status": view.status,
+            "phase": view.phase,
         },
         user_id,
     )
@@ -90,11 +100,12 @@ def publish_persisted(bus: EventBus, persisted: Persisted) -> None:
     for fill in persisted.fills:
         bus.publish(fill_event(user_id, fill))
     if persisted.account_changed:
-        bus.publish(account_event(user_id, persisted.account_id))
+        bus.publish(account_event(user_id, persisted.account_id, listed=persisted.closed))
 
 
-def publish_world(bus: EventBus, world: World, user_ids: Iterable[int]) -> None:
+def publish_world(deps: SimDeps, world: World, user_ids: Iterable[int]) -> None:
     if world.trial_id is not None:  # nobody is meant to know this world
         return
+    view = build_view(world, deps.market_data, deps.clock())
     for user_id in sorted(set(user_ids)):
-        bus.publish(world_event(user_id, world))
+        deps.bus.publish(world_event(user_id, view))

@@ -220,20 +220,21 @@ Deferred, so not part of the API: `POST /ai/explain`.
 ## 3. Event stream
 
 `GET /api/v1/stream` is a single long-lived `text/event-stream` per browser tab. It carries small
-notifications; the client reacts by refreshing the affected queries, so a missed event is harmless and
-reconnection needs no replay.
+notifications; the client reacts by refreshing the affected queries, so reconnection needs no replay: the client then
+refreshes everything it shows. A reader that is too slow for its events loses the oldest ones and gets `missed` instead.
 
 | Event | Data | Sent to |
 |---|---|---|
 | `quote` | `{symbol, price, change_pct, ts, world_id}` | users who recently requested the symbol or hold it |
 | `order` | `{account_id, order_id, status, symbol}` | the account owner |
 | `fill` | `{account_id, order_id, fill_id, symbol, side, qty, price}` | the account owner |
-| `account` | `{account_id}` (cash, margin state or positions changed) | the account owner |
-| `world` | `{world_id, cursor_ts, status, phase}` | the owner of the world; for a competition its members and its organizer |
+| `account` | `{account_id, listed}` (cash, margin state or positions changed; `listed`: also what a list says about the account, such as name, status or automation) | the account owner |
+| `world` | `{world_id, name, cursor_ts, now_ts, last_session, end, speed, status, phase}`: everything about a world that can change, as `GET /worlds/{id}` gives it. After a session it follows the events of the orders and accounts, and all of them come once the clock has moved | the owner of the world; for a competition its members and its organizer |
 | `job` | `{job_id, kind, status, progress, ref_type, ref_id}` | the job owner |
 | `agent_run` | `{agent_id, run_id, status, step}` | the agent owner |
 | `proposal` | `{proposal_id, status}` | the proposal owner |
 | `notification` | `{id, kind, title, ref_type, ref_id}` | the addressed user |
+| `missed` | `{}` | a reader that lost events; whatever it shows may be outdated |
 | `market_mode` | `{data_mode}` | everybody; the kind of the prices has changed, so every price and valuation is outdated |
 
 A comment line is sent every 15 seconds as a heartbeat. Each user may hold at most 5 concurrent streams.

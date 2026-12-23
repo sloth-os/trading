@@ -43,10 +43,12 @@ __all__ = [
     "AccountContext",
     "account_row",
     "announce",
+    "deliver_notices",
     "last_valued",
     "market_for",
     "mutation",
     "open_account",
+    "publish_change",
     "stored_marks",
     "world_view",
 ]
@@ -215,10 +217,17 @@ async def mutation(
 
 async def announce(deps: SimDeps, persisted: Persisted) -> None:
     """After the commit: publish the events of a mutation and deliver the engine's notices."""
-    if persisted.empty or is_hidden_account(persisted.account_id):
-        return
-    publish_persisted(deps.bus, persisted)
-    if deps.notify is None:
+    publish_change(deps, persisted)
+    await deliver_notices(deps, persisted)
+
+
+def publish_change(deps: SimDeps, persisted: Persisted) -> None:
+    if not persisted.empty and not is_hidden_account(persisted.account_id):
+        publish_persisted(deps.bus, persisted)
+
+
+async def deliver_notices(deps: SimDeps, persisted: Persisted) -> None:
+    if deps.notify is None or is_hidden_account(persisted.account_id):
         return
     for kind, text in persisted.notices:
         title = _NOTICE_TITLES.get(kind, kind.replace("_", " "))

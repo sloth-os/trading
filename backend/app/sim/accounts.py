@@ -21,15 +21,15 @@ from app.engine import book
 from app.engine.types import AccountSettings, AccountState, Effects, Valuation
 from app.marketdata.types import CALENDAR_24X7
 from app.sim import corporate, snapshots
-from app.sim.access import AccountContext, account_row, announce, mutation, open_account, world_view
+from app.sim.access import account_row, announce, mutation, open_account, world_view
+from app.sim.account_views import AccountDetail, PositionView, one_account, user_accounts
 from app.sim.competition_rules import automation_allowed, automation_refused
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.habits import Habits, habits, load_executions
-from app.sim.hidden import hidden_accounts, known_accounts
+from app.sim.hidden import hidden_accounts
 from app.sim.mapping import (
     AUTOMATION_KEY,
-    AutomationClaim,
     Persisted,
     account_settings,
     automation_claim,
@@ -97,50 +97,6 @@ class AccountUpdate:
     #: Entries to change; the others keep their current value.
     settings: dict[str, Any] | None = None
     is_public: bool | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class PositionView:
-    symbol: str
-    #: Signed: positive long, negative short.
-    qty: Decimal
-    cost_basis: Decimal
-    avg_cost: Decimal
-    #: Valuation price; ``None`` when no price is visible (the position is then valued at cost).
-    mark: Decimal | None
-    market_value: Decimal
-    unrealized_pnl: Decimal
-    realized_pnl: Decimal
-    opened_ts: datetime
-
-
-@dataclass(frozen=True, slots=True)
-class AccountDetail:
-    account: Account
-    world: WorldView
-    #: Cash, equity, buying power, reservations and margin requirements from the engine.
-    valuation: Valuation
-    positions: list[PositionView]
-    settings: AccountSettings
-    automation: AutomationClaim | None
-    open_orders: int
-    #: Set while the account stands still; the valuation is then the last stored one.
-    still: Standstill | None = None
-
-    @property
-    def net_pnl(self) -> Decimal:
-        """Everything gained or lost since inception: equity minus the money paid in."""
-        return self.valuation.equity - self.account.net_deposits
-
-    @property
-    def total_return(self) -> float | None:
-        """Simple return on the money paid in (the time-weighted figure is in the performance report)."""
-        paid_in = self.account.net_deposits
-        return None if paid_in <= 0 else float(self.net_pnl / paid_in)
-
-    @property
-    def in_margin_call(self) -> bool:
-        return self.account.margin_call_since_ts is not None
 
 
 def _invalid(field: str, message: str, code: str = "invalid_settings") -> ValidationFailed:
@@ -231,30 +187,6 @@ def _checked_amount(amount: Decimal) -> Decimal:
     return money(amount)
 
 
-def position_views(state: AccountState, marks: dict[str, Decimal]) -> list[PositionView]:
-    views: list[PositionView] = []
-    for position in sorted(state.positions.values(), key=lambda item: item.symbol):
-        mark = marks.get(position.symbol)
-        price = mark if mark is not None and mark > 0 else position.avg_cost
-        value = money(abs(position.qty) * price)
-        signed_value = value if position.qty > 0 else -value
-        unrealized = value - position.cost_basis if position.qty > 0 else position.cost_basis - value
-        views.append(
-            PositionView(
-                symbol=position.symbol,
-                qty=position.qty,
-                cost_basis=position.cost_basis,
-                avg_cost=position.avg_cost,
-                mark=mark if mark is not None and mark > 0 else None,
-                market_value=signed_value,
-                unrealized_pnl=unrealized,
-                realized_pnl=position.realized_pnl,
-                opened_ts=position.opened_ts,
-            )
-        )
-    return views
-
-
 def withdrawable(state: AccountState, valuation: Valuation) -> Decimal:
     """Cash that can leave the account without creating a loan or breaching initial margin."""
     if state.kind != "margin":
@@ -307,25 +239,9 @@ class AccountService:
 
     # ------------------------------------------------------------------ reading
 
-    async def _detail(self, session: AsyncSession, context: AccountContext) -> AccountDetail:
-        loaded = await load_state(session, context.account.id)
-        state = loaded.state
-        return AccountDetail(
-            account=loaded.account,
-            world=context.world,
-            valuation=book.valuation(state, context.marks),
-            positions=position_views(state, context.marks),
-            settings=state.settings,
-            automation=automation_claim(loaded.account.settings),
-            open_orders=sum(1 for order in state.orders.values() if order.is_open),
-            still=context.still,
-        )
-
     async def detail(self, user_id: int, account_id: int) -> AccountDetail:
         """The account with its engine valuation at the prices visible in its world."""
-        context = await open_account(self._deps, user_id, account_id)
-        async with self._deps.db.read_session() as session:
-            return await self._detail(session, context)
+        return await one_account(self._deps, user_id, account_id)
 
     async def get(self, user_id: int, account_id: int) -> Account:
         """The account row alone (no prices are read)."""
@@ -407,9 +323,8 @@ class AccountService:
 
     async def habits(self, user_id: int, account_id: int) -> Habits:
         """How the account trades, from its newest executions and its open positions at present prices."""
-        context = await open_account(self._deps, user_id, account_id)
+        detail = await self.detail(user_id, account_id)
         async with self._deps.db.read_session() as session:
-            detail = await self._detail(session, context)
             executions = await load_executions(session, account_id, _MAX_HABIT_FILLS)
             average = None
             if executions.fills:
@@ -620,11 +535,4 @@ class AccountService:
     async def list(
         self, user_id: int, *, world_id: int | None = None, include_closed: bool = False
     ) -> list[AccountDetail]:
-        query = select(Account.id).where(Account.user_id == user_id, known_accounts())
-        if world_id is not None:
-            query = query.where(Account.world_id == world_id)
-        if not include_closed:
-            query = query.where(Account.status == "active")
-        async with self._deps.db.read_session() as session:
-            account_ids = list(await session.scalars(query.order_by(Account.id)))
-        return [await self.detail(user_id, account_id) for account_id in account_ids]
+        return await user_accounts(self._deps, user_id, world_id=world_id, include_closed=include_closed)

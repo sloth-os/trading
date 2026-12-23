@@ -7,7 +7,7 @@ writes everything the engine changed in that same transaction. Exact columns sta
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -42,6 +42,7 @@ __all__ = [
     "LoadedAccount",
     "Persisted",
     "account_settings",
+    "account_state",
     "automation_claim",
     "effects_empty",
     "instrument_info",
@@ -216,6 +217,8 @@ class Persisted:
     notices: list[tuple[str, str]] = field(default_factory=list)
     #: Cash, margin state or positions changed.
     account_changed: bool = False
+    #: The account is closed, possibly by this mutation.
+    closed: bool = False
 
     @property
     def empty(self) -> bool:
@@ -233,6 +236,29 @@ def effects_empty(effects: Effects) -> bool:
         or effects.touched_symbols
         or effects.account_changed
         or effects.notices
+    )
+
+
+def account_state(account: Account, position_rows: Iterable[Position], order_rows: Iterable[OrderRow]) -> AccountState:
+    """The engine's view of an account from its row, its positions and its open orders."""
+    return AccountState(
+        kind=account.kind,
+        cash=account.cash,
+        settings=account_settings(account.settings),
+        currency=account.currency,
+        realized_pnl=account.realized_pnl,
+        fees_paid=account.fees_paid,
+        dividends=account.dividends,
+        financing=account.financing,
+        net_deposits=account.net_deposits,
+        margin_call_since_ts=account.margin_call_since_ts,
+        blown_up_count=account.blown_up_count,
+        positions={
+            row.symbol: EnginePosition(row.symbol, row.qty, row.cost_basis, row.realized_pnl, row.opened_ts)
+            for row in position_rows
+        },
+        orders={row.id: order_from_row(row) for row in order_rows},
+        next_order_id=_PLACEHOLDER_START,
     )
 
 
@@ -267,28 +293,9 @@ async def load_state(session: AsyncSession, account_id: int, *, user_id: int | N
             instruments[instrument.symbol] = instrument_info(instrument)
             ids_by_symbol[instrument.symbol] = instrument.id
 
-    state = AccountState(
-        kind=account.kind,
-        cash=account.cash,
-        settings=account_settings(account.settings),
-        currency=account.currency,
-        realized_pnl=account.realized_pnl,
-        fees_paid=account.fees_paid,
-        dividends=account.dividends,
-        financing=account.financing,
-        net_deposits=account.net_deposits,
-        margin_call_since_ts=account.margin_call_since_ts,
-        blown_up_count=account.blown_up_count,
-        positions={
-            row.symbol: EnginePosition(row.symbol, row.qty, row.cost_basis, row.realized_pnl, row.opened_ts)
-            for row in position_rows
-        },
-        orders={row.id: order_from_row(row) for row in order_rows},
-        next_order_id=_PLACEHOLDER_START,
-    )
     return LoadedAccount(
         account=account,
-        state=state,
+        state=account_state(account, position_rows, order_rows),
         instruments=instruments,
         instrument_ids=ids_by_symbol,
         order_rows={row.id: row for row in order_rows},
@@ -414,5 +421,6 @@ async def persist(session: AsyncSession, loaded: LoadedAccount, effects: Effects
 
     await session.flush()
     result.notices = list(effects.notices)
+    result.closed = account.status != "active"
     result.account_changed = bool(effects.account_changed or effects.touched_symbols or effects.fills)
     return result

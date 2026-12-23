@@ -90,7 +90,7 @@ async def list_world_scenarios(_user: Annotated[User, require_scope("read")], si
 
 @router.get("/{world_id}", response_model=WorldOut)
 async def get_world(world_id: int, user: Annotated[User, require_scope("read")], sim: Sim) -> WorldOut:
-    return world_out(await sim.worlds.get(user.id, world_id), user)
+    return world_out(await sim.world(user.id, world_id), user)
 
 
 @router.patch("/{world_id}", response_model=WorldOut)

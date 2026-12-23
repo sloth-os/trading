@@ -29,6 +29,11 @@ _SEED_BYTES: Final = 16
 _DEFAULT_HISTORY: Final = timedelta(days=20 * 366)
 _CALENDAR_DAYS_PER_BAR: Final = 1.6
 _HISTORY_SLACK_DAYS: Final = 14
+#: A quote and a valuation price need the last one or two bars. All members of a competition ask for the same ones
+#: after every session, so these are kept. They follow from the key alone and never become outdated.
+_TAIL_BARS: Final = 2
+_MAX_TAILS: Final = 4096
+_tails: Final[dict[tuple[str, str, date, int], BarData]] = {}
 
 
 def new_market_seed() -> str:
@@ -107,7 +112,15 @@ class PrivateMarket:
         instrument = await self._reference.resolve(symbol)
         if end is None:
             raise ValueError("a private market needs the date it is read at")
-        return await asyncio.to_thread(self._generate, instrument.symbol, start, end, timeframe, limit)
+        if start is not None or timeframe != TIMEFRAME_DAILY or limit is None or limit > _TAIL_BARS:
+            return await asyncio.to_thread(self._generate, instrument.symbol, start, end, timeframe, limit)
+        key = (self._seed, instrument.symbol, end, limit)
+        if (kept := _tails.get(key)) is None:
+            kept = await asyncio.to_thread(self._generate, instrument.symbol, None, end, timeframe, limit)
+            if len(_tails) >= _MAX_TAILS:
+                _tails.clear()
+            _tails[key] = kept
+        return kept
 
     async def bars_many(
         self,

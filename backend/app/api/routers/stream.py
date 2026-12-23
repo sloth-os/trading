@@ -38,6 +38,7 @@ def format_event(event: Event) -> bytes:
 async def _events(ctx: AppContext, principal: Principal, subscription: Subscription) -> AsyncIterator[bytes]:
     loop = asyncio.get_running_loop()
     next_check = loop.time() + REVALIDATE_SECONDS
+    dropped = 0
     yield b": connected\n\n"
     while True:
         try:
@@ -47,6 +48,9 @@ async def _events(ctx: AppContext, principal: Principal, subscription: Subscript
         except asyncio.QueueShutDown:
             return  # the server is stopping
         else:
+            if subscription.dropped > dropped:  # the reader was too slow: what it shows may be outdated
+                dropped = subscription.dropped
+                yield format_event(Event("missed", {}))
             yield format_event(event)
         if loop.time() >= next_check:
             next_check = loop.time() + REVALIDATE_SECONDS

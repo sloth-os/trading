@@ -20,8 +20,9 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import Row, Select, and_, bindparam, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
@@ -196,12 +197,55 @@ def _checked_description(text: str) -> str:
     return text.strip()
 
 
+def _competitions() -> Select[Any]:
+    """Everything that :meth:`CompetitionService._view` needs, for any number of competitions."""
+    own, organizer = aliased(CompetitionMember), aliased(User)
+    members = (
+        select(func.count())
+        .select_from(CompetitionMember)
+        .where(CompetitionMember.competition_id == Competition.id, CompetitionMember.withdrawn_at.is_(None))
+        .scalar_subquery()
+    )
+    return (
+        select(
+            Competition,
+            World,
+            own.account_id,
+            own.withdrawn_at,
+            organizer.display_name,
+            organizer.username,
+            members.label("members"),
+            _IS_ADMIN.label("is_admin"),
+        )
+        .join(World, World.id == Competition.world_id)
+        .outerjoin(own, and_(own.competition_id == Competition.id, own.user_id == bindparam("reader")))
+        .outerjoin(organizer, organizer.id == Competition.created_by)
+    )
+
+
+# Statements of every request of a competition's page. They are made once: to build them takes longer than to run them.
+_IS_ADMIN: Final = exists().where(User.id == bindparam("reader"), User.role == "admin", User.status == "active")
+_COMPETITIONS: Final = _competitions()
+_ONE_COMPETITION: Final = _COMPETITIONS.where(Competition.id == bindparam("competition"))
+
+
 def _state(competition: Competition, view: WorldView) -> State:
     if competition.status == "finished":
         return "finished"
     if has_ended(competition, view):
         return "settling"
     return "running" if has_started(competition, view) else "scheduled"
+
+
+@dataclass(frozen=True, slots=True)
+class _Kept:
+    """Standings that were computed a moment ago."""
+
+    #: Monotonic time at which the computation began, and until when its result is good for others.
+    began: float
+    until: float
+    key: tuple[Any, ...]
+    standings: Standings
 
 
 class CompetitionService:
@@ -211,7 +255,7 @@ class CompetitionService:
         self._automation = automation
         self.clock = CompetitionClock(deps, automation)
         replay.on_competition_step = self.clock.follow_world
-        self._cache: dict[int, tuple[float, tuple[Any, ...], Standings]] = {}
+        self._cache: dict[int, _Kept] = {}
         self._generation = 0
 
     def _calendar(self, view: WorldView) -> TradingCalendar:
@@ -219,24 +263,10 @@ class CompetitionService:
 
     # ------------------------------------------------------------------ access
 
-    async def _is_admin(self, session: AsyncSession, user_id: int) -> bool:
-        role = await session.scalar(select(User.role).where(User.id == user_id, User.status == "active"))
-        return role == "admin"
-
-    async def _view(
-        self, session: AsyncSession, user_id: int, competition: Competition, *, is_admin: bool
-    ) -> CompetitionView:
-        world = await session.get(World, competition.world_id)
-        if world is None:
-            raise _not_found()
-        view = build_view(world, self._deps.market_data, self._deps.clock())
-        members = await session.scalar(
-            select(func.count())
-            .select_from(CompetitionMember)
-            .where(CompetitionMember.competition_id == competition.id, CompetitionMember.withdrawn_at.is_(None))
-        )
-        own = await session.get(CompetitionMember, (competition.id, user_id))
-        organizer = None if competition.created_by is None else await session.get(User, competition.created_by)
+    def _view(self, user_id: int, row: Row[Any], *, as_admin: bool = True) -> CompetitionView:
+        """One row of ``_COMPETITIONS``. Without ``as_admin`` an administrator is treated like everybody else."""
+        competition: Competition = row.Competition
+        view = build_view(row.World, self._deps.market_data, self._deps.clock())
         is_organizer = competition.created_by == user_id
         return CompetitionView(
             competition=competition,
@@ -244,24 +274,32 @@ class CompetitionService:
             world=view,
             market="live" if view.is_live else "generated" if view.market_seed is not None else "history",
             state=_state(competition, view),
-            members=members or 0,
+            members=row.members,
             max_members=self._deps.settings().max_competition_members,
-            organizer=None if organizer is None else organizer.display_name.strip() or organizer.username,
+            organizer=None if row.username is None else row.display_name.strip() or row.username,
             is_organizer=is_organizer,
-            can_manage=is_organizer or is_admin,
-            account_id=None if own is None else own.account_id,
-            withdrawn=own is not None and own.withdrawn_at is not None,
+            can_manage=is_organizer or (as_admin and row.is_admin),
+            account_id=row.account_id,
+            withdrawn=row.withdrawn_at is not None,
             first_session=None if view.start is None else self._calendar(view).next_session(view.start),
         )
+
+    async def _any(self, session: AsyncSession, user_id: int, competition_id: int) -> CompetitionView:
+        """The competition as ``user_id`` sees it, whether or not it may be shown to that user. Being an administrator
+        does not count."""
+        row = (await session.execute(_ONE_COMPETITION, {"reader": user_id, "competition": competition_id})).first()
+        if row is None:
+            raise _not_found()
+        return self._view(user_id, row, as_admin=False)
 
     async def _visible(self, session: AsyncSession, user_id: int, competition_id: int) -> CompetitionView:
         """The competition if the user may see it. A private one exists only for its organizer, its members and
         administrators."""
-        competition = await session.get(Competition, competition_id)
-        if competition is None:
+        row = (await session.execute(_ONE_COMPETITION, {"reader": user_id, "competition": competition_id})).first()
+        if row is None:
             raise _not_found()
-        view = await self._view(session, user_id, competition, is_admin=await self._is_admin(session, user_id))
-        if competition.visibility != "public" and not (view.can_manage or view.is_member):
+        view = self._view(user_id, row)
+        if view.competition.visibility != "public" and not (view.can_manage or view.is_member):
             raise _not_found()
         return view
 
@@ -282,17 +320,18 @@ class CompetitionService:
         joined = select(CompetitionMember.competition_id).where(CompetitionMember.user_id == user_id)
         own = or_(Competition.created_by == user_id, Competition.id.in_(joined))
         async with self._deps.db.read_session() as session:
-            is_admin = await self._is_admin(session, user_id)
-            query = select(Competition)
+            query = _COMPETITIONS
             if mine:
                 query = query.where(own)
-            elif not is_admin:
-                query = query.where(or_(Competition.visibility == "public", own))
+            else:
+                query = query.where(or_(Competition.visibility == "public", own, _IS_ADMIN))
             if before_id is not None:
                 query = query.where(Competition.id < before_id)
-            rows = list(await session.scalars(query.order_by(Competition.id.desc()).limit(limit + 1)))
-            views = [await self._view(session, user_id, row, is_admin=is_admin) for row in rows[:limit]]
-        return views, rows[limit - 1].id if len(rows) > limit else None
+            rows = (
+                await session.execute(query.order_by(Competition.id.desc()).limit(limit + 1), {"reader": user_id})
+            ).all()
+            views = [self._view(user_id, row) for row in rows[:limit]]
+        return views, views[-1].competition.id if len(rows) > limit else None
 
     # ------------------------------------------------------------------ creating
 
@@ -555,7 +594,7 @@ class CompetitionService:
         )
 
     async def _check_deletable(self, session: AsyncSession, user_id: int, view: CompetitionView) -> None:
-        if view.state == "scheduled" or await self._is_admin(session, user_id):
+        if view.state == "scheduled" or await session.scalar(select(_IS_ADMIN), {"reader": user_id}):
             return
         others = await session.scalar(
             select(func.count())
@@ -585,10 +624,7 @@ class CompetitionService:
         """The private competition that ``code`` opens, so that its rules can be read before joining."""
         competition_id = await self._with_code(hash_join_code(code))
         async with self._deps.db.read_session() as session:
-            competition = await session.get(Competition, competition_id)
-            if competition is None:
-                raise _not_found()
-            return await self._view(session, user_id, competition, is_admin=False)
+            return await self._any(session, user_id, competition_id)
 
     async def join_with_code(self, user_id: int, code: str) -> CompetitionView:
         """Join a private competition."""
@@ -612,13 +648,10 @@ class CompetitionService:
             if world_id != LIVE_WORLD_ID:
                 await stack.enter_async_context(deps.guard.clock(world_id))
             session = await stack.enter_async_context(deps.db.write_session())
-            competition = await session.get(Competition, competition_id)
-            if competition is None:
-                raise _not_found()
+            view = await self._any(session, user_id, competition_id)
+            competition = view.competition
             if code_hash is None or not constant_time_equals(competition.join_code_hash, code_hash):
                 view = await self._visible(session, user_id, competition_id)
-            else:
-                view = await self._view(session, user_id, competition, is_admin=False)
             if view.is_member:
                 if view.withdrawn:
                     raise Conflict("You have withdrawn from this competition.", code="competition_withdrawn")
@@ -715,10 +748,12 @@ class CompetitionService:
 
     async def standings(self, user_id: int, competition_id: int) -> Standings:
         """The ranking, for those who take part, the organizer and administrators."""
+        asked = time.monotonic()
         view = await self.get(user_id, competition_id)
         if not (view.can_manage or view.is_member):
             raise Forbidden("Only the members of a competition see its standings.", code="not_a_member")
-        shared = await self._shared_standings(competition_id)
+        # The view was read a moment ago: what is kept for exactly this state of the competition is the answer.
+        shared = self._cached(competition_id, self._key(view)) or await self._shared_standings(competition_id, asked)
         own = next((index for index, item in enumerate(shared.entries) if item.user_id == user_id), None)
         if own is None or any(line.entry == own for line in shared.lines):
             return shared
@@ -726,21 +761,22 @@ class CompetitionService:
             line = await self._line(session, view, shared, own)
         return dataclasses.replace(shared, lines=[*shared.lines, line])
 
-    async def _shared_standings(self, competition_id: int) -> Standings:
-        """What every reader gets, computed at most once per change or every few seconds."""
-        key = await self._version(competition_id)
-        cached = self._cached(competition_id, key)
-        if cached is not None:
-            return cached
+    async def _shared_standings(self, competition_id: int, asked: float) -> Standings:
+        """What every reader gets, computed at most once per change or every few seconds. All who asked before a
+        computation began and waited for it share its result."""
         async with self.clock.locks.hold(competition_id):
+            found = self._cache.get(competition_id)
+            if found is not None and found.began >= asked and found.key[-1] == self._generation:
+                return found.standings
             key = await self._version(competition_id)
             cached = self._cached(competition_id, key)
             if cached is not None:
                 return cached
+            began = time.monotonic()
             result = await self._compute(competition_id)
             while len(self._cache) >= _MAX_CACHED:
                 self._cache.pop(next(iter(self._cache)))
-            self._cache[competition_id] = (time.monotonic() + _STANDINGS_TTL_SECONDS, key, result)
+            self._cache[competition_id] = _Kept(began, time.monotonic() + _STANDINGS_TTL_SECONDS, key, result)
             return result
 
     def invalidate(self) -> None:
@@ -750,20 +786,22 @@ class CompetitionService:
 
     def _cached(self, competition_id: int, key: tuple[Any, ...]) -> Standings | None:
         found = self._cache.get(competition_id)
-        return found[2] if found is not None and found[0] > time.monotonic() and found[1] == key else None
+        return found.standings if found is not None and found.until > time.monotonic() and found.key == key else None
 
     async def _version(self, competition_id: int) -> tuple[Any, ...]:
         async with self._deps.db.read_session() as session:
-            row = (
-                await session.execute(
-                    select(Competition.status, World.cursor_ts, World.status.label("world_status"))
-                    .join(World, World.id == Competition.world_id)
-                    .where(Competition.id == competition_id)
-                )
-            ).first()
-        if row is None:
-            raise _not_found()
-        return (*row, self.clock.changes.get(competition_id, 0), self._deps.market_data.mode, self._generation)
+            return self._key(await self._any(session, 0, competition_id))
+
+    def _key(self, view: CompetitionView) -> tuple[Any, ...]:
+        """What the standings depend on. While nothing of it changes, they are the same for a few seconds."""
+        return (
+            view.competition.status,
+            view.world.cursor_ts,
+            view.world.status,
+            self.clock.changes.get(view.competition.id, 0),
+            self._deps.market_data.mode,
+            self._generation,
+        )
 
     async def _compute(self, competition_id: int) -> Standings:
         deps = self._deps
@@ -774,10 +812,8 @@ class CompetitionService:
                 # Not between two accounts of a step: everybody is valued at the same close.
                 await stack.enter_async_context(deps.guard.clock(world_id))
             async with deps.db.read_session() as session:
-                competition = await session.get(Competition, competition_id)
-                if competition is None:
-                    raise _not_found()
-                view = await self._view(session, 0, competition, is_admin=False)
+                view = await self._any(session, 0, competition_id)
+                competition = view.competition
                 market = market_for(deps, view.world)
                 books = [] if competition.final_standings is not None else await member_books(session, competition_id)
             still = None if competition.closing_prices is not None else await self.clock.standstill(competition_id)

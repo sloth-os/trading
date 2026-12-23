@@ -36,6 +36,7 @@ from app.sim.live import LiveCycle
 from app.sim.market_view import WorldMarket
 from app.sim.orders import OrderService
 from app.sim.price_kind import PriceKinds
+from app.sim.reading import readable_world
 from app.sim.replay import ReplayService
 from app.sim.worlds import WorldService, WorldView
 
@@ -114,7 +115,11 @@ class Simulator:
 
     async def market_for(self, user_id: int | None, world_id: int = LIVE_WORLD_ID) -> WorldMarket:
         """The market of a world the user may read (404 for another user's replay world)."""
-        return self.market(await self.worlds.view(user_id, world_id))
+        return self.market(await self.world(user_id, world_id))
+
+    async def world(self, user_id: int | None, world_id: int) -> WorldView:
+        """A world as of now for whoever may read it (404 for another user's replay world)."""
+        return await readable_world(self._deps, user_id, world_id)
 
     def follow_competitions(self) -> None:
         """From now on competitions start and end by their clocks. Follows the registration of the automation

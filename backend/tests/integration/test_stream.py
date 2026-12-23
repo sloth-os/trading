@@ -237,3 +237,16 @@ async def test_stream_response_finishes_when_the_server_stops(
         context.bus.close()
         assert await stream.chunk() == ""  # the final, empty body message
     assert context.bus.subscriber_count() == 0
+
+
+async def test_a_reader_that_was_too_slow_is_told_that_it_missed_events(
+    app: FastAPI, context: AppContext, user_client: ApiClient
+) -> None:
+    alice = user_client.user["id"]
+    async with Stream(app, _cookie(user_client)) as stream:
+        await stream.chunk()
+        for order_id in range(600):  # more than the queue of a subscription holds, without a pause to deliver them
+            context.bus.emit("order", alice, account_id=4, order_id=order_id, status="new", symbol="AAPL")
+        assert await stream.chunk() == "event: missed\ndata: {}\n\n"
+        assert json.loads((await stream.chunk()).split("data: ", 1)[1])["order_id"] == 100
+        assert (await stream.chunk()).startswith("event: order\n")

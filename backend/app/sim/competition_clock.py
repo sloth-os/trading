@@ -219,7 +219,7 @@ class CompetitionClock:
         self._waiting_since.pop(competition.id, None)
         self.changed(competition.id)
         if view.is_replay:
-            publish_world(deps.bus, world, users)
+            publish_world(deps, world, users)
         results = {item.user_id: item for item in standings if item.rank is not None}
         too_few = {item.user_id: item for item in standings if item.unranked == "too_few_trades"}
         for user_id in sorted(users):

@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -36,7 +36,7 @@ from app.marketdata.api import TradingCalendar
 from app.marketdata.private import PriceSource
 from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_datetime
 from app.sim import snapshots
-from app.sim.access import announce
+from app.sim.access import deliver_notices, publish_change
 from app.sim.automation import AutomationService
 from app.sim.corporate import apply_dividends
 from app.sim.deps import SimDeps
@@ -202,7 +202,7 @@ class ReplayService:
             world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
             users = await world_user_ids(session, world)
         if changed:
-            publish_world(deps.bus, world, users)
+            publish_world(deps, world, users)
         event = self._wake.get(world_id)
         if event is not None:
             event.set()
@@ -296,7 +296,7 @@ class ReplayService:
             world.status = "running"
             users = await world_user_ids(session, world)
             competition = await world_competition(session, world)
-        publish_world(deps.bus, world, users)
+        publish_world(deps, world, users)
         self._spawn(world_id)
         return build_view(world, deps.market_data, deps.clock(), competition=competition)
 
@@ -334,7 +334,7 @@ class ReplayService:
                 world.status = "paused"
             world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
             users = await world_user_ids(session, world)
-        publish_world(deps.bus, world, users)
+        publish_world(deps, world, users)
 
     async def _autoplay(self, world_id: int) -> None:
         loop = asyncio.get_running_loop()
@@ -390,25 +390,35 @@ class ReplayService:
                 if plan is None:
                     return outcome
                 market = await self._load_market(plan)
+                changed: list[Persisted] = []
                 try:
                     await self._set_phase(world_id, "stepping")
                     for account_id in plan.account_ids:
                         async with deps.guard.account(account_id):
                             persisted = await self._process_account(account_id, plan, market)
                         if persisted is not None:
-                            await announce(deps, persisted)
-                    await self._move_cursor(plan)
+                            changed.append(persisted)
+                            await deliver_notices(deps, persisted)
+                    world, users = await self._move_cursor(plan)
                 except BaseException:  # a cancelled step must not leave the world "stepping" either
                     # The cursor has not moved: the next call repeats the step for the accounts that
                     # did not get to process this bar.
+                    self._publish(changed)
                     await self._set_phase(world_id, "idle")
                     raise
+                # Whoever reads after these events finds the fills of the session together with its prices.
+                self._publish(changed)
+                publish_world(deps, world, users)
             await self._complete_automations(world_id)
             if plan.competition and self.on_competition_step is not None:
                 await self.on_competition_step(world_id)
             if not plan.hidden and self.after_step is not None:
                 self.after_step(world_id)
             return _Outcome(advanced=True, finished=plan.last_step)
+
+    def _publish(self, changed: Iterable[Persisted]) -> None:
+        for persisted in changed:
+            publish_change(self._deps, persisted)
 
     async def _complete_automations(self, world_id: int) -> None:
         """Run the automations of the bar at the cursor that have not finished yet.
@@ -445,7 +455,7 @@ class ReplayService:
             world.status = "finished"
             world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
             users = await world_user_ids(session, world)
-        publish_world(deps.bus, world, users)
+        publish_world(deps, world, users)
 
     async def _plan(self, world_id: int) -> tuple[_Plan | None, _Outcome]:
         """What the next step has to do, or why there is none."""
@@ -588,8 +598,9 @@ class ReplayService:
             await snapshots.write_snapshot(session, account, book.valuation(state, marks), plan.close_ts)
         return persisted
 
-    async def _move_cursor(self, plan: _Plan) -> None:
-        """The step's last write: the cursor and the automations that have to run on the bar."""
+    async def _move_cursor(self, plan: _Plan) -> tuple[World, set[int]]:
+        """The step's last write: the cursor and the automations that have to run on the bar. Returns the world and
+        the users to tell about it."""
         deps = self._deps
         async with deps.db.write_session() as session:
             world = await self._world(session, plan.world_id)
@@ -606,8 +617,7 @@ class ReplayService:
             if plan.last_step:
                 world.status = "finished"
                 world.settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
-            users = await world_user_ids(session, world)
-        publish_world(deps.bus, world, users)
+            return world, await world_user_ids(session, world)
 
     @staticmethod
     async def _world(session: AsyncSession, world_id: int) -> World:
@@ -627,4 +637,4 @@ class ReplayService:
                 world.settings = {key: value for key, value in world.settings.items() if key != _UNSETTLED_KEY}
             users = await world_user_ids(session, world) if announce_change else set()
         if announce_change:
-            publish_world(deps.bus, world, users)
+            publish_world(deps, world, users)

@@ -13,7 +13,7 @@ from app.engine.types import OrderRequest, Side, TimeInForce
 from app.sim.replay import ReplayService
 from tests.integration.sim.support import D0, assert_books_reconcile, open_account, replay_world
 from tests.integration.sim.test_live_cycle import market_buy
-from tests.unit.sim.fakes import Harness
+from tests.unit.sim.fakes import Harness, received
 
 D = Decimal
 
@@ -107,3 +107,26 @@ async def test_play_during_the_last_moment_of_a_run_is_not_lost(h: Harness, monk
     assert view.last_session is not None and view.last_session > date(2024, 6, 6)
     assert (await h.sim.replay.pause(h.alice, world.id)).status == "paused"
     assert not h.sim.replay.is_playing(world.id)
+
+
+async def test_what_accounts_did_in_a_step_that_failed_is_announced_all_the_same(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fill is in the books although the clock has not moved; the page of the account has to hear of it."""
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", D0, [100.0, 101.0, 102.0])
+    world = await replay_world(h, h.alice)
+    account_id = (await open_account(h, h.alice, world.id)).account.id
+    await h.sim.orders.submit(h.alice, account_id, market_buy(1))
+    inbox = h.subscribe(h.alice)
+
+    async def fail(*args: Any) -> None:
+        raise RuntimeError("no space left")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ReplayService, "_move_cursor", fail)
+        with pytest.raises(RuntimeError):
+            await h.sim.replay.step(h.alice, world.id)
+    assert {"order", "fill", "account"} <= {event.kind for event in received(inbox)}
+    await h.sim.replay.step(h.alice, world.id)
+    assert {event.kind for event in received(inbox)} == {"world"}

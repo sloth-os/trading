@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
-from sqlalchemy import ColumnElement, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, bindparam, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,6 +80,12 @@ _SESSION_TOUCH_INTERVAL: Final = timedelta(minutes=5)
 _TOKEN_TOUCH_INTERVAL: Final = timedelta(minutes=1)
 #: Expired and revoked sessions are kept this long before they are deleted.
 _SESSION_RETENTION: Final = timedelta(days=2)
+#: Part of every request, so it is made once: to build a statement takes longer than to run it.
+_SESSION_OF_TOKEN: Final = (
+    select(AuthSession, User)
+    .join(User, User.id == AuthSession.user_id)
+    .where(AuthSession.token_hash == bindparam("token_hash"))
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,13 +495,7 @@ class IdentityService:
         """Resolve a session cookie. Raises ``session_expired`` for unknown, expired or revoked sessions."""
         now = utcnow()
         async with self._db.read_session() as session:
-            row = (
-                await session.execute(
-                    select(AuthSession, User)
-                    .join(User, User.id == AuthSession.user_id)
-                    .where(AuthSession.token_hash == hash_token(token))
-                )
-            ).first()
+            row = (await session.execute(_SESSION_OF_TOKEN, {"token_hash": hash_token(token)})).first()
         if row is None:
             raise NotAuthenticated("The session has expired. Sign in again.", code="session_expired")
         auth_session, user = row
