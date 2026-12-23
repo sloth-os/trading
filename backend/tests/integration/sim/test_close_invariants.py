@@ -631,6 +631,9 @@ class Run:
                     restarted = True
         db.left = None
         await self.tick()
+        for minutes in (16, 35) if s.late else ():  # the server may have come back only now: it waits for a late bar
+            h.clock.set(self.finish() + timedelta(minutes=minutes))
+            await self.tick()
 
     # ------------------------------------------------------------------ what came out
 
@@ -978,6 +981,16 @@ TWO_SPLITS_IN_SILENCE: Final = arranged(
     Split("AAA", date(2024, 12, 6), Fraction(2)),
     silent=(Pause(new_york(date(2024, 12, 2), 20), new_york(date(2024, 12, 9), 12), SYMBOLS),),
 )
+#: The process dies after its first look at the prices and forgets the split that it has seen; what it is told of next is
+#: the second split.
+TWO_SPLITS_THE_FIRST_FORGOTTEN: Final = arranged(
+    25,
+    Split("AAA", date(2024, 12, 4), Fraction(1, 10)),
+    Split("AAA", date(2024, 12, 6), Fraction(2)),
+    off=(Pause(new_york(date(2024, 12, 3), 12), new_york(_EX, 5)),),
+    charts=(new_york(_EX, 5),),
+    death=Death(new_york(_EX, 5), 2, 3 * DAY),
+)
 _TWO_FOR_ONE: Final = Split("AAA", _EX, Fraction(2))
 MISSED_CLOSE_BEFORE_THE_FIRST_TRADE: Final = arranged(
     25, _TWO_FOR_ONE, off=(Pause(new_york(date(2024, 12, 3), 12), new_york(date(2024, 12, 5), 1)),)
@@ -1009,6 +1022,7 @@ def template() -> Iterator[Template]:
 @example(situation=LESS_THAN_A_SHARE_LEFT)
 @example(situation=SPLIT_AT_GENERATED_PRICES)
 @example(situation=TWO_SPLITS_IN_SILENCE)
+@example(situation=TWO_SPLITS_THE_FIRST_FORGOTTEN)
 @example(situation=MISSED_CLOSE_BEFORE_THE_FIRST_TRADE)
 @example(situation=ENDED_BEFORE_THE_SPLIT)
 @example(situation=ENDED_BEFORE_THE_SPLIT_AND_SETTLED_AT_NIGHT)

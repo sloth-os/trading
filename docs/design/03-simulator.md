@@ -381,8 +381,10 @@ continuous across splits and dividends appear as explicit cash events.
   symbol are not matched and the account is not valued by the live cycle.
   A fraction of a share is settled at the close before *x*, whenever the split is booked. While that price is not known
   (silent sources, a server on generated prices) the split waits on the accounts that need it, and the later splits of the
-  symbol with it; when the sources answer without a bar of that day, the present price is taken. The ledger row of the split
-  names the fraction and the cash, and a session before *x* that is closed later is valued with the fraction as a share.
+  symbol with it: several splits of a symbol are booked in the order of their ex-dates, and one that nobody announced, or that
+  was forgotten when the process ended, is looked up before a later one is booked. When the sources answer without a bar of
+  that day, the present price is taken. The ledger row of the split names the fraction and the cash, and a session
+  before *x* that is closed later is valued with the fraction as a share.
 * Symbol changes, mergers, spin-offs and delistings are not automated. An instrument that stops receiving
   data matches nothing and stays valued at its last close. (A staleness mark and an administrator action that
   retires an instrument are deferred.)

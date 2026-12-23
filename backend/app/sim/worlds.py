@@ -10,7 +10,9 @@ data behind the world clock.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import itertools
+import math
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -47,6 +49,7 @@ __all__ = [
     "session_close",
     "split_bases",
     "split_bases_change",
+    "with_basis",
     "world_competition",
     "world_user_ids",
 ]
@@ -60,6 +63,8 @@ EARLIEST_START: Final = date(1990, 1, 2)
 _NAME_MAX = 100
 _SPLIT_BASES_KEY: Final = "split_bases"
 _SPLIT_BASES_KEPT: Final = 200
+#: A price can be older than several splits of a symbol, but not than many.
+_SPLITS_PER_SYMBOL: Final = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,25 +126,35 @@ class SplitBasis:
     ratio: float
 
 
-def split_bases(settings: Mapping[str, Any]) -> dict[str, SplitBasis]:
-    """The splits recorded in the live world's settings (see :func:`split_bases_change`)."""
-    stored = settings.get(_SPLIT_BASES_KEY, {})
-    return {symbol: SplitBasis(datetime.fromisoformat(since), ratio) for symbol, (since, ratio) in stored.items()}
+def split_bases(settings: Mapping[str, Any]) -> dict[str, tuple[SplitBasis, ...]]:
+    """By symbol, the splits recorded in the live world's settings (see :func:`split_bases_change`)."""
+    return {
+        symbol: tuple(SplitBasis(datetime.fromisoformat(since), ratio) for since, ratio in itertools.batched(pairs, 2))
+        for symbol, pairs in settings.get(_SPLIT_BASES_KEY, {}).items()
+    }
+
+
+def with_basis(bases: Iterable[SplitBasis], basis: SplitBasis) -> tuple[SplitBasis, ...]:
+    """The latest splits of a symbol, ``basis`` included, oldest first."""
+    since = {item.since: item for item in (*bases, basis)}
+    return tuple(since[moment] for moment in sorted(since)[-_SPLITS_PER_SYMBOL:])
 
 
 def split_bases_change(settings: Mapping[str, Any], symbol: str, basis: SplitBasis) -> dict[str, Any]:
-    """The change to the live world's settings that records ``basis`` as the latest split of ``symbol``."""
+    """The change to the live world's settings that records ``basis`` as a split of ``symbol``."""
     others = [item for item in settings.get(_SPLIT_BASES_KEY, {}).items() if item[0] != symbol]
     recent = dict(others[-(_SPLIT_BASES_KEPT - 1) :])
-    return {_SPLIT_BASES_KEY: {**recent, symbol: [basis.since.isoformat(), basis.ratio]}}
+    bases = with_basis(split_bases(settings).get(symbol, ()), basis)
+    pairs = [value for item in bases for value in (item.since.isoformat(), item.ratio)]
+    return {_SPLIT_BASES_KEY: {**recent, symbol: pairs}}
 
 
-def book_price(quote: QuoteData, bases: Mapping[str, SplitBasis]) -> Decimal | None:
-    """The quote as a valuation price on the basis of the books: a price made before a split that the books
+def book_price(quote: QuoteData, bases: Mapping[str, Iterable[SplitBasis]]) -> Decimal | None:
+    """The quote as a valuation price on the basis of the books: a price made before splits that the books
     already carry (the previous close, until the first trade of the ex-date) is restated."""
-    basis = bases.get(quote.symbol)
-    restated = basis is not None and quote.ts < basis.since
-    return to_price(quote.price / basis.ratio if basis is not None and restated else quote.price)
+    return to_price(
+        quote.price / math.prod(item.ratio for item in bases.get(quote.symbol, ()) if quote.ts < item.since)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,8 +188,8 @@ class WorldView:
     end: date | None = None
     speed: float = 1.0
     created_at: datetime | None = None
-    #: Live world: the latest split the books carry, by symbol.
-    split_bases: Mapping[str, SplitBasis] = field(default_factory=dict)
+    #: Live world: the latest splits the books carry, by symbol.
+    split_bases: Mapping[str, Sequence[SplitBasis]] = field(default_factory=dict)
     #: Set on views made for a reader (:meth:`WorldService.view`, :meth:`WorldService.list`).
     competition: WorldCompetition | None = None
     #: Secret seed of a generated market that exists in this world only.
