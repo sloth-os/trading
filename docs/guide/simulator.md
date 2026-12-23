@@ -193,7 +193,8 @@ It is something else when no source answers for a while. One sentence at the top
 ## Dividends and splits
 
 Prices are adjusted for splits and **not for dividends**. A dividend arrives as cash before the open of its ex-date (a company pays it
-weeks later) and is charged to short positions. In the live world a split changes quantities and the prices of open orders; replay worlds and backtests
+weeks later) and is charged to short positions. In the live world a split changes quantities and the prices of open orders, and an account
+that holds whole shares only is paid a remaining fraction at the closing price before the split; replay worlds and backtests
 use history that is adjusted already. Mergers, symbol changes and delistings are not automated: a position in an instrument without
 new data keeps its last price.
 
