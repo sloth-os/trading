@@ -57,6 +57,23 @@ describe('StrategyEditor', () => {
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
   })
 
+  it.each([
+    [404, false],
+    [503, true],
+  ])('goes on asking after a strategy that could not be read with %i: %s', async (status, again) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const calls = mockApi((call) => (call.path === '/strategies/4' ? apiError(status, 'refused', 'No answer.') : undefined))
+      const asked = () => calls.filter((call) => call.path === '/strategies/4').length
+      renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4' })
+      await waitFor(() => expect(asked()).toBe(1))
+      await act(() => vi.advanceTimersByTimeAsync(45_000))
+      expect(asked()).toBe(again ? 3 : 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps unsaved edits when the strategy cannot be read again in the background', async () => {
     let reachable = true
     mockApi((call) => {

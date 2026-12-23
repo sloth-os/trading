@@ -3,6 +3,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { useEffect, useMemo } from 'react'
 
 import { api, unwrap } from '@/lib/api/client'
+import { isApiError } from '@/lib/api/errors'
 import { useDebounce } from '@/lib/hooks'
 import { createKeys } from '@/lib/query'
 
@@ -97,7 +98,9 @@ export function useStrategy(strategyId: number | null, { watch = false }: { watc
     queryKey: strategyKeys.detail(strategyId ?? 0),
     queryFn: (): Promise<Strategy> => unwrap(api.GET('/api/v1/strategies/{strategy_id}', { params: { path: { strategy_id: strategyId as number } } })),
     enabled: strategyId !== null,
-    ...(watch ? { refetchInterval: WATCH_INTERVAL_MS, refetchOnWindowFocus: 'always' as const } : {}),
+    // A strategy that is not there does not come back.
+    refetchInterval: ({ state }) => (watch && !(isApiError(state.error) && state.error.isNotFound) ? WATCH_INTERVAL_MS : false),
+    refetchOnWindowFocus: watch ? 'always' : true,
   })
 }
 
