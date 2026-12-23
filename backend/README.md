@@ -37,10 +37,10 @@ Settings are environment variables with the prefix `SQ_`, or lines in `backend/.
 | `app/engine` | orders, matching, accounting, margin: pure functions, no I/O |
 | `app/quant` | expression language, strategy runner, backtester, metrics, optimizer: no database, no network |
 | `app/marketdata` | sources, pacing, storage, calendars, the synthetic market |
-| `app/sim` | worlds, accounts, the live tick, replay, corporate actions, snapshots, leaderboard |
+| `app/sim` | worlds, accounts, the live tick, replay, corporate actions, snapshots, leaderboard, competitions |
 | `app/workbench` | strategy library, backtest and optimization jobs, bots, screener |
 | `app/llm` | both model protocols, demo model, tool loop, structured output: no database |
-| `app/ai` | providers, copilot, analyst, strategy builder, agents, risk limits, proposals |
+| `app/ai` | providers, copilot, analyst and its scorecard, strategy builder, agents and their trials, risk limits, proposals |
 | `app/identity` | users, sessions, tokens, invitations, administration |
 | `app/jobs` | scheduler, job queue, worker processes |
 | `app/api` | routers and schemas |

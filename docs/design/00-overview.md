@@ -80,10 +80,10 @@ only SQLite is shipped and tested as a whole (`10-operations.md` §1).
 | `app.marketdata` | provider adapters, pacing, caching, instruments, bars, quotes, news, fundamentals, calendars, synthetic data | core, db |
 | `app.engine` | the simulation engine: order validation, bar and quote matching, fills, exact accounting, margin, corporate actions — **pure**, no I/O, no clock | core |
 | `app.quant` | expression language, indicators, strategy spec, strategy runner, backtester, metrics, optimizer — **pure**, no I/O | core, engine, marketdata value types |
-| `app.sim` | simulator services on top of the engine: accounts, orders, worlds and clocks, the live tick, corporate actions, snapshots, automation slots, the leaderboard | core, db, engine, marketdata (through the `MarketData` facade) |
+| `app.sim` | simulator services on top of the engine: accounts, orders, worlds and clocks, the live tick, corporate actions, snapshots, automation slots, the leaderboard, competitions | core, db, engine, marketdata (through the `MarketData` facade) |
 | `app.workbench` | quant services with persistence: the strategy library and gallery, backtest and optimization jobs, bots, the screener and the market overview | core, db, quant, sim, marketdata, jobs |
 | `app.llm` | provider-neutral LLM wire layer: OpenAI-compatible and Claude-compatible adapters, demo provider, tool loop, structured output, egress guard — **no DB access** | core |
-| `app.ai` | provider rows and key storage, usage metering, tools exposed to models, prompts, strategy builder, analyst, copilot, trade proposals, trading agents | llm, marketdata, sim, quant, workbench, identity, db |
+| `app.ai` | provider rows and key storage, usage metering, tools exposed to models, prompts, strategy builder, analyst, copilot, trade proposals, trading agents, trials of agents, outcomes of analyses | llm, marketdata, sim, quant, workbench, identity, db |
 | `app.api` | HTTP routers, request/response schemas, SSE | everything above |
 | `app.jobs` | primitives for background work: the periodic scheduler with its database lease, the DB-backed job queue, the worker-process helper | core, db |
 
