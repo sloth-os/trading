@@ -77,7 +77,8 @@ export async function run(h) {
       bot = await quinn.call('POST', '/deployments', { name: title, strategy_id: strategy.id, version: strategy.version, account_id: account.id, symbols })
       while (world.last_session < LAST_BAR) {
         const left = result.equity.t.filter((t) => dayOf(t) > world.last_session).length
-        world = await quinn.stepWorld(world.id, Math.min(left, 60))
+        // One request lasts as long as its sessions: few of them stay below its time limit on a busy machine, too.
+        world = await quinn.stepWorld(world.id, Math.min(left, 20))
       }
       checkEqual(world.last_session, LAST_BAR, 'last session of the world')
       const runs = await quinn.list(`/deployments/${bot.id}/runs`)
