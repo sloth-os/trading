@@ -25,6 +25,7 @@ from app.api.schemas.market import (
 from app.api.state import AppContext
 from app.core.errors import Conflict, NotFound, ServiceUnavailable, ValidationFailed
 from app.db.models import Instrument, User, Watchlist, WatchlistItem
+from app.db.types import code_point_order
 from app.marketdata.api import MarketData
 from app.marketdata.symbols import normalize_symbol
 from app.marketdata.types import InstrumentRef
@@ -160,7 +161,7 @@ async def watched_instruments(session: AsyncSession, user_id: int, *, limit: int
         .join(Watchlist, Watchlist.id == WatchlistItem.watchlist_id)
         .where(Watchlist.user_id == user_id)
         .group_by(Instrument.id)
-        .order_by(Instrument.symbol)
+        .order_by(code_point_order(Instrument.symbol))
         .limit(limit)
     )
     return [(symbol, name) for symbol, name in rows]

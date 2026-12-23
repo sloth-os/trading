@@ -23,6 +23,7 @@ from app.llm.parsing import ThinkTagFilter, ToolArgsError, normalize_tool_args
 from app.llm.types import StopReason, StreamEvent, Usage
 
 __all__ = [
+    "MAX_TOKEN_COUNT",
     "RAW_REASON_MISSING",
     "RAW_REASON_TRUNCATED",
     "AnthropicStreamAccumulator",
@@ -37,6 +38,10 @@ __all__ = [
 
 RAW_REASON_MISSING = "missing"
 RAW_REASON_TRUNCATED = "truncated_stream"
+
+#: The most tokens counted of one kind in one request; a server that reports more is mistaken. The four kinds together
+#: stay within 32 bits, so that the ledger can store and add them.
+MAX_TOKEN_COUNT = 500_000_000
 
 _TRUNCATED_ARGUMENTS = "truncated tool arguments"
 _NAMELESS_CALL = "tool call without a name"
@@ -98,7 +103,7 @@ def _count(value: Any) -> int:
         return 0
     if not math.isfinite(value) or value < 0:
         return 0
-    return int(value)
+    return min(int(value), MAX_TOKEN_COUNT)
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -151,11 +156,11 @@ def usage_from_anthropic(raw: Any) -> Usage | None:
     if any(entry.get("type") == "fallback_message" for entry in iterations):
         per_attempt = [_anthropic_counts(entry) for entry in iterations]
         counts = (
-            sum(c[0] for c in per_attempt),
-            sum(c[1] for c in per_attempt),
-            sum(c[2] for c in per_attempt),
-            sum(c[3] for c in per_attempt),
-            sum(c[4] for c in per_attempt),
+            _count(sum(c[0] for c in per_attempt)),
+            _count(sum(c[1] for c in per_attempt)),
+            _count(sum(c[2] for c in per_attempt)),
+            _count(sum(c[3] for c in per_attempt)),
+            _count(sum(c[4] for c in per_attempt)),
         )
     if not any(counts[:4]):
         return None

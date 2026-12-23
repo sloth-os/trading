@@ -290,3 +290,14 @@ async def test_a_turn_that_ends_while_the_allowance_is_read_is_not_overlooked(
     meter.note_received(alice, 900)
     assert (await meter.quota(alice)).used == 900
     assert (await UsageMeter(db, lambda: settings).quota(alice)).used == 0
+
+
+async def test_the_tokens_of_many_failed_attempts_fit_into_one_row(stack: AIStack, alice: int) -> None:
+    """The broken attempts of one call share a row, however much the server says that each of them cost."""
+    usage = Usage(input_tokens=2**33, output_tokens=2**33, cache_read_tokens=2**33, cache_write_tokens=2**33)
+    record = UsageRecord(user_id=alice, protocol="openai", model="m", feature="chat", shared=True, usage=usage)
+    await stack.meter.record([record, record])
+    report = await stack.meter.report(alice)
+    assert report.totals()["requests"] == 2 and report.quota.used == report.totals()["total_tokens"] > 2**31
+    [row] = (await stack.meter.shared_report()).rows
+    assert row.total_tokens == report.quota.used

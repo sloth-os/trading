@@ -71,6 +71,7 @@ MAX_MODELS_STORED: Final = 500
 _USER_PROTOCOLS: Final = (PROTOCOL_OPENAI, PROTOCOL_ANTHROPIC)
 _EFFORTS: Final = ("low", "medium", "high")
 _BINDING_VERSION: Final = 1
+_MAX_BASE_URL: Final = 500
 
 
 # --------------------------------------------------------------------------------------------------
@@ -462,6 +463,8 @@ class ProviderService:
     def _normalize(self, protocol: str, base_url: str) -> str:
         try:
             normalized: str = self._factory().normalize_base_url(protocol, base_url)
+            if len(normalized) > _MAX_BASE_URL:  # a host name in other letters is stored in its longer ASCII form
+                raise BaseUrlError("too_long", "The base URL is too long.")
         except BaseUrlError as exc:
             raise ValidationFailed(
                 exc.message,

@@ -172,7 +172,7 @@ def checked_cash(value: Decimal | None, default: str) -> Decimal:
         amount = D(default) if value is None else D(value)
     except (ValueError, TypeError) as exc:
         raise _invalid("starting_cash", "The starting cash is not a number.", "invalid_amount") from exc
-    if amount != money(amount) or not MIN_STARTING_CASH <= amount <= MAX_STARTING_CASH:
+    if not MIN_STARTING_CASH <= amount <= MAX_STARTING_CASH or amount != money(amount):
         raise _invalid(
             "starting_cash",
             f"The starting cash must be between {MIN_STARTING_CASH} and {MAX_STARTING_CASH} in whole cents.",
@@ -182,7 +182,7 @@ def checked_cash(value: Decimal | None, default: str) -> Decimal:
 
 
 def _checked_amount(amount: Decimal) -> Decimal:
-    if not amount.is_finite() or amount <= 0 or amount != money(amount) or amount > MAX_STARTING_CASH:
+    if not amount.is_finite() or not 0 < amount <= MAX_STARTING_CASH or amount != money(amount):
         raise _invalid("amount", "The amount must be positive, in whole cents.", "invalid_amount")
     return money(amount)
 

@@ -408,3 +408,15 @@ def test_calls_that_share_an_id_become_distinct() -> None:
         {"symbol": f"S{index}"} for index in range(3)
     ]
     assert [call["id"] for call in accumulator.native_message()["tool_calls"]] == [event.id for event in ends]
+
+
+def test_absurd_token_counts_stay_within_what_the_ledger_can_store_and_add() -> None:
+    huge = 2**70
+    details = {"cached_tokens": huge, "cache_write_tokens": huge}
+    openai = usage_from_openai({"prompt_tokens": huge, "completion_tokens": huge, "prompt_tokens_details": details})
+    counts = {"input_tokens": huge, "output_tokens": huge}
+    cached = {"cache_read_input_tokens": huge, "cache_creation_input_tokens": huge}
+    iterations = [{"type": "message", **counts, **cached}] * 3
+    anthropic = usage_from_anthropic({**counts, **cached, "iterations": iterations})
+    for usage in (openai, anthropic):
+        assert usage is not None and 0 < usage.total < 2**31

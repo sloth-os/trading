@@ -23,6 +23,7 @@ from app.core.clock import ensure_utc
 from app.core.errors import ValidationFailed
 from app.db.models import LIVE_WORLD_ID, Analysis, AnalysisOutcome, Instrument, World
 from app.db.session import Database
+from app.db.types import code_point_order
 from app.marketdata.calendar import get_calendar
 from app.sim.worlds import WorldService
 
@@ -242,7 +243,10 @@ class ScorecardService:
             too_late = await self._after_the_end(session, wanted, sessions)
             models = (
                 await session.execute(
-                    select(Analysis.model, func.count()).where(*mine).group_by(Analysis.model).order_by(Analysis.model)
+                    select(Analysis.model, func.count())
+                    .where(*mine)
+                    .group_by(Analysis.model)
+                    .order_by(code_point_order(Analysis.model))
                 )
             ).all()
             used = (

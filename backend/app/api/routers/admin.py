@@ -70,7 +70,9 @@ async def get_stats(ctx: Context) -> StatsOut:
         orders = await session.scalar(
             select(func.count()).select_from(Order).where(Order.account_id.not_in(hidden_accounts()))
         )
-        job_rows = (await session.execute(select(Job.status, func.count()).group_by(Job.status))).all()
+        job_rows = (
+            await session.execute(select(Job.status, func.count()).group_by(Job.status).order_by(Job.status))
+        ).all()
         usage_total = await session.scalar(select(func.count()).select_from(LLMUsage))
         usage_day = (
             await session.execute(

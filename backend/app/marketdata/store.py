@@ -36,6 +36,7 @@ from app.db.models.market import (
     QuoteSnapshot,
 )
 from app.db.session import Database
+from app.db.types import code_point_order
 from app.marketdata.types import (
     TIMEFRAME_DAILY,
     ActionData,
@@ -67,6 +68,10 @@ _INSTRUMENT_FIELDS: Final = frozenset(
         "meta",
     }
 )
+
+
+#: Lengths of the columns whose text comes from a source and is only shown.
+_SHOWN_LENGTHS: Final = {"name": 200, "exchange": 32}
 
 
 class _Unset:
@@ -267,8 +272,8 @@ class MarketStore:
     def _instrument_row(new: NewInstrument) -> dict[str, Any]:
         return {
             "symbol": new.symbol,
-            "name": new.name[:200],
-            "exchange": new.exchange[:32],
+            "name": new.name[: _SHOWN_LENGTHS["name"]],
+            "exchange": new.exchange[: _SHOWN_LENGTHS["exchange"]],
             "asset_class": new.asset_class,
             "currency": new.currency[:8],
             "timezone": new.timezone,
@@ -306,7 +311,7 @@ class MarketStore:
             if row is None:
                 return None
             for name, value in changes.items():
-                setattr(row, name, value)
+                setattr(row, name, value[: _SHOWN_LENGTHS[name]] if name in _SHOWN_LENGTHS else value)
             await session.flush()
             return _ref(row)
 
@@ -336,7 +341,7 @@ class MarketStore:
                 await session.execute(
                     select(Instrument)
                     .where(visible, Instrument.symbol.startswith(needle.upper(), autoescape=True))
-                    .order_by(func.length(Instrument.symbol), Instrument.symbol)
+                    .order_by(func.length(Instrument.symbol), code_point_order(Instrument.symbol))
                     .limit(limit)
                 )
             ).scalars()
@@ -346,7 +351,7 @@ class MarketStore:
                     await session.execute(
                         select(Instrument)
                         .where(visible, Instrument.name.icontains(needle, autoescape=True))
-                        .order_by(Instrument.symbol)
+                        .order_by(code_point_order(Instrument.symbol))
                         .limit(limit)
                     )
                 ).scalars()

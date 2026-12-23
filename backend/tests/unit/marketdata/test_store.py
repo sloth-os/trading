@@ -59,6 +59,9 @@ async def test_instrument_create_is_idempotent_and_update_changes_fields(store: 
     updated = await store.update_instrument(created.id, {"name": "Apple", "shortable": False})
     assert updated is not None and (updated.name, updated.shortable) == ("Apple", False)
     assert await store.update_instrument(999, {"name": "x"}) is None
+    # A source may describe an instrument at any length; what is only shown is cut to the width of its column.
+    long = await store.update_instrument(created.id, {"name": "n" * 300, "exchange": "e" * 40})
+    assert long is not None and (long.name, long.exchange) == ("n" * 200, "e" * 32)
     with pytest.raises(ValueError):
         await store.update_instrument(created.id, {"symbol": "APPL"})
 
@@ -82,6 +85,12 @@ async def test_bulk_create_and_search(store: MarketStore) -> None:
     assert [hit.symbol for hit in await store.search_instruments("NESTLÉ")] == ["NSRGY"]
     assert [hit.symbol for hit in await store.search_instruments("a", limit=2)] == ["AA", "AAL"]
     assert await store.search_instruments("%") == []
+    # Equal in rank: the order of the characters, whatever the language of the database.
+    await store.create_instruments(
+        [NewInstrument(symbol=code, name="Zeta Fund") for code in ("Z-B", "Z.C", "ZAA", "^ZX")]
+    )
+    assert [hit.symbol for hit in await store.search_instruments("zeta fund")] == ["Z-B", "Z.C", "ZAA", "^ZX"]
+    assert [hit.symbol for hit in await store.search_instruments("zeta fund", limit=2)] == ["Z-B", "Z.C"]
     found = await store.get_instruments(["MSFT", "AAPL", "NOPE"])
     assert sorted(found) == ["AAPL", "MSFT"] and found["MSFT"].name == "Microsoft Corp"
 

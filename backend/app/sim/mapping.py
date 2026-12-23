@@ -276,7 +276,11 @@ async def load_state(session: AsyncSession, account_id: int, *, user_id: int | N
     ):
         raise NotFound("Account not found.", code="account_not_found")
 
-    position_rows = (await session.scalars(select(Position).where(Position.account_id == account_id))).all()
+    position_rows = (
+        await session.scalars(
+            select(Position).where(Position.account_id == account_id).order_by(Position.instrument_id)
+        )
+    ).all()
     order_rows = (
         await session.scalars(
             select(OrderRow)

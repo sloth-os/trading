@@ -33,6 +33,10 @@ __all__ = [
 ]
 
 
+#: Levels of objects and lists in a request. Pydantic sends no answer with more than about 250.
+MAX_NESTING = 100
+
+
 def _finite(value: Decimal) -> Decimal:
     if not value.is_finite():
         raise ValueError("must be a finite number")
@@ -72,21 +76,23 @@ class RequestModel(BaseModel):
     @classmethod
     def _valid_unicode(cls, data: Any) -> Any:
         """JSON can spell half of a surrogate pair (``"\\ud800"``). Pydantic accepts it in plain strings and
-        free-form objects; once stored, no answer that contains it could be sent any more. The null character
-        cannot be stored in every database."""
-        pending = [data]
+        free-form objects; once stored, no answer that contains it could be sent any more, and neither one that is
+        nested too deeply. The null character cannot be stored in every database."""
+        pending: list[tuple[Any, int]] = [(data, 0)]
         while pending:
-            value = pending.pop()
+            value, depth = pending.pop()
+            if depth > MAX_NESTING:
+                raise ValueError(f"the document is nested more than {MAX_NESTING} levels deep")
             if isinstance(value, str):
                 if not value.isascii() and any("\ud800" <= char <= "\udfff" for char in value):
                     raise ValueError("the text is not valid Unicode")
                 if "\0" in value:
                     raise ValueError("the text contains a null character")
             elif isinstance(value, dict):
-                pending.extend(value)
-                pending.extend(value.values())
+                pending.extend((key, depth) for key in value)
+                pending.extend((item, depth + 1) for item in value.values())
             elif isinstance(value, list):
-                pending.extend(value)
+                pending.extend((item, depth + 1) for item in value)
         return data
 
 

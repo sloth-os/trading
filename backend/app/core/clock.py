@@ -10,10 +10,14 @@ def utcnow() -> datetime:
 
 
 def ensure_utc(value: datetime) -> datetime:
-    """Return ``value`` as an aware UTC datetime (naive values are taken to be UTC)."""
+    """Return ``value`` as an aware UTC datetime (naive values are taken to be UTC). A moment that UTC has no date for,
+    at either end of the calendar, is a ``ValueError``."""
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("the time is outside the calendar") from None
 
 
 def day_start(day: date) -> datetime:

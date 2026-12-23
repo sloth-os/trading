@@ -22,6 +22,7 @@ from app.core.config import Settings
 from app.core.errors import AccountDisabled, RateLimited
 from app.db.models import LLMUsage, User
 from app.db.session import Database
+from app.llm.accumulators import MAX_TOKEN_COUNT
 from app.llm.types import Usage
 
 __all__ = [
@@ -316,10 +317,10 @@ class UsageMeter:
                         feature=item.feature[:16],
                         ref_type=item.ref_type[:32],
                         ref_id=item.ref_id[:64],
-                        input_tokens=item.usage.input_tokens,
-                        output_tokens=item.usage.output_tokens,
-                        cache_read_tokens=item.usage.cache_read_tokens,
-                        cache_write_tokens=item.usage.cache_write_tokens,
+                        input_tokens=min(item.usage.input_tokens, MAX_TOKEN_COUNT),
+                        output_tokens=min(item.usage.output_tokens, MAX_TOKEN_COUNT),
+                        cache_read_tokens=min(item.usage.cache_read_tokens, MAX_TOKEN_COUNT),
+                        cache_write_tokens=min(item.usage.cache_write_tokens, MAX_TOKEN_COUNT),
                         duration_ms=item.duration_ms,
                         status=item.status,
                         error_code=item.error_code[:64],

@@ -31,6 +31,7 @@ _FENCE = re.compile(r"```[a-zA-Z0-9_-]*[ \t]*\r?\n(.*?)```", re.S)
 _TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 _NOT_SPACE = re.compile(r"\S")
 _BYTE_ORDER_MARK = "\ufeff"
+_MAX_ARGUMENT_DEPTH = 100
 
 SegmentKind = Literal["text", "reasoning"]
 
@@ -203,17 +204,29 @@ def extract_json(text: str, *, implicit_open: bool = False) -> Any:
     raise JSONExtractError("no JSON object or array found in the model output")
 
 
+def _bounded(args: dict[str, Any]) -> dict[str, Any]:
+    """``args`` unless they are nested so deeply that no answer of the API could carry the stored call."""
+    pending: list[tuple[Any, int]] = [(args, 1)]
+    while pending:
+        value, depth = pending.pop()
+        if depth > _MAX_ARGUMENT_DEPTH:
+            raise ToolArgsError(f"tool arguments are nested more than {_MAX_ARGUMENT_DEPTH} levels deep")
+        inner = value.values() if isinstance(value, dict) else value
+        pending.extend((item, depth + 1) for item in inner if isinstance(item, (dict, list)))
+    return args
+
+
 def normalize_tool_args(raw: Any) -> dict[str, Any]:
     """Normalize provider tool-call arguments to a ``dict``.
 
     The OpenAI protocol defines ``arguments`` as a JSON string; servers also send an object, ``""``,
     ``null``, bytes or a double-encoded string. ``null`` and empty mean ``{}``. Anything that is not a
-    JSON object raises :class:`ToolArgsError`: arguments are never repaired.
+    JSON object, or is nested absurdly deep, raises :class:`ToolArgsError`: arguments are never repaired.
     """
     if raw is None or raw == "":
         return {}
     if isinstance(raw, dict):
-        return raw
+        return _bounded(raw)
     if isinstance(raw, (bytes, bytearray)):
         raw = bytes(raw).decode("utf-8", "replace")
     if isinstance(raw, str):
@@ -228,6 +241,6 @@ def normalize_tool_args(raw: Any) -> dict[str, Any]:
         if value is None:
             return {}
         if isinstance(value, dict):
-            return value
+            return _bounded(value)
         raise ToolArgsError(f"tool arguments must be a JSON object, got {type(value).__name__}")
     raise ToolArgsError(f"tool arguments must be a JSON object, got {type(raw).__name__}")

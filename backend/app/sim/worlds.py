@@ -457,9 +457,9 @@ class WorldService:
         last = self._last_available(calendar)
         if start < EARLIEST_START:
             raise _invalid("start", f"The start date must not be before {EARLIEST_START}.", "invalid_start")
-        cursor_day = calendar.session_on_or_before(start)
-        if cursor_day >= last:
+        if start >= last:
             raise _invalid("start", "The start date must lie before the last completed session.", "invalid_start")
+        cursor_day = calendar.session_on_or_before(start)
         if end is not None:
             if end <= cursor_day:
                 raise _invalid("end", "The end date must be after the start date.", "invalid_end")
