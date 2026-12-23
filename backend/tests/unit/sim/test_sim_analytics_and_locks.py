@@ -70,7 +70,7 @@ def test_the_leaderboard_withholds_a_sharpe_ratio_of_a_few_sessions() -> None:
     def ranked(sessions: int) -> float | None:
         growth = np.cumprod([1.0] + [1.01 if day % 3 else 0.995 for day in range(sessions)])
         points = [SnapshotPoint(T0 + timedelta(days=day), 1000 * float(value), 0) for day, value in enumerate(growth)]
-        result = standing(points, None)
+        result = standing(points, None, risk_free_rate=0.0)
         assert result is not None and result.sessions == sessions and result.return_pct > 0
         return result.sharpe
 

@@ -199,7 +199,8 @@ deposits; a money-weighted return is not shown. The report shows return, volatil
 Sharpe, Sortino, drawdown, trade statistics and a comparison with the benchmark (`SPY`, or its stand-in in a generated market), whose
 dividends count as reinvested. The annualized return appears once the history covers a year;
 volatility, Sharpe, Sortino, beta and correlation after 20 sessions, because over fewer days they are chance. Formulas are in the
-[strategy guide](strategies.md#metrics).
+[strategy guide](strategies.md#metrics). Sharpe and Sortino measure the return above the present 3-month Treasury bill rate, here and on
+the leaderboard. A backtest uses the rate you enter for it, 0 by default, so enter the bill rate before you compare the two.
 
 **Habits** at the end of the page are facts measured from your fills: your largest position, what you bought and sold and what it cost, how long you hold winners and
 losers, and which share of each you have closed. A common pattern is to close winners soon and to keep losers; here you can see whether it is yours.

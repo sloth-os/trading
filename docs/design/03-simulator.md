@@ -401,7 +401,8 @@ its working orders on request.
 * **Global leaderboard**: live-world accounts whose owner opted in (`public = true`). Ranked by time-weighted
   return over 1 month, 3 months, year-to-date and since inception; a minimum age of 5 sessions and the
   liquidity guard apply; resets are shown. Accounts that stand still (§1) are left out. Maximum drawdown and Sharpe are displayed next to the return;
-  Sharpe from 20 sessions inside the period on.
+  Sharpe from 20 sessions inside the period on, over the same risk-free rate as the account's own report
+  ([04 section 5](04-quant.md#5-metrics)).
 * A reset erases the track record: the account must complete five sessions again before it is ranked, and its
   number of resets is shown. Deposits and withdrawals are neutralized by the time-weighted return.
 

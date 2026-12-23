@@ -3,7 +3,7 @@
 Accounts whose owner made them public are ranked by their time-weighted return over a period: one month,
 three months, the year to date or since inception. The figures come from the end-of-day equity snapshots
 and those taken at deposits and withdrawals (which neutralize them), so ranking never values an account or
-reads market data. An account must have completed :data:`MIN_SESSIONS` sessions since it was
+reads a price; only the Sharpe ratio needs the present risk-free rate, the one of the account's own report. An account must have completed :data:`MIN_SESSIONS` sessions since it was
 opened or last reset before it is ranked, and one that stands still (:mod:`app.sim.price_kind`) is left out; a reset erases the snapshots, so "since inception" starts over
 and the number of resets is shown next to the result.
 
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final
@@ -110,7 +110,9 @@ def period_start(period: str, now: datetime) -> datetime | None:
     return None if days is None else now - timedelta(days=days)
 
 
-def standing(points: Sequence[SnapshotPoint], start: datetime | None) -> AccountStanding | None:
+def standing(
+    points: Sequence[SnapshotPoint], start: datetime | None, *, risk_free_rate: float
+) -> AccountStanding | None:
     """Rank figures from an account's end-of-day and flow snapshots (ascending), or ``None`` while the account is
     younger than :data:`MIN_SESSIONS`.
 
@@ -130,7 +132,7 @@ def standing(points: Sequence[SnapshotPoint], start: datetime | None) -> Account
     window = points[base:]
     returns = session_returns(window)
     years = max((window[-1].ts - window[0].ts).total_seconds() / 86_400 / _DAYS_PER_YEAR, 0.0)
-    metrics = compute_metrics(returns, years=years)
+    metrics = compute_metrics(returns, years=years, risk_free_rate=risk_free_rate)
     return AccountStanding(
         return_pct=metrics.total_return,
         max_drawdown=metrics.max_drawdown,
@@ -148,6 +150,7 @@ class Leaderboard:
         self,
         db: Database,
         *,
+        risk_free_rate: Callable[[], Awaitable[float]],
         clock: Callable[[], datetime] = utcnow,
         ttl_seconds: float = 60.0,
         max_accounts: int = 2000,
@@ -155,6 +158,7 @@ class Leaderboard:
     ) -> None:
         """``mode`` tells the market data mode in effect: accounts that stand still in it are not ranked."""
         self._db = db
+        self._risk_free_rate = risk_free_rate
         self._mode = mode
         self._clock = clock
         self._ttl = ttl_seconds
@@ -195,6 +199,7 @@ class Leaderboard:
         return cached[3] if cached[1:3] == (self._generation, self._present_mode()) else None
 
     async def _compute(self, period: str, start: datetime | None, now: datetime) -> Standings:
+        risk_free_rate = await self._risk_free_rate()
         async with self._db.read_session() as session:
             accounts = (
                 await session.execute(
@@ -237,7 +242,7 @@ class Leaderboard:
         ranked: list[tuple[AccountStanding, int, int, str, str, int]] = []
         pending: list[tuple[int, int]] = []
         for row in accounts:
-            result = standing(points[row.id], start)
+            result = standing(points[row.id], start, risk_free_rate=risk_free_rate)
             if result is None:
                 pending.append((row.id, row.user_id))
             else:

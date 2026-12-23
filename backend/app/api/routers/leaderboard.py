@@ -10,6 +10,7 @@ from app.api.deps import get_context, rate_limit_user, require_scope
 from app.api.schemas.sim import LeaderboardEntryOut, LeaderboardOut
 from app.api.state import AppContext
 from app.db.models import User
+from app.marketdata.api import MarketData
 from app.sim.leaderboard import MIN_SESSIONS, Leaderboard, LeaderboardEntry
 
 __all__ = ["Board", "get_leaderboard", "router"]
@@ -23,7 +24,12 @@ def get_leaderboard(ctx: Annotated[AppContext, Depends(get_context)]) -> Leaderb
     """The application's leaderboard service (created on first use; replaceable through the context)."""
     board = ctx.services.get(_SERVICE)
     if not isinstance(board, Leaderboard):
-        board = Leaderboard(ctx.db, mode=lambda: ctx.data_mode)
+
+        async def risk_free_rate() -> float:
+            market_data = ctx.market_data
+            return await market_data.risk_free_rate() if isinstance(market_data, MarketData) else 0.0
+
+        board = Leaderboard(ctx.db, risk_free_rate=risk_free_rate, mode=lambda: ctx.data_mode)
         ctx.services[_SERVICE] = board
     return board
 

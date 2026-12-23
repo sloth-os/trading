@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
+from statistics import fmean, stdev
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from sqlalchemy import delete
 
@@ -247,6 +250,27 @@ async def test_leaderboard_neutralizes_deposits(user_client: ApiClient, context:
     entries = (await user_client.get(f"{API}/leaderboard")).json()["entries"]
     assert [row["account_name"] for row in entries] == ["Funded twice"]
     assert abs(entries[0]["return_pct"] - 0.10) < 1e-9
+
+
+async def test_an_account_has_one_sharpe_ratio(
+    user_client: ApiClient, context: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The leaderboard and the account's own report subtract the same risk-free rate."""
+
+    async def bills(on: date | None = None) -> float:
+        return 0.05
+
+    monkeypatch.setattr(context.market_data, "risk_free_rate", bills)
+    account = await create_account(user_client, 1, name="Shown twice", is_public=True)
+    equities = [100_000 * 1.001**day * (1.004 if day % 2 else 1.0) for day in range(25)]
+    await seed_history(context, account["id"], equities)
+
+    returns = [after / before - 1 for before, after in pairwise(equities)]
+    expected = (fmean(returns) - 0.05 / 252) / stdev(returns) * 252**0.5
+    report = (await user_client.get(f"{API}/accounts/{account['id']}/performance")).json()
+    entry = (await user_client.get(f"{API}/leaderboard")).json()["entries"][0]
+    assert report["metrics"]["sharpe"] == pytest.approx(expected)
+    assert entry["sharpe"] == pytest.approx(expected)
 
 
 async def test_the_openapi_document_builds_with_unique_operation_ids(client: ApiClient) -> None:

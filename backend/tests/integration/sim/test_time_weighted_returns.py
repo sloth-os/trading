@@ -62,7 +62,7 @@ async def test_a_deposit_does_not_multiply_the_return_of_its_day(h: Harness, wit
                     account_id=account_id, ts=last.ts + timedelta(days=number), equity=last.equity, cash=last.cash
                 )
             )
-    standings = await Leaderboard(h.db, clock=h.clock).standings("all")
+    standings = await Leaderboard(h.db, risk_free_rate=h.market.risk_free_rate, clock=h.clock).standings("all")
     assert [round(entry.standing.return_pct, 4) for entry in standings.entries] == [0.009]
     assert standings.entries[0].standing.age_sessions == 5
 

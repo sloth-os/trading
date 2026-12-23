@@ -260,7 +260,7 @@ async def test_only_comparable_accounts_are_ranked(h: Harness) -> None:
             for day in range(1, 8):
                 stamp = close_of(date(2024, 11, day))
                 session.add(EquitySnapshot(account_id=account_id, ts=stamp, kind="eod", equity=1.0, cash=1.0))
-    board = Leaderboard(h.db, clock=h.clock, mode=lambda: h.market.mode)
+    board = Leaderboard(h.db, risk_free_rate=h.market.risk_free_rate, clock=h.clock, mode=lambda: h.market.mode)
     assert {entry.account_id for entry in (await board.standings()).entries} == {real, free}
     h.market.mode = "synthetic"  # no invalidation is needed
     assert {entry.account_id for entry in (await board.standings()).entries} == {free}

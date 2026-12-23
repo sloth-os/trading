@@ -260,6 +260,11 @@ Computed from daily equity returns `r` with `A` periods per year (252 for exchan
 | versus benchmark | beta, annualized alpha, correlation, tracking error, information ratio, excess return |
 | statistical confidence | Probabilistic Sharpe Ratio (probability that the true Sharpe exceeds 0 given length, skew and kurtosis); Deflated Sharpe Ratio after an optimization (corrected for all tries of the strategy so far, see §6). It is reported with the optimization and measures the in-sample Sharpe of the winner. Every try counts as independent, which overstates the hurdle when neighbouring parameters behave alike |
 
+**Risk-free rate.** Paper accounts use the latest 3-month Treasury bill rate the server knows (of the present of the world
+in a replay; 0 while none is known) for the whole history: the performance page, the leaderboard and the portfolio tool of the AI show one
+and the same Sharpe ratio for one account over the same sessions. A backtest, a search and a walk-forward analysis use the rate of their
+configuration, 0 unless one is entered. Agent trials show no Sharpe ratio.
+
 **Short histories.** Volatility, Sharpe, Sortino, Calmar, the comparison with the benchmark (beta, alpha, correlation,
 tracking error, information ratio) and the two confidence figures are given from 20 daily returns on
 (`MIN_RATIO_RETURNS` in `app.quant.metrics`); below that they are `null`. Over a handful of days they are large numbers
