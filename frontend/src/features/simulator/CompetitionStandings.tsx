@@ -52,7 +52,8 @@ export function CompetitionStandingsView({ competition, query }: { competition: 
       align: 'right',
       cell: (row) => (row.excess_return === null ? <NotGiven reason={row.withdrawn ? 'Not given for members who have withdrawn.' : 'The benchmark has no price for this time yet.'} /> : <Change value={row.excess_return} kind="percent" />),
     },
-    { id: 'equity', header: 'Equity', align: 'right', cell: (row) => formatMoney(row.equity) },
+    // On a phone the return says the same: everybody started with the same cash.
+    { id: 'equity', header: 'Equity', align: 'right', hideBelow: 'md', cell: (row) => formatMoney(row.equity) },
     { id: 'drawdown', header: 'Maximum drawdown', align: 'right', hideBelow: 'md', cell: (row) => <Change value={row.max_drawdown} kind="percent" /> },
     { id: 'trades', header: 'Trades', align: 'right', hideBelow: 'md', cell: (row) => row.trades },
   ]
