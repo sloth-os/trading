@@ -132,3 +132,24 @@ it('keeps a conversation on screen when reading it again fails, and says so', as
   expect(await screen.findByText(/Could not refresh/)).toBeInTheDocument()
   expect(screen.getByText('It closed higher.')).toBeInTheDocument()
 })
+
+it('keeps what is typed while the conversation of the first message is being created', async () => {
+  let create: () => void = () => undefined
+  const created = new Promise<Response>((resolve) => {
+    create = () => resolve(json(thread, 201))
+  })
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input)
+    const method = input instanceof Request ? input.method : (init?.method ?? 'GET')
+    if (url.includes('/chat/threads/9/messages')) return new Response('event: message.end\ndata: {"stop_reason":"end_turn","model":"demo"}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    if (url.includes('/chat/threads/9')) return json({ ...thread, messages: [row(1, 'user', 'Buy 10 AAPL')] })
+    if (url.includes('/chat/threads') && method === 'POST') return created
+    if (url.includes('/llm/')) return json([])
+    return json({ items: [], next_cursor: null })
+  })
+  await sendFirstMessage()
+  const field = screen.getByLabelText('Message to the copilot')
+  await userEvent.setup().type(field, ' And MSFT?')
+  await act(async () => create())
+  await waitFor(() => expect(field).toHaveValue(' And MSFT?'))
+})

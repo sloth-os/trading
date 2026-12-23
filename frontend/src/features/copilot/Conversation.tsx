@@ -190,7 +190,8 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
         setCreating(false)
       }
     }
-    setText('')
+    // What was typed while the conversation was being created belongs to the next message.
+    setText((current) => (current.startsWith(message) ? current.slice(message.length) : current))
     setBaseSeq(threadId === null ? 0 : lastSeq)
     stick.current = true
     await turn.send(id, body, context)
