@@ -66,6 +66,8 @@ export function AppShell({ registry }: { registry: Registry }) {
     if (shown.current === location.pathname) return
     shown.current = location.pathname
     // The control that led here went away with its page: the keyboard goes on in the new one, not at the start of the document.
+    // Before the first key or click no control did: the address that was opened leads on by itself (`/settings`).
+    if (navigator.userActivation?.hasBeenActive === false) return
     if (document.activeElement === document.body) main.current?.focus({ preventScroll: true })
   }, [location.pathname])
 
