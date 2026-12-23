@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/lib/api/errors'
 
-import { EmptyState } from './Display'
+import { EmptyState, Time } from './Display'
 import { DataTable, Pagination, type Column, type PaginationProps } from './Table'
 
 interface Row {
@@ -30,6 +30,15 @@ function symbols(): string[] {
     .slice(1)
     .map((row) => within(row).getAllByRole('cell')[0]?.textContent ?? '')
 }
+
+it('breaks a time stamp between date and time where the table is narrow, and shows the line for narrow tables only there', () => {
+  render(<DataTable caption="Fills" rows={['2024-01-23T21:00:00Z']} rowKey={(row) => row} columns={[{ id: 'ts', header: 'Time', nowrap: true, times: true, cell: (row) => <Time value={row} />, narrow: () => 'Buy 5' }]} />)
+  const cell = screen.getByRole('cell', { name: /^Jan 23, 2024, \d\d:\d\d/ })
+  expect(cell).toHaveClass('@min-[35rem]:whitespace-nowrap')
+  expect(cell).not.toHaveClass('whitespace-nowrap')
+  expect([...cell.querySelectorAll('time > .whitespace-nowrap')].map((part) => part.textContent)).toEqual(['Jan 23, 2024,', expect.stringMatching(/^\d\d:\d\d$/)])
+  expect(screen.getByText('Buy 5')).toHaveClass('@min-[35rem]:hidden')
+})
 
 describe('DataTable', () => {
   it('renders rows under a named table', () => {

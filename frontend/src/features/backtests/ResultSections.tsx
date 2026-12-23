@@ -163,23 +163,25 @@ export function TradesTable({ trades, currency = 'USD', loading, error, onRetry,
         ) : (
           <span className="font-mono">{row.symbol}</span>
         ),
+      narrow: (row) => (row.side === 'short' ? 'Short' : 'Long'),
     },
     { id: 'side', header: 'Side', cell: (row) => (row.side === 'short' ? 'Short' : 'Long'), hideBelow: 'md' },
-    { id: 'entry', header: 'Entry', nowrap: true, sortValue: (row) => row.entry_t, cell: (row) => <span className="tnum">{formatDate(dayOf(row.entry_t))}</span> },
+    { id: 'entry', header: 'Entry', nowrap: true, sortValue: (row) => row.entry_t, cell: (row) => <span className="tnum">{formatDate(dayOf(row.entry_t))}</span>, narrow: (row) => (row.open || row.exit_t === null ? 'Still open' : `to ${formatDate(dayOf(row.exit_t))}`) },
     { id: 'entry_price', header: 'Entry price', align: 'right', hideBelow: 'md', cell: (row) => formatMoney(row.entry_price, { currency }) },
     {
       id: 'exit',
       header: 'Exit',
       nowrap: true,
+      hideBelow: 'md',
       sortValue: (row) => row.exit_t ?? Number.MAX_SAFE_INTEGER,
       cell: (row) => (row.open || row.exit_t === null ? <Badge tone="info">Open</Badge> : <span className="tnum">{formatDate(dayOf(row.exit_t))}</span>),
     },
     { id: 'exit_price', header: 'Exit price', align: 'right', hideBelow: 'md', cell: (row) => (row.exit_price === null ? '—' : formatMoney(row.exit_price, { currency })) },
     { id: 'qty', header: 'Quantity', align: 'right', hideBelow: 'lg', cell: (row) => formatQty(row.qty, { maxDecimals: 4 }) },
-    { id: 'pnl', header: 'Profit / loss', align: 'right', sortValue: (row) => row.pnl, cell: (row) => <Change value={row.pnl} kind="money" currency={currency} /> },
-    { id: 'return', header: 'Return', align: 'right', sortValue: (row) => row.return, cell: (row) => <Change value={row.return} kind="percent" noArrow /> },
+    { id: 'pnl', header: 'Profit / loss', align: 'right', sortValue: (row) => row.pnl, cell: (row) => <Change value={row.pnl} kind="money" currency={currency} />, narrow: (row) => <Change value={row.return} kind="percent" noArrow /> },
+    { id: 'return', header: 'Return', align: 'right', hideBelow: 'md', sortValue: (row) => row.return, cell: (row) => <Change value={row.return} kind="percent" noArrow /> },
     { id: 'bars', header: 'Bars held', align: 'right', hideBelow: 'lg', sortValue: (row) => row.bars_held, cell: (row) => formatNumber(row.bars_held, { decimals: 0 }) },
-    { id: 'reason', header: 'Exit reason', hideBelow: 'md', sortValue: (row) => row.exit_reason, cell: (row) => (row.open ? 'Still open' : exitReasonLabel(row.exit_reason)) },
+    { id: 'reason', header: 'Exit reason', hideBelow: 'lg', sortValue: (row) => row.exit_reason, cell: (row) => (row.open ? 'Still open' : exitReasonLabel(row.exit_reason)) },
   ]
   const sorted = useMemo(() => {
     const rows = [...(trades ?? [])]

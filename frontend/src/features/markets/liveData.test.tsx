@@ -6,6 +6,7 @@ import { makeUser, renderRoutes } from '@/test/render'
 
 import { makeQuote, makeWorld, mockApi, type MockCall, type MockReply } from '../trade/testing'
 import type { Fundamentals } from '../trade/types'
+import { overviewPause } from './api'
 import { MarketsPage } from './MarketsPage'
 import { SymbolPage } from './SymbolPage'
 
@@ -47,6 +48,11 @@ describe('market overview', () => {
     expect(await screen.findByText('S&P 500', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.queryByText(/being loaded/)).not.toBeInTheDocument()
   }, 10_000)
+
+  it('asks less often when the prices do not come', () => {
+    expect([1, 19, 20, 500].map((answers) => overviewPause(10, answers, true))).toEqual([3_000, 3_000, 15_000, 15_000])
+    expect([overviewPause(0, 500, true), overviewPause(0, 1, false)]).toEqual([60_000, false])
+  })
 })
 
 describe('symbol page without the first source', () => {

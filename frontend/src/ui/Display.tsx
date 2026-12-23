@@ -314,6 +314,16 @@ export interface TimeProps {
 /** True where something else names the zone already: the header of a table column, for example. */
 export const ZoneNamedContext = createContext(false)
 
+/** `Dec 17, 2026, 15:04` in a table cell, which breaks between the date and the time and nowhere else. */
+function DateAboveTime({ text }: { text: string }) {
+  const end = text.lastIndexOf(', ') + 1
+  return (
+    <>
+      <span className="whitespace-nowrap">{text.slice(0, end)}</span> <span className="whitespace-nowrap">{text.slice(end + 1)}</span>
+    </>
+  )
+}
+
 /**
  * A point in time in the user's zone. When the exchange's clock shows another time, the zone is named behind it,
  * unless the surroundings do that. Hovering shows the same instant on the exchange's clock. World times carry a "sim"
@@ -333,7 +343,7 @@ export function Time({ value, format = 'datetime', seconds = false, exchangeZone
   const title = [world ? 'Simulated world time' : null, format === 'relative' ? local : null, exchange || null].filter(Boolean).join(' · ') || undefined
   return (
     <time dateTime={dateOnly ? (value as string) : date.toISOString()} title={title} className={cn('tnum', world && 'underline decoration-dotted underline-offset-2', className)}>
-      <span className="whitespace-nowrap">{text}</span>
+      {zoneNamed && format === 'datetime' && !dateOnly ? <DateAboveTime text={text} /> : <span className="whitespace-nowrap">{text}</span>}
       {zone ? <span className="text-muted"> {zone}</span> : null}
       {world ? <wbr /> : null}
       {world ? <span className="ml-1 rounded-xs bg-warning-soft px-1 text-2xs font-medium text-warning no-underline">sim</span> : null}

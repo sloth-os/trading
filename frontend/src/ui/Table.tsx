@@ -61,9 +61,14 @@ export interface Column<T> {
   width?: string
   /** Hide the column while the table is narrow: `md` below 35rem of table width, `lg` below 54rem, `xl` below 62rem. */
   hideBelow?: 'md' | 'lg' | 'xl'
+  /** A second line of the cell while the table is narrower than `md`: what the columns hidden there would say. */
+  narrow?: (row: T) => ReactNode
   /** Do not wrap the cell content. */
   nowrap?: boolean
-  /** The cells are times of day: the header names their zone when it is not the exchange's. */
+  /**
+   * The cells are times of day: the header names their zone when it is not the exchange's. While the table is narrower
+   * than `md` the time may stand below the date.
+   */
   times?: boolean
 }
 
@@ -291,7 +296,9 @@ export function DataTable<T>({
   const what = caption.charAt(0).toLowerCase() + caption.slice(1)
   const showSkeleton = (loading || rows === undefined) && !error && (rows === undefined || rows.length === 0)
   const isEmpty = !showSkeleton && sortedRows !== undefined && sortedRows.length === 0
-  const cellPad = dense ? 'px-2.5 py-1' : 'px-3 py-2'
+  // In a card on a small phone a few pixels decide whether the last column is cut off.
+  const sidePad = dense ? 'px-2 @min-[24rem]:px-2.5' : 'px-2 @min-[24rem]:px-3'
+  const cellPad = cn(sidePad, dense ? 'py-1' : 'py-2')
   const columnCount = columns.length + (rowActions ? 1 : 0)
 
   return (
@@ -312,7 +319,7 @@ export function DataTable<T>({
                     scope="col"
                     aria-sort={sortable ? (direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none') : undefined}
                     style={column.width ? { width: column.width } : undefined}
-                    className={cn('h-8 font-medium whitespace-nowrap', dense ? 'px-2.5' : 'px-3', ALIGN[align], column.hideBelow && HIDE[column.hideBelow])}
+                    className={cn('h-8 font-medium whitespace-nowrap', sidePad, ALIGN[align], column.hideBelow && HIDE[column.hideBelow])}
                   >
                     {sortable ? (
                       <button
@@ -374,8 +381,9 @@ export function DataTable<T>({
                       {columns.map((column) => {
                         const align = column.align ?? 'left'
                         return (
-                          <td key={column.id} className={cn(cellPad, 'align-middle', ALIGN[align], align === 'right' && 'tnum', column.nowrap && 'whitespace-nowrap', column.hideBelow && HIDE[column.hideBelow])}>
+                          <td key={column.id} className={cn(cellPad, 'align-middle', ALIGN[align], align === 'right' && 'tnum', column.nowrap && (column.times ? '@min-[35rem]:whitespace-nowrap' : 'whitespace-nowrap'), column.hideBelow && HIDE[column.hideBelow])}>
                             {column.times ? <ZoneNamedContext value>{column.cell(row, index)}</ZoneNamedContext> : column.cell(row, index)}
+                            {column.narrow ? <span className="block text-xs text-muted @min-[35rem]:hidden">{column.narrow(row)}</span> : null}
                           </td>
                         )
                       })}

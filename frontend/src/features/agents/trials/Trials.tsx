@@ -71,7 +71,7 @@ export function TrialsTable({ agentId }: { agentId?: number }) {
       ),
     },
     { id: 'model', header: 'Model', hideBelow: 'lg', cell: (row) => <span className="text-xs break-words">{modelName(row)}</span> },
-    { id: 'repetitions', header: 'Repetitions', align: 'right', cell: (row) => `${row.finished_repetitions} of ${row.repetitions}` },
+    { id: 'repetitions', header: 'Repetitions', align: 'right', hideBelow: 'md', cell: (row) => `${row.finished_repetitions} of ${row.repetitions}` },
     { id: 'median', header: 'Median return', align: 'right', cell: (row) => <Change value={row.spreads.total_return?.median} kind="percent" /> },
     { id: 'range', header: 'Range', align: 'right', hideBelow: 'lg', cell: (row) => <span className="tnum text-xs">{row.spreads.total_return === null ? '—' : rangeText(row.spreads.total_return, percent)}</span> },
     { id: 'created', header: 'Started', hideBelow: 'lg', nowrap: true, cell: (row) => <Time value={row.created_at} format="relative" /> },

@@ -30,9 +30,9 @@ export function FillsTable({ accountId, currency = 'USD', worldTime = false, com
   const fills = useFills(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<Fill>[] = [
     { id: 'ts', header: 'Time', nowrap: true, times: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
-    { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <SymbolLink symbol={row.symbol} /> },
-    { id: 'side', header: 'Side', cell: (row) => (row.side === 'buy' ? 'Buy' : 'Sell') },
-    { id: 'qty', header: 'Quantity', align: 'right', cell: (row) => formatQty(row.qty) },
+    { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <SymbolLink symbol={row.symbol} />, narrow: (row) => `${row.side === 'buy' ? 'Buy' : 'Sell'} ${formatQty(row.qty)}` },
+    { id: 'side', header: 'Side', hideBelow: 'md', cell: (row) => (row.side === 'buy' ? 'Buy' : 'Sell') },
+    { id: 'qty', header: 'Quantity', align: 'right', hideBelow: 'md', cell: (row) => formatQty(row.qty) },
     { id: 'price', header: 'Price', align: 'right', cell: (row) => formatPrice(row.price, { currency }) },
     { id: 'notional', header: 'Value', align: 'right', hideBelow: 'lg', cell: (row) => formatMoney(row.notional, { currency }) },
     { id: 'commission', header: 'Commission', align: 'right', hideBelow: 'md', cell: (row) => formatMoney(row.commission, { currency }) },
@@ -76,8 +76,8 @@ export function LedgerTable({ accountId, currency = 'USD', worldTime = false }: 
     { id: 'ts', header: 'Time', nowrap: true, times: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
     { id: 'kind', header: 'Entry', cell: (row) => LEDGER_LABELS[row.kind] ?? humanizeCode(row.kind) },
     { id: 'memo', header: 'Memo', hideBelow: 'md', cell: (row) => <span className="break-words text-muted">{row.memo || (row.ref_type ? `${humanizeCode(row.ref_type)} ${row.ref_id}` : '')}</span> },
-    { id: 'amount', header: 'Amount', align: 'right', cell: (row) => <Change value={row.amount} kind="money" currency={currency} noArrow /> },
-    { id: 'balance', header: 'Cash after', align: 'right', cell: (row) => formatMoney(row.balance_after, { currency }) },
+    { id: 'amount', header: 'Amount', align: 'right', cell: (row) => <Change value={row.amount} kind="money" currency={currency} noArrow />, narrow: (row) => `Cash ${formatMoney(row.balance_after, { currency })}` },
+    { id: 'balance', header: 'Cash after', align: 'right', hideBelow: 'md', cell: (row) => formatMoney(row.balance_after, { currency }) },
   ]
   return (
     <DataTable
@@ -99,9 +99,9 @@ export function RoundTripsTable({ accountId, currency = 'USD', worldTime = false
   const pager = useCursorPagination(25)
   const trades = useRoundTrips(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<RoundTrip>[] = [
-    { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <SymbolLink symbol={row.symbol} /> },
-    { id: 'direction', header: 'Direction', cell: (row) => (row.direction === 'long' ? 'Long' : 'Short') },
-    { id: 'qty', header: 'Quantity', align: 'right', cell: (row) => formatQty(row.qty) },
+    { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <SymbolLink symbol={row.symbol} />, narrow: (row) => `${row.direction === 'long' ? 'Long' : 'Short'} ${formatQty(row.qty)}` },
+    { id: 'direction', header: 'Direction', hideBelow: 'md', cell: (row) => (row.direction === 'long' ? 'Long' : 'Short') },
+    { id: 'qty', header: 'Quantity', align: 'right', hideBelow: 'md', cell: (row) => formatQty(row.qty) },
     { id: 'entry', header: 'Entry', align: 'right', cell: (row) => formatPrice(row.entry_price, { currency }) },
     { id: 'exit', header: 'Exit', align: 'right', cell: (row) => (row.is_open ? <Badge tone="info">Open</Badge> : formatPrice(row.exit_price, { currency })) },
     { id: 'opened', header: 'Opened', nowrap: true, times: true, hideBelow: 'lg', cell: (row) => <Time value={row.entry_ts} world={worldTime} /> },

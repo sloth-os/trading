@@ -201,8 +201,9 @@ export function WorldsPage() {
           ) : null}
         </span>
       ),
+      narrow: (row) => (row.kind === 'live' ? 'Live' : 'Replay'),
     },
-    { id: 'kind', header: 'Kind', cell: (row) => (row.kind === 'live' ? 'Live' : 'Replay') },
+    { id: 'kind', header: 'Kind', hideBelow: 'md', cell: (row) => (row.kind === 'live' ? 'Live' : 'Replay') },
     { id: 'data', header: 'Data', hideBelow: 'md', cell: (row) => (row.data_mode === 'synthetic' ? 'Synthetic market' : 'Real history') },
     { id: 'now', header: 'World time', nowrap: true, times: true, cell: (row) => <Time value={row.now_ts} world={row.kind === 'replay'} /> },
     { id: 'window', header: 'Window', hideBelow: 'lg', nowrap: true, cell: (row) => (row.kind === 'live' ? 'Follows the real clock' : `${formatDate(row.start)} to ${row.end ? formatDate(row.end) : 'the present'}`) },

@@ -22,6 +22,8 @@ const READY_TIMEOUT_MS = 90_000
 const STOP_TIMEOUT_MS = 20_000
 /** Variables of the surrounding machine that must never reach the server under test. */
 const FOREIGN_ENV = /^(ANTHROPIC_|OPENAI_|CLAUDE_|SQ_)/
+/** Tables that set many figures side by side: on a phone or tablet they scroll inside their card. */
+const SCROLLING_TABLES = ['In-sample and out-of-sample results of the top candidates', 'Recent bars']
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -477,7 +479,7 @@ export class Actor {
 
   /** What is cut off sideways: the page, a control of the header, a tile or, on a desktop screen, a table inside its card. */
   async layoutProblems() {
-    return this.page.evaluate(async () => {
+    return this.page.evaluate(async (scrolling) => {
       // After a change of the window size the page needs a frame to notice and one to draw.
       for (let frame = 0; frame < 2; frame += 1) await new Promise(requestAnimationFrame)
       const wider = (element) => element.scrollWidth - element.clientWidth
@@ -498,13 +500,13 @@ export class Actor {
       for (const tile of document.querySelectorAll('main a, main dl > div')) {
         if (tile.checkVisibility() && getComputedStyle(tile).overflowX === 'visible' && wider(tile) > 1) found.push(`"${tile.innerText.slice(0, 40)}" by ${wider(tile)} px`)
       }
-      if (window.innerWidth < 1280) return found
       for (const table of document.querySelectorAll('table')) {
         const by = wider(table.parentElement)
-        if (table.checkVisibility() && by > 0) found.push(`table "${table.caption?.textContent}" by ${by} px`)
+        const caption = table.caption?.textContent
+        if (table.checkVisibility() && by > 1 && (window.innerWidth >= 1280 || !scrolling.includes(caption))) found.push(`table "${caption}" by ${by} px`)
       }
       return found
-    })
+    }, SCROLLING_TABLES)
   }
 
   async checkLayout(what) {

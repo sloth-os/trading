@@ -156,7 +156,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
             {row.username}
             {row.id === me?.id ? <Badge tone="accent">You</Badge> : null}
           </p>
-          <p className="truncate text-xs text-muted">{[row.display_name, row.email].filter(Boolean).join(' · ') || 'No display name'}</p>
+          <p className="text-xs wrap-anywhere text-muted">{[row.display_name, row.email].filter(Boolean).join(' · ') || 'No display name'}</p>
         </div>
       ),
     },

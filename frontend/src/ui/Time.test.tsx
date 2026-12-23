@@ -26,7 +26,7 @@ describe('the zone of a time of day', () => {
       renderWithProviders(<DataTable caption="Fills" rows={[WINTER, SUMMER]} rowKey={(row) => row} columns={[{ id: 'ts', header: 'Time', times: true, sortValue: (row) => row, cell: (row) => <Time value={row} /> }]} />, { preferences: { timeZone } })
     const { unmount } = table('Europe/Berlin')
     expect(screen.getByRole('columnheader', { name: /^Time \(Berlin time\)/ })).toBeInTheDocument()
-    expect(screen.getByText('Jan 23, 2024, 22:00')).not.toHaveTextContent('GMT')
+    expect(screen.getByRole('cell', { name: 'Jan 23, 2024, 22:00' })).toBeInTheDocument()
     unmount()
     table('America/New_York')
     expect(screen.getByRole('columnheader', { name: /^Time/ })).not.toHaveTextContent('York')

@@ -66,10 +66,21 @@ describe('PositionsTable', () => {
   it('shows the average cost below the price where the card has no room for its column', async () => {
     mockApi(() => ({ body: [makePosition({ avg_cost: '180.00', mark: '187.50' })] }))
     renderRoutes([{ path: '/', element: <PositionsTable accountId={12} /> }])
-    const below = await screen.findByText('avg. $180.00')
+    const [narrow, below] = await screen.findAllByText('avg. $180.00')
+    expect(narrow?.closest('td')).toHaveTextContent(/^AAPL/) // narrower still: see below
     expect(below).toHaveClass('@min-[54rem]:hidden')
-    expect(below.closest('td')).toHaveTextContent('$187.50')
+    expect(below?.closest('td')).toHaveTextContent('$187.50')
     expect(screen.getByRole('columnheader', { name: 'Avg. cost' })).toHaveClass('hidden', '@min-[54rem]:table-cell')
+  })
+
+  it('shows quantity, price and profit in two lines on a phone', async () => {
+    mockApi(() => ({ body: [makePosition({ qty: '5', avg_cost: '180.00', mark: '187.50', market_value: '937.50', unrealized_pnl: '37.50' })] }))
+    renderRoutes([{ path: '/', element: <PositionsTable accountId={12} compact /> }])
+    const [symbol, , , value] = (await screen.findByRole('row', { name: /AAPL/ })).querySelectorAll('td')
+    expect(symbol).toHaveTextContent('AAPL5 at $187.50')
+    expect(value).toHaveTextContent(/^\$937\.50Unrealized profit and loss: .*up \$37\.50$/)
+    for (const line of [within(symbol as HTMLElement).getByText('5 at $187.50'), within(value as HTMLElement).getByTitle('Unrealized profit and loss').parentElement]) expect(line).toHaveClass('@min-[35rem]:hidden')
+    for (const name of ['Quantity', 'Price', 'Unrealized P&L']) expect(screen.getByRole('columnheader', { name })).toHaveClass('hidden', '@min-[35rem]:table-cell')
   })
 
   it('explains the empty state and shows a load failure with its code', async () => {

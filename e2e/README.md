@@ -44,7 +44,7 @@ Settings of the calling shell (`SQ_*` and keys of model providers) are not passe
 | `consistency` | a backtest and a bot in a replay world make the same trades and end with the same equity (API only, several minutes) |
 | `ai` | the AI features on the demo model: copilot, trade proposals, stopping an answer, analyst, its scorecard in a replay world, strategy builder, trading agents in a replay world, usage |
 | `providers` | model providers on both wire protocols against mock servers: keys, connection test, capabilities, request shapes, retries, degradation, refusals, cut streams, egress guard |
-| `layout` | every navigation page and the main detail pages at 390, 820 and 1280 px, light and dark: nothing wider than the window, no overlapping header controls, no console error, no two pages with the same title |
+| `layout` | every navigation page and the main detail pages at 390, 820 and 1280 px, light and dark: nothing wider than the window, no table wider than its card, no overlapping header controls, no console error, no two pages with the same title |
 | `restart` | sessions, worlds, accounts, working orders and the replay clock survive a restart; the orders still fill |
 
 ## Writing a journey

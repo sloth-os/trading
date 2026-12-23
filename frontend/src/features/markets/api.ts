@@ -155,14 +155,23 @@ export function useFundamentals(symbol: string | null, worldId: number | null) {
   })
 }
 
+/**
+ * How long to wait before the overview is asked for again, after so many `answers`. First prices arrive within seconds of
+ * each other. When they do not come for a minute, the sources are silent: then it asks less often. With all prices there,
+ * the server's poller sets the pace.
+ */
+export function overviewPause(loading: number, answers: number, live: boolean): number | false {
+  if (loading > 0) return answers < 20 ? 3_000 : 15_000
+  return live ? 60_000 : false
+}
+
 export function useOverview(worldId: number | null) {
   const world = worldId ?? LIVE_WORLD_ID
   return useQuery({
     queryKey: worldScope(world, 'overview'),
     queryFn: (): Promise<Overview> => unwrap(api.GET('/api/v1/market/overview', { params: { query: { world_id: world } } })),
     enabled: worldId !== null,
-    // The first prices arrive within seconds of each other; after that the server's poller sets the pace.
-    refetchInterval: (query) => ((query.state.data?.loading ?? 0) > 0 ? 3_000 : world === LIVE_WORLD_ID ? 60_000 : false),
+    refetchInterval: (query) => overviewPause(query.state.data?.loading ?? 0, query.state.dataUpdateCount, world === LIVE_WORLD_ID),
   })
 }
 

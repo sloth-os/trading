@@ -324,10 +324,15 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
             {row.symbol}
           </Link>
         ),
+        narrow: (row) => (
+          <>
+            {row.side === 'buy' ? 'Buy' : 'Sell'} {sizeOf(row, currency)}
+          </>
+        ),
       },
-      { id: 'side', header: 'Side', cell: (row) => (row.side === 'buy' ? 'Buy' : 'Sell') },
+      { id: 'side', header: 'Side', hideBelow: 'md', cell: (row) => (row.side === 'buy' ? 'Buy' : 'Sell') },
       { id: 'type', header: 'Type', hideBelow: 'lg', cell: (row) => ORDER_TYPE_LABELS[row.type] + (row.parent_order_id !== null ? ' (bracket exit)' : '') },
-      { id: 'size', header: 'Size', align: 'right', cell: (row) => sizeOf(row, currency) },
+      { id: 'size', header: 'Size', align: 'right', hideBelow: 'md', cell: (row) => sizeOf(row, currency) },
       { id: 'filled', header: 'Filled', align: 'right', hideBelow: 'md', cell: (row) => formatQty(row.filled_qty) },
       { id: 'price', header: 'Price', align: 'right', cell: (row) => (row.avg_fill_price !== null ? formatPrice(row.avg_fill_price, { currency }) : describeOrderPrice(row, currency)) },
       { id: 'tif', header: 'Time in force', hideBelow: 'xl', cell: (row) => TIF_LABELS[row.tif] },

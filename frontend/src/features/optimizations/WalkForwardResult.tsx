@@ -87,7 +87,7 @@ export function WindowsTable({ windows, objective }: { windows: readonly WalkFor
   const objectiveText = (value: number | null, sessions: number) => (value === null ? <NotGiven reason={RETURN_RATIOS.has(objective ?? 'sharpe') ? shortHistoryReason(sessions) : null} /> : percent ? formatPercent(value, { sign: 'always' }) : formatNumber(value, { decimals: 2 }))
   const name = objectiveLabel(objective)
   const columns: Column<WalkForwardWindow>[] = [
-    { id: 'number', header: 'Window', cell: (_window, index) => <span className="tnum">{index + 1}</span> },
+    { id: 'number', header: 'Window', hideBelow: 'md', cell: (_window, index) => <span className="tnum">{index + 1}</span> },
     {
       id: 'training',
       header: 'Training part',

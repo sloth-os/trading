@@ -220,10 +220,10 @@ export function AccountsPage() {
     },
     { id: 'world', header: 'World', hideBelow: 'md', cell: (row) => worldById.get(row.world_id)?.name ?? (row.world_kind === 'live' ? 'Live market' : `Replay world ${row.world_id}`) },
     { id: 'kind', header: 'Type', hideBelow: 'lg', cell: (row) => (row.kind === 'margin' ? 'Margin' : 'Cash') },
-    { id: 'equity', header: 'Equity', align: 'right', sortValue: (row) => Number(row.equity), cell: (row) => formatMoney(row.equity, { currency: row.currency }) },
+    { id: 'equity', header: 'Equity', align: 'right', sortValue: (row) => Number(row.equity), cell: (row) => formatMoney(row.equity, { currency: row.currency }), narrow: (row) => <Change value={row.total_return} kind="percent" /> },
     { id: 'cash', header: 'Cash', align: 'right', hideBelow: 'lg', cell: (row) => formatMoney(row.cash, { currency: row.currency }) },
     { id: 'pnl', header: 'Net P&L', headerLabel: 'Net profit and loss', align: 'right', hideBelow: 'md', cell: (row) => <Change value={row.net_pnl} kind="money" currency={row.currency} /> },
-    { id: 'return', header: 'Return', align: 'right', sortValue: (row) => row.total_return, cell: (row) => <Change value={row.total_return} kind="percent" /> },
+    { id: 'return', header: 'Return', align: 'right', hideBelow: 'md', sortValue: (row) => row.total_return, cell: (row) => <Change value={row.total_return} kind="percent" /> },
     { id: 'resets', header: 'Resets', align: 'right', hideBelow: 'xl', cell: (row) => row.reset_count },
   ]
 

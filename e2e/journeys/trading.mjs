@@ -406,7 +406,7 @@ export async function run(h) {
 
     await openTab('Round trips')
     const row = page.getByRole('table', { name: 'Round-trip trades' }).getByRole('row', { name: new RegExp(SYMBOL) })
-    await row.getByText('Long').waitFor()
+    await row.getByRole('cell', { name: 'Long', exact: true }).waitFor()
     const netProfit = money(trades[0].net_pnl)
     await row.getByText(netProfit.startsWith('−') ? netProfit : `+${netProfit}`, { exact: true }).waitFor()
     await trader.shot('round-trips')

@@ -32,7 +32,7 @@ export function TrialsTable({ trials, objective, onApply }: { trials: readonly T
   const ranked = useMemo(() => trials.map((trial, rank) => ({ trial, rank })), [trials])
   const percent = isPercentObjective(objective)
   const allColumns: Column<ApplyTarget>[] = [
-    { id: 'rank', header: 'Rank', sortValue: (row) => row.rank, cell: (row) => <span className="tnum">{row.rank + 1}</span> },
+    { id: 'rank', header: 'Rank', hideBelow: 'md', sortValue: (row) => row.rank, cell: (row) => <span className="tnum">{row.rank + 1}</span> },
     {
       id: 'params',
       header: 'Parameters',
