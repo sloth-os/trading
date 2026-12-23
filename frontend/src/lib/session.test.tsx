@@ -166,6 +166,29 @@ describe('session', () => {
     expect(screen.getByText('user: nobody')).toBeInTheDocument()
   })
 
+  it('does not send a change that waited for its turn to the profile of the next user', async () => {
+    let current = alice
+    let answer: (reply: MockReply) => void = () => {}
+    const { calls, onFailure, user } = setup((call) => {
+      if (call.method === 'PATCH') return new Promise<MockReply>((resolve) => { answer = resolve })
+      if (call.path === '/auth/me') return { body: current }
+      return undefined
+    })
+    await screen.findByText('user: alice')
+    await user.click(screen.getByRole('button', { name: 'Dark theme' }))
+    await user.click(screen.getByRole('button', { name: 'Dark theme' }))
+    current = bob
+    act(() => void window.dispatchEvent(new Event('focus')))
+    await screen.findByText('user: bob')
+    await act(async () => {
+      answer({ body: alice.user })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1)
+    expect(onFailure).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('user: bob')).toBeInTheDocument()
+  })
+
   it('leaves the temporary password of the next user alone when a change is answered after another sign-in', async () => {
     const temporary = (me: typeof alice) => ({ ...me, user: { ...me.user, must_change_password: true } })
     let current = temporary(alice)

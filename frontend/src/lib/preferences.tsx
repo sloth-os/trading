@@ -3,7 +3,7 @@
  * ticket shows remarks, and whether the dashboard shows the first steps. They live in the user's profile; a copy of the appearance in local storage keeps the sign-in page and the first paint in the
  * chosen theme. The provider stamps `data-theme` and `data-updown` on <html>, which is what the tokens read.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type { Preferences } from './api/types'
 import { resolveTimeZone } from './format/datetime'
@@ -90,6 +90,9 @@ export function stampStoredTheme(): void {
   applyThemeAttributes(stored.theme === 'system' ? systemTheme() : stored.theme, stored.color_convention)
 }
 
+/** `base` with the changes that are on their way to the server, the latest last. */
+const withChanges = (base: StoredPrefs, changes: readonly Preferences[]): StoredPrefs => Object.assign({}, base, ...changes) as StoredPrefs
+
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const { user, updateProfile } = useSession()
   const [stored, setStored] = useLocalSetting<StoredPrefs>('prefs', DEFAULTS, { validate: isStoredPrefs })
@@ -98,14 +101,18 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   // The profile is the source of truth once it is known: mirror it locally. What the user never chose gets
   // the default, not what an earlier user of this browser chose.
   const serverPrefs = useMemo(() => (user ? preferencesOf(user) : null), [user])
+  const profile = useRef<StoredPrefs>(DEFAULTS)
+  const underWay = useRef<Preferences[]>([])
   useEffect(() => {
     if (!serverPrefs) return
-    const next: StoredPrefs = {
+    profile.current = {
       theme: serverPrefs.theme ?? DEFAULTS.theme,
       color_convention: serverPrefs.color_convention ?? DEFAULTS.color_convention,
       // The server drops a key set to null, so an absent zone means "follow the browser".
       timezone: serverPrefs.timezone ?? null,
     }
+    // The answer to one change does not know the next one, which the user sees already.
+    const next = withChanges(profile.current, underWay.current)
     if (next.theme !== stored.theme || next.color_convention !== stored.color_convention || next.timezone !== stored.timezone) {
       setStored(next)
     }
@@ -122,13 +129,21 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const firstSteps = user?.settings.first_steps !== false
   const save = useCallback(
     async (patch: Preferences) => {
-      const previous = stored
-      setStored({ ...stored, ...patch } as StoredPrefs)
-      if (!signedIn) return
+      if (!signedIn) {
+        setStored(withChanges(stored, [patch]))
+        return
+      }
+      underWay.current = [...underWay.current, patch]
+      setStored(withChanges(stored, underWay.current))
+      const settled = () => {
+        underWay.current = underWay.current.filter((item) => item !== patch)
+      }
       try {
         await updateProfile({ settings: { ...patch } })
+        settled()
       } catch (error) {
-        setStored(previous)
+        settled()
+        setStored(withChanges(profile.current, underWay.current))
         throw error
       }
     },

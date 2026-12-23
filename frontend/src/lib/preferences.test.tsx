@@ -1,11 +1,14 @@
-import { render, screen, waitFor } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { apiError, mockApi, type MockReply } from '@/features/trade/testing'
 import { makeUser } from '@/test/render'
 
 import type { User } from './api/types'
 import { PreferencesProvider, usePreferences } from './preferences'
-import { StaticSessionProvider } from './session'
+import { SessionProvider, StaticSessionProvider } from './session'
 
 afterEach(() => {
   delete document.documentElement.dataset.theme
@@ -67,4 +70,73 @@ it('shows remarks in the ticket unless the profile says otherwise', async () => 
 it('shows the first steps until the profile says they are over', async () => {
   render(signedInAs({ first_steps: false }, 4))
   expect(await screen.findByText('system, green_up, no first steps')).toBeInTheDocument()
+})
+
+describe('two changes at once', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function Choices() {
+    const { setTheme, setColorConvention } = usePreferences()
+    return (
+      <>
+        <button onClick={() => void setTheme('dark').catch(() => undefined)}>Dark</button>
+        <button onClick={() => void setColorConvention('red_up').catch(() => undefined)}>Red up</button>
+      </>
+    )
+  }
+
+  /** A server that answers every change when the test says so. */
+  async function open() {
+    vi.stubGlobal('EventSource', class { addEventListener() {} close() {} })
+    let settings: Record<string, unknown> = { theme: 'light', color_convention: 'green_up' }
+    const waiting: ((refused?: boolean) => Promise<void>)[] = []
+    mockApi((call) => {
+      if (call.path !== '/auth/me') return undefined
+      if (call.method === 'GET') return { body: { user: makeUser({ settings }), csrf_token: 'token' } }
+      return new Promise<MockReply>((resolve) => {
+        waiting.push((refused) =>
+          act(async () => {
+            if (!refused) settings = { ...settings, ...(call.body as { settings: object }).settings }
+            resolve(refused ? apiError(503, 'service_unavailable', 'Not now.') : { body: makeUser({ settings }) })
+            await new Promise((done) => setTimeout(done, 20))
+          }),
+        )
+      })
+    })
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SessionProvider>
+          <PreferencesProvider>
+            <Probe />
+            <Choices />
+          </PreferencesProvider>
+        </SessionProvider>
+      </QueryClientProvider>,
+    )
+    await screen.findByText('light, green_up')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Dark' }))
+    await user.click(screen.getByRole('button', { name: 'Red up' }))
+    expect(screen.getByText('dark, red_up')).toBeInTheDocument()
+    await waitFor(() => expect(waiting.length).toBeGreaterThan(0))
+    return waiting
+  }
+
+  it('the answer to the first does not take back the second', async () => {
+    const waiting = await open()
+    await waiting[0]?.()
+    expect(screen.getByText('dark, red_up')).toBeInTheDocument()
+    await waitFor(() => expect(waiting).toHaveLength(2))
+    await waiting[1]?.()
+    expect(screen.getByText('dark, red_up')).toBeInTheDocument()
+  })
+
+  it('a refusal takes back its own change only', async () => {
+    const waiting = await open()
+    await waiting[0]?.(true)
+    expect(screen.getByText('light, red_up')).toBeInTheDocument()
+    await waitFor(() => expect(waiting).toHaveLength(2))
+    await waiting[1]?.()
+    expect(screen.getByText('light, red_up')).toBeInTheDocument()
+  })
 })

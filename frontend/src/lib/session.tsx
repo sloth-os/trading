@@ -3,7 +3,7 @@
  * token (kept in memory only). The session cookie itself is HttpOnly and never visible to scripts.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { api, http, setCsrfToken, setStaleTokenHandler, setUnauthorizedHandler, unwrap } from './api/client'
 import { ApiError } from './api/errors'
@@ -39,6 +39,7 @@ export interface SessionValue {
   signIn: (credentials: LoginRequest) => Promise<SignedIn>
   register: (input: RegisterRequest) => Promise<User>
   signOut: () => Promise<void>
+  /** Changes are sent one after the other, so that the answer to an older one never replaces a newer one. */
   updateProfile: (patch: ProfileUpdate) => Promise<User>
   /** Signs out every other session and, unless told otherwise, ends the API tokens. */
   changePassword: (currentPassword: string, newPassword: string, options?: { keepTokens?: boolean }) => Promise<PasswordChangeResult>
@@ -192,6 +193,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [userId, mustChangePassword, queryClient, refetchMe])
 
+  const lastProfileUpdate = useRef<Promise<unknown>>(Promise.resolve())
+  const updateProfile = useCallback(
+    (patch: ProfileUpdate): Promise<User> => {
+      const session = () => queryClient.getQueryData<Me | null>(ME_KEY)
+      const owner = session()?.user.id
+      const update = lastProfileUpdate.current.then(async () => {
+        // While this change waited for its turn, its user may have left: it must not reach the next one's profile.
+        if (session()?.user.id !== owner) throw new ApiError({ status: 401, code: 'not_authenticated', message: 'You are not signed in any more. The change was not saved.' })
+        const user = await unwrap(api.PATCH('/api/v1/auth/me', { body: patch }))
+        const current = session()
+        // By now somebody else may be signed in, or nobody.
+        if (current?.user.id === user.id) putMe({ ...current, user })
+        return user
+      })
+      lastProfileUpdate.current = update.catch(() => undefined)
+      return update
+    },
+    [queryClient, putMe],
+  )
+
   const value = useMemo<SessionValue>(() => {
     const loadAfterAuth = async (raw: unknown): Promise<User> => {
       // The token in the answer is used when present; `GET /auth/me` stays the single source for the rest.
@@ -227,13 +248,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
         leave()
       },
-      updateProfile: async (patch) => {
-        const user = await unwrap(api.PATCH('/api/v1/auth/me', { body: patch }))
-        const current = queryClient.getQueryData<Me | null>(ME_KEY)
-        // By now somebody else may be signed in, or nobody.
-        if (current?.user.id === user.id) putMe({ ...current, user })
-        return user
-      },
+      updateProfile,
       changePassword: async (currentPassword, newPassword, { keepTokens = false } = {}) => {
         const body = { current_password: currentPassword, new_password: newPassword, revoke_tokens: !keepTokens }
         const owner = queryClient.getQueryData<Me | null>(ME_KEY)?.user.id
@@ -247,7 +262,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         leave()
       },
     }
-  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, putMe, loadMe, leave, queryClient, seen.previous, signedOut])
+  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, putMe, loadMe, leave, updateProfile, queryClient, seen.previous, signedOut])
 
   return (
     <SessionContext.Provider value={value}>
