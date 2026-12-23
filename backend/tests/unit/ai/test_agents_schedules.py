@@ -14,7 +14,7 @@ from app.ai.agents import AgentConfig, AgentUpdate
 from app.ai.schedules import AFTER_CLOSE_GRACE, AUTOMATION_KIND, Schedule, bars_due, next_run_at
 from app.core.config import Settings
 from app.core.errors import Conflict
-from app.db.models import User
+from app.db.models import Agent, User
 from app.db.session import Database
 from app.engine.types import OrderRequest, Side
 from app.llm.demo import ScriptStep
@@ -230,6 +230,36 @@ async def test_an_agent_rests_while_its_account_stands_still(db: Database, setti
         env.h.market.mode = "synthetic"  # a still account can be freed of its agent
         assert (await env.agents.stop(alice, agent.id)).status == "stopped"
         assert await env.h.sim.automation.holder(account_id) is None
+    finally:
+        await env.agents.shutdown()
+        await env.h.sim.stop()
+
+
+async def test_a_start_after_an_update_leaves_one_run_after_a_close(db: Database, settings: Settings) -> None:
+    """Another version may have stored a start two minutes after the close: the agent must not run then and at the present time."""
+    env = await make_env(db, settings)
+    try:
+        alice = env.h.alice
+        await env.stack.add_provider(alice)
+        after_close = await env.agent(alice, await env.account(alice), schedule={"kind": "after_close"})
+        daily = await env.agent(alice, await env.account(alice), schedule={"kind": "daily", "time": "21:02"})
+        early = CLOSE + timedelta(minutes=2)
+        for agent in (after_close, daily):
+            await env.agents.start(alice, agent.id)
+        async with db.write_session() as session:
+            await session.execute(update(Agent).where(Agent.id == after_close.id).values(next_run_at=early))
+        for _ in range(2):
+            await env.agents.recover()
+            assert (await env.agents.get(alice, after_close.id)).next_run_at == CLOSE + AFTER_CLOSE_GRACE
+            assert (await env.agents.get(alice, daily.id)).next_run_at == early
+        started = []
+        for minutes in (2, 25, 26, 60):
+            env.h.clock.set(CLOSE + timedelta(minutes=minutes))
+            env.script(ScriptStep(tool_calls=[FINISH]))
+            started.append(len(await env.automation.tick()))
+            await env.agents.wait_idle()
+        assert started == [1, 1, 0, 0]
+        assert len((await env.agents.runs(alice, after_close.id))[0]) == 1
     finally:
         await env.agents.shutdown()
         await env.h.sim.stop()

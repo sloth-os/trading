@@ -828,14 +828,23 @@ class AgentService:
     # ------------------------------------------------------------------ triggering
 
     async def recover(self) -> int:
-        """Close runs a previous process left in status ``running``; returns how many."""
+        """Close runs a previous process left in status ``running``; returns how many. An agent whose start another
+        version has stored for a different time after the same close gets the present one, or it would run at both."""
         async with self._db.write_session() as session:
             rows = list(await session.scalars(select(AgentRun).where(AgentRun.status == "running")))
             for row in rows:
                 row.status = "canceled"
                 row.error = "The run was interrupted by a restart."
                 row.finished_at = self._clock()
-            return len(rows)
+        async with self._db.read_session() as session:
+            waiting = list(await session.scalars(select(Agent).where(Agent.next_run_at.is_not(None))))
+        for agent in waiting:
+            if agent.next_run_at is not None and self.config_of(agent).schedule.kind == "after_close":
+                try:
+                    await self.reschedule(agent.id, after=agent.next_run_at - timedelta(seconds=1))
+                except AppError as exc:
+                    log.warning("the next start of agent %s could not be checked: %s", agent.id, exc.code)
+        return len(rows)
 
     async def shutdown(self) -> None:
         """Cancel the runs in flight (application shutdown)."""
