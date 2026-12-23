@@ -5,11 +5,12 @@ import { eventStream } from '@/lib/stream/eventStream'
 import { createTestQueryClient, renderRoutes } from '@/test/render'
 
 import { WatchlistPanel } from '../markets/WatchlistPanel'
+import { CompetitionPage } from '../simulator/CompetitionPage'
 import { WorldClockControls } from '../simulator/WorldClockControls'
 import { FillsTable } from './ActivityTables'
 import { PositionsTable } from './PositionsTable'
 import { registerSimulatorStreamRules } from './stream'
-import { makeFill, makePosition, makeQuote, makeWorld, mockApi } from './testing'
+import { makeCompetition, makeFill, makePosition, makeQuote, makeWorld, mockApi } from './testing'
 
 class FakeEventSource {
   readyState = 1
@@ -37,6 +38,25 @@ afterEach(() => {
 })
 
 describe('event-stream-driven updates', () => {
+  it('follows a competition whose clock was stepped, and one that was changed or ended', async () => {
+    let members = 2
+    mockApi((call) => {
+      if (call.path === '/competitions/5') return { body: makeCompetition({ state: 'scheduled', members }) }
+      if (call.path === '/worlds/2') return { body: makeWorld({ can_control: false, competition_id: 5 }) }
+      return undefined
+    })
+    renderRoutes([{ path: '/simulator/competitions/:competitionId', element: <CompetitionPage /> }], { path: '/simulator/competitions/5', queryClient })
+    const shows = (count: number) => waitFor(() => expect(screen.getByText('Members').closest('div')).toHaveTextContent(`${count} of`))
+    await screen.findByText('Members')
+    await shows(2)
+    members = 3
+    eventStream.dispatch('world', { world_id: 2, cursor_ts: '2024-01-04T21:00:00Z', status: 'paused' })
+    await shows(3)
+    members = 4
+    eventStream.dispatch('notification', { id: 1, kind: 'competition_finished', title: 'Over', ref_type: 'competition', ref_id: '5' })
+    await shows(4)
+  })
+
   it('shows a new position and fill when a fill event arrives', async () => {
     let filled = false
     mockApi((call) => {

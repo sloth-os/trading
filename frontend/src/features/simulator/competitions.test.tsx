@@ -73,6 +73,16 @@ describe('one competition', () => {
     expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Leave the competition'])
   })
 
+  it('leads whoever takes part already from the code to the competition', async () => {
+    const competition = makeCompetition({ is_member: true })
+    server(competition, (call) => (call.path === '/competitions/find' ? { body: competition } : undefined))
+    const { router } = openPage('/simulator/competitions')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Join with a code' }))
+    await user.type(await screen.findByLabelText(/^Join code/), 'GOOD{Enter}')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/simulator/competitions/5'))
+  })
+
   it('gives the organizer the clock and a new join code, shown once', async () => {
     const calls = server(makeCompetition({ is_organizer: true, can_manage: true, is_member: false, account_id: null, state: 'scheduled' }), (call) => (call.path === '/competitions/5/join-code' ? { body: { join_code: 'ABCD-EFGH-JKMN-PQRS' } } : undefined))
     openPage()

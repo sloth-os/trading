@@ -107,6 +107,8 @@ describe('the walk-forward report', () => {
       { time: '2024-05-01', value: 25 },
       { time: '2024-05-28', value: 25 },
     ])
+    // The curve starts with the close before the first test part, when nothing was chosen yet.
+    expect(parameterSteps(['2024-02-29', '2024-03-01'].map((day) => Date.parse(day) / 1000), windows.slice(1), 'fast')).toEqual([{ time: '2024-03-01', value: 10 }])
     expect(movementOf({ name: 'n', low: 1, high: 3, values: [2, 2, 2], changes: 0, stability: 1 })).toContain('The same value every time.')
     expect(movementOf({ name: 'n', low: 1, high: 3, values: [null, 2], changes: 0, stability: null })).toBe('Chosen fewer than two times.')
   })

@@ -131,6 +131,18 @@ describe('ProviderForm', () => {
     expect(calls.find((call) => call.path === '/llm/providers/probe')?.body).toMatchObject({ protocol: 'openai', base_url: 'https://api.openai.com/v1', api_key: 'sk-wrong' })
   })
 
+  it('forgets the stored training date when another model is entered, and keeps one typed for it', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ProviderForm presets={PRESETS} provider={makeProvider({ training_until: '2025-06' })} onSaved={vi.fn()} onCancel={vi.fn()} />)
+    const [model, until] = [screen.getByRole('combobox', { name: /model/i }), screen.getByLabelText(/^Training data until/)]
+    expect(until).toHaveValue('2025-06')
+    await user.type(model, '-next')
+    expect(until).toHaveValue('')
+    await user.type(until, '2026-01')
+    await user.type(model, '-b')
+    expect(until).toHaveValue('2026-01')
+  })
+
   it('offers the suggested URL of a failed test', async () => {
     const user = userEvent.setup()
     mockApi((call) => (call.path === '/llm/providers/probe' ? { body: connection({ error_kind: 'not_found', status: 404, hint: 'Check the base URL and the model id.', suggested_base_url: 'https://llm.example.com/api/v1' }) } : undefined))
