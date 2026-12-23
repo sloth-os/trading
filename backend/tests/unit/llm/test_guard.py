@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
@@ -276,3 +277,29 @@ async def test_proxy_deployments_check_the_destination_before_using_the_proxy() 
             await client.get(url)
     assert resolve.calls == [("internal.test", 443), ("mixed.example.test", 443)]
     await client.aclose()
+
+
+async def test_an_allowlisted_model_server_is_reached_directly_beside_a_proxy() -> None:
+    seen: list[bytes] = []
+
+    def answering(name: bytes) -> Any:
+        async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            seen.append(name + b" " + (await reader.readuntil(b"\r\n\r\n")).split(b"\r\n", 1)[0])
+            writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+            await writer.drain()
+            writer.close()
+
+        return serve
+
+    model = await asyncio.start_server(answering(b"model"), "127.0.0.1", 0)
+    proxy = await asyncio.start_server(answering(b"proxy"), "127.0.0.1", 0)
+    model_port, proxy_port = (server.sockets[0].getsockname()[1] for server in (model, proxy))
+    policy = EgressPolicy(allowed_hosts=frozenset({("127.0.0.1", model_port)}), allow_insecure_http=True)
+    client = build_guarded_client(
+        policy, proxy=f"http://127.0.0.1:{proxy_port}", resolver=resolver_for({"llm.example.test": [PUBLIC]})
+    )
+    async with model, proxy:
+        assert (await client.get(f"http://127.0.0.1:{model_port}/v1/models")).status_code == 200
+        assert (await client.get("http://llm.example.test/v1/models")).status_code == 200
+        await client.aclose()
+    assert seen == [b"model GET /v1/models HTTP/1.1", b"proxy GET http://llm.example.test/v1/models HTTP/1.1"]

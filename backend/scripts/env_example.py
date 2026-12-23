@@ -128,7 +128,10 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
     (
         "Outbound HTTP",
         (
-            Entry("outbound_proxy", "Proxy URL for market data and LLM requests; empty = direct."),
+            Entry(
+                "outbound_proxy",
+                "Proxy URL for market data and LLM requests; empty = direct. Allowed private model hosts are always reached directly.",
+            ),
             Entry("ca_bundle", "PEM file with extra trusted certificate authorities."),
         ),
     ),

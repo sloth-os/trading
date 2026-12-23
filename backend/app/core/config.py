@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     # --- outbound HTTP ------------------------------------------------------------------------
     #: Proxy URL for every outbound request (market data and LLM endpoints). Empty = market data
     #: honours the standard proxy environment variables, LLM endpoints are reached directly.
+    #: Hosts in ``llm_allowed_private_hosts`` are always reached directly.
     outbound_proxy: str = ""
     #: PEM bundle with extra trusted certificate authorities. Empty = the system trust store.
     ca_bundle: str = ""

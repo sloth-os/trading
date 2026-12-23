@@ -16,7 +16,8 @@ Every request of the LLM layer goes through one guarded ``httpx2.AsyncClient``:
 
 With an operator-configured outbound proxy the proxy resolves names itself, so connection pinning does
 not apply: the guard then resolves and checks the destination before handing the request to the proxy
-(the same address policy should be enforced in the proxy's own rules).
+(the same address policy should be enforced in the proxy's own rules). Operator-allowlisted hosts are
+private to this deployment and are always dialled directly.
 
 Violations raise :class:`EgressBlocked`, an :class:`LLMError` of kind ``egress_blocked``.
 """
@@ -385,6 +386,27 @@ def pinned_transport(
     return transport
 
 
+class _ProxiedTransport(httpx2.AsyncBaseTransport):
+    """Public destinations through the operator's proxy, allowlisted private ones directly: a proxy for the
+    way out does not reach a model server on this machine or in its network."""
+
+    def __init__(
+        self, policy: EgressPolicy, *, proxied: httpx2.AsyncBaseTransport, direct: httpx2.AsyncBaseTransport
+    ) -> None:
+        self._policy = policy
+        self._proxied = proxied
+        self._direct = direct
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        host, port = self._policy.check_url(request.url)
+        transport = self._direct if self._policy.is_allowlisted(host, port) else self._proxied
+        return await transport.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._proxied.aclose()
+        await self._direct.aclose()
+
+
 def build_guarded_client(
     policy: EgressPolicy,
     *,
@@ -396,7 +418,8 @@ def build_guarded_client(
     """The HTTP client shared by every SDK client object of the process.
 
     * default: direct connections, pinned to the checked address;
-    * ``proxy``: requests go through the proxy after the destination was resolved and checked here;
+    * ``proxy``: requests go through the proxy after the destination was resolved and checked here, except
+      those to allowlisted hosts, which are dialled directly;
     * ``transport`` (tests): the given transport is wrapped; the destination is resolved and checked only
       when a ``resolver`` is given.
     """
@@ -405,8 +428,11 @@ def build_guarded_client(
     if transport is not None:
         inner, request_resolver = transport, resolver
     elif proxy:
-        inner = httpx2.AsyncHTTPTransport(
-            verify=trusted_ssl_context(ca_bundle), trust_env=False, limits=_LIMITS, proxy=proxy
+        context = trusted_ssl_context(ca_bundle)
+        inner = _ProxiedTransport(
+            policy,
+            proxied=httpx2.AsyncHTTPTransport(verify=context, trust_env=False, limits=_LIMITS, proxy=proxy),
+            direct=pinned_transport(policy, resolver=resolver or system_resolver, ssl_context=context),
         )
         request_resolver = resolver or system_resolver
     else:

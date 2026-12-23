@@ -51,6 +51,7 @@ SQ_LLM_ALLOWED_PRIVATE_HOSTS=localhost:11434
 
 "localhost" means the machine the SlothQuant server runs on; inside Docker that is the container, so use the address of
 the host or the service name of the model container. Plain `http://` works for allowed private hosts; for public hosts it is refused.
+Allowed private hosts are called directly, also when `SQ_OUTBOUND_PROXY` is set.
 
 To try the setup without a model, start the mock endpoint from the test suite, allow `127.0.0.1:8931`, and add
 `http://127.0.0.1:8931/v1` with the key `mock-key` and the model `mock-openai`:

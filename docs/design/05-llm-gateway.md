@@ -146,6 +146,7 @@ basis of the usage page and of quotas. Prompts and completions are never written
 * **Egress guard** for user-supplied URLs: https only (plain http and private addresses only for
   operator-allowlisted `host:port` pairs such as a local Ollama), one DNS resolution with every address checked
   and the checked address dialled (no rebinding window), no redirects, no ambient proxy configuration, size caps.
+  With `SQ_OUTBOUND_PROXY` public endpoints are called through the proxy, allowlisted private ones directly.
 * **Keys**: encrypted at rest and bound to their user, provider row and host; write-only over the API (reads
   return a short hint); changing the host of a provider clears the key; decrypted only for the duration of a
   call; exact-match and pattern redaction of provider-originated text before it is logged or displayed.
