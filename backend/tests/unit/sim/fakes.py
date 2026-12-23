@@ -302,7 +302,7 @@ class FakeMarketData:
             late = quote is None or quote.observed_at < published
             if late and self._clock() >= published and self.answering(symbol) and not self.frozen:
                 quote = self._observe(symbol)
-            if quote is not None and quote.observed_at >= published:
+            if quote is not None and quote.observed_at >= published and not calendar.is_open(quote.observed_at):
                 found[symbol] = quote
         return found
 

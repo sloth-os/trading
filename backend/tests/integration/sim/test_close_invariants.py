@@ -1,8 +1,9 @@
 """The result of a session close does not depend on when the server computes it.
 
 Every example is a small :class:`Situation`: a few holdings, their prices, splits and dividends near the day under test,
-a competition that ends at any time of any day, and a schedule: hours or days without the server, silent sources, late
-bars, a process that dies between two transactions, a time on generated prices. The real services run through it on a
+a competition that ends at any time of any day, and a schedule: hours or days without the server, silent sources, closing
+prices that are known some time after the bell, late bars, a process that dies between two transactions, a time on
+generated prices. The real services run through it on a
 frozen clock. The expected closes and final standings come from :func:`expected`, which is plain arithmetic over the
 sessions and imports nothing of the code it checks (the same holds for the trading hours here).
 """
@@ -53,6 +54,8 @@ START_CASH: Final = Decimal(10_000)
 MARGIN_RATE, BORROW_RATE = Fraction(8, 100), Fraction(1, 100)
 #: What the server shows for a real symbol while it runs on generated prices.
 INVENTED: Final = 7.0
+#: From when on the design goes on without a closing price: 25 minutes after the bell and 15 minutes of patience.
+PATIENCE: Final = timedelta(minutes=40)
 
 # --- trading hours ----------------------------------------------------------------------------------
 
@@ -152,7 +155,7 @@ class Death:
 class Situation:
     bought: date
     last: date
-    #: Closing prices per share of the first day, by symbol and day. A price does not move within a session.
+    #: Closing prices per share of the first day, by symbol and day. The price of a session, but for its last hour.
     prices: Mapping[str, Mapping[date, Fraction]]
     splits: tuple[Split, ...]
     dividends: tuple[Dividend, ...]
@@ -163,6 +166,12 @@ class Situation:
     silent: tuple[Pause, ...] = ()
     invented: Pause | None = None
     death: Death | None = None
+    #: The trades of the last hour of a session differ from its closing price by this factor.
+    drift: Fraction = Fraction(1)
+    #: How long after the bell the closing price is known. The quotes show the last trade until then, and for good when they
+    #: do not rest at the closing price: the daily bar alone tells it.
+    settles: timedelta = timedelta(0)
+    quotes_rest: bool = True
     #: How long after a session its daily bar appears.
     late: Mapping[str, timedelta] = field(default_factory=dict)
     #: Somebody opens a chart: the stored bars are brought up to date.
@@ -202,10 +211,16 @@ class Expected:
 
 
 def expected(
-    situation: Situation, books: Books, until: datetime, *, ends: bool, stale: Collection[str] = ()
+    situation: Situation,
+    books: Books,
+    until: datetime,
+    *,
+    ends: bool,
+    stale: Collection[str] = (),
+    drifted: Collection[str] = (),
 ) -> Expected:
     """The books of an account followed session by session up to ``until``; with ``ends`` it stops existing then. The
-    last price of the symbols ``stale`` is the one of the session before."""
+    last price of the symbols ``stale`` is the one of the session before, that of the symbols ``drifted`` a trade."""
     shares = dict(books.shares)
     cash = Fraction(START_CASH) - sum(
         cents(quantity * situation.price(symbol, situation.bought)) for symbol, quantity in shares.items()
@@ -234,10 +249,10 @@ def expected(
             extra += in_cash
         return extra
 
-    def value(symbol: str, day: date, at: datetime) -> Fraction:
+    def value(symbol: str, day: date, at: datetime, factor: Fraction = Fraction(1)) -> Fraction:
         """``shares`` at the close of ``day``, per share as they are at ``at``."""
         carried = [day, *(s.ex_date for s in situation.splits if new_shares_from(s.ex_date) < at)]
-        return cents(shares[symbol] * situation.price(symbol, day, max(carried)))
+        return cents(shares[symbol] * situation.price(symbol, day, max(carried)) * factor)
 
     last = session_ended("", until)
     for day in SESSIONS[SESSIONS.index(situation.bought) : SESSIONS.index(last) + 1]:
@@ -265,7 +280,7 @@ def expected(
         day = session_begun(symbol, until)
         if symbol in stale:
             day = day - DAY if symbol == COIN else session(day, -1)
-        final += value(symbol, day, until)
+        final += value(symbol, day, until, situation.drift if symbol in drifted else Fraction(1))
     return Expected(closes, final, shares, paid, applied)
 
 
@@ -283,6 +298,7 @@ class Sources(FakeMarketData):
         super().__init__(db, clock)
         self._instruments = instruments
         self.situation = situation
+        self.closes_after = situation.settles if situation.quotes_rest else None
         #: The newest stored bar and the day of the update.
         self._stored: dict[str, tuple[date, date]] = {}
 
@@ -298,12 +314,18 @@ class Sources(FakeMarketData):
         if self.mode != "live":
             return self._quote(symbol, now, now, INVENTED)
         begun = session_begun(symbol, now)
-        if symbol == COIN or now < close_of(begun):
-            return self._quote(symbol, now, now, self.situation.price(symbol, begun))
+        price, bell = self.situation.price(symbol, begun), close_of(begun)
+        if symbol == COIN:
+            return self._quote(symbol, now, now, price)
+        if now < bell:
+            last_hour = now >= bell - timedelta(hours=1)
+            return self._quote(symbol, now, now, price * self.situation.drift if last_hour else price)
         today = local_day(symbol, now)
         if self.situation.early_trades and today in SESSIONS and new_shares_from(today) <= now < close_of(today):
             return self._quote(symbol, now, now, self.situation.price(symbol, begun, today))
-        return self._quote(symbol, close_of(begun), now, self.situation.price(symbol, begun))
+        if self.situation.quotes_rest and now >= bell + self.situation.settles:
+            return self._quote(symbol, bell, now, price)
+        return self._quote(symbol, bell, now, price * self.situation.drift)
 
     def _quote(self, symbol: str, ts: datetime, now: datetime, price: float | Fraction) -> QuoteData:
         state = self.calendar_for(self._instruments[symbol]).market_state(now)
@@ -324,7 +346,8 @@ class Sources(FakeMarketData):
 
     def _published(self, symbol: str) -> date:
         """The newest session whose daily bar exists."""
-        return session_ended(symbol, self._clock() - self.situation.late.get(symbol, timedelta(0)))
+        delay = self.situation.late.get(symbol, timedelta(0))
+        return session_ended(symbol, self._clock() - (delay if symbol == COIN else max(delay, self.situation.settles)))
 
     def _refresh(self, symbol: str) -> None:
         now = self._clock()
@@ -582,7 +605,7 @@ class Run:
         s = self.situation
         moments: set[datetime] = {self.finish()}
         for day in SESSIONS[SESSIONS.index(s.bought) : SESSIONS.index(s.last) + 1]:
-            moments.add(close_of(day) + MOMENT)
+            moments |= {close_of(day) + MOMENT, close_of(day) + s.settles + MOMENT}
         for ex_date in {split.ex_date for split in s.splits}:
             moments |= {new_york(ex_date, 0) + MOMENT, new_shares_from(ex_date) + MOMENT, new_york(ex_date, 9, 31)}
         moments |= {s.end + MOMENT, s.end + timedelta(minutes=20), s.end + timedelta(minutes=40)}
@@ -633,7 +656,7 @@ class Run:
                     restarted = True
         db.left = None
         await self.tick()
-        for minutes in (16, 35) if s.late else ():  # the server may have come back only now: it waits for a late bar
+        for minutes in (16, 46) if s.late else ():  # the server may have come back only now: it waits for a late bar
             h.clock.set(self.finish() + timedelta(minutes=minutes))
             await self.tick()
 
@@ -677,9 +700,9 @@ class Run:
             self._check_books(stored[account], wanted, s.end, f"member {user}")
             equity = by_account[account].equity
             finals = [
-                expected(s, books, s.end, ends=True, stale=stale).final
-                for count in range(3)
-                for stale in itertools.combinations(self.tardy(), count)
+                expected(s, books, s.end, ends=True, stale=stale, drifted=drifted).final
+                for stale in subsets(self.tardy())
+                for drifted in subsets(self.at_a_trade())
             ]
             assert any(close(equity, final) for final in finals), (
                 f"final value of member {user}: {equity}, not {float(wanted.final)}"
@@ -737,20 +760,34 @@ class Run:
                 )
 
     def comes_late(self, symbol: str, day: date) -> bool:
-        """Whether the bar of ``day`` appears only when the market has traded again."""
+        """Whether the bar of ``day`` appears only when the market has traded again, or later than the design waits when
+        nothing else tells the closing price."""
         traded_again = close_of(day, COIN) if symbol == COIN else new_shares_from(session(day, 1))
         delay = self.situation.late.get(symbol)
-        return delay is not None and close_of(day, symbol) + delay >= traded_again
+        if delay is None:
+            return False
+        alone = symbol != COIN and not self.situation.quotes_rest
+        return close_of(day, symbol) + delay >= traded_again or (alone and delay >= PATIENCE)
 
     def may_lack(self, day: date) -> bool:
-        """The design gives up on a close when the sources answer but have no bar for a quarter of an hour."""
+        """The design gives up on a close when the sources answer but do not tell it for a quarter of an hour."""
         return any(self.comes_late(symbol, day) for symbol in SYMBOLS)
 
     def tardy(self) -> list[str]:
-        """Symbols whose last price before the end may be missing at the settlement: after half an hour, the design
-        takes the one before it."""
+        """Symbols whose last price before the end may be missing at the settlement: after three quarters of an hour,
+        the design takes the latest it has."""
         end = self.situation.end
         return [symbol for symbol in SYMBOLS if self.comes_late(symbol, session_begun(symbol, end))]
+
+    def at_a_trade(self) -> list[str]:
+        """Shares that may count at a price of the last hour: the latest one, when the end lies within the session."""
+        end, tardy = self.situation.end, self.tardy()
+        within = end < close_of(session_begun("", end))
+        return [symbol for symbol in ("AAA", "BBB") if self.situation.drift != 1 and (within or symbol in tardy)]
+
+
+def subsets(symbols: Sequence[str]) -> list[tuple[str, ...]]:
+    return [chosen for count in range(len(symbols) + 1) for chosen in itertools.combinations(symbols, count)]
 
 
 def close(value: Decimal | float, wanted: Fraction, tolerance: float = 0.03) -> bool:
@@ -839,6 +876,8 @@ TESTED_DAYS: Final = (
 RATIOS: Final = (Fraction(2), Fraction(3, 2), Fraction(1, 10))
 #: Prices and dividends are multiples of this: they stay whole cents after two of the splits.
 _STEP: Final = Fraction(36, 100)
+DRIFTS: Final = (Fraction(1), Fraction(37, 36), Fraction(35, 36))
+SETTLED: Final = timedelta(minutes=20)
 _HOURS: Final = tuple(
     timedelta(minutes=minutes) for minutes in (0, 1, 10, 16, 45, 120, 300, 480, 720, 1080, 1440, 2880, 5760, 8640)
 )
@@ -929,6 +968,9 @@ def situations(draw: st.DrawFn) -> Situation:
         silent=silent,
         invented=draw(st.none() | pauses(())),
         death=draw(st.none() | deaths),
+        drift=draw(st.sampled_from(DRIFTS)),
+        settles=draw(st.sampled_from((timedelta(0), SETTLED))),
+        quotes_rest=draw(st.booleans()),
         late=draw(
             st.dictionaries(
                 st.sampled_from(SYMBOLS), st.sampled_from([timedelta(minutes=5), 3 * _HOURS[6], _HOURS[9]]), max_size=2

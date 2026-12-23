@@ -6,7 +6,8 @@ moment of a replay, the factor is one. Noting the factor instead of a price keep
 restated for a split. Levels are read from the daily bars whenever the standings are computed.
 
 A replay needs no notes, its members start at the session of their first snapshot. In a live competition the start,
-later joiners and the end are noted in the document ``competitions.rules`` under ``benchmark``.
+later joiners and the end are noted in the document ``competitions.rules`` under ``benchmark``. A start that is not noted,
+because its price was not to be had, is the last close before it.
 """
 
 from __future__ import annotations

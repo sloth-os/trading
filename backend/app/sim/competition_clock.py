@@ -182,7 +182,7 @@ class CompetitionClock:
             if competition is None or competition.status != "scheduled":
                 return
             competition.status = "running"
-            if mark is not None:
+            if mark is not None and mark.certain:
                 competition.rules = with_note(competition.rules, mark, "start")
             users = await self._audience(session, competition)
         await self.tell(

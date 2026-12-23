@@ -213,6 +213,24 @@ async def test_coins_count_at_their_price_of_the_end(h: Harness, benchmark: str)
     assert row.excess_return == pytest.approx(0.023 - moved)
 
 
+async def test_who_starts_after_the_bell_starts_at_the_close_of_the_benchmark(h: Harness) -> None:
+    """404 was the last trade before the bell; it closes at 400, and at 440 on the next day."""
+    await listed(h, "SPY", 390.0)
+    h.market.set_quote("SPY", 404.0, open=390.0)
+    days = {"start_at": CLOSE + timedelta(minutes=5), "end_at": CLOSE + timedelta(days=4)}
+    competition = await compete(h, **days, late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.alice)
+    h.clock.set(CLOSE + timedelta(minutes=5, seconds=5))
+    await live_tick(h)
+    h.clock.advance(300)
+    await enter(h, competition, h.bob)
+    for day, price in ((MONDAY, 400.0), (date(2024, 12, 3), 440.0)):
+        h.market.set_bar("SPY", day, price)
+    h.clock.set(datetime(2024, 12, 4, 0, 0, tzinfo=UTC))
+    h.sim.competitions._cache.clear()
+    assert await differences(h, competition) == {h.alice: (1, -0.1), h.bob: (1, -0.1)}
+
+
 async def test_silent_sources_are_waited_for_without_a_limit(h: Harness) -> None:
     competition = await compete(h, end_at=CLOSE)
     account = await enter(h, competition, h.bob)

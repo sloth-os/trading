@@ -690,7 +690,7 @@ class CompetitionService:
                     competition_id=competition_id, user_id=user_id, account_id=account.id, joined_at=deps.clock()
                 )
             )
-            if mark is not None and view.state == "running":
+            if mark is not None and mark.certain and view.state == "running":
                 competition.rules = with_note(competition.rules, mark, "joined", account.id)
             others = await self._member_ids(session, competition_id) if view.state == "running" else set()
         self.clock.changed(competition_id)
