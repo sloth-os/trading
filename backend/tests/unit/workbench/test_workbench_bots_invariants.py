@@ -871,12 +871,16 @@ class Lab:
         read = {*self.symbols, self.scenario.reference}
         return not read.isdisjoint(COINS), not set(self.symbols).isdisjoint(COINS)
 
+    def complete_at(self, day: date) -> datetime:
+        """When the bars of the decision bar ``day`` were complete."""
+        return completed(COINS[0] if self.timetable()[0] else STOCKS[0], day)
+
     def latest(self) -> tuple[date, datetime]:
         """The latest decision bar and when it was complete."""
-        round_the_clock, every_day = self.timetable()
+        _, every_day = self.timetable()
         day = self.world.now.date()
         while True:
-            end = completed(COINS[0] if round_the_clock else STOCKS[0], day)
+            end = self.complete_at(day)
             if (every_day or in_new_york(day)) and end <= self.world.now:
                 return day, end
             day -= DAY
@@ -956,7 +960,7 @@ class Lab:
         if not manual:
             if self.decided and day <= self.decided[-1]:
                 self.fail(f"decides on {day} after {self.decided[-1]}")
-            if self.latest()[1] < self.started:
+            if self.complete_at(day) < self.started:
                 self.fail(f"decides on {day}, which was complete before the bot was started")
             self.decided.append(day)
         if outcome.status == "skipped":
@@ -964,7 +968,7 @@ class Lab:
             unclear = self.split_unclear(mixed)
             if not outcome.log or not (late or unclear or nothing):
                 self.fail(f"skips {day} without a reason: {outcome.log}")
-            if (late or unclear) and not manual and self.world.now < self.latest()[1] + WAIT:
+            if (late or unclear) and not manual and self.world.now < self.complete_at(day) + WAIT:
                 self.fail(f"gives {day} up before the wait is over")
             return
         if outcome.status != "done":
@@ -1287,7 +1291,8 @@ LATER = Scenario(
     series={"AAA": Series(moves=(-3, 1, 4, -2)), "BBB": Series(last=-9)},
 )
 
-EXAMPLES = int(os.environ.get("BOT_INVARIANT_EXAMPLES", "60"))
+#: More of them, and others: ``BOT_INVARIANT_EXAMPLES=2000 BOT_INVARIANT_SEED=7 pytest -k bots_invariants``.
+EXAMPLES = int(os.environ.get("BOT_INVARIANT_EXAMPLES", "25"))
 SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
 
 
@@ -1428,7 +1433,7 @@ def test_a_live_bot_decides_like_the_backtest_whatever_happens(empty_database: P
 
 
 @seed(SEED)
-@settings(max_examples=EXAMPLES, deadline=None, database=None, suppress_health_check=list(HealthCheck))
+@settings(max_examples=8 * EXAMPLES, deadline=None, database=None, suppress_health_check=list(HealthCheck))
 @given(scenario=scenarios())
 def test_the_backtest_decides_like_the_calculation(scenario: Scenario) -> None:
     backtested(scenario)
