@@ -239,7 +239,7 @@ class LiveCycle:
     async def wait_background(self) -> None:
         """Wait for work the cycle started in the background (automations after a session close)."""
         while self._background:
-            await asyncio.gather(*tuple(self._background), return_exceptions=True)
+            await asyncio.wait(tuple(self._background))  # gather() would not let the callback of a finished task run
 
     # ------------------------------------------------------------------ interest in quotes
 

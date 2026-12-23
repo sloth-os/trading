@@ -847,7 +847,7 @@ class AgentService:
     async def wait_idle(self) -> None:
         """Wait until every launched run has ended."""
         while self._tasks:
-            await asyncio.gather(*list(self._tasks.values()), return_exceptions=True)
+            await asyncio.wait(tuple(self._tasks.values()))  # gather() would not let a finished task's callback run
 
     async def _cancel_run(self, agent_id: int) -> None:
         task = self._tasks.get(agent_id)
