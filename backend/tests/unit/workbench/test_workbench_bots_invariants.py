@@ -10,6 +10,7 @@ that uses nothing of the code it checks, and the waits and runs with the rules o
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import itertools
 import os
@@ -36,7 +37,9 @@ from app.db.models.identity import User
 from app.db.models.quant import DeploymentRun
 from app.db.models.sim import Account, CashTransaction, Order, Position
 from app.db.session import Database, make_database
-from app.engine.types import OrderRequest, Side
+from app.engine.types import InstrumentInfo, OrderRequest, Side
+from app.marketdata.types import BarData, date_to_epoch, epoch_to_date
+from app.quant import BacktestConfig, BacktestError, StrategyRunner, run_backtest
 from app.quant.templates import get_template
 from app.sim.service import Simulator
 from app.workbench.bots import BotService, DeploymentCreate, DeploymentUpdate, _NotReady
@@ -1190,6 +1193,50 @@ def run(scenario: Scenario, empty: Path) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def backtested(scenario: Scenario) -> None:
+    """The backtest of the situation, decision by decision beside the calculation. A backtest does not wait: the days
+    on which a bot would give up for want of a bar are left out."""
+    world = World(replace(scenario, split=None))
+    world.now = at(world.date(scenario.days + 4), 23 * 60)
+    runner = StrategyRunner(strategy(scenario))
+    bars = {symbol: world.bars(symbol) for symbol in runner.data_symbols}
+    decide, problems = StrategyRunner.decide, list[str]()
+
+    def compared(self: StrategyRunner, prepared: Any, index: int, portfolio: Any, state: Any = None) -> Any:
+        decision = decide(self, prepared, index, portfolio, state)
+        day = epoch_to_date(int(prepared.ts[index]))
+        rebalanced = (state or {}).get("last_rebalance_ts")
+        entries = {order.symbol for order in portfolio.working if order.side == "buy"}
+        books = Books(
+            cash=portfolio.cash,
+            reserved=portfolio.cash - portfolio.buying_power,
+            held={symbol: position.qty for symbol, position in portfolio.positions.items()},
+            since={symbol: epoch_to_date(position.opened_ts) for symbol, position in portfolio.positions.items()},
+            quotes={},
+            early_dividends=0.0,
+            entering=entries,
+            closing={o.symbol for o in portfolio.working if o.reduce_only and not o.is_bracket_leg},
+            rebalanced=None if rebalanced is None else epoch_to_date(rebalanced),
+        )
+        if any(world.missing(symbol, day) for symbol in bars):
+            return decision
+        wanted, _ = expected_orders(scenario, scenario.symbols, bars, day, books)
+        found = [Wanted(i.symbol, i.side, shares=i.qty, money=i.notional) for i in decision.intents]
+        if not same_orders(wanted, found):
+            problems.append(f"on {day} orders {found} instead of {wanted}; {books}")
+        return decision
+
+    series = {
+        symbol: BarData.from_rows(symbol, [(date_to_epoch(day), p, p, p, p, 1e6) for day, p in prices.items()])
+        for symbol, prices in bars.items()
+    }
+    config = BacktestConfig(start=world.first, initial_capital=Decimal(10_000), benchmark=None)
+    kinds = {s: InstrumentInfo(s, asset_class="crypto" if s in COINS else "equity") for s in runner.traded_symbols}
+    with patch.object(StrategyRunner, "decide", compared), contextlib.suppress(BacktestError):  # no bars at all
+        run_backtest(strategy(scenario), config, series, instruments=kinds)
+    assert not problems, "\n".join(problems)
+
+
 EXAMPLES = int(os.environ.get("BOT_INVARIANT_EXAMPLES", "60"))
 SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
 
@@ -1247,3 +1294,10 @@ SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
 )
 def test_a_live_bot_decides_like_the_backtest_whatever_happens(empty_database: Path, scenario: Scenario) -> None:
     run(scenario, empty_database)
+
+
+@seed(SEED)
+@settings(max_examples=EXAMPLES, deadline=None, database=None, suppress_health_check=list(HealthCheck))
+@given(scenario=scenarios())
+def test_the_backtest_decides_like_the_calculation(scenario: Scenario) -> None:
+    backtested(scenario)
