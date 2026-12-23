@@ -279,7 +279,7 @@ as a bot there, enter symbols such as `SYN-ALFA, SYN-BYTE` under *Symbols*.
 ![Standings, equity lines and rules of a competition](../images/competition.png)
 
 The standings show rank, display name, return, the difference to the benchmark since the start (or since you joined, if that was later), equity, the largest fall and the number of executed orders of every member, and the
-equity lines of the five leaders and yours. Nobody sees your positions or orders.
+equity lines of the five leaders and yours; a line keeps its colour when ranks change. Narrow screens leave out equity, the largest fall and the number of orders. Nobody sees your positions or orders.
 
 If you leave before the start, your account is removed and you can join again. If you leave later, it is closed and you stay in the list as
 *withdrawn*, for good.
