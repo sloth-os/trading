@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final
@@ -88,6 +89,42 @@ def apply_dividends(
 
 def action_key(symbol: str, ex_date: date) -> str:
     return f"{symbol}:{ex_date.isoformat()}"
+
+
+def splits_from(
+    actions: Mapping[str, Sequence[ActionData]],
+    ex_from: Mapping[str, datetime],
+    start: datetime,
+    *,
+    until: Mapping[str, date],
+) -> dict[str, Decimal]:
+    """By symbol, the ratio of all splits together that take effect from ``start`` on and that the bars carry
+    already: those with an ex-date up to the present day (``until``) at the exchange."""
+    ratios: dict[str, Decimal] = {}
+    for symbol, items in actions.items():
+        for action in items:
+            if (
+                action.kind == "split"
+                and action.ex_date <= until[symbol]
+                and ex_from[action_key(symbol, action.ex_date)] >= start
+            ):
+                ratios[symbol] = ratios.get(symbol, Decimal(1)) * D(action.value)
+    return ratios
+
+
+def before_splits(
+    actions: Mapping[str, Sequence[ActionData]], ratios: Mapping[str, Decimal]
+) -> Mapping[str, Sequence[ActionData]]:
+    """``actions`` with the dividends per share as they were before the splits of ``ratios``."""
+    return {
+        symbol: [
+            replace(action, value=action.value * float(ratios[symbol])) if action.kind == "dividend" else action
+            for action in items
+        ]
+        if symbol in ratios
+        else items
+        for symbol, items in actions.items()
+    }
 
 
 async def already_applied(session: AsyncSession, account_id: int, ref_type: str, keys: Iterable[str]) -> set[str]:

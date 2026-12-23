@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Any, Literal
 
 import pytest
+from sqlalchemy import select
 
 from app.core.errors import AppError, Conflict, Forbidden
 from app.db.models.identity import User
@@ -329,6 +330,35 @@ async def test_a_server_that_was_off_settles_at_the_close_of_the_last_session(h:
     assert await results(h, competition) == {h.bob: (1, D("10500.00")), h.alice: (2, D("10200.00"))}
     [position] = (await h.sim.accounts.detail(h.bob, bob)).positions
     assert position.qty == D(50), "the split came after the end"
+
+
+@pytest.mark.parametrize(
+    "back",
+    [
+        pytest.param(FRIDAY_SESSION, id="friday"),
+        pytest.param(datetime(2024, 12, 4, 7, 0, tzinfo=UTC), id="night before the first trade of the split"),
+    ],
+)
+async def test_missed_sessions_are_closed_as_they_were_before_a_split_after_the_end(h: Harness, back: datetime) -> None:
+    """The accounts keep their old shares: the bars and the dividend, stated per new share, go back to those."""
+    tuesday = date(2024, 12, 3)
+    competition, bob, _ = await held(h, end_at=datetime(2024, 12, 3, 21, 5, tzinfo=UTC))
+    h.market.add_action("AAA", tuesday, "dividend", 1.0)  # 2 on a share before the split
+    h.market.add_action("AAA", WEDNESDAY, "split", 2.0)
+    for day, price in ((MONDAY, 50.5), (tuesday, 50.0), (WEDNESDAY, 52.0), (THURSDAY, 52.0)):
+        h.market.set_bar("AAA", day, price)
+    await restart(h, back)
+    price, at = (52.0, back) if back == FRIDAY_SESSION else (100.0, datetime(2024, 12, 3, 21, 0, tzinfo=UTC))
+    h.market.set_quote("AAA", price, open=price, ts=at)
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "finished"
+    assert await results(h, competition) == {h.bob: (1, D("10100.00")), h.alice: (2, D("10040.00"))}
+    async with h.db.read_session() as session:
+        rows = await session.scalars(
+            select(EquitySnapshot).where(EquitySnapshot.account_id == bob, EquitySnapshot.kind == "eod")
+        )
+        values = {row.ts.date(): row.equity for row in rows}
+    assert values[MONDAY] == 10_150.0 and values[tuesday] == 10_100.0
 
 
 async def test_missing_closing_prices_are_waited_for(h: Harness) -> None:

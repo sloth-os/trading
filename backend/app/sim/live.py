@@ -19,7 +19,7 @@ import asyncio
 import contextlib
 import functools
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -615,12 +615,13 @@ class LiveCycle:
                     splits += await self.apply_split(action)
 
         # On its ex-date the bars and dividends carry a split from midnight on, the books from the first trade on.
+        local_day = {symbol: now.astimezone(self._calendar(hot, symbol).tz).date() for symbol in actions}
         coming = {
             symbol
             for symbol, items in actions.items()
             for action in items
             if action.kind == "split"
-            and action.ex_date <= now.astimezone(self._calendar(hot, symbol).tz).date()
+            and action.ex_date <= local_day[symbol]
             and ex_from[corporate.action_key(symbol, action.ex_date)] > now
         }
 
@@ -647,7 +648,11 @@ class LiveCycle:
         blocked = False
         for account_id, sessions in missing.items():
             symbols = hot.holdings.get(account_id, set()) | hot.working.get(account_id, set())
-            if symbols & (self._unsplit(account_id) | coming):
+            # The books of an ended competition never follow a split after the end: bars and dividends go back for them.
+            left_out = {}
+            if account_id in self._ended:
+                left_out = corporate.splits_from(actions, ex_from, self._ended[account_id], until=local_day)
+            if symbols & (self._unsplit(account_id) | (coming - left_out.keys())):
                 blocked = True  # the closes follow the split; the other instruments of the account trade on
                 continue
             for day in sessions:
@@ -669,9 +674,15 @@ class LiveCycle:
                     account_id=account_id,
                     day=day,
                     calendar=calendar,
-                    actions=actions,
+                    actions=corporate.before_splits(actions, left_out),
                     ex_from=ex_from,
-                    closes={symbol: item.price for symbol, item in prices[day].items() if item.price is not None},
+                    closes={
+                        symbol: item.price
+                        if quote_is_of_session(self._calendar(hot, symbol), day, now)
+                        else item.price * left_out.get(symbol, 1)
+                        for symbol, item in prices[day].items()
+                        if item.price is not None
+                    },
                     marks=marks if day == last and account_id not in self._ended else None,
                     now=now,
                     certain=not uncertain,
@@ -727,7 +738,7 @@ class LiveCycle:
         account_id: int,
         day: date,
         calendar: TradingCalendar,
-        actions: Mapping[str, list[ActionData]],
+        actions: Mapping[str, Sequence[ActionData]],
         ex_from: Mapping[str, datetime],
         closes: Mapping[str, Decimal],
         marks: Mapping[str, Decimal] | None,
