@@ -29,6 +29,9 @@ const RANGES: { value: EquityRange; label: string; title: string }[] = [
   { value: 'all', label: 'All', title: 'Since inception' },
 ]
 
+/** With fewer closes than this the week says more than the months: it has a point every five minutes as well. */
+const FEW_CLOSES = 5
+
 /** Equity snapshots as chart points: calendar dates for end-of-day curves, instants when intraday points exist. */
 export function equityPoints(points: readonly EquityPoint[]): SeriesPoint[] {
   const intraday = points.some((point) => point.kind === 'intraday')
@@ -55,10 +58,12 @@ export function dayChange(account: Pick<AccountDetail, 'equity' | 'net_deposits'
 export function DashboardPage() {
   const selection = useSelection()
   const { accountId, worldId, account, world, isReplay } = selection
-  const [range, setRange] = useState<EquityRange>('3m')
+  const [chosen, setChosen] = useState<EquityRange | null>(null)
   const detail = useAccountDetail(accountId)
-  const curve = useEquityCurve(accountId, range)
   const closes = useEquityCurve(accountId, 'all')
+  const young = !isReplay && closes.data !== undefined && closes.data.points.length < FEW_CLOSES
+  const range = chosen ?? (young ? '1w' : '3m')
+  const curve = useEquityCurve(chosen === null && closes.isPending ? null : accountId, range)
   const currency = account?.currency ?? 'USD'
   const points = useMemo(() => equityPoints(curve.data?.points ?? []), [curve.data])
   const change = useMemo(() => dayChange(detail.data, closes.data?.points ?? []), [detail.data, closes.data])
@@ -100,7 +105,7 @@ export function DashboardPage() {
                 refreshing={curve.isFetching && !curve.isPending}
                 error={curve.error ?? undefined}
                 onRetry={() => void curve.refetch()}
-                toolbar={<SegmentedControl aria-label="Equity range" size="sm" value={range} onValueChange={setRange} options={RANGES} />}
+                toolbar={<SegmentedControl aria-label="Equity range" size="sm" value={range} onValueChange={setChosen} options={RANGES} />}
                 emptyState={<EmptyState compact title="No equity history yet" description={isReplay ? 'Step the world: a snapshot is written at every close.' : 'The first snapshot is written at the next market close.'} />}
               />
               <RefreshFailed queries={[curve]} />

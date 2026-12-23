@@ -116,6 +116,8 @@ export function useEquityCurve(accountId: number | null, range: EquityRange) {
     queryKey: tradeKeys.equity(accountId ?? 0, range),
     queryFn: (): Promise<EquityCurve> => unwrap(api.GET('/api/v1/accounts/{account_id}/equity', { params: { path: path(accountId as number), query: { range } } })),
     enabled: accountId !== null,
+    // The short ranges get a new point every five minutes while the market is open.
+    refetchInterval: range === '1d' || range === '1w' ? 5 * 60_000 : false,
     placeholderData: keepPreviousWithin(tradeKeys.account(accountId ?? 0)),
   })
 }

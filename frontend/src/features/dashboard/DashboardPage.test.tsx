@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { makeAccount } from '../trade/testing'
+import { StaticSelectionProvider } from '@/app/selection'
+import { renderRoutes } from '@/test/render'
+
+import { makeAccount, mockApi } from '../trade/testing'
 import type { EquityPoint } from '../trade/types'
-import { dayChange } from './DashboardPage'
+import { DashboardPage, dayChange } from './DashboardPage'
 
 const close = (day: string, equity: number, netFlow = 0): EquityPoint => ({ ts: `${day}T21:00:00Z`, kind: 'eod', equity, cash: equity, long_value: 0, short_value: 0, net_flow: netFlow })
 const curve = [close('2026-03-02', 100_000), close('2026-03-03', 100_400)]
@@ -40,5 +45,46 @@ describe('dayChange', () => {
   it('has nothing to compare with before the first close', () => {
     expect(dayChange(makeAccount(), [])).toBeNull()
     expect(dayChange(undefined, curve)).toBeNull()
+  })
+})
+
+describe('range of the equity curve', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function show(closes: number, isReplay = false) {
+    const asked: (string | null)[] = []
+    mockApi((call) => {
+      if (call.path !== '/accounts/12/equity') return undefined
+      const range = call.query.get('range')
+      asked.push(range)
+      return { body: { account_id: 12, range, points: Array.from({ length: closes }, (_, day) => close(`2026-03-0${day + 1}`, 100_000)) } }
+    })
+    renderRoutes([
+      {
+        path: '/',
+        element: (
+          <StaticSelectionProvider value={{ available: true, worldId: 1, accountId: 12, isReplay }}>
+            <DashboardPage />
+          </StaticSelectionProvider>
+        ),
+      },
+    ])
+    return asked
+  }
+
+  it.each([
+    { of: 'a new account: the week, with its points of today', closes: 1, isReplay: false, range: '1w' },
+    { of: 'an account with a history', closes: 5, isReplay: false, range: '3m' },
+    { of: 'a replay, which has closes only', closes: 1, isReplay: true, range: '3m' },
+  ])('fits $of', async ({ closes, isReplay, range }) => {
+    const asked = show(closes, isReplay)
+    await waitFor(() => expect(asked).toEqual(['all', range]))
+  })
+
+  it('is what the user chooses', async () => {
+    const asked = show(1)
+    await waitFor(() => expect(asked).toEqual(['all', '1w']))
+    await userEvent.click(screen.getByRole('radio', { name: /1Y|1 year/ }))
+    await waitFor(() => expect(asked).toEqual(['all', '1w', '1y']))
   })
 })
