@@ -1,5 +1,5 @@
-// Layout: every page of the navigation and the main detail pages, filled with data, on a phone, a tablet and a
-// small desktop screen in both themes. Nothing is wider than the window, the controls of the header do not
+// Layout: every page of the navigation and the main detail pages, filled with data, on two phones, in half a window,
+// on a tablet and on a small desktop screen in both themes. Nothing is wider than the window, the controls of the header do not
 // cover each other, no page reports an error, and every page gives the browser tab a title of its own.
 
 import { checkEqual, until } from '../harness.mjs'
@@ -13,7 +13,7 @@ const LIVE_SYMBOL = 'SYN-COIN'
 const WORLD = 'The years after the great interest rate turn'
 const ACCOUNT = 'Long-term savings for the time after the last working day'
 const PHONE = { width: 390, height: 844 }
-const SIZES = [{ width: 1280, height: 800 }, { width: 820, height: 1180 }, PHONE]
+const SIZES = [{ width: 1280, height: 800 }, { width: 820, height: 1180 }, { width: 640, height: 900 }, { width: 360, height: 740 }, PHONE]
 const THEMES = ['light', 'dark']
 const BACKTEST = { start: '2023-01-03', end: '2023-12-29', data_mode: 'synthetic', symbols: [SYMBOL], benchmark: null }
 
@@ -73,7 +73,8 @@ export async function run(h) {
     const game = await user.call('POST', '/competitions', { name: 'The great spring competition of the savings club', description: 'For everybody who wants to find out how it feels.', market: 'generated', visibility: 'private', start: '2024-03-01', end: '2024-03-28', symbols: [SYMBOL, OTHER_SYMBOL, 'SYN-MKTX'] })
     const entry = await user.call('POST', `/competitions/${game.id}/join`)
     await user.stepWorld(game.world_id, 1)
-    await order({ id: entry.account_id }, { symbol: SYMBOL, side: 'buy', type: 'market', qty: '300' })
+    // The prices of a competition are new every time; the starting cash always pays for a hundred.
+    await order({ id: entry.account_id }, { symbol: SYMBOL, side: 'buy', type: 'market', qty: '100' })
     await user.stepWorld(game.world_id, 2)
     await order(live, { symbol: LIVE_SYMBOL, side: 'buy', type: 'market', notional: '1000' })
     await user.call('POST', '/watchlists', { name: 'Everything that could become interesting', symbols: [SYMBOL, OTHER_SYMBOL, LIVE_SYMBOL] })

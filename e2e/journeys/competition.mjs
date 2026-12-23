@@ -260,6 +260,26 @@ export async function run(h) {
     await page.getByRole('link', { name: NAME, exact: true }).waitFor()
   })
 
+  await h.step('open pages follow when a member leaves a running competition and when it is deleted', async () => {
+    const cup = await olga.call('POST', '/competitions', { name: 'Short cup', market: 'generated', visibility: 'private', start: START, end: END })
+    for (const actor of [mia, ben]) await actor.call('POST', '/competitions/join', { code: cup.join_code })
+    await olga.stepWorld(cup.world_id, 2)
+    for (const actor of [mia, ben]) await actor.goto(`/simulator/competitions/${cup.id}`)
+    const rows = standingsOf(mia).locator('tbody tr')
+    await until(async () => (await rows.count()) === 2, 'two members in the standings')
+    await ben.page.getByRole('button', { name: 'Manage' }).click()
+    await ben.page.getByRole('menuitem', { name: 'Leave the competition' }).click()
+    await ben.page.getByRole('button', { name: 'Leave', exact: true }).click()
+    await ben.page.getByText('Your account is closed. You can still follow the competition').waitFor()
+    await rows.nth(1).getByText('Withdrawn', { exact: true }).waitFor() // on the page of Mia, whose clock stands still
+    // Whatever the pages were showing of it is gone.
+    await h.expectingStatus(404, '/api/v1/', async () => {
+      await admin.call('DELETE', `/competitions/${cup.id}`)
+      for (const actor of [mia, ben]) await actor.page.getByText('This competition does not exist').waitFor()
+      for (const actor of [mia, ben]) await actor.goto('/')
+    })
+  })
+
   await h.step('the final standings survive a restart and never change', async () => {
     const before = JSON.stringify(await mia.get(competitionPath('/standings')))
     const details = { Mia: await mia.get(`/accounts/${accounts.mia}`), Ben: await ben.get(`/accounts/${accounts.ben}`) }

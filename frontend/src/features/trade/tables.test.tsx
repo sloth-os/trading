@@ -68,9 +68,9 @@ describe('PositionsTable', () => {
     renderRoutes([{ path: '/', element: <PositionsTable accountId={12} /> }])
     const [narrow, below] = await screen.findAllByText('avg. $180.00')
     expect(narrow?.closest('td')).toHaveTextContent(/^AAPL/) // narrower still: see below
-    expect(below).toHaveClass('@min-[54rem]:hidden')
+    expect(below).toHaveClass('@min-[56rem]:hidden')
     expect(below?.closest('td')).toHaveTextContent('$187.50')
-    expect(screen.getByRole('columnheader', { name: 'Avg. cost' })).toHaveClass('hidden', '@min-[54rem]:table-cell')
+    expect(screen.getByRole('columnheader', { name: 'Avg. cost' })).toHaveClass('hidden', '@min-[56rem]:table-cell')
   })
 
   it('shows quantity, price and profit in two lines on a phone', async () => {

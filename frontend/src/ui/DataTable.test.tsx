@@ -33,11 +33,18 @@ function symbols(): string[] {
 
 it('breaks a time stamp between date and time where the table is narrow, and shows the line for narrow tables only there', () => {
   render(<DataTable caption="Fills" rows={['2024-01-23T21:00:00Z']} rowKey={(row) => row} columns={[{ id: 'ts', header: 'Time', nowrap: true, times: true, cell: (row) => <Time value={row} />, narrow: () => 'Buy 5' }]} />)
-  const cell = screen.getByRole('cell', { name: /^Jan 23, 2024, \d\d:\d\d/ })
+  const cell = screen.getByRole('cell')
+  // The one space that is not a no-break space is where the line may end.
+  expect(cell.querySelector('time')?.textContent.split(' ')).toEqual(['Jan\u00a023,\u00a02024,', expect.stringMatching(/^\d\d:\d\d$/)])
   expect(cell).toHaveClass('@min-[35rem]:whitespace-nowrap')
   expect(cell).not.toHaveClass('whitespace-nowrap')
-  expect([...cell.querySelectorAll('time > .whitespace-nowrap')].map((part) => part.textContent)).toEqual(['Jan 23, 2024,', expect.stringMatching(/^\d\d:\d\d$/)])
   expect(screen.getByText('Buy 5')).toHaveClass('@min-[35rem]:hidden')
+})
+
+it('keeps the layout for narrow tables longer where the table asks for it', () => {
+  render(<DataTable caption="Fills" phoneBelow={42} rows={[1]} rowKey={(row) => row} columns={[{ id: 'symbol', header: 'Symbol', cell: () => 'AAPL', narrow: () => 'Buy 5' }, { id: 'qty', header: 'Quantity', hideBelow: 'md', cell: () => '5' }]} />)
+  expect(screen.getByText('Buy 5')).toHaveClass('@min-[42rem]:hidden')
+  for (const cell of [screen.getByRole('columnheader', { name: 'Quantity' }), screen.getByRole('cell', { name: '5' })]) expect(cell).toHaveClass('hidden', '@min-[42rem]:table-cell')
 })
 
 describe('DataTable', () => {

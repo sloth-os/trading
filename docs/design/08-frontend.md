@@ -163,13 +163,14 @@ Rules applied to every visualization:
 ## 6. Accessibility and quality
 
 Keyboard-reachable controls with visible focus, semantic landmarks and labels, colour contrast checked in both
-themes, reduced-motion respected, responsive layouts down to a phone of 390 px: no page is wider than the window, and
-no table is wider than its card (`e2e/journeys/layout.mjs` checks every page at 390, 820 and 1280 px in both
-themes, and that no two pages have the same title). A table measures its own card, not the screen: below 35 rem it leaves
-out columns (`hideBelow`) and says the important ones of them in a second line of a cell (`narrow`), such as quantity, price and
-profit of a position. Only the comparison of the best parameters in and out of sample and the bars in an analysis scroll sideways. Figures that do not fit a tile are set in smaller type, never cut off. Dates are
-written in one way, `Jan 2, 2020`; the form `2020-01-02` stays with input fields, exports and the data pack of an analysis,
-which is shown as the model received it. Destructive or irreversible actions (account reset, world deletion, agent autonomy
+themes, reduced-motion respected, responsive layouts down to a phone of 360 px: no page is wider than the window, and
+no table is wider than its card (`e2e/journeys/layout.mjs` checks every page at 360, 390, 640, 820 and 1280 px in both
+themes, and that no two pages have the same title). A table measures its own card, not the screen: below 35 rem (`phoneBelow`:
+up to 45 rem for tables of many columns) it leaves out columns (`hideBelow`) and says the important ones of them in a second
+line of a cell (`narrow`), such as quantity, price and profit of a position. Only the comparison of the best parameters in and
+out of sample and the bars in an analysis scroll sideways in their card, and any table may on a screen narrower than 360 px.
+Figures that do not fit a tile are set in smaller type, never cut off. Dates are written in one way, `Jan 2, 2020`; the form
+`2020-01-02` stays with input fields, exports and the data pack of an analysis, which is shown as the model received it. Destructive or irreversible actions (account reset, world deletion, agent autonomy
 `execute`) require confirmation. An overlay gives the focus back to the control it was opened from (for a menu item: the
 button of the menu; when the control is gone or disabled by then: the page), and a button that waits for an answer
 keeps the focus and takes no second press. At the last page of a list the focus goes on to the way back, and the other

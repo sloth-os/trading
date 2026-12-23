@@ -244,6 +244,7 @@ export function AccountsPage() {
       >
         <DataTable
           caption="Paper accounts"
+          phoneBelow={42}
           columns={columns}
           rows={accounts.data}
           rowKey={(row) => row.id}

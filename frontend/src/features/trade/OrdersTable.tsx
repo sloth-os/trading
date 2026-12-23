@@ -379,6 +379,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
       )}
       <DataTable
         caption={compact ? 'Open orders' : 'Orders'}
+        phoneBelow={compact ? undefined : 42}
         columns={columns}
         rows={accountId === null ? [] : orders.data?.items}
         rowKey={(row) => row.id}

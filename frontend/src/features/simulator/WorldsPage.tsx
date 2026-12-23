@@ -244,6 +244,7 @@ export function WorldsPage() {
       >
         <DataTable
           caption="Worlds"
+          phoneBelow={42}
           columns={columns}
           rows={worlds.data}
           rowKey={(row) => row.id}

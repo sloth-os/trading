@@ -139,6 +139,10 @@
   ::after {
     border-color: var(--sq-line);
   }
+  /* Without columns of its own (on a phone) a grid has one, which is as wide as the grid and not as its longest line. */
+  .grid {
+    grid-auto-columns: minmax(0, 1fr);
+  }
   :focus-visible {
     outline: 2px solid var(--sq-focus);
     outline-offset: 2px;

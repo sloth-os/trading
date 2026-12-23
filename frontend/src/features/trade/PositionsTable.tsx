@@ -74,7 +74,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
           <>
             {row.mark === null ? <span title="No price available: valued at cost">—</span> : formatPrice(row.mark, { currency })}
             {/* In a card too narrow for the column of its own; the breakpoint is that of hideBelow 'lg'. */}
-            {compact ? null : <span className="block text-2xs whitespace-nowrap text-subtle @min-[54rem]:hidden">avg. {formatPrice(row.avg_cost, { currency })}</span>}
+            {compact ? null : <span className="block text-2xs whitespace-nowrap text-subtle @min-[56rem]:hidden">avg. {formatPrice(row.avg_cost, { currency })}</span>}
           </>
         ),
       },
@@ -124,6 +124,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
   return (
     <DataTable
       caption="Positions"
+      phoneBelow={compact ? undefined : 42}
       columns={columns}
       rows={accountId === null ? [] : positions.data}
       rowKey={(row) => row.symbol}

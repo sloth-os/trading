@@ -37,16 +37,16 @@ export function TrialsTable({ trials, objective, onApply }: { trials: readonly T
       id: 'params',
       header: 'Parameters',
       cell: (row) => (
-        <>
+        <span className="flex flex-wrap items-center gap-x-2">
           <span className="font-mono text-xs">{paramsLabel(row.trial.params)}</span>
           {row.trial.error ? (
-            <Badge tone="danger" className="ml-2" title={row.trial.error}>
+            <Badge tone="danger" title={row.trial.error}>
               Failed
             </Badge>
           ) : !row.trial.eligible ? (
-            <Badge className="ml-2">Too few trades</Badge>
+            <Badge>Too few trades</Badge>
           ) : null}
-        </>
+        </span>
       ),
     },
     {

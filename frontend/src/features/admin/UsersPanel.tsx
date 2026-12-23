@@ -206,6 +206,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
     >
       <DataTable
         caption="Users"
+        phoneBelow={42}
         columns={columns}
         rows={users.data?.items}
         rowKey={(row) => row.id}

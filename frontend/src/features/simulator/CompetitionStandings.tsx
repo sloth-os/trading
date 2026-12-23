@@ -124,6 +124,7 @@ export function CompetitionStandingsView({ competition, query }: { competition: 
       >
         <DataTable
           caption="Standings"
+          phoneBelow={42}
           columns={columns}
           rows={standings?.entries}
           rowKey={(_, index) => index}

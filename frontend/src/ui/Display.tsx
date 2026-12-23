@@ -61,7 +61,7 @@ export function Card({ title, description, actions, flush = false, footer, as: T
             {title ? <h2 className="text-sm font-semibold text-fg">{title}</h2> : null}
             {description ? <p className="mt-0.5 text-xs text-muted">{description}</p> : null}
           </div>
-          {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+          {actions ? <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div> : null}
         </header>
       ) : null}
       <div className={flush ? undefined : 'p-4'}>{children}</div>
@@ -314,14 +314,12 @@ export interface TimeProps {
 /** True where something else names the zone already: the header of a table column, for example. */
 export const ZoneNamedContext = createContext(false)
 
-/** `Dec 17, 2026, 15:04` in a table cell, which breaks between the date and the time and nowhere else. */
-function DateAboveTime({ text }: { text: string }) {
+const NO_BREAK = '\u00a0'
+
+/** `Dec 17, 2026, 15:04` breaks between the date and the time, if it has to, and nowhere else. */
+function dateAboveTime(text: string): string {
   const end = text.lastIndexOf(', ') + 1
-  return (
-    <>
-      <span className="whitespace-nowrap">{text.slice(0, end)}</span> <span className="whitespace-nowrap">{text.slice(end + 1)}</span>
-    </>
-  )
+  return `${text.slice(0, end).replaceAll(' ', NO_BREAK)} ${text.slice(end + 1)}`
 }
 
 /**
@@ -343,8 +341,8 @@ export function Time({ value, format = 'datetime', seconds = false, exchangeZone
   const title = [world ? 'Simulated world time' : null, format === 'relative' ? local : null, exchange || null].filter(Boolean).join(' · ') || undefined
   return (
     <time dateTime={dateOnly ? (value as string) : date.toISOString()} title={title} className={cn('tnum', world && 'underline decoration-dotted underline-offset-2', className)}>
-      {zoneNamed && format === 'datetime' && !dateOnly ? <DateAboveTime text={text} /> : <span className="whitespace-nowrap">{text}</span>}
-      {zone ? <span className="text-muted"> {zone}</span> : null}
+      {format === 'datetime' && !dateOnly ? dateAboveTime(text) : <span className="whitespace-nowrap">{text}</span>}
+      {zone ? <span className="text-muted">{NO_BREAK}{zone}</span> : null}
       {world ? <wbr /> : null}
       {world ? <span className="ml-1 rounded-xs bg-warning-soft px-1 text-2xs font-medium text-warning no-underline">sim</span> : null}
     </time>

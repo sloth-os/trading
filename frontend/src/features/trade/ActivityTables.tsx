@@ -42,6 +42,7 @@ export function FillsTable({ accountId, currency = 'USD', worldTime = false, com
   return (
     <DataTable
       caption={compact ? 'Recent fills' : 'Fills'}
+      phoneBelow={compact ? undefined : 42}
       columns={compact ? columns.filter((column) => !['notional', 'commission', 'pnl', 'order'].includes(column.id)) : columns}
       rows={accountId === null ? [] : fills.data?.items}
       rowKey={(row) => row.id}
@@ -82,6 +83,7 @@ export function LedgerTable({ accountId, currency = 'USD', worldTime = false }: 
   return (
     <DataTable
       caption="Cash ledger"
+      phoneBelow={42}
       columns={columns}
       rows={accountId === null ? [] : ledger.data?.items}
       rowKey={(row) => row.id}
@@ -113,6 +115,7 @@ export function RoundTripsTable({ accountId, currency = 'USD', worldTime = false
   return (
     <DataTable
       caption="Round-trip trades"
+      phoneBelow={42}
       columns={columns}
       rows={accountId === null ? [] : trades.data?.items}
       rowKey={(row, index) => `${row.symbol}-${row.entry_ts}-${index}`}

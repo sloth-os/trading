@@ -7,11 +7,11 @@ import { Badge, Callout, Card, Change, DataTable, EmptyState, NotGiven, Segmente
 import type { LeaderboardEntry, LeaderboardPeriod } from '../trade/types'
 import { useLeaderboard } from './api'
 
-const PERIODS: { value: LeaderboardPeriod; label: string }[] = [
+const PERIODS: { value: LeaderboardPeriod; label: string; title?: string }[] = [
   { value: '1m', label: '1 month' },
   { value: '3m', label: '3 months' },
   { value: 'ytd', label: 'Year to date' },
-  { value: 'all', label: 'Since inception' },
+  { value: 'all', label: 'All', title: 'Since inception' },
 ]
 
 export function LeaderboardPage() {

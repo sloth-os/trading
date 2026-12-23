@@ -177,11 +177,11 @@ export function TradesTable({ trades, currency = 'USD', loading, error, onRetry,
       cell: (row) => (row.open || row.exit_t === null ? <Badge tone="info">Open</Badge> : <span className="tnum">{formatDate(dayOf(row.exit_t))}</span>),
     },
     { id: 'exit_price', header: 'Exit price', align: 'right', hideBelow: 'md', cell: (row) => (row.exit_price === null ? '—' : formatMoney(row.exit_price, { currency })) },
-    { id: 'qty', header: 'Quantity', align: 'right', hideBelow: 'lg', cell: (row) => formatQty(row.qty, { maxDecimals: 4 }) },
+    { id: 'qty', header: 'Quantity', align: 'right', hideBelow: 'xl', cell: (row) => formatQty(row.qty, { maxDecimals: 4 }) },
     { id: 'pnl', header: 'Profit / loss', align: 'right', sortValue: (row) => row.pnl, cell: (row) => <Change value={row.pnl} kind="money" currency={currency} />, narrow: (row) => <Change value={row.return} kind="percent" noArrow /> },
     { id: 'return', header: 'Return', align: 'right', hideBelow: 'md', sortValue: (row) => row.return, cell: (row) => <Change value={row.return} kind="percent" noArrow /> },
-    { id: 'bars', header: 'Bars held', align: 'right', hideBelow: 'lg', sortValue: (row) => row.bars_held, cell: (row) => formatNumber(row.bars_held, { decimals: 0 }) },
-    { id: 'reason', header: 'Exit reason', hideBelow: 'lg', sortValue: (row) => row.exit_reason, cell: (row) => (row.open ? 'Still open' : exitReasonLabel(row.exit_reason)) },
+    { id: 'bars', header: 'Bars held', align: 'right', hideBelow: 'xl', sortValue: (row) => row.bars_held, cell: (row) => formatNumber(row.bars_held, { decimals: 0 }) },
+    { id: 'reason', header: 'Exit reason', hideBelow: 'xl', sortValue: (row) => row.exit_reason, cell: (row) => (row.open ? 'Still open' : exitReasonLabel(row.exit_reason)) },
   ]
   const sorted = useMemo(() => {
     const rows = [...(trades ?? [])]
@@ -203,6 +203,7 @@ export function TradesTable({ trades, currency = 'USD', loading, error, onRetry,
   return (
     <DataTable
       caption="Trades"
+      phoneBelow={45}
       columns={columns}
       rows={trades ? visible : undefined}
       rowKey={(row, index) => `${row.symbol}-${row.entry_t}-${index}`}
