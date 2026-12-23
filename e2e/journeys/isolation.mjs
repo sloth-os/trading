@@ -266,7 +266,11 @@ export async function run(h) {
     })
     const kinds = new Set(ownerEvents.map((event) => event.event))
     for (const kind of ['world', 'order', 'fill', 'account', 'job', 'quote']) check(kinds.has(kind), `the owner received no ${kind} event (${[...kinds].join(', ')})`)
-    checkEqual(JSON.stringify(neighbourEvents), '[]', 'events the neighbour received')
+    // The page "Markets", which the neighbour opened before, keeps asking for the prices of its indices for a while.
+    const ownSymbols = new Set((await bob.get('/market/overview', { world_id: 1 })).indices.map((item) => item.symbol))
+    check(!ownSymbols.has(LIVE_SYMBOL), `the neighbour follows ${LIVE_SYMBOL} himself, so its quotes prove nothing`)
+    const foreign = neighbourEvents.filter((event) => !(event.event === 'quote' && ownSymbols.has(event.data.symbol)))
+    checkEqual(JSON.stringify(foreign), '[]', 'events the neighbour received, apart from quotes of the indices')
   })
 
   await h.step('the leaderboard shows only accounts that opted in', async () => {
