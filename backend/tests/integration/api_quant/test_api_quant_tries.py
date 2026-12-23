@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import multiprocessing
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from app.db.models.quant import Optimization
 from app.quant.metrics import expected_max_sharpe
 from tests.conftest import API, ApiClient
 from tests.integration.api_quant.quant_support import BACKTEST_CONFIG, create_strategy, spec, wait_done
+from tests.unit.marketdata.fakes import wait_until
 
 SEARCH = {"backtest": BACKTEST_CONFIG, "min_trades": 0, "oos_fraction": 0.3}
 WALK_FORWARD = {
@@ -79,6 +81,23 @@ async def test_tries_are_counted_over_all_reports_and_survive_them(user_client: 
     copied = await report(user_client, "backtests", strategy_id=fork["id"], config=BACKTEST_CONFIG)
     assert (copied["tries"]["earlier"], copied["tries"]["total"]) == (0, 1)
     assert copied["tries"]["origin"] == f"Forked from “Crossover” (strategy {strategy['id']}, version 2)."
+
+
+async def test_parallel_searches_count_every_try_once_and_a_killed_worker_none(user_client: ApiClient) -> None:
+    strategy = await create_strategy(user_client)
+    request = {"strategy_id": strategy["id"], "config": SEARCH}
+    queued = [(await user_client.post(f"{API}/optimizations", json=request)).json()["id"] for _ in range(2)]
+    both = [(await wait_done(user_client, f"/optimizations/{number}"))["tries"] for number in queued]
+    assert sorted((tries["own"], tries["earlier"], tries["total"]) for tries in both) == [(9, 0, 9), (9, 9, 18)]
+
+    long = {**SEARCH, "backtest": {**BACKTEST_CONFIG, "start": "2005-01-03"}}
+    lost = await user_client.post(f"{API}/optimizations", json={**request, "config": long})
+    await wait_until(lambda: bool(multiprocessing.active_children()), 30)
+    multiprocessing.active_children()[0].kill()
+    failed = await wait_done(user_client, f"/optimizations/{lost.json()['id']}")
+    assert (failed["status"], failed["tries"]) == ("failed", None)
+    assert failed["error"] == "A worker process ended unexpectedly (possibly out of memory)."
+    assert (await user_client.get(f"{API}/strategies/{strategy['id']}")).json()["tries"] == 18
 
 
 async def test_only_backtests_that_ran_are_tries(user_client: ApiClient) -> None:

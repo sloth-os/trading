@@ -241,7 +241,8 @@ for each bar date t:
 | `warnings` | data and robustness warnings (§6) |
 
 Limits: 50 symbols, 30 years of daily bars, wall-time budget per run; two concurrent quant jobs per user.
-Backtests run in the worker process pool; bars are loaded by the API process and passed in as arrays.
+Backtests run in the worker process pool; bars are loaded by the API process and passed in as arrays. A run whose
+worker process is killed fails and says so; when the server itself is killed, the workers of a search end with it.
 
 ## 5. Metrics
 
@@ -298,6 +299,7 @@ has been tried and what the best of that many worthless tries would show.
 
 * **What is a try**: a stored backtest of any version of the strategy that ran to a result, and every parameter set of
   its searches that could be run, in a walk-forward analysis once per window. Runs that failed or were canceled do not count.
+  A run that a crash of the server interrupts is repeated once from the beginning and counts once.
 * **The count** is `strategies.tries`. It rises in the transaction that stores a report and never falls, so deleting a
   report does not lower it. A report keeps the number before it (`earlier_tries`) and its own; what it says does not
   change later. A fork begins at zero and names its origin. A report on a specification that belongs to no

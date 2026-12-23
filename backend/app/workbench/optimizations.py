@@ -8,6 +8,7 @@ import dataclasses
 import logging
 import math
 from collections.abc import Callable, Mapping
+from concurrent.futures import BrokenExecutor
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Final
@@ -360,6 +361,8 @@ class OptimizationService:
                 raise RunFailed(str(exc)) from None
             except TimeoutError:
                 raise RunFailed(f"The optimization exceeded its time budget of {int(budget)} seconds.") from None
+            except BrokenExecutor:
+                raise RunFailed("A worker process ended unexpectedly (possibly out of memory).") from None
         except JobCanceled:
             await self._close(optimization_id, "canceled", "")
             raise

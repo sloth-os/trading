@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import multiprocessing
+import os
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -73,6 +74,15 @@ def _install_shared(
     """Pool initializer: keep the run's market data in the worker for all its trial batches."""
     global _shared
     _shared = (bars, actions, instruments)
+    threading.Thread(target=_end_with_server, daemon=True, name="sq-parent-watch").start()
+
+
+def _end_with_server() -> None:
+    """A worker waiting for its next task does not notice that the server was killed: it would stay for ever."""
+    server = multiprocessing.parent_process()
+    if server is not None:
+        server.join()
+        os._exit(1)
 
 
 def _run_shared(function: Callable[[Any], Any], task: TrialBatch | StitchTask) -> Any:
