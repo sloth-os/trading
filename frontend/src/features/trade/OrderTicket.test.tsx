@@ -123,8 +123,11 @@ describe('OrderTicket', () => {
 
   it('keeps the message of a failed estimate while prices go on, and shows the estimate when there is one', async () => {
     let available = false
-    const { calls, user, ticket } = setup((call) => (call.path === '/accounts/12/orders/preview' ? available ? { body: makePreview() } : apiError(503, 'price_unavailable', 'No price at present.')
-        : undefined))
+    const { calls, user, ticket } = setup(async (call) => {
+      if (call.path !== '/accounts/12/orders/preview') return undefined
+      await new Promise((resolve) => setTimeout(resolve, 20)) // long enough for the ticket to be drawn without an answer
+      return available ? { body: makePreview() } : apiError(503, 'price_unavailable', 'No price at present.')
+    })
     const previews = () => calls.filter((call) => call.path === '/accounts/12/orders/preview').length
     await within(ticket).findByText('$189.12')
     await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
@@ -136,7 +139,7 @@ describe('OrderTicket', () => {
     for (let tick = 1; tick <= 3; tick += 1) {
       act(() => eventStream.dispatch('quote', at(tick, 190 + tick)))
       await within(ticket).findByText(`$${190 + tick}.00`)
-      await act(() => new Promise((resolve) => setTimeout(resolve, 30)))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
     }
     observer.disconnect()
     expect(seen.length).toBeGreaterThan(0)
