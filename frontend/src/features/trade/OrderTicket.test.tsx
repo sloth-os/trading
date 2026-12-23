@@ -188,7 +188,7 @@ describe('OrderTicket', () => {
     // A refusal is said, its figures are not said again.
     refusal = { accepted: false, reject_reason: 'insufficient_buying_power', reject_details: { required: '1960.00', available: '100.00' } }
     act(() => eventStream.dispatch('quote', at(2, 196)))
-    await waitFor(() => expect(spoken().join()).toContain('Order rejected: insufficient buying power'))
+    await waitFor(() => expect(spoken().join()).toContain('would be rejected: insufficient buying power'))
     const refused = spoken()
     refusal = { ...refusal, reject_details: { required: '1970.00', available: '100.00' } }
     act(() => eventStream.dispatch('quote', at(3, 197)))

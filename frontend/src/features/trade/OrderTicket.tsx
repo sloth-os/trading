@@ -137,7 +137,7 @@ function SpokenOnce({ subject, text }: { subject: string; text: string | null })
 function estimateText(preview: OrderPreview, hasRemark: boolean, currency: string): string {
   const estimate = preview.accepted
     ? `Estimate: price ${formatPrice(preview.est_price, { currency })}, value ${formatMoney(preview.est_notional, { currency })}, commission ${formatMoney(preview.est_commission, { currency })}.`
-    : `Order rejected: ${humanizeCode(preview.reject_reason || 'rejected').toLowerCase()}. ${REJECT_HINTS[preview.reject_reason] ?? ''}`
+    : `The order would be rejected: ${humanizeCode(preview.reject_reason || 'rejected').toLowerCase()}. ${REJECT_HINTS[preview.reject_reason] ?? ''}`
   return hasRemark ? `${estimate} There is a remark on this order.` : estimate
 }
 
