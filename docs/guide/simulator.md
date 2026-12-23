@@ -173,7 +173,8 @@ The live world evaluates margin about every five minutes and at the session clos
 
 The live world needs a running server. After a pause it first closes the sessions it missed, one after the other, from the stored
 daily prices: day orders lapse, dividends, interest and fees are booked with the date they belong to, and the equity curve
-gets the end-of-day value of every session. If a closing price cannot be found, that day stays empty.
+gets the end-of-day value of every session. If a closing price cannot be found, that day stays empty. A dividend that no source
+reports within ten days of its ex-date is not paid any more.
 
 Orders that were waiting fill at the prices after the return, never at a price from the pause; that includes an opening price that
 passed more than ten minutes ago. Margin is judged at the present prices, and a margin call found at the return gives you the
@@ -229,7 +230,7 @@ In a competition everybody starts with the same simulated cash in the same marke
 | Prices | made up for this competition alone | what really happened from a date on | the present market |
 | Who moves time | the organizer | the organizer | nobody: it is the real clock |
 | Lasts | as long as you like: ten sessions can take ten minutes | the same | an hour to a year |
-| Fair? | nobody can look ahead, not even the organizer | **members can look up what came next**, or play the same days in a world of their own first | nobody can look ahead |
+| Fair? | nobody can look ahead, not even the organizer. Only somebody with access to the server's database could | **members can look up what came next**, or play the same days in a world of their own first | nobody can look ahead |
 
 ### Organize one
 
@@ -237,6 +238,7 @@ In a competition everybody starts with the same simulated cash in the same marke
    instruments, and forbid bots (which includes everything a script does with an API token: sending or changing orders, approving proposals) or AI agents. Four more rules are optional:
    - **Largest position**, for example 25 %: no order may make one instrument a larger part of the account. Without it one lucky bet can win.
    - **Lowest share price**, for example 5 dollars: cheaper shares cannot be bought or sold short, also not with a limit or stop below it.
+     The rule is checked when the order is placed: a trailing stop, or a price that jumps, can still fill lower.
    - **Trades needed for a rank**: whoever has fewer filled orders is listed after all others, without a rank.
    - **Ranked by the difference to the benchmark** instead of the return. It is offered when members can join after the start, and compares each of
      them with the market since their own first day.
@@ -245,6 +247,9 @@ In a competition everybody starts with the same simulated cash in the same marke
 3. You do not take part automatically. Press *Join* if you want to play. Bear in mind that you then also decide when the clock moves.
 4. In a generated or historic market, wait until everybody has joined, then press *Step 1 day*. That starts the competition. Tell the others
    before you move on: orders fill on the next step, and whoever has not placed theirs by then misses the day.
+
+If the whole server runs on generated prices, choose the generated market: there the other two follow from the server's configuration, and
+whoever knows it can compute coming prices. A backtest never uses the generated market of a competition, but the data of the server.
 
 Name and description can be changed until the end, the window of a live competition until its start. You can delete a competition before it starts, and later only
 while nobody else has played.

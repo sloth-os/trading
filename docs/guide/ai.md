@@ -109,7 +109,7 @@ within the same weeks look at the same price movement and are not independent; t
 history the model may know from its training what came next, so the live market is the true test. There a verdict takes months.
 
 A price that never came, for example of a company no longer traded, is listed under *Not measured*. An analysis that you delete disappears from the scorecard too.
-In a replay world the clock of that world decides: nothing is measured or shown before you have stepped past the day.
+Analyses from before the model was told what its confidence should mean are counted with the others. In a replay world the clock of that world decides: nothing is measured or shown before you have stepped past the day.
 
 ## Strategy builder
 

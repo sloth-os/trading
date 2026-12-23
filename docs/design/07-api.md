@@ -229,7 +229,7 @@ reconnection needs no replay.
 | `order` | `{account_id, order_id, status, symbol}` | the account owner |
 | `fill` | `{account_id, order_id, fill_id, symbol, side, qty, price}` | the account owner |
 | `account` | `{account_id}` (cash, margin state or positions changed) | the account owner |
-| `world` | `{world_id, cursor_ts, status}` | the owner of the world; for a competition its members and its organizer |
+| `world` | `{world_id, cursor_ts, status, phase}` | the owner of the world; for a competition its members and its organizer |
 | `job` | `{job_id, kind, status, progress, ref_type, ref_id}` | the job owner |
 | `agent_run` | `{agent_id, run_id, status, step}` | the agent owner |
 | `proposal` | `{proposal_id, status}` | the proposal owner |

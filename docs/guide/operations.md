@@ -52,6 +52,7 @@ There is no reset by e-mail: users ask you. Make sure that the request really co
 
 The reset also ends a lock after failed sign-ins. All sessions of the user end and their API tokens are revoked, so scripts need new
 tokens. Accounts, strategies, bots and agents are not touched and keep running. The audit log records who reset which user.
+An answer of a model that is just being written runs to its end.
 
 You change your own password under **Settings → Password and sessions**. If you forgot it, another administrator can reset it. If there is no other
 administrator, use the command line on the server; it works for every user and while the server runs:
@@ -69,6 +70,9 @@ After 8 wrong passwords an account is locked for 15 minutes, after the next 8 fo
 signs in with the right one. Browsers in which the user signed in before are not affected by this lock; they have one of their own.
 A user who is locked out in a new browser can use an old one, wait, or ask you for a reset, which ends the lock.
 The answer never says that an account is locked, because that would tell strangers which names exist.
+This also means that a stranger who knows a user name can keep its owner from signing in with a new browser, for up to six hours after the last guess.
+
+New passwords are compared with a list of common ones on the server, not with collections of stolen passwords. There is no second factor.
 
 **Many people behind one address**, as in a school or an office, share these limits: 30 failed sign-ins in five minutes, 300 sign-ins in
 five minutes altogether, and 120 registrations per hour. Successful sign-ins do not count towards the 30, and registrations with an
@@ -94,7 +98,8 @@ The files can be read by the user who made the backup only; keep it that way whe
 make backup BACKUP_DIR=/var/backups/slothquant
 ```
 
-It reads the same settings as the server, so run it with the same `SQ_DATA_DIR`. If you set `SQ_SECRET_KEY`, keep the key with your deployment
+It reads the same settings as the server, so run it with the same `SQ_DATA_DIR`. If the server generated its key, the backup contains it as
+`secret.key`: whoever has such a backup can read the stored model keys. If you set `SQ_SECRET_KEY`, keep the key with your deployment
 configuration, **apart from the backups**. Without it the stored model keys cannot be decrypted; everything else remains usable.
 
 To restore, stop the server and restore into a data directory that has no database:
