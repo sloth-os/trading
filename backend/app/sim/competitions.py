@@ -573,7 +573,7 @@ class CompetitionService:
             if view.world.is_replay:
                 await session.execute(delete(World).where(World.id == view.world.id))
         self._cache.pop(competition_id, None)
-        self.clock.changes.pop(competition_id, None)
+        self.clock.forget(competition_id)
         self._lists_changed(user_id, view.competition.created_by, *members)
         await self.clock.tell(
             view.competition,

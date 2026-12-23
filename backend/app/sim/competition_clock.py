@@ -330,6 +330,11 @@ class CompetitionClock:
             return prices
         return {symbol: Decimal(price) for symbol, price in competition.closing_prices.items()}
 
+    def forget(self, competition_id: int) -> None:
+        """Drop what is in memory about a deleted competition."""
+        self.changes.pop(competition_id, None)
+        self._endings.pop(competition_id, None)
+
     def _ending(self, competition_id: int) -> _Ending:
         return self._endings.setdefault(competition_id, _Ending())
 
