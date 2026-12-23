@@ -408,6 +408,9 @@ class SplitMark:
     ratio: Decimal
     #: The smallest quantity the account could keep; the rest was settled in cash.
     quantum: Decimal
+    #: That rest, a signed part of a new share, and the cash posted for it.
+    fraction: Decimal = _ZERO
+    cash: Decimal = _ZERO
 
 
 def round_trips(fills: Sequence[FillLike], splits: Sequence[SplitMark] = ()) -> list[RoundTrip]:

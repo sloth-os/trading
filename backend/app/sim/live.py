@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import functools
 import logging
+import math
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -31,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import AppError
 from app.core.events import Event
+from app.core.money import D
 from app.db.models.market import Instrument
 from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, Fill, Position, World
 from app.db.models.sim import Order as OrderRow
@@ -564,6 +566,7 @@ class LiveCycle:
         held: set[str] = set()
         ordered: set[str] = set()
         traded: set[str] = set()
+        cashed: dict[int, dict[str, datetime]] = {}
         lookback = last - timedelta(days=_ACTION_LOOKBACK_DAYS)
         async with deps.db.read_session() as session:
             rows = await session.execute(
@@ -599,6 +602,12 @@ class LiveCycle:
                         select(Fill.symbol).where(Fill.account_id.in_(missing), Fill.ts >= day_start(lookback)),
                     )
                 ]
+                # What a split has turned into cash altogether was part of the closes before it.
+                for account_id in missing:
+                    for mark in await corporate.split_marks(session, account_id, after=day_start(lookback)):
+                        if mark.fraction:
+                            cashed.setdefault(account_id, {})[mark.symbol] = mark.ts
+                            held.add(mark.symbol)
             world = await session.get(World, LIVE_WORLD_ID)
         if world is None or not missing:
             self._closes_missing, self._behind, self._price_missing_since = False, frozenset(), None
@@ -649,17 +658,27 @@ class LiveCycle:
         for account_id, sessions in missing.items():
             symbols = hot.holdings.get(account_id, set()) | hot.working.get(account_id, set())
             # The books of an ended competition never follow a split after the end: bars and dividends go back for them.
-            left_out = {}
-            if account_id in self._ended:
-                left_out = corporate.splits_from(actions, ex_from, self._ended[account_id], until=local_day)
+            # Those of everybody else follow it when trading on the new basis begins.
+            end_at = self._ended.get(account_id)
+            unbooked = {key for key, start in ex_from.items() if (start > now if end_at is None else start >= end_at)}
+            left_out: dict[str, Decimal] = {}
+            if end_at is not None:
+                ratios = {
+                    symbol: corporate.ratio_of(symbol, items, unbooked, local_day[symbol])
+                    for symbol, items in actions.items()
+                }
+                left_out = {symbol: ratio for symbol, ratio in ratios.items() if ratio != 1}
             if symbols & (self._unsplit(account_id) | (coming - left_out.keys())):
                 blocked = True  # the closes follow the split; the other instruments of the account trade on
                 continue
+            on_books = corporate.on_basis_of_books(actions, unbooked, local_day)
             for day in sessions:
+                info = calendar.session(day)
+                valued = set(hot.holdings.get(account_id, ())) | {
+                    symbol for symbol, ts in cashed.get(account_id, {}).items() if info is not None and ts > info.close
+                }
                 uncertain = [
-                    symbol
-                    for symbol in sorted(hot.holdings.get(account_id, ()))
-                    if symbol in prices[day] and not prices[day][symbol].certain
+                    symbol for symbol in sorted(valued) if symbol in prices[day] and not prices[day][symbol].certain
                 ]
                 # Patience is for a source that answers without having the price yet, not for its silence.
                 unheard = not silent.isdisjoint(uncertain)
@@ -674,7 +693,7 @@ class LiveCycle:
                     account_id=account_id,
                     day=day,
                     calendar=calendar,
-                    actions=corporate.before_splits(actions, left_out),
+                    actions=on_books,
                     ex_from=ex_from,
                     closes={
                         symbol: item.price
@@ -782,9 +801,15 @@ class LiveCycle:
         effects = Effects()
         book.expire_orders(state, ts, effects)
         await corporate.pay_dividends(session, loaded, actions, ex_from=ex_from, upto=upto, ts=ts, effects=effects)
-        book.accrue_financing(state, closes, (upto - settled).days, ts, effects, later_flows=later or Decimal(0))
+        # Fractions of a share that a later split has turned into cash were still shares at this close.
+        cashed = await corporate.split_marks(session, account_id, after=close_ts) if made_up else []
+        in_lieu = sum((mark.cash for mark in cashed), Decimal(0))
+        with corporate.with_fractions(state, cashed):
+            days = (upto - settled).days
+            book.accrue_financing(state, closes, days, ts, effects, later_flows=in_lieu + (later or Decimal(0)))
+            valuation = book.valuation(state, closes)
+        valuation = replace(valuation, cash=valuation.cash - in_lieu, equity=valuation.equity - in_lieu)
         booked = sum((entry.amount for entry in effects.cash), Decimal(0))
-        valuation = book.valuation(state, closes)
         if marks is not None:
             due = self._liquidation_due(state.margin_call_since_ts, now, calendar)
             book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
@@ -853,9 +878,8 @@ class LiveCycle:
             if datetime.fromisoformat(item["from"]) <= now
         ]
         self._split_bases = split_bases(settings)
-        announced = tuple(self._pending_splits)
         applied = 0
-        for action in (*due, *announced):
+        for action in sorted((*due, *self._pending_splits), key=lambda action: action.ex_date):
             try:
                 applied += await self.apply_split(action)
             except AppError as exc:  # the others and the rest of the tick go on
@@ -909,6 +933,27 @@ class LiveCycle:
                 waiting.add(symbol)
         return waiting
 
+    async def _price_before(self, split: ActionData, basis: SplitBasis) -> Decimal | None:
+        """The close before the ex-date per new share, ``None`` while it is not known: what a fraction of a share is
+        worth does not depend on when the split is booked. Without a bar of that day it is the present price."""
+        md = self._deps.market_data
+        calendar = md.calendar_for(await md.resolve(split.symbol))
+        day = calendar.previous_session(split.ex_date)
+        today = self._deps.clock().astimezone(calendar.tz).date()
+        try:
+            bars = await md.bars(split.symbol, start=day - CLOSE_HISTORY)
+            later = await md.actions(split.symbol, start=split.ex_date + timedelta(days=1), end=today, kinds=("split",))
+        except AppError as exc:
+            log.warning("no price before the split of %s: %s", split.symbol, exc.code)
+            return None
+        close = stored_close(bars, calendar, day, last_traded=traded_until(md, split.symbol, calendar))
+        if close.price is not None and close.certain:
+            return close.price * D(math.prod(action.value for action in later))
+        cached = md.cached_quote(split.symbol)
+        if cached is None or not md.answering(split.symbol):
+            return None
+        return book_price(cached, {split.symbol: basis})
+
     @staticmethod
     def _takes_split(symbol: str, settings: Mapping[str, Any]) -> ColumnElement[bool]:
         """The accounts that a split of ``symbol`` concerns: those that hold it at real prices, whether they stand
@@ -947,8 +992,8 @@ class LiveCycle:
             await self._update_world_settings(**{_SPLITS_DUE_KEY: [*waiting, due]})
             return 0
         basis = SplitBasis(new_basis, action.value)
-        cached = deps.market_data.cached_quote(action.symbol)
-        post_split_price = None if cached is None else book_price(cached, {action.symbol: basis})
+        mode = self._mode_now()
+        in_lieu = await self._price_before(action, basis)
         async with deps.db.read_session() as session:
             live = (
                 Account.world_id == LIVE_WORLD_ID,
@@ -978,34 +1023,45 @@ class LiveCycle:
             )
             account_ids = sorted({*holders, *with_orders, *traders} - frozen)
 
+        # Where the price is missing that a fraction of a share is settled at, the split waits for it, and the later
+        # splits of the symbol wait for this one.
+        behind: frozenset[int] | None = frozenset()
+        if any(item["symbol"] == action.symbol and item["ex_date"] < due["ex_date"] for item in waiting):
+            behind = self._overdue.get(action.symbol, behind)
+        postponed = set(account_ids if behind is None else behind)
+
         async def adjust(session: AsyncSession, account_id: int) -> Persisted | None:
             if await corporate.already_applied(session, account_id, corporate.SPLIT_REF_TYPE, [key]):
                 return None
             loaded = await load_state(session, account_id)
             still = standstill(loaded.account.price_kind, self._mode_now())
             effects = Effects()
-            changed = await corporate.apply_split(
-                session,
-                loaded,
-                instrument,
-                action,
-                new_basis=new_basis,
-                ts=now,
-                effects=effects,
-                cash_in_lieu_price=post_split_price if still is None else None,
-            )
+            try:
+                changed = await corporate.apply_split(
+                    session,
+                    loaded,
+                    instrument,
+                    action,
+                    new_basis=new_basis,
+                    ts=now,
+                    effects=effects,
+                    cash_in_lieu_price=in_lieu if still is None and self._mode_now() == mode else None,
+                )
+            except corporate.PriceUnknown:
+                postponed.add(account_id)
+                return None
             return await persist(session, loaded, effects) if changed else None
 
         adjusted = 0
         failed: set[int] = set()
-        for account_id in account_ids:
+        for account_id in sorted({*account_ids} - postponed):
             work = functools.partial(adjust, account_id=account_id)
             if await self._in_account(account_id, work, "split", retry=failed, priced=False) is not None:
                 adjusted += 1
         self._split_bases[action.symbol] = basis
         changes = split_bases_change(world, action.symbol, basis)
-        if failed:
-            self._overdue[action.symbol] = frozenset(failed)
+        if failed or postponed:
+            self._overdue[action.symbol] = frozenset(failed | postponed)
             changes[_SPLITS_DUE_KEY] = [*waiting, due]
         else:
             self._overdue.pop(action.symbol, None)

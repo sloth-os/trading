@@ -367,7 +367,8 @@ continuous across splits and dividends appear as explicit cash events.
   ex-date, so equity does not dip in between. Total-return analytics therefore include dividends
   without distorting the price chart. In the live world some sources publish a dividend only on or after its
   ex-date: each session close looks back at least 10 days and pays every dividend once (ledger reference
-  `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex.
+  `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex. The amount is per share of the ex-date: when
+  a split takes effect on the same day, the shares held before count after the split, a fraction of a share included.
 * **Split, ex-date *x*** — relevant in the live world only, because replay worlds and backtests already use
   split-adjusted history: when trading on *x* begins (its pre-market, or its open where there is none; never
   earlier, because quotes are on the old basis until then), position quantities are multiplied by the ratio (cost basis
@@ -378,6 +379,10 @@ continuous across splits and dividends appear as explicit cash events.
   new adjustment. A quote whose price was made before *x* (the previous close, until the first trade) is restated for
   valuation wherever the books already carry the split. While the split cannot be booked on an account, its orders on the
   symbol are not matched and the account is not valued by the live cycle.
+  A fraction of a share is settled at the close before *x*, whenever the split is booked. While that price is not known
+  (silent sources, a server on generated prices) the split waits on the accounts that need it, and the later splits of the
+  symbol with it; when the sources answer without a bar of that day, the present price is taken. The ledger row of the split
+  names the fraction and the cash, and a session before *x* that is closed later is valued with the fraction as a share.
 * Symbol changes, mergers, spin-offs and delistings are not automated. An instrument that stops receiving
   data matches nothing and stays valued at its last close. (A staleness mark and an administrator action that
   retires an instrument are deferred.)

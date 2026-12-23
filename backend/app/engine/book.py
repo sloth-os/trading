@@ -1008,15 +1008,18 @@ def apply_split(
     *,
     effective: datetime | None = None,
     settled_qty: Decimal = ZERO,
-) -> None:
+) -> tuple[Decimal, Decimal]:
     """Adjust a position and its open orders for a split (``ratio`` = new shares per old share).
 
     With ``effective`` (the instant from which the instrument trades on the new basis) an order accepted later
     is left alone. ``settled_qty`` is the signed quantity traded since then: it is on the new basis already, and
     only what was held before is multiplied, also when the position has been closed or reversed meanwhile.
+
+    Returns the signed fraction of a new share that the account could not keep and the cash posted for it.
     """
+    paid_out = (ZERO, _CENT0)
     if ratio <= 0 or ratio == 1:
-        return
+        return paid_out
     symbol = instrument.symbol
     quantum = instrument.qty_quantum(state.settings)
     pos = state.positions.get(symbol)
@@ -1045,12 +1048,13 @@ def apply_split(
             pos.cost_basis -= removed
             pos.realized_pnl += realized
             state.realized_pnl += realized
+            paid_out = (exact - kept, value if exact > 0 else -value)
             _post_cash(
                 state,
                 effects,
                 ts,
                 "adjustment",
-                value if exact > 0 else -value,
+                paid_out[1],
                 "instrument",
                 symbol,
                 "cash in lieu of fractional shares",
@@ -1082,6 +1086,7 @@ def apply_split(
         if order.is_working:
             _cancel(state, order, ts, effects, "split")
     _cleanup_reduce_only(state, symbol, ts, effects)
+    return paid_out
 
 
 def accrue_financing(

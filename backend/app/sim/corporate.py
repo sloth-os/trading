@@ -9,8 +9,9 @@ row that names its symbol and ex-date.
 
 from __future__ import annotations
 
+import contextlib
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -20,11 +21,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
-from app.core.money import D, to_text
+from app.core.money import D, floor_to, to_text
 from app.db.models.sim import CashTransaction, Fill
 from app.engine import book
 from app.engine.costs import to_price
-from app.engine.types import CashEntry, Effects
+from app.engine.types import AccountState, CashEntry, Effects, Position
 from app.marketdata.api import TradingCalendar
 from app.marketdata.types import ActionData, InstrumentRef
 from app.sim.mapping import LoadedAccount
@@ -33,15 +34,19 @@ from app.sim.snapshots import SplitMark
 __all__ = [
     "DIVIDEND_REF_TYPE",
     "SPLIT_REF_TYPE",
+    "PriceUnknown",
     "action_key",
     "already_applied",
     "apply_dividends",
     "apply_split",
     "dividends_paid_ahead",
+    "held_before",
     "new_basis_from",
+    "on_basis_of_books",
     "pay_dividends",
+    "ratio_of",
     "split_marks",
-    "traded_since",
+    "with_fractions",
 ]
 
 #: ``cash_transactions.ref_type`` of the marker row that records a split on an account.
@@ -51,7 +56,16 @@ DIVIDEND_REF_TYPE: Final = "dividend"
 _ZERO_CASH = Decimal("0.00")
 #: Memo of the marker row; :func:`split_marks` reads the figures back.
 _SPLIT_MEMO: Final = "split of {symbol}: {ratio} new shares per old share, in units of {quantum}"
-_SPLIT_FIGURES: Final = re.compile(r": (\S+) new shares per old share, in units of (\S+)$")
+_SPLIT_FRACTION: Final = ", {fraction} of a new share settled for {cash}"
+_SPLIT_FIGURES: Final = re.compile(
+    r": (\S+) new shares per old share, in units of ([^\s,]+)(?:, (\S+) of a new share settled for (\S+))?$"
+)
+
+
+class PriceUnknown(Exception):
+    """A split leaves a fraction of a share, and the price that it is settled at is not known yet."""
+
+
 #: US pre-market trading starts this long before the regular session.
 _PRE_MARKET: Final = timedelta(hours=5, minutes=30)
 
@@ -92,38 +106,30 @@ def action_key(symbol: str, ex_date: date) -> str:
     return f"{symbol}:{ex_date.isoformat()}"
 
 
-def splits_from(
-    actions: Mapping[str, Sequence[ActionData]],
-    ex_from: Mapping[str, datetime],
-    start: datetime,
-    *,
-    until: Mapping[str, date],
-) -> dict[str, Decimal]:
-    """By symbol, the ratio of all splits together that take effect from ``start`` on and that the bars carry
-    already: those with an ex-date up to the present day (``until``) at the exchange."""
-    ratios: dict[str, Decimal] = {}
-    for symbol, items in actions.items():
-        for action in items:
-            if (
-                action.kind == "split"
-                and action.ex_date <= until[symbol]
-                and ex_from[action_key(symbol, action.ex_date)] >= start
-            ):
-                ratios[symbol] = ratios.get(symbol, Decimal(1)) * D(action.value)
-    return ratios
+def ratio_of(symbol: str, actions: Iterable[ActionData], unbooked: Container[str], upto: date) -> Decimal:
+    """The splits of ``symbol`` among ``unbooked`` (by :func:`action_key`) with an ex-date up to ``upto``, together."""
+    ratio = Decimal(1)
+    for action in actions:
+        if action.kind == "split" and action.ex_date <= upto and action_key(symbol, action.ex_date) in unbooked:
+            ratio *= D(action.value)
+    return ratio
 
 
-def before_splits(
-    actions: Mapping[str, Sequence[ActionData]], ratios: Mapping[str, Decimal]
+def on_basis_of_books(
+    actions: Mapping[str, Sequence[ActionData]], unbooked: Container[str], today: Mapping[str, date]
 ) -> Mapping[str, Sequence[ActionData]]:
-    """``actions`` with the dividends per share as they were before the splits of ``ratios``."""
+    """``actions`` with the dividends per share as the books count them, without the splits ``unbooked``. A dividend
+    is stated per share as from its ex-date on, and after the splits with an ex-date up to ``today``."""
     return {
         symbol: [
-            replace(action, value=action.value * float(ratios[symbol])) if action.kind == "dividend" else action
+            replace(
+                action,
+                value=action.value * float(ratio_of(symbol, items, unbooked, max(today[symbol], action.ex_date))),
+            )
+            if action.kind == "dividend"
+            else action
             for action in items
         ]
-        if symbol in ratios
-        else items
         for symbol, items in actions.items()
     }
 
@@ -141,9 +147,11 @@ async def already_applied(session: AsyncSession, account_id: int, ref_type: str,
     )
 
 
-async def split_marks(session: AsyncSession, account_id: int, *, newest: int | None = None) -> list[SplitMark]:
+async def split_marks(
+    session: AsyncSession, account_id: int, *, newest: int | None = None, after: datetime | None = None
+) -> list[SplitMark]:
     """The splits applied to the account, oldest first; with ``newest`` only those among that many rows at the end of
-    the ledger."""
+    the ledger, with ``after`` only those in effect since later than that."""
     query = select(CashTransaction.ref_id, CashTransaction.ts, CashTransaction.memo).where(
         CashTransaction.account_id == account_id, CashTransaction.ref_type == SPLIT_REF_TYPE
     )
@@ -157,22 +165,67 @@ async def split_marks(session: AsyncSession, account_id: int, *, newest: int | N
             .scalar_subquery()
         )
         query = query.where(CashTransaction.id >= func.coalesce(oldest, 0))
+    if after is not None:
+        query = query.where(CashTransaction.ts > after)
     rows = await session.execute(query.order_by(CashTransaction.ts, CashTransaction.id))
     marks = []
     for ref_id, ts, memo in rows:
         figures = _SPLIT_FIGURES.search(memo)
         if figures is not None:
             symbol = ref_id.rpartition(":")[0]
-            marks.append(SplitMark(symbol, ensure_utc(ts), D(figures[1]), D(figures[2])))
+            ratio, quantum, fraction, cash = (D(figure or 0) for figure in figures.groups())
+            marks.append(SplitMark(symbol, ensure_utc(ts), ratio, quantum, fraction, cash))
     return marks
 
 
-async def traded_since(session: AsyncSession, account_id: int, symbol: str, since: datetime) -> Decimal:
-    """The signed quantity the account's fills from ``since`` on added to its position."""
-    rows = await session.execute(
-        select(Fill.side, Fill.qty).where(Fill.account_id == account_id, Fill.symbol == symbol, Fill.ts >= since)
+async def held_before(session: AsyncSession, loaded: LoadedAccount, symbol: str, moment: datetime) -> Decimal:
+    """The signed quantity the account held just before ``moment``, in shares of the present basis: the position
+    without the later fills, and with the fractions of a share that later splits have turned into cash."""
+    account_id = loaded.account.id
+    fills = await session.execute(
+        select(Fill.ts, Fill.side, Fill.qty).where(
+            Fill.account_id == account_id, Fill.symbol == symbol, Fill.ts >= moment
+        )
     )
-    return sum((qty if side == "buy" else -qty for side, qty in rows), Decimal(0))
+    events: list[tuple[datetime, int, Decimal, Decimal]] = [
+        (ensure_utc(ts), 1, -qty if side == "buy" else qty, Decimal(1)) for ts, side, qty in fills
+    ]
+    # A split takes effect before the first trade on the new basis.
+    events += [
+        (mark.ts, 0, mark.fraction, mark.ratio)
+        for mark in await split_marks(session, account_id)
+        if mark.symbol == symbol and mark.ts >= moment
+    ]
+    position = loaded.state.positions.get(symbol)
+    held, scale = Decimal(0) if position is None else position.qty, Decimal(1)
+    for _, _, undone, ratio in sorted(events, key=lambda event: event[:2], reverse=True):
+        held += undone * scale
+        scale *= ratio
+    return held
+
+
+@contextlib.contextmanager
+def with_fractions(state: AccountState, marks: Iterable[SplitMark]) -> Iterator[None]:
+    """``state`` with the fractions of a share that the splits of ``marks`` (ascending) have turned into cash. The
+    cash stays in it as well: the caller has to leave out its sum."""
+    before = dict(state.positions)
+    fractions: dict[str, Decimal] = {}
+    for mark in marks:
+        fractions[mark.symbol] = fractions.get(mark.symbol, Decimal(0)) * mark.ratio + mark.fraction
+        state.positions.setdefault(
+            mark.symbol, Position(mark.symbol, Decimal(0), _ZERO_CASH, _ZERO_CASH, opened_ts=mark.ts)
+        )
+    for symbol, fraction in fractions.items():
+        position = state.positions[symbol]
+        if position.qty + fraction:
+            state.positions[symbol] = replace(position, qty=position.qty + fraction)
+        else:
+            del state.positions[symbol]
+    try:
+        yield
+    finally:
+        state.positions.clear()
+        state.positions.update(before)
 
 
 async def pay_dividends(
@@ -188,8 +241,8 @@ async def pay_dividends(
     """Pay or charge, once each, the dividends of the live world with an ex-date up to ``upto``.
 
     Sources publish a dividend weeks ahead or only on its ex-date, so the entitled quantity is worked out
-    from the books: the present position without what was traded since the shares went ex
-    (``ex_from``, by :func:`action_key`).
+    from the books: what was held when the shares went ex (``ex_from``, by :func:`action_key`). The amounts are per
+    share of the books (:func:`on_basis_of_books`).
     """
     due = {
         action_key(symbol, action.ex_date): (symbol, action)
@@ -204,10 +257,7 @@ async def pay_dividends(
     for key, (symbol, action) in due.items():
         if key in paid:
             continue
-        position = loaded.state.positions.get(symbol)
-        entitled = -await traded_since(session, loaded.account.id, symbol, ex_from[key])
-        if position is not None:
-            entitled += position.qty
+        entitled = await held_before(session, loaded, symbol, ex_from[key])
         total += book.apply_dividend(
             loaded.state, symbol, D(action.value), ts, effects, qty=entitled, ref=(DIVIDEND_REF_TYPE, key)
         )
@@ -246,19 +296,23 @@ async def apply_split(
     Only what predates ``new_basis`` is adjusted: shares traded and orders accepted since then are on the
     new basis already. A zero-amount ledger row dated ``new_basis`` marks the split as applied (see
     :func:`already_applied` and :func:`split_marks`).
-    Returns whether anything was adjusted.
+    Returns whether anything was adjusted. Raises :class:`PriceUnknown`, before anything is changed, when a fraction
+    of a share would have to be settled without ``cash_in_lieu_price``.
     """
     state = loaded.state
     symbol = action.symbol
     position = state.positions.get(symbol)
-    traded = await traded_since(session, loaded.account.id, symbol, new_basis)
-    held_before = (Decimal(0) if position is None else position.qty) - traded
+    held = await held_before(session, loaded, symbol, new_basis)
+    traded = (Decimal(0) if position is None else position.qty) - held
     orders = [order for order in state.orders.values() if order.symbol == symbol and order.is_open]
-    if held_before == 0 and not any(order.submitted_ts < new_basis for order in orders):
+    if held == 0 and not any(order.submitted_ts < new_basis for order in orders):
         return False
     instrument = loaded.instruments.get(symbol) or loaded.add_instrument(ref)
     ratio = D(action.value)
-    book.apply_split(
+    quantum = instrument.qty_quantum(state.settings)
+    if cash_in_lieu_price is None and (new := held * ratio) != floor_to(new, quantum):
+        raise PriceUnknown(symbol)
+    fraction, cash = book.apply_split(
         state,
         instrument,
         ratio,
@@ -271,6 +325,9 @@ async def apply_split(
     row = loaded.position_rows.get(symbol)
     if row is not None and row.last_price is not None:
         row.last_price = to_price(float(row.last_price / ratio))
+    memo = _SPLIT_MEMO.format(symbol=symbol, ratio=to_text(ratio), quantum=to_text(quantum))
+    if fraction:
+        memo += _SPLIT_FRACTION.format(fraction=to_text(fraction), cash=to_text(cash))
     effects.cash.append(
         CashEntry(
             new_basis,
@@ -279,9 +336,7 @@ async def apply_split(
             state.cash,
             SPLIT_REF_TYPE,
             action_key(symbol, action.ex_date),
-            _SPLIT_MEMO.format(
-                symbol=symbol, ratio=to_text(ratio), quantum=to_text(instrument.qty_quantum(state.settings))
-            ),
+            memo,
         )
     )
     effects.account_changed = True
