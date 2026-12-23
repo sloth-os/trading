@@ -41,15 +41,16 @@ export const wholeTimeLabels: ISeriesPrimitive<Time> = {
 }
 
 /**
- * The steps of a value axis: as fine as `format` can tell apart at the size of the values, never coarser than 0.01.
- * The library's own minimum is 0.01, which leaves a loss of 0.6 %, stored as 0.006, with a single label; steps finer
- * than the labels would repeat them.
+ * The steps of a value axis: as fine as `format` can tell apart at the size of the values. The library's own minimum
+ * is 0.01, which leaves a loss of 0.6 %, stored as 0.006, with a single label; steps finer than the labels would
+ * repeat them.
  */
 export function axisSteps(format: (value: number) => string, values: readonly number[]) {
   const largest = values.reduce((most, value) => Math.max(most, Math.abs(value)), 0)
-  // On a multiple of 0.01 no rounding of the format lies between the two values compared.
-  const at = Math.round(largest * 100) / 100
+  // Rounded down: a coin just below one dollar has more decimals than one dollar. And to a round number, so that no
+  // rounding of the format lies between the two values compared.
+  const at = largest >= 1 ? Math.floor(largest) : Math.floor(largest * 100) / 100
   let decimals = 8
-  while (decimals > 2 && format(at + 10 ** -decimals) === format(at + 2 * 10 ** -decimals)) decimals -= 1
+  while (decimals > 0 && format(at + 10 ** -decimals) === format(at + 2 * 10 ** -decimals)) decimals -= 1
   return { type: 'price' as const, precision: decimals, minMove: 10 ** -decimals, base: 10 ** decimals }
 }

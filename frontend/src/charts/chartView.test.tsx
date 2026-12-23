@@ -7,10 +7,11 @@ import { formatDecimal, formatMoney, formatNumber, formatPercent, formatPrice } 
 import { axisSteps, wholeLabelCentre, wholeTimeLabels } from './axisLabels'
 import { PriceChart, type Candle } from './PriceChart'
 import { tickLabel } from './time'
+import { TimeSeriesChart } from './TimeSeriesChart'
 
 /** The part of the chart library the view depends on: a window of bars that a new data set leaves at its position. */
 const library = vi.hoisted(() => {
-  const state = { bars: [] as { time: string }[], left: 0, right: 0, calls: [] as string[] }
+  const state = { bars: [] as { time: string }[], left: 0, right: 0, calls: [] as string[], decimals: null as number | null }
   const scale = {
     getVisibleRange: () => (state.bars.length > 0 ? { from: state.bars[state.left]?.time, to: state.bars[state.right]?.time } : null),
     setVisibleRange: ({ from, to }: { from: string; to: string }) => {
@@ -25,7 +26,9 @@ const library = vi.hoisted(() => {
     },
   }
   const series = (kind: string) => ({
-    applyOptions: () => {},
+    applyOptions: ({ priceFormat }: { priceFormat?: { precision: number } }) => {
+      if (priceFormat) state.decimals = priceFormat.precision
+    },
     attachPrimitive: () => {},
     data: () => state.bars,
     setData: (bars: { time: string }[]) => {
@@ -143,11 +146,25 @@ describe('the steps of a value axis', () => {
     ['returns above ten percent', (value: number) => formatPercent(value, { decimals: 1 }), [0.12, -0.31], 3],
     ['a strategy parameter', (value: number) => formatDecimal(value, { maxDecimals: 4 }), [0.002, 0.01], 4],
     ['money', (value: number) => formatMoney(value), [50_249.65, 50_581.19], 2],
-    ['curves that start at 100', (value: number) => formatNumber(value, { decimals: 1 }), [100, 112.4], 2],
+    ['curves that start at 100', (value: number) => formatNumber(value, { decimals: 1 }), [100, 112.4], 1],
+    ['curves that start at 100, at a value between two labels', (value: number) => formatNumber(value, { decimals: 1 }), [100, 112.43], 1],
+    ['a formatter that writes the same for everything', () => 'x', [1, 2], 0],
     ['prices of a share', (value: number) => formatPrice(value, { currency: 'USD' }), [91.5, 91.52], 2],
     ['prices of a coin', (value: number) => formatPrice(value, { currency: 'USD' }), [0.3512, 0.3498], 4],
+    ['prices of a coin just below a dollar', (value: number) => formatPrice(value, { currency: 'USD' }), [0.9991, 0.9997], 4],
+    ['prices of a coin just below a cent', (value: number) => formatPrice(value, { currency: 'USD' }), [0.00602, 0.00609], 8],
     ['prices of a coin far below a cent', (value: number) => formatPrice(value, { currency: 'USD' }), [0.00001234], 8],
   ])('are as fine as the labels tell apart: %s', (_name, format, values, decimals) => {
     expect(axisSteps(format, values)).toEqual({ type: 'price', precision: decimals, minMove: 10 ** -decimals, base: 10 ** decimals })
+  })
+
+  it('follow the values when the chart gets those of another symbol', () => {
+    const line = (values: number[]) => (
+      <TimeSeriesChart title="Latest session" series={[{ id: 'price', name: 'Price', data: values.map((value, index) => ({ time: day(index), value })) }]} formatValue={(value) => formatPrice(value, { currency: 'USD' })} />
+    )
+    const { rerender } = render(line([91.5, 91.52]))
+    expect(library.state.decimals).toBe(2)
+    rerender(line([0.3512, 0.3498]))
+    expect(library.state.decimals).toBe(4)
   })
 })

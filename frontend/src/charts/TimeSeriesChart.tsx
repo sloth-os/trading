@@ -194,12 +194,10 @@ export function TimeSeriesChart({
     }
     setFailed(false)
     chartRef.current = chart
-    const priceFormat = axisSteps(formatValue, prepared.flatMap((item) => item.data.map((point) => point.value)))
     seriesApis.current = prepared.map((item, index) => {
       const color = colors[index] ?? theme.other
       if (item.style === 'area') {
         return chart.addSeries(BaselineSeries, {
-          priceFormat,
           baseValue: { type: 'price', price: baseline ?? 0 },
           topLineColor: color,
           bottomLineColor: color,
@@ -216,7 +214,6 @@ export function TimeSeriesChart({
         })
       }
       return chart.addSeries(LineSeries, {
-        priceFormat,
         color,
         lineWidth: item.weight === 'thin' ? 1 : item.weight === 'strong' ? 3 : 2,
         priceLineVisible: false,
@@ -248,7 +245,9 @@ export function TimeSeriesChart({
 
   useEffect(() => {
     if (!chartRef.current) return
+    const priceFormat = axisSteps(formatValue, prepared.flatMap((item) => item.data.map((point) => point.value)))
     prepared.forEach((item, index) => {
+      seriesApis.current[index]?.applyOptions({ priceFormat })
       seriesApis.current[index]?.setData(item.data.map((point) => ({ time: toChartTime(point.time), value: point.value })))
     })
     chartRef.current.timeScale().fitContent()
