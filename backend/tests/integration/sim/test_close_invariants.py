@@ -561,7 +561,7 @@ class Run:
                 detail = await h.sim.accounts.detail(h.alice, self.private)
             finally:
                 h.market.quotes = quotes  # type: ignore[method-assign]
-            assert detail.still is not None
+            assert detail.still is not None or not detail.positions  # without a position no price is read
             assert all(position.mark != Decimal(str(INVENTED)) for position in detail.positions)
             h.market.mode = before
             h.sim.orders._prepare = prepared  # type: ignore[method-assign]
@@ -886,7 +886,7 @@ def situations(draw: st.DrawFn) -> Situation:
         )
     )
     anchors = [close_of(tested), close_of(session(tested, -1)), end]
-    for ex_date in {action.ex_date for action in (*splits, *dividends)}:
+    for ex_date in sorted({action.ex_date for action in (*splits, *dividends)}):
         anchors += [new_york(ex_date, 0), new_shares_from(ex_date), close_of(ex_date), close_of(session(ex_date, -1))]
     earliest, latest = new_york(bought, 12, 30), new_york(last, 9)
 
