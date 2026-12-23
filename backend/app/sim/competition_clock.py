@@ -43,7 +43,7 @@ from app.sim.events import publish_world
 from app.sim.guard import KeyedLocks
 from app.sim.mapping import load_state, persist
 from app.sim.price_kind import Standstill, competition_kind, standstill
-from app.sim.standings import member_books, rank
+from app.sim.standings import Standing, member_books, rank
 from app.sim.worlds import WorldView, build_view
 
 __all__ = ["CompetitionClock"]
@@ -199,23 +199,30 @@ class CompetitionClock:
                 return
             books = await member_books(session, row)
         benchmark = await benchmark_returns(market_for(deps, view), row, books, noted(row, "end"))
-        async with deps.db.write_session() as session:
-            row = await session.get(Competition, competition.id)
-            world = await session.get(World, competition.world_id)
-            if row is None or world is None:
-                return
-            # Who deleted their account meanwhile is not part of the result, which nobody could correct any more.
-            left = set(
-                await session.scalars(
-                    select(CompetitionMember.account_id).where(CompetitionMember.competition_id == row.id)
+
+        async def store() -> tuple[Competition, World, list[Standing], set[int]] | None:
+            async with deps.db.write_session() as session:
+                row = await session.get(Competition, competition.id)
+                world = await session.get(World, competition.world_id)
+                if row is None or world is None:
+                    return None
+                # Who deleted their account meanwhile is not part of the result, which nobody could correct any more.
+                left = set(
+                    await session.scalars(
+                        select(CompetitionMember.account_id).where(CompetitionMember.competition_id == row.id)
+                    )
                 )
-            )
-            books = [item for item in books if item.member.account_id in left]
-            standings = rank(row, books, closing, benchmark)
-            row.final_standings = [item.to_dict() for item in standings]
-            row.status = "finished"
-            row.finished_at = deps.clock()
-            users = await self._audience(session, row)
+                standings = rank(row, [item for item in books if item.member.account_id in left], closing, benchmark)
+                row.final_standings = [item.to_dict() for item in standings]
+                row.status = "finished"
+                row.finished_at = deps.clock()
+                return row, world, standings, await self._audience(session, row)
+
+        # Nobody returns to a finished competition: the result is told now or never, also after a lost connection.
+        stored = await deps.db.persistently(store)
+        if stored is None:
+            return
+        row, world, standings, users = stored
         self._waiting_since.pop(competition.id, None)
         self.changed(competition.id)
         if view.is_replay:

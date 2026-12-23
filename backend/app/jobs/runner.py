@@ -397,9 +397,9 @@ class JobRunner:
                     job.attempts -= 1  # it never began
                     self._put_back(job)
                 await session.flush()
-            queued = (
-                await session.scalars(select(Job).where(Job.status == "queued").order_by(Job.id).limit(200))
-            ).all()
+            # One that was interrupted is queued again before its first run is over (see _execute).
+            waiting = select(Job).where(Job.status == "queued", Job.id.not_in(self._running))
+            queued = (await session.scalars(waiting.order_by(Job.id).limit(200))).all()
             for job in queued:
                 lane_size = self._lane_size(job.kind)
                 if lane_size is not None:
@@ -470,7 +470,8 @@ class JobRunner:
             if job is None:  # the owner was deleted while the job ran
                 return
             if status == "interrupted":
-                self._put_back(job)
+                if job.status == "running":  # not when this is repeated because the first answer was lost
+                    self._put_back(job)
             else:
                 job.status = status
                 job.finished_at = utcnow()

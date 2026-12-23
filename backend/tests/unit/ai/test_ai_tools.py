@@ -18,6 +18,7 @@ from app.ai.tools.trading import request_from_entry
 from app.core.config import Settings
 from app.core.errors import NotFound, ValidationFailed
 from app.db.models import Order, TradeProposal
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.llm.schema import check_portable, is_valid_tool_name
 from app.llm.types import ToolCallPart
@@ -477,6 +478,26 @@ async def test_execute_mode_submits_through_the_order_service(h: Harness) -> Non
     rejected, is_error = await _call(ctx, "place_order", _order(quantity=0.5, limit_price=10.0), feature="agent")
     assert is_error and rejected["error"]["code"] != "risk_limit", "the simulator's own rejection comes first"
     assert len(await _orders(h.db)) == 1
+
+
+async def test_the_model_is_told_when_nobody_knows_whether_its_order_was_placed(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account_id = await _account(h, h.alice)
+    ctx = await _context(h, h.alice, account_id=account_id, permission=TradePermission.EXECUTE)
+    submit = h.sim.orders.submit
+
+    async def lose_answer(*args: Any, **options: Any) -> None:
+        await submit(*args, **options)
+        raise DatabaseUnavailable("lost during the commit")
+
+    monkeypatch.setattr(h.sim.orders, "submit", lose_answer)
+    executor = ToolExecutor(ctx, tools_for("copilot", permission=TradePermission.EXECUTE))
+    outcome = await executor(ToolCallPart(id="c1", name="place_order", args=_order()))
+    error = json.loads(outcome.content)["error"]
+    assert outcome.is_error and error["code"] == "database_unavailable"
+    assert "not known whether" in error["message"]
+    assert len(await _orders(h.db)) == 1 and ctx.orders_placed == 1
 
 
 async def test_hard_risk_limits_are_enforced_in_code(h: Harness) -> None:

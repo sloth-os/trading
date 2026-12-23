@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
@@ -14,7 +15,8 @@ from sqlalchemy import select
 
 from app.core.errors import AppError, Conflict, Forbidden
 from app.db.models.identity import User
-from app.db.models.sim import Competition, EquitySnapshot
+from app.db.models.sim import Competition, CompetitionMember, EquitySnapshot
+from app.db.postgres import DatabaseUnavailable
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.sim import competition_clock
 from app.sim.automation import AutomationContext
@@ -772,3 +774,60 @@ async def test_a_server_that_was_off_measures_the_benchmark_by_closing_prices(h:
     await live_tick(h)
     assert (await seen(h, competition)).state == "finished"
     assert await differences(h, competition) == {h.alice: (1, -0.05)}
+
+
+async def test_who_withdraws_is_valued_at_a_price_that_was_waited_for(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figure stays in the standings for good: the price in memory, up to a minute old, is not enough."""
+    h.clock.set(START - timedelta(hours=1))
+    competition_id = await compete(h)
+    account_id = await enter(h, competition_id, h.bob)
+    h.clock.set(START + timedelta(minutes=1))
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account_id, buy(10))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 50.0, open=100.0)
+    h.clock.advance(20)
+    assert (await h.sim.accounts.detail(h.bob, account_id)).valuation.equity == D(10_000)  # as its page shows it
+    await h.sim.competitions.leave(h.bob, competition_id)
+    async with h.db.read_session() as session:
+        member = await session.get(CompetitionMember, (competition_id, h.bob))
+    assert member is not None and member.withdrawn_equity == D(9500)
+
+
+async def test_the_result_is_told_although_the_answer_to_its_commit_was_lost(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h.clock.set(START - timedelta(hours=1))
+    competition_id = await compete(h)
+    await enter(h, competition_id, h.bob)
+    h.clock.set(START + timedelta(minutes=1))
+    await live_tick(h)
+    told: list[tuple[int, str]] = []
+
+    async def notify(user_id: int, kind: str, _title: str, _body: str, _ref: int | None) -> None:
+        told.append((user_id, kind))
+
+    write_session, lost = h.db.write_session, False
+
+    @contextlib.asynccontextmanager
+    async def lossy() -> AsyncIterator[Any]:
+        nonlocal lost
+        async with write_session() as session:
+            yield session
+        async with h.db.read_session() as session:
+            row = await session.get(Competition, competition_id)
+        if row is not None and row.status == "finished" and not lost:
+            lost = True
+            raise DatabaseUnavailable("lost during the commit")
+
+    monkeypatch.setattr("app.db.session._REPEAT_SECONDS", 0.01)
+    monkeypatch.setattr(h.sim.competitions.clock, "notify", notify)
+    monkeypatch.setattr(h.db, "write_session", lossy)
+    h.clock.set(END + timedelta(minutes=1))
+    await live_tick(h)
+    await live_tick(h)
+    assert lost
+    assert sorted(told) == [(user_id, "competition_finished") for user_id in sorted((h.alice, h.bob))]

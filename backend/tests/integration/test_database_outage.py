@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.state import AppContext
+from app.core.clock import day_start
 from app.db.models import AgentRun, Job
 from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
@@ -229,6 +230,76 @@ async def test_the_automations_of_the_live_world_are_called_when_the_database_is
     outage.away = False
     await asyncio.wait_for(live.wait_background(), LIMIT)
     assert days == [date(2026, 12, 22)]
+
+
+async def test_the_live_automations_are_called_although_the_answer_to_the_marker_was_lost(
+    context: AppContext, outage: Outage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = context.simulator.live
+    called: list[tuple[date, bool]] = []
+
+    async def run_bar(_view: Any, bar_ts: Any, *, round_the_clock: bool = False) -> None:
+        called.append((bar_ts.date(), round_the_clock))
+
+    store, lost = live._update_world_settings, set()
+
+    async def lossy(**changes: Any) -> None:
+        outage.lose_answer = not lost.issuperset(changes)
+        lost.update(changes)
+        await store(**changes)
+
+    now = context.simulator._deps.clock()
+    last = context.market_data.calendar("XNYS").last_completed_session(now)
+    utc_day = context.market_data.calendar("24x7").last_completed_session(now)
+    await store(
+        maintained_session=(last - timedelta(days=1)).isoformat(),
+        automated_utc_day=(utc_day - timedelta(days=1)).isoformat(),
+    )
+    live._utc_day = None
+    monkeypatch.setattr(live._automation, "run_bar", run_bar)
+    monkeypatch.setattr(live, "_update_world_settings", lossy)
+    for _ in range(3):
+        with contextlib.suppress(DatabaseUnavailable):
+            await live.tick()
+    await asyncio.wait_for(live.wait_background(), LIMIT)
+    assert sorted(called, key=str) == sorted([(last, False), (utc_day, True)], key=str)
+    assert lost == {"maintained_session", "automated_utc_day"}
+
+
+async def test_a_bot_that_does_not_follow_the_bar_is_left_alone_after_an_absence_too(
+    user_client: ApiClient, context: AppContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = (await user_client.post(f"{API}/accounts", json={"name": "Live"})).json()
+    bot = await deploy(user_client, (await create_strategy(user_client, spec(ALWAYS_LONG)))["id"], account["id"])
+    bots = context.service("bots")
+    monkeypatch.setattr(bots, "_retry_seconds", 0.01)
+    monkeypatch.setattr(bots, "_timetable", once(bots._timetable))
+    view = await context.simulator.worlds.view(None, 1)
+    yesterday = view.now.date() - timedelta(days=1)
+    await bots._live_run(bot["id"], view, day_start(yesterday), round_the_clock=True)  # the bot trades a stock
+    if (retry := bots._retries.get(bot["id"])) is not None:
+        await asyncio.wait_for(asyncio.wait([retry]), LIMIT)
+    assert await runs_of(user_client, bot["id"]) == []
+
+
+async def test_an_interrupted_job_that_was_put_back_without_an_answer_runs_once_more(
+    context: AppContext, outage: Outage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.db.session._REPEAT_SECONDS", 0.3)
+    monkeypatch.setattr(context.jobs, "_poll_seconds", 0.01)
+    ran: list[int] = []
+
+    async def handler(ctx: JobContext) -> None:
+        ran.append(ctx.attempt)
+        if ctx.attempt == 1:
+            outage.lose_answer = True  # to what stores the interruption
+            raise DatabaseUnavailable("away")
+        await asyncio.sleep(0.5)
+
+    context.jobs.register("interrupted", handler)
+    job = await context.jobs.enqueue("interrupted", None)
+    done = await context.jobs.wait(job.id, LIMIT)
+    assert (done.status, done.error, ran) == ("done", "", [1, 2])
 
 
 async def test_an_open_page_stays_connected(

@@ -514,6 +514,11 @@ class LiveCycle:
             if world is not None:
                 world.settings = {**world.settings, **changes}
 
+    async def _store_marker(self, key: str, day: date) -> None:
+        """Until it is certain that it was stored: the automations of ``day`` are called after this or never."""
+        store = functools.partial(self._update_world_settings, **{key: day.isoformat()})
+        await self._deps.db.persistently(store)
+
     @staticmethod
     def _liquidation_due(since: datetime | None, now: datetime, calendar: TradingCalendar) -> bool:
         """Whether a margin call has outlasted its grace: 60 minutes or the next session open."""
@@ -545,7 +550,7 @@ class LiveCycle:
                 return None, await self._close_sessions(last, calendar, hot, quotes, now)
             return None, 0
         splits = await self._close_sessions(last, calendar, hot, quotes, now)
-        await self._update_world_settings(**{_MAINTAINED_KEY: last.isoformat()})
+        await self._store_marker(_MAINTAINED_KEY, last)
         view = build_view(world, deps.market_data, now)
         self._run_automations(view, last)
         return last, splits
@@ -561,7 +566,7 @@ class LiveCycle:
             return
         marker = world.settings.get(_UTC_DAY_KEY)
         if marker is None or date.fromisoformat(marker) < day:
-            await self._update_world_settings(**{_UTC_DAY_KEY: day.isoformat()})
+            await self._store_marker(_UTC_DAY_KEY, day)
         self._utc_day = day
         if marker is not None and date.fromisoformat(marker) < day:
             view = build_view(world, self._deps.market_data, now)

@@ -7,6 +7,7 @@ quote keeps the observation time of the moment it was fetched.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -275,7 +276,8 @@ class FakeMarketData:
         result: dict[str, QuoteData] = {}
         for symbol in found:
             cached = self._quotes.get(symbol)
-            stale = cached is None or (now - cached.observed_at).total_seconds() > ttl or max_age == 0
+            age = math.inf if cached is None else (now - cached.observed_at).total_seconds()
+            stale = age > (4 * ttl if at_once else ttl) or max_age == 0
             quote = self._observe(symbol) if stale and not self.frozen else cached
             quote = quote or cached
             if quote is not None:

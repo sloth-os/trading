@@ -58,7 +58,8 @@ If another server has taken it meanwhile, the first one writes nothing any more 
 * A statement may take 60 seconds, and a request waits 60 seconds for a free connection; both then end in the same 503. Migrations have no limit.
 * Worlds that are playing stand still and play on. Bots and agents decide later on the bars of the time in between. A backtest,
   an optimization or a trial that needed the database starts again from the beginning, once; an agent run that was under way
-  is recorded as failed.
+  is recorded as failed. An approved proposal is closed when the database is back, by the orders that its account then has.
+  A tool of the AI whose write got no answer says that nobody knows whether it was carried out, so that the model looks first.
 * The health check answers within three seconds and fails while the database does not answer. Nothing is gained by restarting the application then.
 
 At the start the server waits 30 seconds for the database. It stops with a message when the password is wrong, the encoding is not

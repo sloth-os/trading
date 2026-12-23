@@ -16,6 +16,7 @@ from app.ai.tools.portfolio import PORTFOLIO_TOOLS
 from app.ai.tools.quant import QUANT_TOOLS
 from app.ai.tools.trading import TRADE_TOOLS
 from app.core.errors import AppError
+from app.db.postgres import DatabaseUnavailable
 from app.llm.toolloop import ToolOutcome
 from app.llm.types import ToolCallPart, ToolSpec
 
@@ -35,6 +36,12 @@ FEATURE_SCOPES: Final[Mapping[str, tuple[Scope, ...]]] = {
 }
 
 _MAX_ARGUMENT_PROBLEMS: Final = 6
+_INTERRUPTED_READ: Final = "The database did not answer. Try again later."
+#: A model that takes the call for failed would place its order a second time.
+_INTERRUPTED_WRITE: Final = (
+    "The database did not answer: it is not known whether this was carried out. Look with a reading tool before you "
+    "repeat the call."
+)
 
 
 def tools_for(
@@ -95,6 +102,9 @@ class ToolExecutor:
             data = await tool.handler(self.context, args)
         except AppError as exc:
             return _error(exc.code, exc.message, exc.details)
+        except DatabaseUnavailable as exc:
+            log.warning("tool %s: %s", tool.name, exc)
+            return _error("database_unavailable", _INTERRUPTED_WRITE if tool.effect == "write" else _INTERRUPTED_READ)
         except Exception:
             log.exception("tool %s failed", tool.name)
             return _error("tool_failed", "The tool failed unexpectedly. Try something else.")

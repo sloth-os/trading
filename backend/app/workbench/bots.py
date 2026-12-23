@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import logging
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
@@ -583,20 +584,26 @@ class BotService:
         (``None``: the caller has checked it)."""
         try:
             async with self._live_slots:
-                async with self._db.read_session() as session:
-                    row = await session.get(Deployment, deployment_id)
-                if row is None:
-                    return
-                timetable = await self._timetable(row, view)
-                if round_the_clock not in (None, timetable.round_the_clock) or not timetable.decides_on(bar_ts.date()):
-                    return
-                if row.active_since is not None and timetable.completes(bar_ts.date()) < row.active_since:
-                    return
-                await self._run(deployment_id, view, bar_ts, manual=False)
+                # Known before anything is retried: the retry takes for granted that the bot decides on this bar.
+                follows = functools.partial(self._follows, deployment_id, view, bar_ts, round_the_clock)
+                if await self._db.persistently(follows):
+                    await self._run(deployment_id, view, bar_ts, manual=False)
         except (_NotReady, DatabaseUnavailable):
             self._schedule_retry(deployment_id, view.id, bar_ts)
         except Exception:
             log.exception("bot %s: the evaluation of %s failed", deployment_id, bar_ts.date())
+
+    async def _follows(
+        self, deployment_id: int, view: WorldView, bar_ts: datetime, round_the_clock: bool | None
+    ) -> bool:
+        async with self._db.read_session() as session:
+            row = await session.get(Deployment, deployment_id)
+        if row is None:
+            return False
+        timetable = await self._timetable(row, view)
+        if round_the_clock not in (None, timetable.round_the_clock) or not timetable.decides_on(bar_ts.date()):
+            return False
+        return row.active_since is None or timetable.completes(bar_ts.date()) >= row.active_since
 
     def _schedule_retry(self, deployment_id: int, world_id: int, bar_ts: datetime) -> None:
         self._drop_retry(deployment_id)

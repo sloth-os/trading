@@ -18,6 +18,7 @@ from app.core.config import Settings
 from app.core.errors import Conflict, NotFound
 from app.core.events import Event
 from app.db.models import TradeProposal
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.engine.types import OrderRequest, Side
 from app.llm.types import ToolCallPart
@@ -189,6 +190,38 @@ async def test_approvals_interrupted_by_a_restart_are_closed(env: Env) -> None:
     second = await env.proposals.get(alice, untouched)
     assert second.status == "failed" and second.result["entries"][0]["error"]["code"] == "interrupted"
     assert (await env.proposals.get(alice, waiting)).status == "pending"
+
+
+@pytest.mark.parametrize("placed", [True, False])
+async def test_an_approval_that_lost_the_database_says_what_was_traded(
+    env: Env, monkeypatch: pytest.MonkeyPatch, placed: bool
+) -> None:
+    """The connection breaks while the order is stored, and the database is away for a while."""
+    alice = env.h.alice
+    account_id = await env.account(alice)
+    proposal_id = await _propose(env, alice, account_id)
+    submit, write_session = env.h.sim.orders.submit, env.h.db.write_session
+    refusals = 0
+
+    def away() -> Any:
+        nonlocal refusals
+        refusals += 1
+        if refusals == 3:
+            monkeypatch.setattr(env.h.db, "write_session", write_session)
+        raise DatabaseUnavailable("away")
+
+    async def broken_submit(*args: Any, **options: Any) -> None:
+        if placed:
+            await submit(*args, **options)
+        monkeypatch.setattr(env.h.db, "write_session", away)
+        raise DatabaseUnavailable("lost during the commit")
+
+    monkeypatch.setattr("app.db.session._REPEAT_SECONDS", 0.01)
+    monkeypatch.setattr(env.h.sim.orders, "submit", broken_submit)
+    row = await env.proposals.approve(alice, proposal_id)
+    orders = (await env.h.sim.orders.list(alice, account_id))[0]
+    assert (len(orders), row.status) == ((1, "executed") if placed else (0, "failed"))
+    assert row.result["order_ids"] == [order.id for order in orders]
 
 
 async def test_a_proposal_waits_while_its_account_stands_still(env: Env) -> None:

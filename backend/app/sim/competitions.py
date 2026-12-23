@@ -724,7 +724,8 @@ class CompetitionService:
             await self._automation.stop_on(account_id)
             persisted = None
             async with (
-                mutation(deps, user_id, account_id, while_still=True) as context,
+                # What the account is worth now stays in the standings for good.
+                mutation(deps, user_id, account_id, while_still=True, at_once=False) as context,
                 deps.db.write_session() as session,
             ):
                 competition = await session.get(Competition, competition_id)

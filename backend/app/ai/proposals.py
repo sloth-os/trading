@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Final, Literal
 
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.context import RiskLimits, TradePermission, build_tool_context
 from app.ai.risk import check_order
@@ -28,6 +29,7 @@ from app.core.clock import iso_z, utcnow
 from app.core.errors import AppError, Conflict, NotFound
 from app.core.events import Event, EventBus
 from app.db.models import Order, TradeProposal
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.sim.service import Simulator
 
@@ -252,8 +254,12 @@ class ProposalService:
     async def _approve(self, user_id: int, proposal_id: int) -> TradeProposal:
         row = await self._decide(user_id, proposal_id, "approved")
         self._announce(user_id, row.id, "approved")
+        outcomes: list[dict[str, Any]] | None  # None: the books have to tell
         try:
             outcomes = await self._execute(user_id, row)
+        except DatabaseUnavailable as exc:
+            log.warning("proposal %s was interrupted: %s", row.id, exc)
+            outcomes = None
         except AppError as exc:
             outcomes = [{"index": 0, "action": "", "status": "failed", "error": _error(exc)}]
         except Exception:
@@ -266,39 +272,29 @@ class ProposalService:
                     "error": {"code": "internal_error", "message": "The proposal could not be executed."},
                 }
             ]
-        async with self._db.write_session() as session:
-            stored = await session.get(TradeProposal, proposal_id)
-            if stored is None:
-                raise NotFound("Proposal not found.", code="proposal_not_found")
-            _close(stored, outcomes)
-            status = stored.status
+
+        async def store() -> str:
+            async with self._db.write_session() as session:
+                stored = await session.get(TradeProposal, proposal_id)
+                if stored is None:
+                    raise NotFound("Proposal not found.", code="proposal_not_found")
+                if outcomes is None:
+                    await _close_by_the_book(session, stored, "The database was away during the approval.")
+                else:
+                    _close(stored, outcomes)
+                return stored.status
+
+        # However long the database is away: nobody else closes the proposal before the next start.
+        status = await self._db.persistently(store)
         self._announce(user_id, proposal_id, status)
         return await self.get(user_id, proposal_id)
 
     async def recover(self) -> int:
-        """Close proposals a previous process was carrying out when it ended; returns how many. The orders
-        that reached the book are found by the client order ids of their entries."""
+        """Close proposals a previous process was carrying out when it ended; returns how many."""
         async with self._db.write_session() as session:
             rows = list(await session.scalars(select(TradeProposal).where(TradeProposal.status == "approved")))
             for row in rows:
-                names = {_client_order_id(row.id, index): index for index in range(len(row.orders))}
-                placed = {
-                    names[order.client_order_id]: order.id
-                    for order in await session.scalars(
-                        select(Order).where(Order.account_id == row.account_id, Order.client_order_id.in_(names))
-                    )
-                    if order.client_order_id is not None
-                }
-                outcomes: list[dict[str, Any]] = []
-                for index, entry in enumerate(row.orders):
-                    outcome: dict[str, Any] = {"index": index, "action": str(entry.get("action", ""))}
-                    if index in placed:
-                        outcome.update(status="submitted", order_id=placed[index])
-                    else:
-                        error = {"code": "interrupted", "message": "A restart interrupted the approval."}
-                        outcome.update(status="failed", error=error)
-                    outcomes.append(outcome)
-                _close(row, outcomes)
+                await _close_by_the_book(session, row, "A restart interrupted the approval.")
             return len(rows)
 
     async def _limits(self, user_id: int, row: TradeProposal) -> tuple[RiskLimits | None, float | None]:
@@ -370,6 +366,28 @@ def _close(row: TradeProposal, outcomes: list[dict[str, Any]]) -> None:
     row.status = "executed" if any(outcome["status"] != "failed" for outcome in outcomes) else "failed"
     order_ids = [outcome["order_id"] for outcome in outcomes if outcome.get("order_id") is not None]
     row.result = {"entries": outcomes, "order_ids": order_ids}
+
+
+async def _close_by_the_book(session: AsyncSession, row: TradeProposal, interruption: str) -> None:
+    """Close a proposal whose approval was interrupted. The orders that reached the book are found by the client
+    order ids of their entries; the other entries failed because of ``interruption``."""
+    names = {_client_order_id(row.id, index): index for index in range(len(row.orders))}
+    placed = {
+        names[order.client_order_id]: order.id
+        for order in await session.scalars(
+            select(Order).where(Order.account_id == row.account_id, Order.client_order_id.in_(names))
+        )
+        if order.client_order_id is not None
+    }
+    outcomes: list[dict[str, Any]] = []
+    for index, entry in enumerate(row.orders):
+        outcome: dict[str, Any] = {"index": index, "action": str(entry.get("action", ""))}
+        if index in placed:
+            outcome.update(status="submitted", order_id=placed[index])
+        else:
+            outcome.update(status="failed", error={"code": "interrupted", "message": interruption})
+        outcomes.append(outcome)
+    _close(row, outcomes)
 
 
 def _error(exc: AppError) -> dict[str, Any]:
