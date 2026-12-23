@@ -1044,12 +1044,14 @@ def readable(orders: list[Wanted], bars: Mapping[str, Mapping[date, float]], day
 
 
 def same_orders(wanted: list[Wanted], found: list[Wanted]) -> bool:
-    def close(a: float | None, b: float | None) -> bool:
-        return (a is None) == (b is None) and abs((a or 0.0) - (b or 0.0)) <= 0.02 + 2e-4 * abs(a or 0.0)
+    """Equal but for rounding: prices of the engine have four digits, which is a few cents of a whole holding."""
+
+    def close(a: float | None, b: float | None, slack: float) -> bool:
+        return (a is None) == (b is None) and abs((a or 0.0) - (b or 0.0)) <= slack + 2e-4 * abs(a or 0.0)
 
     left, right = sorted(wanted, key=lambda o: o.symbol), sorted(found, key=lambda o: o.symbol)
     return len(left) == len(right) and all(
-        (a.symbol, a.side) == (b.symbol, b.side) and close(a.shares, b.shares) and close(a.money, b.money)
+        (a.symbol, a.side) == (b.symbol, b.side) and close(a.shares, b.shares, 0.02) and close(a.money, b.money, 0.1)
         for a, b in zip(left, right, strict=True)
     )
 
