@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -103,18 +104,29 @@ async def test_a_cancelled_reader_does_not_disturb_the_next_one(shelf: Database)
 
 async def test_a_request_that_is_cancelled_twice_leaves_no_task_that_waits_forever(shelf: Database) -> None:
     """Such a task would keep the process from ending: the event loop waits for all of them."""
-    slow = text("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400000) SELECT max(i) FROM n")
+    started, finish = threading.Event(), threading.Event()
+
+    def slow() -> int:
+        started.set()
+        finish.wait(10)
+        return 1
+
+    async with shelf.read_session() as session:  # the only connection of the pool, so the next session gets it
+        raw = await (await session.connection()).get_raw_connection()
+        assert raw.driver_connection is not None
+        await raw.driver_connection.create_function("slow", 0, slow)
 
     async def read() -> None:
         async with shelf.read_session() as session:
-            await session.execute(slow)
+            await session.execute(text("SELECT slow()"))
 
     before = asyncio.all_tasks()
     reader = asyncio.create_task(read())
-    await asyncio.sleep(0.01)
+    assert await asyncio.to_thread(started.wait, 10)
     while not reader.done():
         reader.cancel()
         await asyncio.sleep(0)
+    finish.set()
     left = asyncio.all_tasks() - before
     assert left  # the connection is being closed
     _done, waiting = await asyncio.wait(left, timeout=10)
