@@ -639,11 +639,8 @@ class LiveCycle:
                     )
                 ]
                 # What a split has turned into cash altogether was part of the closes before it.
-                for account_id in missing:
-                    for mark in await corporate.split_marks(session, account_id, after=day_start(lookback)):
-                        if mark.fraction:
-                            cashed.setdefault(account_id, {})[mark.symbol] = mark.ts
-                            held.add(mark.symbol)
+                cashed = await corporate.split_into_cash(session, missing, after=day_start(lookback))
+                held.update(*cashed.values())
             world = await session.get(World, LIVE_WORLD_ID)
         if world is None or not missing:
             self._closes_missing, self._behind, self._price_missing_since = False, frozenset(), None

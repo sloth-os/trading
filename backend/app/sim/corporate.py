@@ -45,6 +45,7 @@ __all__ = [
     "on_basis_of_books",
     "pay_dividends",
     "ratio_of",
+    "split_into_cash",
     "split_marks",
     "splits_in_effect",
     "with_fractions",
@@ -172,14 +173,37 @@ async def split_marks(
     if after is not None:
         query = query.where(CashTransaction.ts > after)
     rows = await session.execute(query.order_by(CashTransaction.ts, CashTransaction.id))
-    marks = []
-    for ref_id, ts, memo in rows:
-        figures = _SPLIT_FIGURES.search(memo)
-        if figures is not None:
-            symbol = ref_id.rpartition(":")[0]
-            ratio, quantum, fraction, cash = (D(figure or 0) for figure in figures.groups())
-            marks.append(SplitMark(symbol, ensure_utc(ts), ratio, quantum, fraction, cash))
-    return marks
+    return [mark for row in rows if (mark := _mark_of(*row)) is not None]
+
+
+def _mark_of(ref_id: str, ts: datetime, memo: str) -> SplitMark | None:
+    figures = _SPLIT_FIGURES.search(memo)
+    if figures is None:
+        return None
+    ratio, quantum, fraction, cash = (D(figure or 0) for figure in figures.groups())
+    return SplitMark(ref_id.rpartition(":")[0], ensure_utc(ts), ratio, quantum, fraction, cash)
+
+
+async def split_into_cash(
+    session: AsyncSession, account_ids: Iterable[int], *, after: datetime
+) -> dict[int, dict[str, datetime]]:
+    """By account, the symbols of which a split in effect since later than ``after`` has turned a part of the holding
+    into cash, or all that was left of it, and since when. One query, whatever the number of accounts."""
+    rows = await session.execute(
+        select(CashTransaction.account_id, CashTransaction.ref_id, CashTransaction.ts, CashTransaction.memo)
+        .where(
+            CashTransaction.account_id.in_(list(account_ids)),
+            CashTransaction.ref_type == SPLIT_REF_TYPE,
+            CashTransaction.ts > after,
+        )
+        .order_by(CashTransaction.ts, CashTransaction.id)
+    )
+    found: dict[int, dict[str, datetime]] = {}
+    for account_id, ref_id, ts, memo in rows:
+        mark = _mark_of(ref_id, ts, memo)
+        if mark is not None and mark.fraction:
+            found.setdefault(account_id, {})[mark.symbol] = mark.ts
+    return found
 
 
 def splits_in_effect(
