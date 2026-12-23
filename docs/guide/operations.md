@@ -90,6 +90,9 @@ Once a day the server deletes audit entries older than 365 days, notifications r
 Change this with `SQ_RETENTION_AUDIT_DAYS`, `SQ_RETENTION_NOTIFICATIONS_DAYS` and `SQ_RETENTION_NEWS_DAYS`; `0` keeps them. Audit entries contain
 network addresses: keep them only as long as you need them.
 
+The values that an account in the live market gets every five minutes are deleted after 30 days, except in competitions of up to two weeks. The value
+at each close stays for good. There is no setting for this.
+
 ## Back up
 
 The backup may run while the server does. It copies the database consistently, checks the copy and creates a directory per backup.

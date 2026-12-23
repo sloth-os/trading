@@ -185,7 +185,7 @@ none of the keys; that one stays as it is.
 | Bots | after each completed session of the exchange; for symbols that trade round the clock once a day after 00:00 UTC. Missing bars are asked for again every five minutes, for up to six hours | evaluate deployed strategies |
 | Agents | per agent schedule | run model-driven agents within their budgets |
 | Market data | continuous, paced | quote polling, incremental bar refresh, corporate-action checks; while the sources are silent, or `auto` serves generated prices: asking them again after 30 seconds and then with growing pauses of up to 30 minutes |
-| Housekeeping | sessions every 6 hours, proposals every 30 s, retention at the start and once a day | removal of expired sessions and of browsers unused for a year, expiry of trade proposals, deletion of old audit entries, read notifications and headlines in batches of 500 |
+| Housekeeping | sessions every 6 hours, proposals every 30 s, retention at the start and once a day | removal of expired sessions and of browsers unused for a year, expiry of trade proposals, deletion of old audit entries, read notifications, headlines and valuations within the day (`sim/standings.py`) in batches of 500 |
 | Outcomes of analyses | at the start and every 15 minutes; a replay world after each step | record what the price did 5, 21 and 63 sessions after every analysis (`06-ai-features.md` §5) |
 | Job runner | continuous | backtests and optimizations in worker processes, analyses and agent trials as async tasks |
 

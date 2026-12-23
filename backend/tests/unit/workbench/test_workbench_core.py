@@ -376,9 +376,10 @@ async def test_a_cancelled_search_ends_at_once_and_leaves_no_worker_behind() -> 
     with pytest.raises(BacktestCancelled):
         await search
     assert time.monotonic() - asked < 3
-    for worker in set(multiprocessing.active_children()) - before:
-        worker.join(5)
-        assert not worker.is_alive()
+    # The pool waits for its worker as well. Of two that wait, one is told for a moment that the process still runs.
+    while left := set(multiprocessing.active_children()) - before:
+        assert time.monotonic() - asked < 10, f"still there: {left}"
+        await asyncio.sleep(0.02)
 
 
 async def test_strategies_are_checked_outside_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:

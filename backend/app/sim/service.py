@@ -38,6 +38,7 @@ from app.sim.orders import OrderService
 from app.sim.price_kind import PriceKinds
 from app.sim.reading import readable_world
 from app.sim.replay import ReplayService
+from app.sim.standings import delete_old_valuations
 from app.sim.worlds import WorldService, WorldView
 
 if TYPE_CHECKING:
@@ -49,6 +50,7 @@ __all__ = ["Simulator", "register"]
 log = logging.getLogger(__name__)
 
 _OWNED_MARKET_DATA: Final = "sim.owned_market_data"
+_DAY_SECONDS: Final = 24 * 3600.0
 
 
 class Simulator:
@@ -209,6 +211,13 @@ async def _stop(ctx: AppContext) -> None:
         await owned.stop()
 
 
+async def _delete_old_valuations(ctx: AppContext) -> None:
+    await delete_old_valuations(ctx.db, utcnow())
+
+
 def register(registry: Registry) -> None:
     """Plug the simulator into the application (listed in ``app.main.PLUGIN_MODULES``)."""
     registry.add_service("simulator", _start, _stop)
+    registry.add_periodic(
+        "simulator.old_valuations", _delete_old_valuations, interval_seconds=_DAY_SECONDS, run_immediately=True
+    )

@@ -8,18 +8,20 @@ same way from the closing prices of the competition and then stored.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import ensure_utc
 from app.db.models.identity import User
 from app.db.models.sim import Account, Competition, CompetitionMember, EquitySnapshot, Fill, Order, Position
+from app.db.session import Database
 from app.engine import book
 from app.engine.types import AccountState
 from app.engine.types import Position as EnginePosition
@@ -30,6 +32,7 @@ from app.sim.snapshots import KIND_EOD, KIND_INTRADAY
 __all__ = [
     "MemberBooks",
     "Standing",
+    "delete_old_valuations",
     "equity_line",
     "member_books",
     "rank",
@@ -41,6 +44,10 @@ __all__ = [
 _LINE_POINTS: Final = 250
 #: Live windows up to this length take in the valuations within the day.
 _INTRADAY_WINDOW: Final = timedelta(days=14)
+#: How long the valuations every few minutes are kept: an account shows those of a week, a competition of its window.
+_VALUATIONS_KEPT: Final = timedelta(days=30)
+#: Rows deleted in one transaction: between two of them others can write.
+_BATCH: Final = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +120,44 @@ def valued_within_the_day(competition: Competition) -> bool:
     a short window on the live market do, or a competition of one day would have nothing but its end."""
     start_at, end_at = competition.start_at, competition.end_at
     return start_at is not None and end_at is not None and end_at - start_at <= _INTRADAY_WINDOW
+
+
+async def delete_old_valuations(db: Database, now: datetime) -> int:
+    """Delete the valuations within the day that nothing shows any more; closes and cash movements stay for good.
+    So do those of a short competition: without them the line of one that lasted a day would be two points."""
+    before = now - _VALUATIONS_KEPT
+    async with db.read_session() as session:
+        short = [item.id for item in await session.scalars(select(Competition)) if valued_within_the_day(item)]
+        in_short = select(CompetitionMember.account_id).where(CompetitionMember.competition_id.in_(short))
+        accounts = await session.scalars(
+            select(EquitySnapshot.account_id)
+            .where(EquitySnapshot.kind == KIND_INTRADAY, EquitySnapshot.ts < before)
+            .where(EquitySnapshot.account_id.not_in(in_short))
+            .distinct()
+        )
+        account_ids = sorted(accounts)
+    deleted = 0
+    for account_id in account_ids:
+        of_account = EquitySnapshot.account_id == account_id
+        async with db.read_session() as session:
+            newest = await session.scalar(select(func.max(EquitySnapshot.ts)).where(of_account))
+        # The newest stays: it says when an account that stands still was last valued.
+        limit = before if newest is None else min(before, newest)
+        rows = (of_account, EquitySnapshot.kind == KIND_INTRADAY, EquitySnapshot.ts < limit)
+        while True:
+            async with db.write_session() as session:
+                times = (
+                    await session.scalars(
+                        select(EquitySnapshot.ts).where(*rows).order_by(EquitySnapshot.ts).limit(_BATCH)
+                    )
+                ).all()
+                if times:
+                    await session.execute(delete(EquitySnapshot).where(*rows, EquitySnapshot.ts <= times[-1]))
+            deleted += len(times)
+            if len(times) < _BATCH:
+                break
+            await asyncio.sleep(0.05)
+    return deleted
 
 
 def _kinds(intraday: bool) -> tuple[str, ...]:
