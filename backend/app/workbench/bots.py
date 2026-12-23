@@ -36,6 +36,7 @@ from app.db.models.quant import Deployment, DeploymentRun
 from app.db.models.sim import LIVE_WORLD_ID, Account
 from app.db.session import Database
 from app.engine import book
+from app.engine.costs import to_price
 from app.engine.types import InstrumentInfo, OrderRequest
 from app.marketdata.api import TradingCalendar
 from app.marketdata.symbols import normalize_symbol
@@ -54,7 +55,7 @@ from app.quant import (
 from app.quant.expr import EvaluationStopped
 from app.sim import corporate
 from app.sim.automation import AutomationContext
-from app.sim.closes import traded_until
+from app.sim.closes import CLOSE_HISTORY, traded_until
 from app.sim.guard import KeyedLocks
 from app.sim.mapping import instrument_info, load_state
 from app.sim.market_view import WorldMarket
@@ -775,6 +776,25 @@ class BotService:
             return f"The split of {', '.join(sorted(split))} is in the bars, but not in the account yet."
         return ""
 
+    async def _other_closes(
+        self, account_id: int, market: WorldMarket, symbols: Sequence[str], day: date
+    ) -> dict[str, Decimal]:
+        """Closing prices of ``day`` for holdings the strategy does not read. No decision waits for them: one whose
+        bar is late or carries a split that the account does not carry yet is left out."""
+        bars: dict[str, BarData] = {}
+        for symbol in symbols:
+            try:
+                series = await market.bars(symbol, start=day - CLOSE_HISTORY, end=day)
+            except AppError as exc:
+                log.info("no closing price of %s for the bots of account %s: %s", symbol, account_id, exc.code)
+                continue
+            if not series.is_empty:
+                bars[symbol] = series
+        unusable = {*await self._late_symbols(market, list(bars), bars, day)}
+        unusable |= await self._sim.live.awaiting_split(account_id, bars.keys())
+        closes = {symbol: to_price(float(series.close[-1])) for symbol, series in bars.items()}
+        return {symbol: price for symbol, price in closes.items() if price is not None and symbol not in unusable}
+
     async def _evaluate(
         self,
         row: Deployment,
@@ -815,6 +835,8 @@ class BotService:
             number: order for number, order in orders.items() if order.client_order_id != f"{key}-{order.symbol}"
         }
         closes = closing_marks(prepared, index, loaded.state.positions.keys() & prepared.data.keys())
+        if view.is_live and (others := loaded.state.positions.keys() - closes.keys()):
+            closes |= await self._other_closes(row.account_id, market, sorted(others), day)
         unknown = loaded.state.positions.keys() - closes.keys()
         marks = closes | (await market.marks(unknown) if unknown else {})
         portfolio = portfolio_view(loaded.state, book.valuation(loaded.state, marks))

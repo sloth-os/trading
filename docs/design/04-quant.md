@@ -395,7 +395,9 @@ A deployment binds one strategy version, a symbol list and parameter values to o
   change of the symbols or rules that moves an active bot to other hours of the table counts as a start.
 * **Valuation.** The live bot counts equity as the backtest does: positions at the closes of the decision bar, whatever
   the quotes are when it runs, and without the dividends of the next session, which the close of a session books in
-  advance (`03-simulator.md`) and which are still part of that close.
+  advance (`03-simulator.md`) and which are still part of that close. This includes holdings that the strategy does not
+  read (bought by hand, or left from other symbols of the bot). No run waits for them: while the bar of such a holding is
+  late, or carries a split that the account does not carry yet, its latest price counts instead.
 * **History.** A live or replay bot loads the bars that its indicators need and, if there are more of them, those that
   `max_holding_bars` and `every_n_bars` count since the position was opened or since the last rebalance.
 * **State.** What a strategy remembers from bar to bar (the bar of its last rebalance, its highest equity) belongs

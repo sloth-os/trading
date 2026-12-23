@@ -295,7 +295,7 @@ class Books:
     held: dict[str, float]
     #: First day on which the position is counted.
     since: dict[str, date]
-    #: Holdings without any bar are worth this.
+    #: Holdings without any bar are worth this, and those the strategy does not read while their bar is late.
     quotes: dict[str, float]
     #: Paid already, for an ex-date after the decision bar whose close still contains it.
     early_dividends: float
@@ -916,8 +916,7 @@ class Lab:
         mixed = {
             position.symbol
             for position in positions
-            if position.symbol in self.symbols
-            and world.is_split(position.symbol)
+            if world.is_split(position.symbol)
             and world.divided(position.symbol) != (booked or position.opened_ts >= world.new_basis)
         }
         quotes = {position.symbol: world.quote(position.symbol) for position in positions}
@@ -938,7 +937,9 @@ class Lab:
         """The bars and the account are on different sides of the split. A bot may also wait when it holds nothing:
         until trading on the new basis begins, and for the next look of the live cycle at a split just reported."""
         world, split = self.world, self.scenario.split
-        if split is None or split.symbol not in self.symbols or not world.divided(split.symbol):
+        if split is None or split.symbol not in self.symbols:
+            return False
+        if not world.divided(split.symbol):
             return bool(mixed)
         return bool(mixed) or world.now < world.new_basis or self.booked_until < world.new_basis or not self.announced
 
@@ -976,10 +977,13 @@ class Lab:
             return
         if manual and (not self.decided or day > self.decided[-1]):
             self.decided.append(day)
-        if late or mixed:
+        if late or not mixed.isdisjoint(self.symbols):
             self.fail(f"decides on {day} without the bars of {late}, on two bases of {sorted(mixed)}")
             return
         bars = {symbol: self.world.bars(symbol) for symbol in {*self.reads(), *books.held}}
+        for symbol in books.held.keys() - self.reads():
+            if self.world.missing(symbol, day) or symbol in mixed:
+                bars[symbol] = {}
         wanted, carried_out = expected_orders(self.scenario, self.symbols, bars, day, books)
         intents = outcome.signals["intents"]
         found = [Wanted(i["symbol"], i["side"], shares=i.get("qty"), money=i.get("notional")) for i in intents]
@@ -999,7 +1003,7 @@ class Lab:
             and self.active
             and self.enabled
             and self.open
-            and self.started <= end
+            and self.started < end
             and self.disturbed < end
             and not (self.decided and self.decided[-1] >= day)
         )
@@ -1313,6 +1317,27 @@ SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
         symbols=("BTC-USD", "ETH-USD"),
         held={"BTC-USD": 49},
         series={"BTC-USD": Series(moves=(4,)), "ETH-USD": Series(moves=(0,), delays=(200,))},
+    )
+)
+# So is a holding that the strategy does not read.
+@example(
+    scenario=Scenario(
+        days=1,
+        symbols=("BTC-USD", "AAA", "BBB"),
+        held={"BTC-USD": 49},
+        series={"BTC-USD": Series(moves=(4,)), "AAA": Series(delays=(200,))},
+        events=(Event(0, 15 * 60 + 30, "edit"),),
+    )
+)
+# Such a holding splits, and its bars show it before the account does.
+@example(
+    scenario=Scenario(
+        days=1,
+        symbols=("AAA", "BTC-USD", "ETH-USD"),
+        held={"AAA": 30},
+        series={"BTC-USD": Series(delays=(350,))},
+        split=Split(day=1, known=-4000),
+        events=(Event(0, 15 * 60 + 30, "edit"),),
     )
 )
 # The dividend of the next session is in the cash already, and still in the close.
