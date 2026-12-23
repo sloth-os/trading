@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 
 from app.core.clock import day_start
+from app.engine.types import OrderRequest, Side
 from app.sim.automation import AutomationContext
+from app.workbench.bots import DeploymentCreate
+from tests.integration.sim.support import open_account
 from tests.unit.workbench.test_workbench_bots import Bench, bench, live_bot, wait_for_runs
 
 __all__ = ["bench"]
@@ -47,3 +51,40 @@ async def test_a_quote_newer_than_the_bars_shows_that_they_are_late(bench: Bench
     h.market._bars["AAA"] = {**bars, date(2024, 11, 29): (101.0, 101.0, 101.0, 101.0, 1e6)}
     (run,) = await wait_for_runs(bench, bot.id, 1)
     assert run.status == "done"
+
+
+async def test_a_symbol_with_a_price_but_no_bars_is_waited_for(bench: Bench) -> None:
+    """The source of quotes answers, the history of one symbol of the rotation could not be read at all."""
+    h = bench.h
+    for symbol in ("AAA", "BBB"):
+        await h.market.add_instrument(symbol)
+        days = h.market.set_bars(symbol, date(2024, 11, 1), [100.0] * 20)
+        h.market.set_quote(symbol, 100.0)
+    account_id = (await open_account(h, h.alice, 1)).account.id
+    for symbol, qty in (("AAA", 48), ("BBB", 48)):
+        await h.sim.orders.submit(h.alice, account_id, OrderRequest(symbol, Side.BUY, qty=Decimal(qty)))
+    h.clock.advance(1)
+    assert (await h.sim.live.tick()).fills == 2
+    saved = await bench.strategies.create(
+        h.alice,
+        {
+            "schema_version": 1,
+            "name": "Halves",
+            "mode": "rebalance",
+            "universe": ["AAA", "BBB"],
+            "rebalance": {"schedule": "daily", "drift_threshold": 0.1},
+        },
+    )
+    bot = await bench.bots.create(
+        h.alice, DeploymentCreate(name="Halves", strategy_id=saved.strategy.id, account_id=account_id)
+    )
+    bars, h.market._bars["BBB"] = h.market._bars["BBB"], {}
+    view = await h.sim.worlds.view(None, 1)
+    await bench.bots.on_bar(AutomationContext(view, day_start(days[-1]), (account_id,)))
+    assert (await bench.bots.runs(h.alice, bot.id))[0] == []
+    by_hand = await bench.bots.run_now(h.alice, bot.id)
+    assert (by_hand.status, by_hand.order_ids) == ("skipped", []) and "BBB" in by_hand.log
+
+    h.market._bars["BBB"] = bars
+    run = (await wait_for_runs(bench, bot.id, 2))[0]
+    assert (run.status, run.order_ids) == ("done", [])

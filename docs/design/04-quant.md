@@ -381,7 +381,11 @@ A deployment binds one strategy version, a symbol list and parameter values to o
 
   The run waits for the final daily bar of every symbol the strategy trades or refers to (retrying for up to six hours, also
   after a restart; a symbol without a bar for more than a week has stopped trading and is not
-  waited for, unless its sources do not answer or have a later price). The bots
+  waited for, unless its sources do not answer or have a later price). It waits in the same way while the bars of a traded
+  symbol carry a split that the account does not carry yet: between midnight of the ex-date and the first trading on the
+  new basis (`03-simulator.md` §6), or while the split cannot be booked. A run started by hand in that time is recorded as
+  skipped and leaves the bar to the scheduled run. A holding without any bar is not sold by a rebalance; its value counts
+  as invested and the other symbols share the rest. The bots
   of all users are evaluated independently, so a slow one does not cost the others their bar. After a longer
   downtime only the latest completed bar is evaluated: older decisions could not be executed any more.
   The decisions are those of the backtest; execution differs in one point. In a backtest the buys of a rebalance wait together

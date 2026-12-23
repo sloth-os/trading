@@ -391,7 +391,8 @@ A bot runs one strategy version on one paper account.
   bars as a backtest: a bot on stocks and funds once per session, after the close; a bot that trades crypto once per
   day, weekends and holidays included, after the day has ended at 00:00 UTC. A bot on stocks whose rules refer to a crypto symbol
   decides once per session as well, but only after 00:00 UTC. It waits until the final daily bar of every symbol has
-  arrived and retries every five minutes for up to six hours.
+  arrived and retries every five minutes for up to six hours. In the night before a stock split takes effect it also waits until
+  your account holds the new number of shares.
 - After the server was off, a bot decides on the latest completed bar only; the decisions it missed are not made up.
 - An account has at most one automation at a time, a bot or an agent. Pausing or stopping the bot frees the account; it
   does not close positions.

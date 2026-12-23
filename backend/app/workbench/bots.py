@@ -152,12 +152,8 @@ class _Timetable:
         return None if day is None else calendar.session(day)
 
 
-class _BarsPending(Exception):
-    """The final daily bar of some symbol is not available yet (live world)."""
-
-    def __init__(self, symbols: list[str]) -> None:
-        super().__init__(", ".join(symbols))
-        self.symbols = symbols
+class _NotReady(Exception):
+    """The bars or the books are not complete yet (live world); the message says what is missing."""
 
 
 @dataclass(slots=True)
@@ -563,7 +559,7 @@ class BotService:
                     if timetable.round_the_clock != round_the_clock or not timetable.decides_on(bar_ts.date()):
                         return
                 await self._run(deployment_id, view, bar_ts, manual=False)
-        except _BarsPending:
+        except _NotReady:
             self._schedule_retry(deployment_id, view.id, bar_ts)
         except Exception:
             log.exception("bot %s: the evaluation of %s failed", deployment_id, bar_ts.date())
@@ -591,7 +587,7 @@ class BotService:
                 async with self._live_slots:
                     await self._run(deployment_id, view, bar_ts, manual=False, give_up=final)
                 return
-            except _BarsPending:
+            except _NotReady:
                 continue
 
     async def _run(
@@ -599,7 +595,7 @@ class BotService:
     ) -> DeploymentRun | None:
         """One evaluation. Returns the stored run, or ``None`` when there was nothing to do.
 
-        Raises :class:`_BarsPending` in the live world while the bar of ``bar_ts`` is incomplete, unless
+        Raises :class:`_NotReady` in the live world while the bar of ``bar_ts`` is incomplete, unless
         ``manual`` or ``give_up`` (then the run is recorded as skipped).
         """
         async with self._lock(deployment_id):
@@ -619,10 +615,8 @@ class BotService:
             started = utcnow()
             failed = False
             try:
-                outcome = await self._evaluate(
-                    row, view, bar_ts, started, manual=manual, wait_for_bars=not (manual or give_up)
-                )
-            except _BarsPending:
+                outcome = await self._evaluate(row, view, bar_ts, started, manual=manual, wait=not (manual or give_up))
+            except _NotReady:
                 raise
             except SpecError as exc:
                 failed, outcome = True, _Outcome("failed", {}, [], [spec_error(exc).message])
@@ -686,7 +680,9 @@ class BotService:
                 row.consecutive_failures, row.error = 0, ""
                 if outcome.state is not None:
                     row.state = outcome.state
-                if not manual or row.last_run_ts is None or row.last_run_ts < bar_ts:
+                # A run by hand that came too early leaves the bar to the scheduled run that waits for its data.
+                waits = manual and outcome.status == "skipped"
+                if not waits and (not manual or row.last_run_ts is None or row.last_run_ts < bar_ts):
                     row.last_run_ts = bar_ts
             await session.flush()
             session.expunge(run)
@@ -726,9 +722,20 @@ class BotService:
                 return True
             # Without recent bars it has stopped trading, unless its sources are silent or have a later price.
             known = traded_until(self._sim.market_data, refs[symbol].symbol, calendar)
-            return known is None or (last is not None and known > last)
+            return known is None or known > (last or day - _ENDED_AFTER)
 
         return sorted(symbol for symbol in behind if late(symbol))
+
+    async def _missing(
+        self, account_id: int, market: WorldMarket, runner: StrategyRunner, bars: Mapping[str, BarData], day: date
+    ) -> str:
+        """What the decision on ``day`` has to wait for in the live world; empty when there is nothing."""
+        if late := await self._late_symbols(market, runner.data_symbols, bars, day):
+            return "The final daily bar is not available for: " + ", ".join(late)
+        traded = await market.resolve_many(list(runner.traded_symbols))
+        if split := await self._sim.live.awaiting_split(account_id, {ref.symbol for ref in traded.values()}):
+            return f"The split of {', '.join(sorted(split))} is in the bars, but not in the account yet."
+        return ""
 
     async def _evaluate(
         self,
@@ -738,18 +745,18 @@ class BotService:
         started: datetime,
         *,
         manual: bool,
-        wait_for_bars: bool,
+        wait: bool,
     ) -> _Outcome:
         runner = StrategyRunner(row.spec, row.params or None, symbols=row.symbols or None)
         market = self._sim.market(view)
         bars, instruments = await self._bars(market, runner, bar_ts)
         day = bar_ts.date()
         if view.is_live:
-            late = await self._late_symbols(market, runner.data_symbols, bars, day)
-            if late and wait_for_bars:
-                raise _BarsPending(late)
-            if late:
-                return _Outcome("skipped", {}, [], ["The final daily bar is not available for: " + ", ".join(late)])
+            missing = await self._missing(row.account_id, market, runner, bars, day)
+            if missing and wait:
+                raise _NotReady(missing)
+            if missing:
+                return _Outcome("skipped", {}, [], [missing])
         prepared = await _prepare(runner, bars)
         index = prepared.index_at_or_before(day)
         if index < 0 or epoch_to_date(int(prepared.ts[index])) != day:

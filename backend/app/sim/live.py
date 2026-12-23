@@ -871,6 +871,36 @@ class LiveCycle:
         """Symbols whose due split is missing on the books of the account."""
         return {symbol for symbol, accounts in self._overdue.items() if accounts is None or account_id in accounts}
 
+    async def awaiting_split(self, account_id: int, symbols: Iterable[str]) -> set[str]:
+        """Those of ``symbols`` with a split that the bars carry and the books of the account do not: from midnight
+        of the ex-date until trading on the new basis begins, and as long as the split could not be booked."""
+        md = self._deps.market_data
+        now = self._deps.clock()
+        wanted = set(symbols)
+        settings = await self._world_settings()
+        done = set(settings.get(_SPLITS_DONE_KEY, []))
+        announced = [
+            (item["symbol"], date.fromisoformat(item["ex_date"])) for item in settings.get(_SPLITS_DUE_KEY, [])
+        ]
+        announced += [(action.symbol, action.ex_date) for action in self._pending_splits]
+        waiting = wanted & self._unsplit(account_id)
+        for symbol in sorted(wanted - self._overdue.keys()):
+            calendar = md.calendar_for(await md.resolve(symbol))
+            today = now.astimezone(calendar.tz).date()
+            stored = await md.actions(symbol, start=today - timedelta(days=_ACTION_LOOKBACK_DAYS), end=today)
+            coming = any(
+                action.kind == "split"
+                and action.value != 1
+                and now < corporate.new_basis_from(calendar, action.ex_date)
+                for action in stored
+            )
+            if coming or any(
+                name == symbol and ex_date <= today and corporate.action_key(name, ex_date) not in done
+                for name, ex_date in announced
+            ):
+                waiting.add(symbol)
+        return waiting
+
     @staticmethod
     def _takes_split(symbol: str, settings: Mapping[str, Any]) -> ColumnElement[bool]:
         """The accounts that a split of ``symbol`` concerns: those that hold it at real prices, whether they stand

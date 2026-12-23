@@ -130,7 +130,7 @@ class OrderIntent:
     reduce_only: bool = False
     bracket: Bracket | None = None
     tag: str = ""
-    #: Close of the decision bar: the reference price for validation.
+    #: Close of the decision bar: the reference price for validation. Zero when it is unknown.
     ref_price: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -577,7 +577,10 @@ class StrategyRunner:
         }
         if kept:  # the others share what is left of the invested part
             targets = sum(weight for symbol, weight in weights.items() if symbol not in kept)
-            room = max(0.0, 1.0 - rebalance.cash_buffer - sum(kept.values()) / equity)
+            occupied = sum(value for value in kept.values() if math.isfinite(value))
+            if not all(map(math.isfinite, kept.values())):
+                occupied += _unpriced_value(prepared, index, portfolio)
+            room = max(0.0, 1.0 - rebalance.cash_buffer - occupied / equity)
             if targets > room:
                 weights = {symbol: weight * room / targets for symbol, weight in weights.items()}
         for symbol in prepared.traded:
@@ -721,14 +724,26 @@ def _symbols_being_closed(portfolio: PortfolioView) -> set[str]:
     }
 
 
+def _unpriced_value(prepared: Prepared, index: int, portfolio: PortfolioView) -> float:
+    """What the holdings without a single bar are worth: the part of the equity that neither the cash nor the
+    other holdings explain."""
+    priced = (
+        position.qty * float(prepared.data[symbol].mark[index])
+        for symbol, position in portfolio.positions.items()
+        if symbol in prepared.data
+    )
+    return max(0.0, portfolio.equity - portfolio.cash - sum(value for value in priced if math.isfinite(value)))
+
+
 def _close_intent(symbol: str, position: PositionView, data: SymbolData, index: int, tag: str) -> OrderIntent:
+    mark = float(data.mark[index])
     return OrderIntent(
         symbol=symbol,
         side="sell" if position.qty > 0 else "buy",
         qty=abs(position.qty),
         reduce_only=True,
         tag=tag,
-        ref_price=float(data.mark[index]),
+        ref_price=mark if math.isfinite(mark) else 0.0,
     )
 
 

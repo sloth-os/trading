@@ -358,6 +358,25 @@ def test_score_and_inverse_volatility_weights():
     assert sum(weights.values()) == pytest.approx(0.995)
 
 
+def test_a_holding_without_any_bar_takes_its_own_room_and_moves_nothing_else():
+    """CCC is held, but no series could be read: it keeps the 40 % it is worth, and the others share the rest."""
+    bars = {s: flat(s, [100, 100]) for s in ("AAA", "BBB")}
+    runner = StrategyRunner(rotation())
+    held = {"AAA": PositionView(30, 100.0, stamp(0)), "BBB": PositionView(30, 100.0, stamp(0))}
+    portfolio = PortfolioView(10_000.0, 0.0, 0.0, {**held, "CCC": PositionView(10, 250.0, stamp(0))})
+    decision = runner.decide(runner.prepare(bars), 1, portfolio, {})
+    assert decision.intents == []
+    assert "CCC: no bar on this date, the position is left for the next rebalance" in decision.notes
+
+
+def test_the_drawdown_stop_closes_a_holding_without_any_bar_at_an_unknown_price():
+    runner = StrategyRunner({**rotation(), "risk": {"max_drawdown_stop_pct": 0.1}})
+    portfolio = PortfolioView(8_000.0, 0.0, 0.0, {"CCC": PositionView(10, 800.0, stamp(0))})
+    decision = runner.decide(runner.prepare({"AAA": flat("AAA", [100, 100])}), 1, portfolio, {"peak_equity": 10_000.0})
+    (intent,) = decision.intents
+    assert (intent.symbol, intent.qty, intent.ref_price) == ("CCC", 10, 0.0)
+
+
 def test_rebalance_orders_are_differences_with_sells_first_and_a_drift_trigger():
     bars = {"AAA": flat("AAA", [100, 100]), "BBB": flat("BBB", [50, 50]), "CCC": flat("CCC", [20, 20])}
     spec = rotation(schedule="daily", weighting="fixed", weights={"AAA": 0.5, "BBB": 0.5})
