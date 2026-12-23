@@ -614,7 +614,7 @@ class Lab:
         if self.scenario.patience is not None:
             self.rebalanced = HISTORY
             async with self.db.write_session() as session:
-                state = {"last_rebalance_ts": int(at(HISTORY).timestamp())}
+                state = {"last_rebalance_ts": int(at(HISTORY).timestamp()), "resets": 0}
                 await session.execute(update(Deployment).where(Deployment.id == bot.id).values(state=state))
 
     async def fund(self) -> None:
@@ -1375,6 +1375,8 @@ SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
 # Money that leaves is no loss, and the account after a reset is another one: neither stops a rule that buys later.
 @example(scenario=replace(LATER, events=(Event(2, 12 * 60, "withdraw"),)))
 @example(scenario=replace(LATER, events=(Event(2, 12 * 60, "reset"),)))
+# Nor does the account after a reset wait for the next turn of a rebalance made before it.
+@example(scenario=Scenario(start=1, days=1, patience=18, events=(Event(0, 15 * 60 + 30, "reset"),)))
 # Shares of before a split and bars of after it, in the night of its ex-date.
 @example(
     scenario=Scenario(
