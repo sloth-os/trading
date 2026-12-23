@@ -955,6 +955,14 @@ def situations(draw: st.DrawFn) -> Situation:
     )
     margin = (draw(st.booleans()), draw(st.booleans()))
     fractions = (draw(st.booleans()), draw(st.booleans()))
+    late = draw(
+        st.dictionaries(
+            st.sampled_from(SYMBOLS), st.sampled_from([timedelta(minutes=5), 3 * _HOURS[6], _HOURS[9]]), max_size=2
+        )
+    )
+    quotes_rest = draw(st.booleans())
+    # What a split leaves of a share is paid at the present price when nobody has told the close before it by then.
+    told = quotes_rest or all(late.get(split.symbol, timedelta(0)) < DAY / 2 for split in splits)
     return Situation(
         bought=bought,
         last=last,
@@ -968,14 +976,10 @@ def situations(draw: st.DrawFn) -> Situation:
         silent=silent,
         invented=draw(st.none() | pauses(())),
         death=draw(st.none() | deaths),
-        drift=draw(st.sampled_from(DRIFTS)),
+        drift=draw(st.sampled_from(DRIFTS)) if told else Fraction(1),
         settles=draw(st.sampled_from((timedelta(0), SETTLED))),
-        quotes_rest=draw(st.booleans()),
-        late=draw(
-            st.dictionaries(
-                st.sampled_from(SYMBOLS), st.sampled_from([timedelta(minutes=5), 3 * _HOURS[6], _HOURS[9]]), max_size=2
-            )
-        ),
+        quotes_rest=quotes_rest,
+        late=late,
         charts=tuple(
             draw(
                 st.lists(
