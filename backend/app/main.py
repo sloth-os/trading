@@ -194,6 +194,7 @@ def _streams_end_on_stop_signal(bus: EventBus) -> Iterator[None]:
 async def _build_context(settings: Settings) -> AppContext:
     """Create the core objects and bring the database to the current schema."""
     _prepare_data_dir(settings)
+    secret_box = make_secret_box(settings)
     db = make_database(settings)
     try:
         # In production a second server can reach a PostgreSQL database from a data directory of its own (while an
@@ -207,7 +208,7 @@ async def _build_context(settings: Settings) -> AppContext:
             settings=settings,
             db=db,
             bus=bus,
-            secret_box=make_secret_box(settings),
+            secret_box=secret_box,
             runtime=runtime,
             identity=IdentityService(db, runtime.effective, bus),
             jobs=JobRunner(db, bus, settings, per_user_limit=lambda: runtime.effective().max_concurrent_jobs_per_user),

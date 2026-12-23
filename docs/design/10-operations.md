@@ -91,7 +91,7 @@ With `SQ_ENV=production` (alias of `prod`) the server refuses to start, naming e
 | another server process holds `<data dir>/server.lock` | catches `--workers N`, a second container on the volume and a restore under a running server |
 | another server process works on the PostgreSQL database | the same for a second container with a data directory of its own |
 
-The checks run before the database is opened, the last one before it is migrated. The lock of the data directory is an advisory
+In every mode a `SQ_SECRET_KEY` or `secret.key` that does not hold a key stops the start as well. The checks run before the database is opened, the last one before it is migrated. The lock of the data directory is an advisory
 file lock held for the life of the process, so it disappears with it.
 
 ## 2. Configuration

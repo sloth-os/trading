@@ -9,7 +9,8 @@ background task, observability and capacity. This page has what an operator need
 1. Put a reverse proxy with TLS in front. The container listens on `127.0.0.1:8000`. Switch response buffering off for
    `/api/v1/stream`, `/api/v1/chat/` and `/api/v1/ai/strategy`, and list the proxy in `SQ_TRUSTED_PROXIES`; otherwise
    the audit log and the limits per address see the proxy instead of the people behind it. See [the cookies](#cookies-behind-a-reverse-proxy).
-2. Set `SQ_ENV=production`, `SQ_SECRET_KEY` (`make secret-key` prints one), `SQ_PUBLIC_URL` and `SQ_REGISTRATION_MODE`. The server refuses to start in production without them.
+2. Set `SQ_ENV=production`, `SQ_SECRET_KEY`, `SQ_PUBLIC_URL` and `SQ_REGISTRATION_MODE`. The server refuses to start in production without them.
+   `make secret-key` prints a key; on a machine with Docker only, `openssl rand -base64 32 | tr '+/' '-_'` does the same.
 3. Set `SQ_ADMIN_USERNAME` and `SQ_ADMIN_PASSWORD` for the first start. Registering never makes an administrator in production.
 4. Read the terms of the market-data sources you use. They are public endpoints without a contract, meant for people and not for
    redistribution. `SQ_MARKET_DATA_MODE=synthetic` runs entirely without them.

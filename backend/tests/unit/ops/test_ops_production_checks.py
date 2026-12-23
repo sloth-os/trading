@@ -145,6 +145,28 @@ async def test_start_up_refuses_an_unsafe_configuration_and_names_every_problem(
     assert not (data_dir / "slothquant.db").exists(), "nothing may be created before the checks pass"
 
 
+@pytest.mark.parametrize("given", ["hush-hush", "{key},hush-hush", "hush-hush,{key}", "hüsh-hush", ","])
+async def test_start_up_refuses_what_is_not_a_key_and_does_not_quote_it(data_dir: Path, given: str) -> None:
+    settings = production_settings(data_dir, secret_key=given.format(key=Fernet.generate_key().decode("ascii")))
+    application = create_app(settings)
+    with pytest.raises(ConfigurationError, match=r"^SQ_SECRET_KEY holds something that is not a key") as raised:
+        async with application.router.lifespan_context(application):
+            pytest.fail("the application started")
+    assert "hush" not in str(raised.value)
+    assert not (data_dir / "slothquant.db").exists(), "nothing may be created before the checks pass"
+
+
+@pytest.mark.parametrize("content", [b"", b"half of a k", b"\xff\xfe"])
+async def test_start_up_names_a_key_file_that_was_damaged_and_leaves_it_alone(data_dir: Path, content: bytes) -> None:
+    path = data_dir / "secret.key"
+    path.write_bytes(content)
+    application = create_app(Settings(_env_file=None, env="test", data_dir=data_dir, market_data_mode="synthetic"))
+    with pytest.raises(ConfigurationError, match=r"secret\.key does not hold a key"):
+        async with application.router.lifespan_context(application):
+            pytest.fail("the application started")
+    assert path.read_bytes() == content
+
+
 async def test_start_up_refuses_more_than_one_worker(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WEB_CONCURRENCY", "3")
     application = create_app(production_settings(data_dir))
