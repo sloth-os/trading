@@ -6,6 +6,7 @@
 import { useState, type FormEvent } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
+import { counted, formatNumber } from '@/lib/format'
 import { errorMessage } from '@/lib/api'
 import { Button, Callout, Card, Checkbox, CloseIcon, ConfirmDialog, Field, Input, RadioGroup, Select, Switch, SymbolInput, Textarea } from '@/ui'
 
@@ -96,7 +97,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
             </Field>
           </div>
           {accounts.data && accounts.data.length === 0 ? <Callout tone="warning">You have no paper account yet. Create one under Simulator, then come back.</Callout> : null}
-          <Field label="Instructions" error={errors.instructions} hint={`Your strategy or persona in plain words. The platform adds the risk limits and the rules of the simulation. ${state.instructions.length} of ${MAX_INSTRUCTION_CHARS} characters.`}>
+          <Field label="Instructions" error={errors.instructions} hint={`Your strategy or persona in plain words. The platform adds the risk limits and the rules of the simulation. ${formatNumber(state.instructions.length, { decimals: 0 })} of ${counted(MAX_INSTRUCTION_CHARS, 'character')}.`}>
             <Textarea name="instructions" rows={6} value={state.instructions} onChange={(event) => set({ instructions: event.target.value })} placeholder="For example: hold at most four positions; buy strength after a pullback to the 20-day average; cut losers at 5%; write a journal note about every decision." />
           </Field>
         </div>

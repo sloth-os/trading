@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from app.core.text import counted
 from app.engine.types import InstrumentInfo
 from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_date
 from app.quant.backtest import BacktestCancelled, BacktestError, benchmark_curve, run_backtest
@@ -578,8 +579,9 @@ def search_notes(
         )
     failed = [trial for trial in trials if trial.error]
     if failed:
+        verbs = "is invalid and was" if len(failed) == 1 else "are invalid and were"
         out.append(
-            f"{len(failed)} parameter set(s) are invalid and were skipped; for example {failed[0].params}: {failed[0].error}"
+            f"{counted(len(failed), 'parameter set')} {verbs} skipped; for example {failed[0].params}: {failed[0].error}"
         )
     if len(grid) > 3 and in_sample_bars < SHORT_SAMPLE_BARS:
         out.append(

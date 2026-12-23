@@ -28,6 +28,7 @@ from typing import Any
 import numpy as np
 
 from app.core.money import D, div, money, mul
+from app.core.text import counted
 from app.engine import book
 from app.engine.types import (
     AccountSettings,
@@ -688,13 +689,14 @@ def _warnings(
         out.append("The benchmark has no data at the start of the test; it is compared from its first bar.")
 
     for reason, number in journal.rejections().most_common():
-        out.append(f"{number} order(s) were rejected: {reason}.")
+        out.append(f"{counted(number, 'order')} {'was' if number == 1 else 'were'} rejected: {reason}.")
     for text, number in journal.notes.most_common(8):
         out.append(f"{number}× {text}")
     if journal.notices["margin_call"]:
-        out.append(f"The account received {journal.notices['margin_call']} margin call(s).")
+        out.append(f"The account received {counted(journal.notices['margin_call'], 'margin call')}.")
     if journal.notices["liquidation"]:
-        out.append(f"Positions were force-liquidated {journal.notices['liquidation']} time(s) to restore margin.")
+        times = counted(journal.notices["liquidation"], "time")
+        out.append(f"Positions were force-liquidated {times} to restore margin.")
     if state.blown_up_count:
         out.append("The account lost more than its equity; the deficit was written off.")
     if len(journal.orders) > log_rows or len(journal.fills) > log_rows:

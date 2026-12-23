@@ -278,7 +278,7 @@ export function KeyValueList({ items, layout = 'rows', className }: KeyValueList
     <dl className={cn(layout === 'grid' ? 'grid grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-3' : layout === 'stacked' ? 'flex flex-col gap-3' : 'divide-y divide-line', className)}>
       {items.map((item, index) => (
         <div key={index} className={layout === 'rows' ? 'flex items-baseline justify-between gap-4 py-2 first:pt-0 last:pb-0' : 'min-w-0'}>
-          <dt className="min-w-0 text-xs text-muted">
+          <dt className={cn('text-xs text-muted', layout === 'rows' ? 'min-w-min' : 'min-w-0')}>
             {item.label}
             {item.hint ? <span className="block text-subtle">{item.hint}</span> : null}
           </dt>

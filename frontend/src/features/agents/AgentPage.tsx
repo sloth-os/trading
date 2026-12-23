@@ -239,7 +239,7 @@ function AgentView({ id }: { id: number }) {
               { label: 'Model', value: provider ? `${providerLabel(provider)}${data.model ? `, ${data.model}` : ''}` : 'Default provider' },
               ...(data.training ? [{ label: 'Training date', value: <TrainingBadge training={data.training} /> }] : []),
               { label: 'Universe', value: config.universe?.mode === 'any' ? 'Any symbol of its world' : (config.universe?.symbols ?? []).join(', ') || 'Empty' },
-              { label: 'Budgets per run', value: `${counted(config.budgets?.max_steps ?? 12, 'step')}, ${(config.budgets?.max_tokens_per_run ?? 200000).toLocaleString('en-US')} tokens, ${config.budgets?.max_seconds ?? 180} s` },
+              { label: 'Budgets per run', value: `${counted(config.budgets?.max_steps ?? 12, 'step')}, ${(config.budgets?.max_tokens_per_run ?? 200000).toLocaleString('en-US')} tokens, ${counted(config.budgets?.max_seconds ?? 180, 'second')}` },
             ]}
           />
         </Card>

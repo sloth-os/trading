@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 import { useMeta } from '@/app/meta'
 import { useSelection } from '@/app/selection'
 import { errorMessage } from '@/lib/api'
-import { formatDate, formatPeriod } from '@/lib/format'
+import { counted, formatDate, formatPeriod } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, ConfirmDialog, DataTable, DateInput, Dialog, EmptyState, Field, Input, PlusIcon, SegmentedControl, Select, Time, useToast, type Column } from '@/ui'
 
@@ -280,7 +280,7 @@ export function WorldsPage() {
           open
           onOpenChange={(open) => !open && setDialog(null)}
           title={`Delete ${dialog.world.name}?`}
-          description={`The world, its ${accountCount(dialog.world.id)} account(s) and their orders and history are removed. This cannot be undone.`}
+          description={`The world, its ${counted(accountCount(dialog.world.id), 'account')} and their orders and history are removed. This cannot be undone.`}
           confirmLabel="Delete world"
           tone="danger"
           onConfirm={async () => {

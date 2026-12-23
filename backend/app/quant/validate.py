@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from app.core.text import counted
 from app.marketdata.types import SECONDS_PER_DAY, BarData
 from app.quant.compiler import Compiled, Issue, SpecError, compile_strategy, load_spec
 from app.quant.expr import EvaluationStopped, ExprError, Name, walk
@@ -320,7 +321,7 @@ def _dry_run_warnings(spec: StrategySpec, compiled: Compiled) -> list[Issue]:
                 Issue(
                     "warning",
                     rule.path,
-                    f"{key} was never true on {size} bars of sample data for {len(prepared.symbols)} symbol(s); {hint}",
+                    f"{key} was never true on {size} bars of sample data for {counted(len(prepared.symbols), 'symbol')}; {hint}",
                 )
             )
         elif key.endswith("_entry") and ready and fired == ready and not rule.info.is_constant:

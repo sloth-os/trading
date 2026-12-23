@@ -31,6 +31,7 @@ from app.core.clock import day_start, utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
 from app.core.money import ZERO
+from app.core.text import counted
 from app.db.models.identity import User
 from app.db.models.market import Instrument
 from app.db.models.quant import Deployment, DeploymentRun
@@ -860,7 +861,9 @@ class BotService:
 
         if not await self._owner_active(row):
             return _Outcome("skipped", {}, [], ["The account of the owner was disabled during the evaluation."])
-        lines = [f"Bar {day.isoformat()}: equity {portfolio.equity:.2f}, {len(decision.intents)} order intent(s)."]
+        lines = [
+            f"Bar {day.isoformat()}: equity {portfolio.equity:.2f}, {counted(len(decision.intents), 'order intent')}."
+        ]
         lines.extend(decision.notes)
         order_ids: list[int] = []
         rejections: list[dict[str, Any]] = []

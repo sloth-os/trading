@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from app.core.text import counted
 from app.engine.types import InstrumentInfo
 from app.marketdata.types import ActionData, BarData, epoch_to_date
 from app.quant.backtest import ParameterChange, run_backtest
@@ -566,7 +567,7 @@ def _diagnostics(
     count = len(windows)
     if count < FEW_WINDOWS:
         out.append(
-            f"Only {count} window(s): the result rests on very few choices of parameters. Use a longer period or "
+            f"Only {counted(count, 'window')}: the result rests on very few choices of parameters. Use a longer period or "
             f"shorter parts to get at least {FEW_WINDOWS}."
         )
     unseen = sum(window.test_bars for window in windows)
@@ -578,7 +579,7 @@ def _diagnostics(
     empty = sum(window.best is None for window in windows)
     if empty:
         out.append(
-            f"In {empty} of {count} window(s) no parameter set had a defined {opt.objective} with at least "
+            f"In {empty} of {counted(count, 'window')} no parameter set had a defined {opt.objective} with at least "
             f"{trades_needed(opt)} trades in training: the parameters of the window before stayed in force, and until the "
             "first choice the account stayed in cash. Lower min_trades or lengthen the training part."
         )
@@ -595,7 +596,7 @@ def _diagnostics(
     for path in paths:
         if path.edge_jumps:
             out.append(
-                f"The best {path.name} jumped from one end of its range to the other {path.edge_jumps} time(s) "
+                f"The best {path.name} jumped from one end of its range to the other {counted(path.edge_jumps, 'time')} "
                 f"({path.low:g} and {path.high:g}): the choice follows chance rather than a lasting property of "
                 "the market."
             )
@@ -610,9 +611,10 @@ def _diagnostics(
             "data ends there."
         )
     if plan.unused_bars:
-        out.append(
-            f"The last {plan.unused_bars} session(s) of the period were not used: they are less than half of a test part."
+        rest = (
+            "session of the period was" if plan.unused_bars == 1 else f"{plan.unused_bars} sessions of the period were"
         )
+        out.append(f"The last {rest} not used: that is less than half of a test part.")
     return out
 
 

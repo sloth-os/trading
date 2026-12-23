@@ -114,7 +114,7 @@ def test_an_incomplete_last_window_is_kept_from_half_a_test_part_on():
     assert any("last test part has only 20 of 40 sessions" in text for text in kept.warnings)
     dropped = analyse(data=bars(full + TEST // 2 - 1))
     assert len(dropped.windows) == 2 and dropped.unused_bars == 19
-    assert any("last 19 session(s) of the period were not used" in text for text in dropped.warnings)
+    assert any("last 19 sessions of the period were not used" in text for text in dropped.warnings)
 
 
 # -------------------------------------------------------------------------- the account, by hand
@@ -300,7 +300,7 @@ def test_the_account_waits_in_cash_until_a_window_has_a_valid_trial():
     assert (second.best, second.params) == (None, None)
     assert first.out_of_sample.total_return == second.out_of_sample.total_return == 0
     assert third.best is not None and third.params is not None and fourth.out_of_sample.volatility
-    assert any("In 2 of 4 window(s) no parameter set" in text for text in result.warnings)
+    assert any("In 2 of 4 windows no parameter set" in text for text in result.warnings)
 
 
 def test_a_window_without_a_valid_trial_keeps_the_parameters_of_the_one_before():
@@ -372,8 +372,8 @@ def test_a_choice_that_jumps_between_the_ends_of_its_range_is_pointed_out():
 
 def test_warnings_about_few_windows_low_efficiency_and_losses_in_training():
     few = analyse(data=bars(START + TRAIN + 2 * TEST))
-    assert any("Only 2 window(s)" in text for text in few.warnings)
-    assert not any("window(s): the result rests" in text for text in analyse().warnings)
+    assert any("Only 2 windows: the result rests" in text for text in few.warnings)
+    assert not any("windows: the result rests" in text for text in analyse().warnings)
 
     falling = {"AAA": flat("AAA", [100 * 0.995**i * (1 + 0.02 * math.sin(i)) for i in range(START + TRAIN + 200)])}
     losing = run_walk_forward(spec(), CONFIG, options(), falling)

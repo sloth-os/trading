@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { Link } from 'react-router'
 
 import { useSelection } from '@/app/selection'
+import { counted, formatNumber } from '@/lib/format'
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { announce } from '@/lib/mutations'
@@ -350,7 +351,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
         </div>
         {tooLong ? (
           <p className="text-xs text-danger" role="alert">
-            A message can have at most {MAX_MESSAGE_CHARS} characters ({text.length} now).
+            A message can have at most {counted(MAX_MESSAGE_CHARS, 'character')} ({formatNumber(text.length, { decimals: 0 })} now).
           </p>
         ) : null}
         {answering?.demo ? (

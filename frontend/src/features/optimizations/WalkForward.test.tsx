@@ -69,10 +69,10 @@ const report: WalkForwardReport = {
 describe('the walk-forward report', () => {
   it('puts the verdict, the joined curve, the windows and the parameter paths on the page', async () => {
     const onApplyBest = vi.fn()
-    renderWithProviders(<WalkForwardResult summary={{ objective: 'sharpe', best_params: { fast: 25 }, warnings: ['Only 4 window(s)'], walk_forward: figures }} report={report} benchmark="SPY" onApplyBest={onApplyBest} />)
+    renderWithProviders(<WalkForwardResult summary={{ objective: 'sharpe', best_params: { fast: 25 }, warnings: ['Only 4 windows'], walk_forward: figures }} report={report} benchmark="SPY" onApplyBest={onApplyBest} />)
     expect(screen.getByText('A good part of the return carried over to unseen data')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Key figures' })).toHaveTextContent(/Walk-forward efficiency62%/)
-    expect(screen.getByRole('list', { name: 'Optimization warnings' })).toHaveTextContent('Only 4 window(s)')
+    expect(screen.getByRole('list', { name: 'Optimization warnings' })).toHaveTextContent('Only 4 windows')
 
     const curve = screen.getByRole('figure', { name: /Unseen data only/ })
     expect(within(curve).getByRole('list', { name: 'Legend' })).toHaveTextContent(/Strategy.*SPY/)

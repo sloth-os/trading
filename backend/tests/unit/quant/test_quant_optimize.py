@@ -241,7 +241,7 @@ def test_invalid_parameter_sets_are_reported_not_fatal():
     assert failed[0].objective is None and not failed[0].eligible and failed[0].in_sample is None
     assert result.trials[-1] is failed[0] and result.best_params in ({"n": 5}, {"n": 10})
     assert any(
-        w.startswith("1 parameter set(s) are invalid and were skipped; for example {'n': 0}") for w in result.warnings
+        w.startswith("1 parameter set is invalid and was skipped; for example {'n': 0}") for w in result.warnings
     )
 
 
