@@ -584,6 +584,7 @@ class CompetitionService:
         )
 
     def _lists_changed(self, *user_ids: int | None) -> None:
+        """Whoever sees another list or, while a competition runs, another ranking than before."""
         for user_id in {item for item in user_ids if item is not None}:
             self._deps.bus.emit(LISTS_EVENT, user_id)
 
@@ -691,9 +692,10 @@ class CompetitionService:
             )
             if mark is not None and view.state == "running":
                 competition.rules = with_note(competition.rules, mark, "joined", account.id)
+            others = await self._member_ids(session, competition_id) if view.state == "running" else set()
         self.clock.changed(competition_id)
         deps.bus.publish(account_event(user_id, account.id))
-        self._lists_changed(user_id, competition.created_by)
+        self._lists_changed(user_id, competition.created_by, *others)
         return await self.get(user_id, competition_id)
 
     async def _joining_mark(self, competition_id: int) -> BenchmarkMark | None:
@@ -722,7 +724,7 @@ class CompetitionService:
                 raise Conflict("You have already withdrawn.", code="competition_withdrawn")
             account_id = view.account_id
             await self._automation.stop_on(account_id)
-            persisted = None
+            persisted, others = None, set[int]()
             async with (
                 # What the account is worth now stays in the standings for good.
                 mutation(deps, user_id, account_id, while_still=True, at_once=False) as context,
@@ -747,12 +749,13 @@ class CompetitionService:
                     member.withdrawn_at = deps.clock()
                     member.withdrawn_equity = book.valuation(loaded.state, context.marks).equity
                     persisted = await persist(session, loaded, effects)
+                    others = await self._member_ids(session, competition_id)
         self.clock.changed(competition_id)
         if persisted is None:
             deps.bus.publish(account_event(user_id, account_id))
         else:
             await announce(deps, persisted)
-        self._lists_changed(user_id, competition.created_by)
+        self._lists_changed(user_id, competition.created_by, *others)
 
     # ------------------------------------------------------------------ standings
 

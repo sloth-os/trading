@@ -217,3 +217,28 @@ async def test_other_windows_learn_which_worlds_and_competitions_there_are(
     assert told() == (True, True)
     await send(user_client, "DELETE", f"/competitions/{game['id']}")
     assert told() == (True, False)
+
+
+async def test_all_members_hear_of_a_new_ranking_when_somebody_comes_or_leaves_while_the_clock_stands(
+    context: AppContext, user_client: ApiClient, other_client: ApiClient, admin_client: ApiClient
+) -> None:
+    game = await create_competition(admin_client, late_join=True)
+    await join(user_client, game["id"], game["join_code"])
+    looking_on = context.bus.subscribe(int(user_client.user["id"]))
+
+    def told() -> bool:
+        return any(event.kind == "lists" for event in received(looking_on))
+
+    async def ranking() -> list[tuple[int | None, bool]]:
+        entries = (await _get(user_client, f"/competitions/{game['id']}/standings"))["entries"]
+        return [(entry["rank"], entry["withdrawn"]) for entry in entries]
+
+    await step(admin_client, game["world_id"])
+    received(looking_on)
+    await join(other_client, game["id"], game["join_code"])
+    assert told()
+    assert await ranking() == [(1, False), (1, False)]
+    response = await other_client.post(f"{API}/competitions/{game['id']}/leave")
+    assert response.status_code == 204, response.text
+    assert told()
+    assert await ranking() == [(1, False), (None, True)]
