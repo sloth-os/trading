@@ -176,6 +176,35 @@ and agents keep their settings and go on when the user is enabled again.
 * A 20-year daily backtest of ten symbols takes on the order of seconds on one core; optimizations parallelize
   across worker processes.
 
+### A class with open pages
+
+The pages of a replay world ask again after every session, and all of them at the same moment, so a class costs most when
+the clock of its competition moves. Three things keep that cost small: an event refetches only what it changes and what is on
+screen, and less often on a slow server ([08](08-frontend.md)); all accounts of a page are read and valued with a constant
+number of statements; and a SQLite statement takes one trip to the worker thread ([01](01-data-model.md)).
+
+Measured in December 2026 with thirty members in one competition on a generated market, fifteen with the page of the
+competition open and fifteen with the trading page, everybody with positions, one server process with SQLite on a virtual
+machine with 4 cores (the server uses one of them; the simulated pages ran on the same machine). All values are medians:
+
+| | Without these measures | With them | With them, all cores busy with other programs |
+|---|---|---|---|
+| a step of one session, seen by the organizer | 4.0 s | 0.3 s | 0.5 s |
+| until the pages show the new standings | 4.4 s | 1.2 s | 1.6 s |
+| sessions played in 40 s at one session per second | 8 to 11 | 39 to 40 | 29 to 36 |
+| an order while the clock plays | 1.6 to 2.2 s | 0.1 to 0.2 s | 0.4 to 0.6 s |
+
+* A step alone, with no page open, takes about a quarter of a second of processor time for thirty accounts. That bounds the
+  speed at which a full class can play.
+* **The live world** costs less: thirty open trading pages and an order every five seconds take 6 % of one core, and an
+  account is answered in 14 ms.
+* **Thirty sign-ins within three seconds**, with the password hash of production (0.27 s of processor time each), are all
+  through seven seconds after the first. Whoever is in already waits 0.2 s for the list of accounts meanwhile, one time in
+  ten 1.3 s.
+* The number of statements behind each request of an open page is fixed by
+  `tests/integration/api_sim/test_api_sim_page_load.py`, which fails when it grows. Seconds are not tested: they depend on
+  the machine.
+
 ## 7. Development
 
 `make help` lists the common tasks (`install`, `dev`, `test`, `lint`, `build`, `e2e`, `generate`,

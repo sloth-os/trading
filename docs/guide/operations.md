@@ -14,7 +14,8 @@ background task, observability and capacity. This page has what an operator need
 4. Read the terms of the market-data sources you use. They are public endpoints without a contract, meant for people and not for
    redistribution. `SQ_MARKET_DATA_MODE=synthetic` runs entirely without them.
 5. If the server is open to everybody, set `SQ_PASSWORD_MIN_LENGTH=15`: the password is the only factor. Existing passwords stay valid.
-6. Run **one process**. Never use `--workers` or a second replica.
+6. Run **one process**. Never use `--workers` or a second replica. One process carries a class: with thirty members of a competition and all their pages
+   open, the pages show a new session after little more than a second ([measured](../design/10-operations.md#a-class-with-open-pages) on a machine with 4 cores).
 
 ### Cookies behind a reverse proxy
 
