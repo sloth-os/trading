@@ -307,8 +307,8 @@ export async function run(h) {
 
     // The data table of a chart holds the numbers behind the drawing.
     const curve = page.getByRole('figure', { name: /Equity versus benchmark/ })
-    checkEqual((await curve.getByRole('list', { name: 'Legend' }).getByRole('listitem').allInnerTexts()).join(), `Strategy,Benchmark (${TEST.benchmark})`, 'legend of the equity chart')
     await curve.locator('canvas').first().waitFor()
+    checkEqual((await curve.getByRole('list', { name: 'Legend' }).getByRole('listitem').allInnerTexts()).join(), `Strategy,Benchmark (${TEST.benchmark})`, 'legend of the equity chart')
     const drawdown = page.getByRole('figure', { name: /^Drawdown/ })
     await drawdown.locator('canvas').first().waitFor()
     await page.getByRole('table', { name: 'Trades' }).waitFor()
@@ -623,7 +623,8 @@ export async function run(h) {
     await result.waitFor()
     await result.click()
     await log.getByText(new RegExp(`#${sent.order_ids[0]}\\b`)).waitFor()
-    checkEqual((await cells(log))[0][0], sessionText(world.last_session), 'the newest bar in the run log')
+    // The run that sent the order can be an earlier one: the newest may still be on its way to the page.
+    await until(async () => (await cells(log))[0][0] === sessionText(world.last_session), 'the newest bar in the run log')
     await quentin.shot('bot-page')
     await quentin.checkLayout('the bot page')
 
