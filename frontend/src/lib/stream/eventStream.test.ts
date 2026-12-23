@@ -325,6 +325,20 @@ describe('event stream', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    { again: true, refreshed: 1 },
+    { again: false, refreshed: 0 },
+  ])('started once more with again: $again, it refreshes the queries $refreshed times', ({ again, refreshed }) => {
+    const { stream, queryClient, last } = setup()
+    const refresh = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()
+    stream.start(queryClient)
+    last().open()
+    stream.stop()
+    stream.start(queryClient, { again })
+    last().open()
+    expect(refresh).toHaveBeenCalledTimes(refreshed)
+  })
+
   it('stops: closes the source and cancels a pending reconnect', () => {
     const { stream, queryClient, last } = setup()
     stream.start(queryClient)

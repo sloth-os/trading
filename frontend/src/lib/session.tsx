@@ -158,6 +158,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     putMe(null)
   }, [queryClient, putMe, dropPrivateData])
 
+  /**
+   * Send a request that ends the session. The server closes the event streams of the session before the answer arrives,
+   * and this page would take that for a session that somebody else ended. So it stops listening first.
+   */
+  const endSession = useCallback(
+    async <T,>(request: () => Promise<T>): Promise<T> => {
+      const listening = eventStream.status !== 'idle'
+      eventStream.stop()
+      try {
+        return await request()
+      } catch (error) {
+        if (listening) eventStream.start(queryClient, { again: true })
+        throw error
+      }
+    },
+    [queryClient],
+  )
+
   const refetchMe = query.refetch
   // A 401 on any request: the session ended elsewhere (expired, revoked), or the request was still under way with
   // the cookie of a session that signing in again has replaced. The server is asked which, and its answer decides.
@@ -245,7 +263,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       register: async (input) => loadAfterAuth(await unwrap(api.POST('/api/v1/auth/register', { body: input }))),
       signOut: async () => {
         try {
-          await api.POST('/api/v1/auth/logout')
+          await endSession(() => api.POST('/api/v1/auth/logout'))
         } catch (error) {
           // A session that is already over is fine. After any other failure the cookie is still valid, and a
           // sign-in page would leave the session open for the next person at this browser.
@@ -263,11 +281,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return result
       },
       deleteAccount: async (password) => {
-        await http.delete('/auth/me', { body: { password } })
+        await endSession(() => http.delete('/auth/me', { body: { password } }))
         leave()
       },
     }
-  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, putMe, loadMe, leave, updateProfile, queryClient, seen.previous, signedOut])
+  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, putMe, loadMe, leave, endSession, updateProfile, queryClient, seen.previous, signedOut])
 
   return (
     <SessionContext.Provider value={value}>

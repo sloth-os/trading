@@ -144,12 +144,15 @@ export class EventStreamClient {
     return this.currentStatus
   }
 
-  /** Open the stream (idempotent). The query client is used for invalidation and the refetch on reconnect. */
-  start(queryClient?: QueryClient): void {
+  /**
+   * Open the stream (idempotent). The query client is used for invalidation and the refetch on reconnect.
+   * `again`: it was open a moment ago, so what has happened since is refetched as after a lost connection.
+   */
+  start(queryClient?: QueryClient, { again = false }: { again?: boolean } = {}): void {
     if (queryClient) this.queryClient = queryClient
     if (this.source || this.timer) return
     this.attempts = 0
-    this.everOpened = false
+    this.everOpened = again
     this.connect()
   }
 

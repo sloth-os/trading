@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -14,12 +14,20 @@ import { RequireAnonymous, RequireAuth } from './guards'
 const users = { alice: makeUser({ id: 1, username: 'alice' }), bob: makeUser({ id: 2, username: 'bob' }) }
 type Name = keyof typeof users
 
-class SilentSource {
+/** The open event stream of the page. */
+class Source {
+  static current: Source | null = null
+  onerror: ((event: Event) => void) | null = null
+  constructor() {
+    Source.current = this
+  }
   addEventListener(): void {}
-  close(): void {}
+  close(): void {
+    if (Source.current === this) Source.current = null
+  }
 }
 
-beforeEach(() => vi.stubGlobal('EventSource', SilentSource))
+beforeEach(() => vi.stubGlobal('EventSource', Source))
 afterEach(() => vi.unstubAllGlobals())
 
 function Page({ name }: { name: string }) {
@@ -27,7 +35,7 @@ function Page({ name }: { name: string }) {
   return (
     <>
       <p>{name}</p>
-      <button onClick={() => void signOut()}>Sign out</button>
+      <button onClick={() => void signOut().catch(() => {})}>Sign out</button>
       <button onClick={() => void unwrap(api.GET('/api/v1/watchlists')).catch(() => {})}>Read</button>
     </>
   )
@@ -44,7 +52,7 @@ function SignIn() {
 
 function open(path: string) {
   let current: Name | null = 'alice'
-  mockApi((call) => {
+  mockApi(async (call) => {
     const answer = () => (current ? { body: { user: users[current], csrf_token: `token-${current}` } } : apiError(401, 'not_authenticated', 'Sign in first.'))
     if (call.path === '/auth/me') return answer()
     if (call.path === '/auth/login') {
@@ -53,6 +61,9 @@ function open(path: string) {
     }
     if (call.path === '/auth/logout') {
       current = null
+      // The server ends the streams of the session with it, and a page hears of that before it has the answer.
+      Source.current?.onerror?.(new Event('error'))
+      await new Promise((done) => setTimeout(done, 20))
       return { body: {} }
     }
     return current ? { body: {} } : apiError(401, 'not_authenticated', 'Sign in first.')
@@ -80,6 +91,17 @@ it.each(['alice', 'bob'])('starts %s on the dashboard after alice signed out on 
   await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
   await userEvent.click(await screen.findByRole('button', { name: `Sign in as ${next}` }))
   expect(await screen.findByText('Dashboard')).toBeInTheDocument()
+})
+
+it('goes on listening when signing out failed', async () => {
+  open('/bots/7')
+  await screen.findByText('Bot')
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError('offline'))
+  const before = Source.current
+  await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+  await waitFor(() => expect(Source.current).not.toBe(before))
+  expect(Source.current).not.toBeNull()
+  expect(screen.getByText('Bot')).toBeInTheDocument()
 })
 
 it.each([
