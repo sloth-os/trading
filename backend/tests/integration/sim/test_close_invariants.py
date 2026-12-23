@@ -999,11 +999,11 @@ CASHED_ALTOGETHER_BEFORE_THE_NEXT_SPLIT: Final = arranged(
     dividends=(Dividend("AAA", date(2024, 12, 3), Fraction(1)),),
     invented=Pause(new_york(date(2024, 12, 2), 12), new_york(date(2024, 12, 9), 2)),
 )
-#: At the generated price the holding would be worth so little that nothing could be bought; the reason to refuse the
-#: order is the kind of prices, not the buying power.
+#: With AAA at the generated price beside BBB at the real one, the account could not buy anything; the reason to refuse
+#: the order is the kind of prices, not the buying power.
 ORDER_WHILE_THE_KIND_CHANGES: Final = replace(
     arranged(25, invented=Pause(new_york(date(2024, 12, 2), 12), new_york(date(2024, 12, 3), 2))),
-    private=Books(margin=False, fractions=False, shares={"AAA": Fraction(99)}),
+    private=Books(margin=True, fractions=False, shares={"AAA": Fraction(80), "BBB": Fraction(-80)}),
 )
 _TWO_FOR_ONE: Final = Split("AAA", _EX, Fraction(2))
 MISSED_CLOSE_BEFORE_THE_FIRST_TRADE: Final = arranged(
