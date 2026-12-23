@@ -23,6 +23,7 @@ from app.api.migrations import UnusableDatabase, open_existing_database
 from app.core.config import Settings
 from app.core.errors import NotFound
 from app.core.events import EventBus
+from app.db.postgres import DatabaseUnavailable
 from app.identity.service import IdentityService, PasswordReset
 
 
@@ -51,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     except UnusableDatabase as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    except (SQLAlchemyError, OSError) as exc:
+    except (DatabaseUnavailable, SQLAlchemyError, OSError) as exc:
         print(f"error: the database cannot be used: {exc}", file=sys.stderr)
         return 1
     print(

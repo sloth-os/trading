@@ -46,6 +46,7 @@ from app.core.money import to_text
 from app.db.models import Agent, AgentRun, AgentTrial, AgentTrialRepetition, LLMProvider, User
 from app.db.models.sim import Account, CashTransaction, World
 from app.db.models.sim import Order as OrderRow
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.jobs.runner import JobCanceled, JobContext, JobRunner
 from app.marketdata.api import MarketData, TradingCalendar
@@ -856,6 +857,8 @@ class TrialService:
             if job.cancel_requested:
                 await uninterrupted(self._close(trial_id, "canceled"))
             raise
+        except DatabaseUnavailable:
+            raise  # the job starts again with the first repetition that is not finished
         except AppError as exc:
             await self._close(trial_id, "failed", exc.message)
             raise

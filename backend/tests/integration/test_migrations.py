@@ -18,7 +18,7 @@ import app.db.models as models
 from alembic import command
 from app.api.migrations import alembic_config, current_revision, head_revision, upgrade_database
 from app.api.state import AppContext
-from app.core.config import Settings
+from app.core.config import ConfigurationError, Settings
 from app.db.base import Base
 from app.db.session import Database, make_database
 from app.main import create_app
@@ -49,6 +49,36 @@ async def test_migrated_database_matches_the_models(db: Database) -> None:
 
     assert diff == []
     assert existing == set(Base.metadata.tables) | {"alembic_version"}
+
+
+@pytest.mark.parametrize("state", ["newer", "foreign"])
+async def test_a_database_that_is_not_ours_is_refused_and_left_alone(settings: Settings, state: str) -> None:
+    db = make_database(settings)
+    if state == "newer":
+        await upgrade_database(db)
+        async with db.write_session() as session:
+            await session.execute(text("UPDATE alembic_version SET version_num = '9999_later'"))
+        reason = "'9999_later', which this version does not know"
+    else:
+        async with db.write_engine.begin() as connection:
+            for table in await connection.run_sync(lambda sync: inspect(sync).get_table_names()):  # on PostgreSQL
+                await connection.execute(text(f"DROP TABLE {table} CASCADE"))
+            await connection.execute(text("CREATE TABLE users (email VARCHAR(20))"))
+            await connection.execute(text("INSERT INTO users VALUES ('somebody@else')"))
+        reason = r"tables of another application \(users\)"
+    await db.dispose()
+
+    application = create_app(settings)
+    with pytest.raises(ConfigurationError, match=reason):
+        async with application.router.lifespan_context(application):
+            pytest.fail("the server started")
+    db = make_database(settings)
+    async with db.read_engine.connect() as connection:
+        tables = await connection.run_sync(lambda sync: inspect(sync).get_table_names())
+        if state == "foreign":
+            assert tables == ["users"]
+            assert await connection.scalar(text("SELECT email FROM users")) == "somebody@else"
+    await db.dispose()
 
 
 @_sqlite_only

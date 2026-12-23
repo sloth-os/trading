@@ -16,6 +16,7 @@ from app.core.clock import utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, NotFound, ValidationFailed
 from app.db.models.quant import Backtest, BacktestArtifact
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.jobs.procpool import ProcessCanceled, ProcessCrashed, ProcessRunner, ProcessTimeout, RemoteError
 from app.jobs.runner import JobCanceled, JobContext, JobRunner
@@ -125,6 +126,10 @@ class ProgressWriter:
         if now - self._last < _PROGRESS_WRITE_SECONDS:
             return
         self._last = now
+        with contextlib.suppress(DatabaseUnavailable):
+            await self._write(fraction)
+
+    async def _write(self, fraction: float) -> None:
         async with self._db.write_session() as session:
             await session.execute(
                 update(self._model)
@@ -366,6 +371,8 @@ class BacktestService:
             if job.cancel_requested:
                 await asyncio.shield(self._close(backtest_id, "canceled", ""))
             raise
+        except DatabaseUnavailable:
+            raise  # the job starts again
         except AppError as exc:
             await self._close(backtest_id, "failed", exc.message)
             raise

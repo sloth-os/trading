@@ -20,6 +20,7 @@ from app.api.deps import Context, principal_with_scope
 from app.api.state import AppContext
 from app.core.errors import RateLimited
 from app.core.events import Event, Subscription
+from app.db.postgres import DatabaseUnavailable
 from app.identity.service import Principal
 
 router = APIRouter(tags=["events"])
@@ -53,9 +54,12 @@ async def _events(ctx: AppContext, principal: Principal, subscription: Subscript
                 yield format_event(Event("missed", {}))
             yield format_event(event)
         if loop.time() >= next_check:
+            try:
+                if not await ctx.identity.is_principal_valid(principal):
+                    return
+            except DatabaseUnavailable:  # the next round asks again; until then nothing happens that could be told
+                continue
             next_check = loop.time() + REVALIDATE_SECONDS
-            if not await ctx.identity.is_principal_valid(principal):
-                return
 
 
 class EventStreamResponse(StreamingResponse):

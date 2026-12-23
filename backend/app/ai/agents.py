@@ -1189,10 +1189,13 @@ class AgentService:
         agent_id, user_id = row.id, row.user_id
         result = record.result
         now = self._clock()
-        paused_reason = ""
-        try:
+
+        async def store() -> str:
+            paused_reason = ""
             async with self._db.write_session() as session:
                 stored = await session.get(AgentRun, run.id)
+                # Not when this is repeated because the first answer of the database was lost.
+                first = stored is None or stored.status == "running"
                 if stored is not None:
                     stored.status = outcome.status
                     stored.summary = outcome.summary
@@ -1217,7 +1220,7 @@ class AgentService:
                     if record.system and record.first is not None:
                         stored.transcript = _transcript(record.system, record.first, result)
                 agent = await session.get(Agent, agent_id)
-                if agent is not None:
+                if agent is not None and first:
                     agent.last_run_at = now
                     if record.world_ts is not None:
                         agent.last_world_ts = record.world_ts
@@ -1237,9 +1240,13 @@ class AgentService:
                             f"{outcome.error or outcome.summary or 'unknown'}"
                         )
                         agent.status, agent.error, agent.next_run_at = "error", paused_reason, None
+            return paused_reason
+
+        try:
+            paused_reason = await self._db.persistently(store)
         finally:
             self._running.discard(agent_id)
-            await self._return_slot(row)
+            await self._db.persistently(lambda: self._return_slot(row))
         self._publish_run(user_id, agent_id, run.id, outcome.status, result.steps if result is not None else 0)
         if paused_reason and not is_hidden_agent(agent_id):
             try:

@@ -39,12 +39,33 @@ transactions follow each other on one connection, and a unit of work that reads 
 2. Set `SQ_DATABASE_URL=postgresql://user:password@host/database`. When the connection leaves the machine, add
    `?sslmode=verify-full&sslrootcert=/path/ca.pem`, or at least `?sslmode=require`. Use the address of the server itself and not
    that of a connection pooler such as PgBouncer: the lock below and prepared statements belong to one connection. The image
-   contains the driver, a checkout gets it with `uv sync --extra postgres`.
+   contains the driver, a checkout gets it with `uv sync --extra postgres`. In the password write `@`, `%`, `/` and `#` as
+   `%40`, `%25`, `%2F` and `%23`.
 3. Keep the data directory: it holds the generated key when `SQ_SECRET_KEY` is not set.
 4. Back up with `pg_dump` or the tools of the provider, and the secret key separately. `scripts/backup.py` is for SQLite.
 
-In production the server holds a lock in the database for as long as it runs, and a second one refuses to start. When an update
-replaces the container, the new one therefore starts once the old one has ended. There is no tool that moves the data of an
+In production the connection that writes holds a lock in the database, and a second server refuses to start. When an update
+replaces the container, the new one waits ten seconds for the old one to end; after that it stops with a message, and the restart
+policy of the container starts it again. When that connection is lost, the next one takes the lock again before anything is written.
+If another server has taken it meanwhile, the first one writes nothing any more and its health check fails.
+
+**When the database is away.** A restart or a failover of the database needs no restart of the application:
+
+* A request waits up to 30 seconds, counted from the beginning of the absence, and is then answered with 503
+  `database_unavailable`. Once the database has been away for longer, the answer comes at once. Nobody is signed out.
+* A transaction that was under way is lost as a whole, and its request is answered with 503. When the connection breaks during the
+  commit, the change may have been stored all the same: an order with a client order id can be sent again without being placed twice.
+* A statement may take 60 seconds, and a request waits 60 seconds for a free connection; both then end in the same 503. Migrations have no limit.
+* Worlds that are playing stand still and play on. Bots and agents decide later on the bars of the time in between. A backtest,
+  an optimization or a trial that needed the database starts again from the beginning, once; an agent run that was under way
+  is recorded as failed.
+* The health check answers within three seconds and fails while the database does not answer. Nothing is gained by restarting the application then.
+
+At the start the server waits 30 seconds for the database. It stops with a message when the password is wrong, the encoding is not
+UTF8, the role may not create tables, the database holds tables of another application, or it was migrated by a newer version. Messages
+and logs name the host, the database and the role, never the password.
+
+ There is no tool that moves the data of an
 SQLite installation to PostgreSQL.
 
 ### First administrator
@@ -68,8 +89,8 @@ With `SQ_ENV=production` (alias of `prod`) the server refuses to start, naming e
 | another server process holds `<data dir>/server.lock` | catches `--workers N`, a second container on the volume and a restore under a running server |
 | another server process works on the PostgreSQL database | the same for a second container with a data directory of its own |
 
-The checks run before the database is opened. The lock is an advisory file lock held for the life of the
-process, so it disappears with it.
+The checks run before the database is opened, the last one before it is migrated. The lock of the data directory is an advisory
+file lock held for the life of the process, so it disappears with it.
 
 ## 2. Configuration
 
@@ -180,7 +201,7 @@ and agents keep their settings and go on when the user is enabled again.
 
 * Logs to stdout, optionally JSON (`SQ_LOG_JSON`), with request ids and redaction of key-like values. A record is one line:
   control characters in it are escaped, and a traceback follows on indented lines, so text from outside cannot forge a record.
-* `GET /api/v1/health` checks the database. It answers as soon as the database is migrated, a few seconds after the
+* `GET /api/v1/health` checks the database and answers 503 `database_unavailable` when it does not reply within three seconds. It answers as soon as the database is migrated, a few seconds after the
   start: the server does not wait for its market data sources, and `market_data` is `connecting` until they have answered
   (at most eight seconds; [02](02-market-data.md) section 3). `sources_answering` is `false` while no source has prices; the server is healthy then, too, and must not be restarted for it. The health check of the container is content with that; the admin pages show market-data source health (per-source circuit
   state, last success and last error), job queue state and the model usage, in total and for shared providers per user; a user sees their own usage under Settings → Model providers.

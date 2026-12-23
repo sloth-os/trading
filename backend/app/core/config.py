@@ -37,6 +37,11 @@ class ConfigurationError(RuntimeError):
 def _database_address(value: str) -> str:
     """``value`` for the drivers in use: what hosting services give out, ``postgres://…?sslmode=require``, is
     understood. The messages do not quote it, because it holds a password."""
+    if value.count("@") > 1 and value.strip().startswith("postgres"):
+        # Otherwise the end of the password would be taken for the name of the server and appear in messages.
+        raise ConfigurationError(
+            "SQ_DATABASE_URL: write an @ in the password as %40 (and %, / and # as %25, %2F and %23)"
+        )
     try:
         url = make_url(value.strip())
     except (ArgumentError, ValueError):
@@ -136,7 +141,7 @@ class Settings(BaseSettings):
     market_backfill_years: int = 20
     market_max_hot_symbols: int = 100
     #: Seed of the synthetic market generator.
-    synthetic_seed: int = 1
+    synthetic_seed: int = Field(default=1, ge=-(2**31), lt=2**31)
     benchmark_symbol: str = "SPY"
 
     # --- LLM -----------------------------------------------------------------------------------

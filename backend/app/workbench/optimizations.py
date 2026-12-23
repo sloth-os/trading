@@ -21,6 +21,7 @@ from app.core.clock import utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, ValidationFailed
 from app.db.models.quant import Optimization
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.jobs.runner import JobCanceled, JobContext, JobRunner
 from app.marketdata.api import MarketData
@@ -370,6 +371,8 @@ class OptimizationService:
             if job.cancel_requested:
                 await asyncio.shield(self._close(optimization_id, "canceled", ""))
             raise
+        except DatabaseUnavailable:
+            raise  # the job starts again
         except AppError as exc:
             await self._close(optimization_id, "failed", exc.message)
             raise

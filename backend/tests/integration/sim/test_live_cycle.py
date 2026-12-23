@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import Event
 from app.db.models.sim import EquitySnapshot, Fill, World
+from app.db.postgres import DatabaseUnavailable
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.marketdata.types import ActionData
 from app.sim import live as live_module
@@ -42,6 +43,31 @@ async def bought(h: Harness, account_id: int, qty: int, symbol: str = "AAA") -> 
     """Submit a market order and let the next tick fill it."""
     await h.sim.orders.submit(h.alice, account_id, market_buy(qty, symbol))
     h.clock.advance(1)
+    assert (await h.sim.live.tick()).fills == 1
+
+
+async def test_an_order_is_not_forgotten_by_a_tick_that_the_database_interrupted(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await listed(h)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    h.sim.live.watch(["AAA"], user_id=h.alice)
+    await h.sim.live.tick()
+    h.clock.advance(5)
+    await h.sim.orders.submit(h.alice, account_id, market_buy(10))
+    h.market.frozen = True
+    assert (await h.sim.live.tick()).fills == 0  # knows the order, but no quote that is newer
+    h.market.frozen = False
+    h.clock.advance(5)
+
+    async def interrupted(*_args: Any) -> None:
+        raise DatabaseUnavailable("away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(h.sim.live, "_marks", interrupted)  # the new quote is already known by then
+        with pytest.raises(DatabaseUnavailable):
+            await h.sim.live.tick()
+    h.market.frozen = True  # no newer quote comes
     assert (await h.sim.live.tick()).fills == 1
 
 

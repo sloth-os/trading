@@ -5,7 +5,6 @@ from __future__ import annotations
 from importlib import metadata
 
 from fastapi import APIRouter
-from sqlalchemy import text
 
 from app.api.deps import Context
 from app.api.schemas.system import HealthOut, MetaOut
@@ -14,6 +13,9 @@ from app.core.errors import ServiceUnavailable
 from app.identity.schemas import TOKEN_SCOPES
 
 router = APIRouter(tags=["meta"])
+
+#: The health check of the container waits for four seconds.
+_HEALTH_SECONDS = 3.0
 
 DISCLAIMERS: tuple[str, ...] = (
     "All trading on this platform uses simulated money. No real orders are sent to any market.",
@@ -33,11 +35,8 @@ def product_version() -> str:
 @router.get("/health", response_model=HealthOut)
 async def get_health(ctx: Context) -> HealthOut:
     """Liveness plus a database round trip. The data sources are named, but do not decide."""
-    try:
-        async with ctx.db.read_session() as session:
-            await session.execute(text("SELECT 1"))
-    except Exception as exc:
-        raise ServiceUnavailable("The database is not reachable.", code="database_unavailable") from exc
+    if not await ctx.db.answers(_HEALTH_SECONDS):
+        raise ServiceUnavailable("The database is not reachable.", code="database_unavailable")
     return HealthOut(
         status="ok", database="ok", market_data=ctx.data_mode, sources_answering=ctx.sources_answering, time=utcnow()
     )

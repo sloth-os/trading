@@ -150,6 +150,9 @@ eight seconds: pages open, prices follow, and trading, bots and jobs begin when 
 data**: a source that refuses requests is left alone for a while and is tried again later. Do not work around that. While no source has prices, `sources_answering` is `false` and every page says so; prices keep their last value and
 orders wait. A restart does not help and is not needed: the server goes on by itself.
 
+With a PostgreSQL server the answer is 503 while the database is away. Look after the database only: the application goes on by itself when it is
+back ([what happens meanwhile](../design/10-operations.md#postgresql)).
+
 ## Real and generated prices
 
 An account is only ever valued and traded at the kind of prices it was opened with. `SQ_MARKET_DATA_MODE` chooses the kind:

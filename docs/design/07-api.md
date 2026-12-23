@@ -50,7 +50,7 @@ A token without `trade` must not cause orders on a detour. These operations answ
 | 409 | state conflict or a per-user quota (`world_running`, `automation_active`, `account_limit_reached`, `no_llm_provider`, `already_exists`) |
 | 422 | validation: field errors in `details.fields`, order rejections with the simulator’s `reject_reason` as `code` |
 | 429 | rate limit or quota (`rate_limited`, `llm_quota_exceeded`) |
-| 502 / 503 | upstream failure (`llm_upstream_error`, `market_data_unavailable`) — the message says which upstream |
+| 502 / 503 | upstream failure (`llm_upstream_error`, `market_data_unavailable`) — the message says which upstream; `database_unavailable` with `Retry-After` while the database is away: the change may or may not have been made |
 
 Error codes are stable API; messages are for people.
 

@@ -157,6 +157,9 @@ missing row and a foreign row are indistinguishable (`404`).
 * **PostgreSQL.** The same two pools: one connection writes, so write transactions follow each other as they do on SQLite and
   no rule that counts something first needs a lock of its own; 16 connections read at `REPEATABLE READ`, which is the snapshot
   of a deferred SQLite transaction. What PostgreSQL would refuse is settled before: the null character is refused in requests and
-  stored as U+FFFD when a model or a news source sends it, and errors lose the detail that quotes the row.
+  stored as U+FFFD when a model or a news source sends it, and errors lose the detail that quotes the row. The server can go away
+  while the application runs (`app/db/postgres.py`, `10-operations.md` §1). A unit of work then ends in `DatabaseUnavailable`, which is
+  not a refusal: whoever catches errors to record a failure must let it pass, so that the job, the bar or the step is repeated.
+  What has to be stored in the end goes through `Database.persistently` and must do no harm when it is stored twice.
 * **World stepping.** A replay world advances under a per-world lock; a step is atomic per account.
 * **Idempotency.** Order submission accepts an optional client order id, unique per account.

@@ -36,6 +36,7 @@ from app.core.money import D
 from app.db.models.market import Instrument
 from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, Fill, Position, World
 from app.db.models.sim import Order as OrderRow
+from app.db.postgres import DatabaseUnavailable
 from app.engine import book
 from app.engine.costs import to_price
 from app.engine.types import WORKING_STATUSES, Effects, Quote
@@ -52,7 +53,7 @@ from app.sim.events import quote_event
 from app.sim.mapping import Persisted, effects_empty, load_state, persist
 from app.sim.price_kind import held_kinds, standstill, trades_at
 from app.sim.snapshots import SplitMark
-from app.sim.worlds import SplitBasis, book_price, build_view, split_bases, split_bases_change, with_basis
+from app.sim.worlds import SplitBasis, WorldView, book_price, build_view, split_bases, split_bases_change, with_basis
 
 __all__ = ["LiveCycle", "TickReport", "engine_quote"]
 
@@ -222,6 +223,8 @@ class LiveCycle:
                     await self.after_tick()
             except asyncio.CancelledError:
                 raise
+            except DatabaseUnavailable as exc:
+                log.warning("the live tick waits for the database: %s", exc)
             except Exception:
                 log.exception("live tick failed")
             interval = max(1.0, self._deps.settings().live_tick_seconds)
@@ -281,25 +284,34 @@ class LiveCycle:
     async def tick(self) -> TickReport:
         """One pass of the live cycle (see the module documentation). Safe to call at any time."""
         async with self._tick_lock:
-            self._mode = await self._deps.market_data.ready()
-            hot = await self._read_hot(self._deps.clock())
-            symbols = self._register(hot, self._deps.clock())
-            quotes = await self._fetch_quotes(hot, symbols)
-            # Everything booked by this tick is stamped after the quotes were fetched.
-            now = self._deps.clock()
-            if self._last_tick is None or now - self._last_tick > _ABSENCE:
-                self._watching_since = now
-            self._last_tick = now
-            async with self._deps.db.read_session() as session:
-                self._ended = await ended_live_accounts(session, now)
-            splits = await self._due_splits(now)  # before anything trades on the new basis
-            changed = self._publish_quotes(quotes)
-            closed, more_splits = await self._maintain_sessions(hot, quotes, now)
-            await self._end_utc_day(now)
-            marks = await self._marks(hot, quotes)
-            matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, now)
-            taken = await self._intraday(hot, marks, now)
-            return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
+            try:
+                return await self._tick()
+            except BaseException:
+                # What this pass saw as new was perhaps not matched: the next one takes every quote and order for new.
+                self._seen.clear()
+                self._orders_seen.clear()
+                raise
+
+    async def _tick(self) -> TickReport:
+        self._mode = await self._deps.market_data.ready()
+        hot = await self._read_hot(self._deps.clock())
+        symbols = self._register(hot, self._deps.clock())
+        quotes = await self._fetch_quotes(hot, symbols)
+        # Everything booked by this tick is stamped after the quotes were fetched.
+        now = self._deps.clock()
+        if self._last_tick is None or now - self._last_tick > _ABSENCE:
+            self._watching_since = now
+        self._last_tick = now
+        async with self._deps.db.read_session() as session:
+            self._ended = await ended_live_accounts(session, now)
+        splits = await self._due_splits(now)  # before anything trades on the new basis
+        changed = self._publish_quotes(quotes)
+        closed, more_splits = await self._maintain_sessions(hot, quotes, now)
+        await self._end_utc_day(now)
+        marks = await self._marks(hot, quotes)
+        matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, now)
+        taken = await self._intraday(hot, marks, now)
+        return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
 
     def _new_order_symbols(self, hot: _Hot) -> set[str]:
         """Symbols with a working order accepted since the previous tick: they are matched even when
@@ -535,7 +547,7 @@ class LiveCycle:
         splits = await self._close_sessions(last, calendar, hot, quotes, now)
         await self._update_world_settings(**{_MAINTAINED_KEY: last.isoformat()})
         view = build_view(world, deps.market_data, now)
-        self._spawn(self._automation.run_bar(view, day_start(last)), f"sim-live-automation-{last.isoformat()}")
+        self._run_automations(view, last)
         return last, splits
 
     async def _end_utc_day(self, now: datetime) -> None:
@@ -553,10 +565,13 @@ class LiveCycle:
         self._utc_day = day
         if marker is not None and date.fromisoformat(marker) < day:
             view = build_view(world, self._deps.market_data, now)
-            self._spawn(
-                self._automation.run_bar(view, day_start(day), round_the_clock=True),
-                f"sim-live-automation-utc-{day.isoformat()}",
-            )
+            self._run_automations(view, day, round_the_clock=True)
+
+    def _run_automations(self, view: WorldView, day: date, *, round_the_clock: bool = False) -> None:
+        """In the background. Nobody calls them for this day again, so they wait for a database that is away."""
+        run = functools.partial(self._automation.run_bar, view, day_start(day), round_the_clock=round_the_clock)
+        kind = "utc-" if round_the_clock else ""
+        self._spawn(self._deps.db.persistently(run), f"sim-live-automation-{kind}{day.isoformat()}")
 
     async def _close_sessions(
         self, last: date, calendar: TradingCalendar, hot: _Hot, quotes: Mapping[str, QuoteData], now: datetime

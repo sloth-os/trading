@@ -294,7 +294,7 @@ async def test_restore_never_overwrites_existing_data(backup: ModuleType, tmp_pa
 
 
 def test_backup_reports_what_it_cannot_do(
-    backup: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    backup: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with pytest.raises(backup.BackupError, match="no database"):
         backup.create_backup(app_settings(tmp_path / "empty"), tmp_path / "backups")
@@ -306,6 +306,11 @@ def test_backup_reports_what_it_cannot_do(
         backup.restore_backup(app_settings(tmp_path / "fresh"), tmp_path / "nothing")
     assert backup.main(["create", str(tmp_path / "backups"), "--data-dir", str(tmp_path / "empty")]) == 1
     assert "error: no database" in capsys.readouterr().err
+
+    monkeypatch.setenv("SQ_DATABASE_URL", "mysql://sq:hush-hush@db.example.test/quant")
+    assert backup.main(["create", str(tmp_path / "backups")]) == 1
+    message = capsys.readouterr().err
+    assert message.startswith("error: SQ_DATABASE_URL: only SQLite and PostgreSQL") and "hush" not in message
 
 
 async def test_restore_refuses_while_a_production_server_holds_the_data_directory(

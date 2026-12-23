@@ -3,7 +3,7 @@
 A job is a row in ``jobs``. Handlers are async callables registered per job ``kind``; they run inside the
 application's event loop (CPU-bound handlers delegate to :mod:`app.jobs.procpool`). The runner enforces a
 global and a per-user concurrency limit, a timeout per job, cooperative cancellation with a hard stop
-after a grace period, and re-queues jobs that a crashed process left in status ``running``.
+after a grace period, and re-queues jobs that a crashed process or a lost database left in status ``running``.
 
 Every status or progress change is announced to the job's owner as a ``job`` event on the bus.
 """
@@ -26,6 +26,7 @@ from app.core.config import Settings
 from app.core.errors import AccountDisabled, AppError, NotFound, RateLimited, ValidationFailed
 from app.core.events import Event, EventBus
 from app.db.models import Job, User
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.jobs.procpool import ProcessCanceled, ProcessTimeout
 
@@ -112,7 +113,8 @@ class JobContext:
             return
         self._last_write = now
         self._progress = fraction
-        await self._runner._record_progress(self, fraction, message[:_MESSAGE_MAX])
+        with contextlib.suppress(DatabaseUnavailable):  # the next report tells more anyway
+            await self._runner._record_progress(self, fraction, message[:_MESSAGE_MAX])
 
     async def checkpoint(self) -> None:
         """What the handler has stored so far survives an interruption: the attempts are counted from here."""
@@ -144,6 +146,8 @@ class JobRunner:
         self._dispatcher: asyncio.Task[None] | None = None
         self._app: AppContext | None = None
         self._stopping = False
+        #: The database was lost while jobs were claimed: some may be ``running`` in it that nobody runs.
+        self._claims_unsure = False
 
     # --- registration and lifecycle -------------------------------------------------------------
 
@@ -202,24 +206,29 @@ class JobRunner:
         async with self._db.write_session() as session:
             rows = (await session.scalars(select(Job).where(Job.status == "running"))).all()
             for job in rows:
-                if job.cancel_requested:
-                    job.status = "canceled"
-                    job.finished_at = utcnow()
-                elif job.attempts >= MAX_ATTEMPTS:
-                    job.status = "failed"
-                    job.error = "The job was interrupted by a restart more than once and was not retried."
-                    job.finished_at = utcnow()
-                else:
-                    job.status = "queued"
-                    job.message = "Restarted after an interruption."
-                    job.progress = 0.0
-                    job.started_at = None
+                self._put_back(job)
                 events.append(job)
         for job in events:
             self._announce(job)
         if events:
             log.warning("recovered %d job(s) left running by a previous process", len(events))
         return len(events)
+
+    @staticmethod
+    def _put_back(job: Job) -> None:
+        """What becomes of a job that was interrupted."""
+        if job.cancel_requested:
+            job.status = "canceled"
+            job.finished_at = utcnow()
+        elif job.attempts >= MAX_ATTEMPTS:
+            job.status = "failed"
+            job.error = "The job was interrupted by a restart more than once and was not retried."
+            job.finished_at = utcnow()
+        else:
+            job.status = "queued"
+            job.message = "Restarted after an interruption."
+            job.progress = 0.0
+            job.started_at = None
 
     # --- client operations ----------------------------------------------------------------------
 
@@ -354,6 +363,9 @@ class JobRunner:
             self._wake.clear()
             try:
                 await self._dispatch_ready()
+            except DatabaseUnavailable as exc:
+                log.warning("job dispatch waits for the database: %s", exc)
+                self._claims_unsure = True
             except Exception:
                 log.exception("job dispatch failed")
             with contextlib.suppress(TimeoutError):
@@ -379,6 +391,12 @@ class JobRunner:
         per_user = max(1, self._per_user_limit())
         claimed: list[Job] = []
         async with self._db.write_session() as session:
+            if self._claims_unsure:
+                claimed_before = select(Job).where(Job.status == "running", Job.id.not_in(self._running))
+                for job in (await session.scalars(claimed_before)).all():
+                    job.attempts -= 1  # it never began
+                    self._put_back(job)
+                await session.flush()
             queued = (
                 await session.scalars(select(Job).where(Job.status == "queued").order_by(Job.id).limit(200))
             ).all()
@@ -406,6 +424,7 @@ class JobRunner:
                     free -= 1
                     in_flight[job.user_id] = in_flight.get(job.user_id, 0) + 1
                 claimed.append(job)
+        self._claims_unsure = False
         for job in claimed:
             ctx = JobContext(self, job, self._app)
             task = asyncio.create_task(self._execute(ctx), name=f"job:{job.id}:{job.kind}")
@@ -430,13 +449,17 @@ class JobRunner:
                 self._running.pop(ctx.job_id, None)
                 raise
             status = "canceled"
+        except DatabaseUnavailable as exc:
+            log.warning("job %s (%s) was interrupted: %s", ctx.job_id, ctx.kind, exc)
+            status = "interrupted"
         except AppError as exc:
             status, error = "failed", exc.message
         except Exception:
             log.exception("job %s (%s) failed", ctx.job_id, ctx.kind)
             status, error = "failed", "The job failed because of an internal error."
         try:
-            await asyncio.shield(self._finish(ctx, status, result, error))
+            # However long the database is away: a job that has ended must not look as if it were running.
+            await asyncio.shield(self._db.persistently(lambda: self._finish(ctx, status, result, error)))
         finally:
             self._running.pop(ctx.job_id, None)
             self._wake.set()
@@ -446,9 +469,12 @@ class JobRunner:
             job = await session.get(Job, ctx.job_id)
             if job is None:  # the owner was deleted while the job ran
                 return
-            job.status = status
-            job.finished_at = utcnow()
-            job.error = error[:_ERROR_MAX]
+            if status == "interrupted":
+                self._put_back(job)
+            else:
+                job.status = status
+                job.finished_at = utcnow()
+                job.error = error[:_ERROR_MAX]
             if status == "done":
                 job.progress = 1.0
                 job.result = result or {}

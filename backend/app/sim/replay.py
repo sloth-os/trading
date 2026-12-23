@@ -29,6 +29,7 @@ from app.core.errors import Conflict, ValidationFailed
 from app.db.models.identity import User
 from app.db.models.sim import Account, Position, World
 from app.db.models.sim import Order as OrderRow
+from app.db.postgres import DatabaseUnavailable
 from app.engine import book
 from app.engine.costs import to_price
 from app.engine.types import OPEN_STATUSES, Bar, Effects
@@ -337,6 +338,10 @@ class ReplayService:
         publish_world(deps, world, users)
 
     async def _autoplay(self, world_id: int) -> None:
+        """Play until there is a reason to stop. A database that is away is none: the world stays ``running`` in it."""
+        await self._deps.db.persistently(lambda: self._play(world_id))
+
+    async def _play(self, world_id: int) -> None:
         loop = asyncio.get_running_loop()
         wake = self._wake[world_id]
         target: str | None = None
@@ -369,6 +374,9 @@ class ReplayService:
                     await asyncio.sleep(0)
             await self._stop_playing(world_id, target)
         except asyncio.CancelledError:
+            raise
+        except DatabaseUnavailable as exc:
+            log.warning("auto-play of world %s waits for the database: %s", world_id, exc)
             raise
         except Conflict as exc:  # the world cannot move for the moment
             log.info("auto-play of world %s stopped: %s", world_id, exc.message)

@@ -34,6 +34,7 @@ from app.db.models.identity import User
 from app.db.models.market import Instrument
 from app.db.models.quant import Deployment, DeploymentRun
 from app.db.models.sim import LIVE_WORLD_ID, Account
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.engine import book
 from app.engine.costs import to_price
@@ -592,7 +593,7 @@ class BotService:
                 if row.active_since is not None and timetable.completes(bar_ts.date()) < row.active_since:
                     return
                 await self._run(deployment_id, view, bar_ts, manual=False)
-        except _NotReady:
+        except (_NotReady, DatabaseUnavailable):
             self._schedule_retry(deployment_id, view.id, bar_ts)
         except Exception:
             log.exception("bot %s: the evaluation of %s failed", deployment_id, bar_ts.date())
@@ -614,13 +615,13 @@ class BotService:
         deadline = asyncio.get_running_loop().time() + self._retry_window
         while True:
             await asyncio.sleep(self._retry_seconds)
-            view = await self._sim.worlds.view(None, world_id)
             final = asyncio.get_running_loop().time() >= deadline
             try:
+                view = await self._sim.worlds.view(None, world_id)
                 async with self._live_slots:
                     await self._run(deployment_id, view, bar_ts, manual=False, give_up=final)
                 return
-            except _NotReady:
+            except (_NotReady, DatabaseUnavailable):
                 continue
 
     async def _run(
@@ -649,8 +650,8 @@ class BotService:
             failed = False
             try:
                 outcome = await self._evaluate(row, view, bar_ts, started, manual=manual, wait=not (manual or give_up))
-            except _NotReady:
-                raise
+            except (_NotReady, DatabaseUnavailable):
+                raise  # the bar is evaluated later; orders that were placed already are not placed again
             except SpecError as exc:
                 failed, outcome = True, _Outcome("failed", {}, [], [spec_error(exc).message])
             except AppError as exc:

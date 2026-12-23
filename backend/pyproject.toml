@@ -74,3 +74,7 @@ python_version = "3.13"
 strict = true
 plugins = ["pydantic.mypy"]
 exclude = ["alembic/", "tests/"]
+
+[[tool.mypy.overrides]]  # the driver of the optional extra "postgres", which a checkout need not have
+module = "asyncpg.*"
+ignore_missing_imports = true

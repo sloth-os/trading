@@ -24,6 +24,7 @@ from app.ai.key_change import KeyChange, reencrypt_secrets
 from app.api.migrations import UnusableDatabase, open_existing_database
 from app.core.config import Settings
 from app.core.security import SecretBox, load_secret_keys
+from app.db.postgres import DatabaseUnavailable
 
 
 async def run(settings: Settings) -> tuple[KeyChange, int]:
@@ -48,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:  # the text of the original would quote what was configured
         print("error: SQ_SECRET_KEY is missing or holds something that is not a key", file=sys.stderr)
         return 1
-    except (SQLAlchemyError, OSError) as exc:
+    except (DatabaseUnavailable, SQLAlchemyError, OSError) as exc:
         print(f"error: the database cannot be used: {exc}", file=sys.stderr)
         return 1
     print(f"encrypted again: {result.changed}, already under the newest key: {result.unchanged}")

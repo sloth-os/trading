@@ -22,6 +22,7 @@ from sqlalchemy import select
 from app.core.clock import utcnow
 from app.core.errors import NotFound
 from app.db.models import Account, Agent, User
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.marketdata.api import TradingCalendar
 from app.sim.automation import AutomationContext
@@ -173,6 +174,8 @@ class AgentAutomation:
                 await self._agents.run_to_completion(agent_id, "replay")
             except NotFound:  # deleted meanwhile, perhaps with its owner
                 continue
+            except DatabaseUnavailable:
+                raise  # the world repeats the bar
             except Exception:
                 log.exception("agent %s failed in world %s", agent_id, ctx.world.id)
 

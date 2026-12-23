@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import Conflict, NotFound
 from app.db.models.identity import User
 from app.db.models.sim import Account, Competition
+from app.db.postgres import DatabaseUnavailable
 from app.engine import book
 from app.engine.types import Effects
 from app.sim.access import account_row, announce, mutation
@@ -236,7 +237,7 @@ class AutomationService:
         return any(kind in self._runners for kind in claims)
 
     async def _call(self, registration: _Registration, ctx: AutomationContext) -> None:
-        """One runner call. A failing or slow automation never stops the world."""
+        """One runner call. A failing or slow automation never stops the world; without a database the bar is not done."""
         try:
             await asyncio.wait_for(registration.runner.on_bar(ctx), timeout=registration.timeout_seconds)
         except TimeoutError:
@@ -246,6 +247,8 @@ class AutomationService:
                 registration.timeout_seconds,
                 ctx.world.id,
             )
+        except DatabaseUnavailable:
+            raise
         except Exception:
             log.exception("automation %s failed in world %s", registration.kind, ctx.world.id)
 
@@ -260,7 +263,8 @@ class AutomationService:
         """Call every registered runner that has claimed accounts in ``view``'s world, once.
 
         Sync runners first, one after the other in registration order; then the async runners
-        together. Returns when all of them have finished or timed out.
+        together. Returns when all of them have finished or timed out. After a :class:`DatabaseUnavailable`
+        the bar has to be repeated: runners skip what they have done.
         """
         if claims is None:
             async with self._deps.db.read_session() as session:
@@ -277,4 +281,6 @@ class AutomationService:
             self._call(registration, ctx) for registration, ctx in pending if registration.runner.mode == "async"
         ]
         if background:
-            await asyncio.gather(*background)
+            for failure in await asyncio.gather(*background, return_exceptions=True):
+                if failure is not None:
+                    raise failure

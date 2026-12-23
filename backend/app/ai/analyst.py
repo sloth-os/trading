@@ -28,6 +28,7 @@ from app.ai.tools.market import scalar_figures
 from app.core.clock import utcnow
 from app.core.errors import AppError, NotFound, ValidationFailed
 from app.db.models import Analysis, Job
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.jobs.runner import FINAL_STATUSES, JobCanceled, JobContext, JobRunner
 from app.llm.structured import Refused
@@ -459,6 +460,8 @@ class AnalystService:
                 usage=usage,
             )
             raise llm_app_error(error) from None
+        except DatabaseUnavailable:
+            raise  # the job starts again
         except AppError as error:
             await self._finish(analysis_id, "failed", error=error.message[:1000], data_pack=pack, usage=usage)
             raise

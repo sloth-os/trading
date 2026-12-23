@@ -27,7 +27,7 @@ from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
-from app.core.config import Settings
+from app.core.config import ConfigurationError, Settings
 
 DATABASE_NAME = "slothquant.db"
 KEY_NAME = "secret.key"
@@ -154,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("no key file in the data directory: keep the SQ_SECRET_KEY value with your configuration")
         else:
             print(f"restored {restore_backup(settings, args.backup)}; start the server to apply pending migrations")
-    except (BackupError, sqlite3.Error, OSError) as exc:
+    except (BackupError, ConfigurationError, sqlite3.Error, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

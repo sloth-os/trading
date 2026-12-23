@@ -25,7 +25,7 @@ from types import FrameType
 from typing import Any
 
 from fastapi import FastAPI
-from sqlalchemy import NullPool, func, select
+from sqlalchemy import func, select
 from starlette.responses import FileResponse, Response
 
 from app.api.cookies import outdated_cookies
@@ -42,7 +42,8 @@ from app.core.events import EventBus
 from app.core.logging import setup_logging
 from app.core.security import make_secret_box
 from app.db.models import LIVE_WORLD_ID, World
-from app.db.session import Database, make_database, make_engine
+from app.db.postgres import DatabaseUnavailable
+from app.db.session import Database, make_database
 from app.identity.runtime_settings import RuntimeSettings
 from app.identity.service import IdentityService
 from app.jobs.procpool import ProcessRunner
@@ -67,8 +68,6 @@ PLUGIN_MODULES: tuple[str, ...] = (
 _SESSION_PURGE_INTERVAL_SECONDS = 6 * 3600.0
 _RETENTION_INTERVAL_SECONDS = 24 * 3600.0
 _LOCK_FILE_NAME = "server.lock"
-#: The key of the advisory lock that a server holds in a PostgreSQL database: any number of our own.
-_DATABASE_LOCK = 7_301_522_640
 
 
 def build_registry(modules: tuple[str, ...] | None = None) -> Registry:
@@ -160,23 +159,6 @@ def _single_server_process(settings: Settings) -> Iterator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-@contextlib.asynccontextmanager
-async def _single_server_on_database(settings: Settings) -> AsyncIterator[None]:
-    """In production, the same for a PostgreSQL database, which a second server can reach from a data directory of
-    its own (while an update replaces one container by another, for example)."""
-    if settings.env != "prod" or settings.is_sqlite:
-        yield
-        return
-    engine = make_engine(settings.resolved_database_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    async with engine.connect() as connection:
-        if not await connection.scalar(select(func.pg_try_advisory_lock(_DATABASE_LOCK))):
-            raise ConfigurationError(
-                "another server process already works on the database: run exactly one process (one worker, one "
-                "replica) per database"
-            )
-        yield
-
-
 @contextlib.contextmanager
 def _streams_end_on_stop_signal(bus: EventBus) -> Iterator[None]:
     """Close the event streams as soon as the process is told to stop.
@@ -214,6 +196,9 @@ async def _build_context(settings: Settings) -> AppContext:
     _prepare_data_dir(settings)
     db = make_database(settings)
     try:
+        # In production a second server can reach a PostgreSQL database from a data directory of its own (while an
+        # update replaces one container by another, for example): it is refused before it changes anything.
+        await db.claim()
         await upgrade_database(db)
         runtime = RuntimeSettings(settings, db)
         await runtime.load()
@@ -229,6 +214,9 @@ async def _build_context(settings: Settings) -> AppContext:
             scheduler=Scheduler(enabled=settings.scheduler_enabled, db=db),
             processes=ProcessRunner(settings.resolved_worker_processes),
         )
+    except DatabaseUnavailable as exc:
+        await db.dispose()
+        raise ConfigurationError(str(exc)) from None
     except BaseException:
         await db.dispose()
         raise
@@ -287,6 +275,7 @@ async def _running_context(
             await _begin_work(ctx, registry)
         yield ctx
     finally:
+        owned_db.stop_waiting()
         if waiting is not None:
             waiting.cancel()
             await asyncio.gather(waiting, return_exceptions=True)
@@ -354,7 +343,6 @@ def create_app(settings: Settings | None = None, *, context_overrides: dict[str,
         _check_production_config(settings)
         async with contextlib.AsyncExitStack() as stack:
             stack.enter_context(_single_server_process(settings))
-            await stack.enter_async_context(_single_server_on_database(settings))
             ctx = await stack.enter_async_context(_running_context(settings, registry, overrides))
             stack.enter_context(_streams_end_on_stop_signal(ctx.bus))
             application.state.context = ctx

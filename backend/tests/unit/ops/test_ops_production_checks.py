@@ -117,6 +117,8 @@ def test_the_usual_forms_of_a_database_address_are_understood(given: str, used: 
         ("mysql://sq:hush-hush@db.example.test/quant", "only SQLite and PostgreSQL"),
         ("postgresql://sq:hush-hush@db.example.test/quant", "--extra postgres"),
         ("postgresql://sq:hush-hush@db.example.test/quant?channel_binding=require", "channel_binding"),
+        ("postgresql://sq:not@hush-hush@db.example.test/quant", "an @ in the password as %40"),
+        ("postgresql://sq:not@db/hush-hush@db.example.test/quant", "an @ in the password as %40"),
     ],
 )
 async def test_start_up_says_what_is_wrong_with_the_database_address_but_not_the_password(
