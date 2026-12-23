@@ -196,6 +196,10 @@ machine with 4 cores (the server uses one of them; the simulated pages ran on th
 
 * A step alone, with no page open, takes about a quarter of a second of processor time for thirty accounts. That bounds the
   speed at which a full class can play.
+* **Sixty members with sixty open pages** still play 33 sessions in 40 s. A step takes 0.5 s, the pages show the new
+  standings after 1.6 s, and an order while the clock plays takes 0.4 s; the server then uses one core completely.
+* **A page left open for a lesson** does not grow: in 45 minutes at one session in four seconds, a page asked 31 to 46
+  times a minute from beginning to end, its memory stayed below 9 MB, and the server went from 224 to 235 MB.
 * **The live world** costs less: thirty open trading pages and an order every five seconds take 6 % of one core, and an
   account is answered in 14 ms.
 * **Thirty sign-ins within three seconds**, with the password hash of production (0.27 s of processor time each), are all
