@@ -396,6 +396,8 @@ A deployment binds one strategy version, a symbol list and parameter values to o
 * **Valuation.** The live bot counts equity as the backtest does: positions at the closes of the decision bar, whatever
   the quotes are when it runs, and without the dividends of the next session, which the close of a session books in
   advance (`03-simulator.md`) and which are still part of that close.
+* **History.** A live or replay bot loads the bars that its indicators need and, if there are more of them, those that
+  `max_holding_bars` and `every_n_bars` count since the position was opened or since the last rebalance.
 * **State.** What a strategy remembers from bar to bar (the bar of its last rebalance, its highest equity) belongs
   to the money it was reached with: resetting the account clears it, and a deposit or withdrawal scales the
   highest equity in proportion, so that a drawdown stop reacts to losses only.

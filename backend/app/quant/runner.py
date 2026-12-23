@@ -259,10 +259,18 @@ class StrategyRunner:
         #: Bars to load before the first decision. With them the value of a bar is the same wherever the
         #: loaded history starts, so a backtest and a bot decide alike on the same bar.
         self.history_bars: int = compiled.history_bars
+        #: Bars to load for one decision alone: with those that are counted since a position was opened or since the
+        #: last rebalance. A backtest has them, because both happen in its own window.
+        self.decision_bars: int = max(self.history_bars, *self._counted_bars())
 
     @property
     def _rebalance(self) -> Rebalance | None:
         return self.spec.rebalance if self.spec.mode == "rebalance" else None
+
+    def _counted_bars(self) -> tuple[int, int]:
+        """The most bars that the time limit of a position and the schedule of the rebalances count."""
+        schedule = self._rebalance
+        return self.spec.risk.max_holding_bars or 0, (schedule.every_n_bars or 0) if schedule is not None else 0
 
     # ---- prepare ------------------------------------------------------------------------------------
 

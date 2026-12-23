@@ -35,7 +35,7 @@ from app.api.migrations import upgrade_database
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.models.identity import User
-from app.db.models.quant import DeploymentRun
+from app.db.models.quant import Deployment, DeploymentRun
 from app.db.models.sim import Account, CashTransaction, Order, Position
 from app.db.session import Database, make_database
 from app.engine.types import InstrumentInfo, OrderRequest, Side
@@ -112,6 +112,9 @@ class Scenario:
     symbols: tuple[str, ...] = ("AAA", "BBB")
     #: ``sma_crossover`` only: buys only while this symbol rises.
     reference: str | None = None
+    #: Bars after which ``sma_crossover`` closes a position (``None``: 3), and between two rebalances of the others, the
+    #: last one on the first day of the history (``None``: every day).
+    patience: int | None = None
     start: int = 0
     days: int = 2
     series: Mapping[str, Series] = field(default_factory=dict)
@@ -296,6 +299,8 @@ class Books:
     quotes: dict[str, float]
     #: Paid already, for an ex-date after the decision bar whose close still contains it.
     early_dividends: float
+    #: Bound to the other kind of prices, the account stands still.
+    rests: bool
     entering: set[str]
     closing: set[str]
     rebalanced: date | None
@@ -329,8 +334,10 @@ def expected_orders(
         return crossover_orders(scenario, symbols, bars, closes, has_bar, day, books, equity, funds * 0.995), False
 
     exchange = [s for s in symbols if s in STOCKS and closes[s] and max(d for d in bars[s] if d <= day) >= day - WEEK]
-    if books.rebalanced is not None and books.rebalanced >= day:
-        return [], False
+    if books.rebalanced is not None:
+        since = {when for symbol in symbols for when in bars[symbol] if books.rebalanced < when <= day}
+        if len(since) < (scenario.patience or 1):
+            return [], False
     if exchange and not in_new_york(day):
         return [], False
     weights = target_weights(scenario, symbols, closes, has_bar)
@@ -391,7 +398,7 @@ def crossover_orders(
     equity: float,
     funds: float,
 ) -> list[Wanted]:
-    """Two-bar over three-bar average; at most two positions of 40 % each, for at most three bars."""
+    """Two-bar over three-bar average; at most two positions of 40 % each, for a limited number of bars."""
     sells: list[Wanted] = []
     entries: list[tuple[float, str]] = []
     taken = 0
@@ -410,7 +417,7 @@ def crossover_orders(
         if books.held.get(symbol):
             taken += 1
             age = sum(1 for when in bars[symbol] if books.since[symbol] <= when <= day)
-            if (below or age >= 3) and symbol not in books.closing:
+            if (below or age >= (scenario.patience or 3)) and symbol not in books.closing:
                 sells.append(Wanted(symbol, "sell", shares=books.held[symbol]))
         elif symbol in books.entering:
             taken += 1
@@ -442,7 +449,7 @@ def strategy(scenario: Scenario) -> dict[str, Any]:
         spec["indicators"] = {"fast_ma": "sma(close, 2)", "slow_ma": "sma(close, 3)"}
         spec["signals"]["rank_by"] = "roc(close, 2)"
         spec["sizing"] = {"method": "percent_equity", "value": 0.4, "max_positions": 2}
-        spec["risk"] |= {"max_holding_bars": 3, "stop_loss_pct": 0.4}
+        spec["risk"] |= {"max_holding_bars": scenario.patience or 3, "stop_loss_pct": 0.4}
         if scenario.reference is not None:
             spec["indicators"]["calm"] = {"symbol": scenario.reference, "expr": "close > sma(close, 2)"}
             spec["signals"]["long_entry"] = "crossover(fast_ma, slow_ma) and calm"
@@ -456,6 +463,8 @@ def strategy(scenario: Scenario) -> dict[str, Any]:
         spec["universe"] = list(scenario.symbols[:-1])
         spec["indicators"] = {"momentum": "roc(close, 2)"}
         spec["rebalance"] |= {"schedule": "daily", "fallback_symbol": scenario.symbols[-1]}
+    if scenario.patience is not None and spec["mode"] == "rebalance":
+        spec["rebalance"] |= {"schedule": "every_n_bars", "every_n_bars": scenario.patience}
     return spec
 
 
@@ -602,6 +611,11 @@ class Lab:
             self.h.alice, DeploymentCreate(name="Bot", strategy_id=saved.strategy.id, account_id=self.account_id)
         )
         self.bot_id = bot.id
+        if self.scenario.patience is not None:
+            self.rebalanced = HISTORY
+            async with self.db.write_session() as session:
+                state = {"last_rebalance_ts": int(at(HISTORY).timestamp())}
+                await session.execute(update(Deployment).where(Deployment.id == bot.id).values(state=state))
 
     async def fund(self) -> None:
         """The holdings of the beginning, bought long ago."""
@@ -800,6 +814,10 @@ class Lab:
                     self.active = False
                     await accounts.close(user, self.account_id)
                     self.open = False
+                case "generated" | "real":
+                    self.disturbed = self.world.now
+                    self.h.market.mode = "synthetic" if event.kind == "generated" else "live"
+                    self.h.sim.live.prices_changed()
                 case "disable" | "enable":
                     self.enabled, self.disturbed = event.kind == "enable", self.world.now
                     async with self.db.write_session() as session:
@@ -906,6 +924,7 @@ class Lab:
             since={position.symbol: position.opened_ts.date() for position in positions},
             quotes={symbol: quote[0] for symbol, quote in quotes.items() if quote is not None},
             early_dividends=float(sum(row.amount for row in paid)),
+            rests=account.price_kind not in (None, "real" if self.h.market.mode == "live" else "generated"),
             entering={order.symbol for order in orders if order.side == "buy"},
             closing={order.symbol for order in orders if order.reduce_only},
             rebalanced=self.rebalanced,
@@ -932,7 +951,7 @@ class Lab:
             f"{self.world.now:%a %d %H:%M} {kind} {outcome.status} on {day:%a %d}: "
             f"{outcome.signals.get('intents')} {books}"
         )
-        if not (self.active and self.enabled and self.open):
+        if not (self.active and self.enabled and self.open) or books.rests:
             self.fail(f"evaluated on {day} although the bot rests")
         if not manual:
             if self.decided and day <= self.decided[-1]:
@@ -960,7 +979,7 @@ class Lab:
         wanted, carried_out = expected_orders(self.scenario, self.symbols, bars, day, books)
         intents = outcome.signals["intents"]
         found = [Wanted(i["symbol"], i["side"], shares=i.get("qty"), money=i.get("notional")) for i in intents]
-        if not same_orders(wanted, found):
+        if not same_orders(readable(wanted, bars, day), readable(found, bars, day)):
             self.fail(f"on {day} orders {found} instead of {wanted}; {books}")
         refused = [item for item in outcome.signals["rejections"] if item["side"] == "buy" and "in" in item["reason"]]
         sold = len(outcome.order_ids) > sum(1 for item in wanted if item.side == "buy") - len(refused)
@@ -980,7 +999,9 @@ class Lab:
             and self.disturbed < end
             and not (self.decided and self.decided[-1] >= day)
         )
-        mixed = (await self.read_books(day))[1] if self.scenario.split else set()
+        books, mixed = await self.read_books(day)
+        if books.rests:
+            due, self.disturbed = False, now
         incomplete = self.split_unclear(mixed) or any(self.world.missing(symbol, day) for symbol in self.reads())
         if not due or incomplete:
             self.complete_since = None
@@ -1006,6 +1027,12 @@ class Lab:
         """Two stops of the clock lie after the end of the wait: the last attempt has been made."""
         over = max(end, self.on_since) + WAIT + ATTEMPTS
         return sum(1 for stop in stops(self.scenario) if over < stop <= now) >= 2
+
+
+def readable(orders: list[Wanted], bars: Mapping[str, Mapping[date, float]], day: date) -> list[Wanted]:
+    """Without the exits from a symbol that stopped trading long ago: a bot reads no more history than its rules need,
+    and nobody would fill them."""
+    return [order for order in orders if max(bars[order.symbol], default=date.min) >= day - 2 * WEEK]
 
 
 def same_orders(wanted: list[Wanted], found: list[Wanted]) -> bool:
@@ -1066,13 +1093,13 @@ MINUTES = (15 * 60 + 30, 21 * 60 + 10, 23 * 60, 10, 3 * 60 + 5, MIDNIGHT_NY + 30
 #: Those at which the bars carry a split of the day and the account does not, or has just taken it.
 NIGHT = (MIDNIGHT_NY + 30, 7 * 60, PRE_MARKET + 20)
 KINDS = (
-    *("restart", "crash", "off", "silence"),
+    *("restart", "crash", "off", "silence", "generated"),
     *("run", "stop", "pause", "start", "edit"),
     *("trade", "reset", "withdraw", "close", "disable"),
 )
 ORDERS = (("cycle", "bots", "users"), ("bots", "users", "cycle"), ("users", "cycle", "bots"))
 #: What ends some of them, and after how many minutes: before and after the end of a wait, the next day.
-ENDS = {"off": "on", "silence": "answers", "stop": "start", "pause": "start", "disable": "enable"}
+ENDS = {"off": "on", "silence": "answers", "generated": "real", "stop": "start", "pause": "start", "disable": "enable"}
 SPELLS = (30, 200, 400, 600, 900, 1500)
 #: Minutes by which a bar comes late: within the wait, after it, a day, never.
 DELAYS = (0, 0, 0, 9, 65, 200, 350, 420, 800, 1500, NEVER)
@@ -1138,6 +1165,7 @@ def scenarios(draw: st.DrawFn) -> Scenario:
         rule=rule,
         symbols=symbols,
         reference=reference if reference not in symbols else None,
+        patience=draw(st.sampled_from((None, None, 18))),
         start=draw(st.integers(0, len(FIRST_DAYS) - 1)),
         days=days,
         series=markets,
@@ -1229,6 +1257,7 @@ def backtested(scenario: Scenario) -> None:
             since={symbol: epoch_to_date(position.opened_ts) for symbol, position in portfolio.positions.items()},
             quotes={},
             early_dividends=0.0,
+            rests=False,
             entering=entries,
             closing={o.symbol for o in portfolio.working if o.reduce_only and not o.is_bracket_leg},
             rebalanced=None if rebalanced is None else epoch_to_date(rebalanced),
@@ -1339,6 +1368,19 @@ SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
 @example(
     scenario=Scenario(days=1, series={"AAA": Series(delays=(200, 0))}, events=(Event(0, 21 * 60 + 10, "run"),)),
 )
+# A limit of more bars than the averages need.
+@example(
+    scenario=Scenario(
+        rule="sma_crossover",
+        days=1,
+        symbols=("AAA",),
+        patience=18,
+        series={"AAA": Series(moves=(0,))},
+        held={"AAA": 30},
+    )
+)
+# The same for a rebalance every so many bars.
+@example(scenario=Scenario(days=1, patience=18))
 # Killed after the first of two orders: the second is what it would have been.
 @example(scenario=Scenario(days=1, events=(Event(0, 15 * 60 + 30, "crash", 1),)))
 # A bar that a run by hand has decided on while the scheduled run waited for its next look.

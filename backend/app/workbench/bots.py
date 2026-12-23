@@ -726,7 +726,7 @@ class BotService:
         """Bars up to the decision bar for every symbol the strategy reads, keyed like the spec, the instruments it
         trades, and which of the symbols trade every day."""
         refs = await market.resolve_many(list(runner.data_symbols))
-        start = history_start(bar_ts.date(), runner.history_bars)
+        start = history_start(bar_ts.date(), runner.decision_bars)
         bars: dict[str, BarData] = {}
         instruments: dict[str, InstrumentInfo] = {}
         for symbol in runner.data_symbols:
