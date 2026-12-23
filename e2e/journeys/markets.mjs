@@ -12,6 +12,8 @@ const COLUMN = { heading: 'Volume ratio', expr: `volume / sma(volume, ${AVERAGE}
 
 const mean = (values) => values.reduce((total, value) => total + value, 0) / values.length
 const dayOf = (bar) => new Date(bar.t * 1000).toISOString().slice(0, 10)
+/** The day that the page writes as `Mar 1, 2024`, the way the API writes it. */
+const dayFrom = (text) => new Date(`${text} UTC`).toISOString().slice(0, 10)
 
 /** The screen's filter, rank and column for the last bar of `bars`, or null when the history is too short. */
 function expected(bars) {
@@ -51,7 +53,7 @@ export async function run(h) {
     }
     const at = { symbol: column('Symbol'), close: column('Close'), rank: column('Rank'), ratio: column(COLUMN.heading), bar: column('Bar of') }
     const rows = await table.locator('tbody tr').evaluateAll((items) => items.map((row) => [...row.cells].map((cell) => cell.textContent.trim())))
-    return rows.map((cells) => ({ symbol: cells[at.symbol], close: shown(cells[at.close]), rank: shown(cells[at.rank]), ratio: shown(cells[at.ratio]), bar: cells[at.bar] }))
+    return rows.map((cells) => ({ symbol: cells[at.symbol], close: shown(cells[at.close]), rank: shown(cells[at.rank]), ratio: shown(cells[at.ratio]), bar: dayFrom(cells[at.bar]) }))
   }
 
   /** Every symbol of the universe is worked out again from the bars that the world shows. */
