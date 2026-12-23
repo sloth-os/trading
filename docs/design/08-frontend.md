@@ -102,11 +102,16 @@ event stream and stays usable; results are addressable by URL.
 
   The page that lists the accounts with their values refetches that list with each of these events while it is open. A
   world that is new, or an answer on its way from before the event, is asked for instead of written.
+  A screen reader is told the price and the estimate of an order ticket once per symbol and ticket, and a refusal when it
+  begins; figures that follow the prices are not in live regions there. The message of an estimate that failed stays
+  until another answer has come. An order can be sent while its estimate is renewed: the simulator checks it again.
   `features/trade/freshness.test.ts` holds this table and compares it with what was refreshed when every event refetched
   whole resources.
 * The events of one moment (25 ms) share one refetch. The next refetch of the same query follows after half a second at
   the earliest, and after three times what this one took, so a slow server is asked less often. The last event of a series
   always leads to a refetch, also when the first answer of a page that has just been opened is still on its way.
+* The lines of a competition keep their colour while their member is among the leaders. The standings carry no identifiers
+  of others, so members of the same name are told apart by their order only.
 * The list of worlds and the list of accounts are one request each for the header and all pages (`lib/lists.ts`).
 * A notification names its subject (`ref_type`, `ref_id`). Its title is a link to the page of that account, competition,
   bot, agent, proposal, analysis, backtest or optimization; following it marks the notice as read. A notice without a

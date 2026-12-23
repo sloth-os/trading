@@ -340,6 +340,18 @@ describe('the equity lines', () => {
     expect([colour('2. Mia'), colour('1. Alice (you)')]).toEqual(before)
   })
 
+  it('are shown when a member is called like the second of two others', () => {
+    const [mia, , zoe] = STANDINGS.entries as [CompetitionStanding, CompetitionStanding, CompetitionStanding]
+    const [line] = STANDINGS.lines as [CompetitionStandings['lines'][number]]
+    const names = ['Mia', 'Mia', 'Mia 2']
+    const data = { ...STANDINGS, entries: [...names.map((name, index) => ({ ...mia, name, rank: index + 1 })), zoe], lines: names.map((_, entry) => ({ ...line, entry })) }
+    const query = { data, isPending: false, error: null } as unknown as ReturnType<typeof useCompetitionStandings>
+    renderRoutes([{ path: '/', element: <CompetitionStandingsView competition={makeCompetition()} query={query} /> }])
+    const legend = within(screen.getByRole('list', { name: 'Legend' }))
+    const colours = ['1. Mia', '2. Mia', '3. Mia 2'].map((name) => legend.getByText(name).parentElement?.querySelector<HTMLElement>('[aria-hidden]')?.style.background)
+    expect(new Set(colours.filter(Boolean)).size).toBe(3)
+  })
+
   it('tell two members of the same name apart', () => {
     const [mia, , zoe] = STANDINGS.entries as [CompetitionStanding, CompetitionStanding, CompetitionStanding]
     const twins = { ...STANDINGS, entries: [mia, { ...mia, rank: 2 }, zoe] }

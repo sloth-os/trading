@@ -119,6 +119,83 @@ describe('OrderTicket', () => {
     expect(within(ticket).getByLabelText(/^Quantity/)).toHaveValue('')
   })
 
+  const at = (second: number, price: number) => ({ symbol: 'AAPL', price, change_pct: 0.017, ts: `2026-03-02T15:01:${String(second).padStart(2, '0')}Z`, world_id: 1 })
+
+  it('keeps the message of a failed estimate while prices go on, and shows the estimate when there is one', async () => {
+    let available = false
+    const { calls, user, ticket } = setup((call) => (call.path === '/accounts/12/orders/preview' ? available ? { body: makePreview() } : apiError(503, 'price_unavailable', 'No price at present.')
+        : undefined))
+    const previews = () => calls.filter((call) => call.path === '/accounts/12/orders/preview').length
+    await within(ticket).findByText('$189.12')
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    const message = await within(ticket).findByText('No price at present.', {}, { timeout: 3000 })
+    const before = previews()
+    const seen: boolean[] = []
+    const observer = new MutationObserver(() => seen.push(message.isConnected))
+    observer.observe(ticket, { subtree: true, childList: true, characterData: true })
+    for (let tick = 1; tick <= 3; tick += 1) {
+      act(() => eventStream.dispatch('quote', at(tick, 190 + tick)))
+      await within(ticket).findByText(`$${190 + tick}.00`)
+      await act(() => new Promise((resolve) => setTimeout(resolve, 30)))
+    }
+    observer.disconnect()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen).not.toContain(false)
+    expect(previews()).toBeGreaterThan(before)
+    available = true
+    act(() => eventStream.dispatch('quote', at(9, 199)))
+    await within(ticket).findByRole('region', { name: 'Order preview' })
+    expect(within(ticket).queryByText('No price at present.')).not.toBeInTheDocument()
+  })
+
+  it('asks for no estimate in a tab nobody looks at', async () => {
+    const { calls, user, ticket } = setup((call) => (call.path === '/accounts/12/orders/preview' ? { body: makePreview() } : undefined))
+    const previews = () => calls.filter((call) => call.path === '/accounts/12/orders/preview').length
+    await within(ticket).findByText('$189.12')
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    await within(ticket).findByRole('region', { name: 'Order preview' }, { timeout: 3000 })
+    const before = previews()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    act(() => eventStream.dispatch('quote', at(1, 191)))
+    await within(ticket).findByText('$191.00')
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(previews()).toBe(before)
+    hidden.mockReturnValue(false)
+    act(() => void window.dispatchEvent(new Event('visibilitychange')))
+    await waitFor(() => expect(previews()).toBe(before + 1))
+    hidden.mockRestore()
+  })
+
+  it('tells a screen reader the price and the estimate once, not with every new price', async () => {
+    let price = 189
+    let refusal = {}
+    const { user, ticket } = setup((call) => (call.path === '/accounts/12/orders/preview' ? { body: makePreview({ est_price: String(price), est_notional: String(price * 10), ...refusal }) } : undefined))
+    const spoken = () => Array.from(ticket.querySelectorAll('[aria-live="polite"], :is([role="status"], [role="alert"]):not([aria-live="off"])')).map((region) => region.textContent)
+    await within(ticket).findByText('$189.12')
+    expect(spoken().join()).toContain('$189.12')
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    const preview = await within(ticket).findByRole('region', { name: 'Order preview' }, { timeout: 3000 })
+    expect(spoken().join()).toContain('$1,890.00')
+    const before = spoken()
+    price = 195
+    act(() => eventStream.dispatch('quote', at(1, price)))
+    await waitFor(() => expect(preview).toHaveTextContent('$1,950.00'))
+    expect(within(ticket).getByText('$195.00', { selector: 'p *' })).toBeInTheDocument()
+    expect(spoken()).toEqual(before)
+    // Another quantity is another estimate.
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '0')
+    await waitFor(() => expect(spoken().join()).toContain('$1,950.00'), { timeout: 3000 })
+    // A refusal is said, its figures are not said again.
+    refusal = { accepted: false, reject_reason: 'insufficient_buying_power', reject_details: { required: '1960.00', available: '100.00' } }
+    act(() => eventStream.dispatch('quote', at(2, 196)))
+    await waitFor(() => expect(spoken().join()).toContain('Order rejected: insufficient buying power'))
+    const refused = spoken()
+    refusal = { ...refusal, reject_details: { required: '1970.00', available: '100.00' } }
+    act(() => eventStream.dispatch('quote', at(3, 197)))
+    await waitFor(() => expect(within(ticket).getByRole('region', { name: 'Order preview' })).toHaveTextContent('$1,970.00'))
+    expect(spoken()).toEqual(refused)
+  })
+
   it('renews the estimate when the price moves, and the order can be placed meanwhile', async () => {
     let answer: ((value: MockReply) => void) | undefined
     const { calls, user, ticket } = setup((call) => {

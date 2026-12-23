@@ -85,7 +85,7 @@ export function RemarkNote({ remark, currency }: { remark: OrderRemark; currency
     }
   }
   return (
-    <Callout tone="info">
+    <Callout tone="info" silent>
       <p>{remarkText(remark, currency)}</p>
       <Button size="sm" variant="ghost" className="mt-1 -ml-2" loading={saving} onClick={() => void switchOff()}>
         Do not show such remarks

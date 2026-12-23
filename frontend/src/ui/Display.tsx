@@ -242,11 +242,14 @@ export function ErrorState({ error, title = 'Something went wrong', onRetry, ret
   )
 }
 
-/** An inline message box for forms and page sections. */
-export function Callout({ tone = 'info', title, children, className }: { tone?: Exclude<Tone, 'neutral' | 'accent'>; title?: ReactNode; children?: ReactNode; className?: string }) {
+/**
+ * An inline message box for forms and page sections. A screen reader speaks it whenever its text changes; with
+ * `silent` it does not, for texts with figures that follow the prices.
+ */
+export function Callout({ tone = 'info', title, silent = false, children, className }: { tone?: Exclude<Tone, 'neutral' | 'accent'>; title?: ReactNode; silent?: boolean; children?: ReactNode; className?: string }) {
   const ToneIcon = TONE_ICONS[tone] ?? InfoIcon
   return (
-    <div role={tone === 'danger' ? 'alert' : 'status'} className={cn('flex gap-2 rounded-md border px-3 py-2 text-sm', BADGE_TONES[tone], className)}>
+    <div role={tone === 'danger' ? 'alert' : 'status'} aria-live={silent ? 'off' : undefined} className={cn('flex gap-2 rounded-md border px-3 py-2 text-sm', BADGE_TONES[tone], className)}>
       <ToneIcon size={16} className="mt-0.5" />
       <div className="min-w-0 text-fg">
         {title ? <p className="font-medium">{title}</p> : null}

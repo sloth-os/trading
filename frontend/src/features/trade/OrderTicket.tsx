@@ -61,12 +61,12 @@ const EXECUTES: Record<OrderPreview['executes'], string> = {
 const TYPE_OPTIONS = (Object.keys(ORDER_TYPE_LABELS) as OrderType[]).map((value) => ({ value, label: ORDER_TYPE_LABELS[value] }))
 
 /** The reason an order was refused, from the preview or from the error envelope. */
-function Rejection({ code, message, details, currency }: { code: string; message?: string; details: Record<string, unknown>; currency: string }) {
+function Rejection({ code, message, details, currency, silent }: { code: string; message?: string; details: Record<string, unknown>; currency: string; silent?: boolean }) {
   const required = typeof details.required === 'string' ? details.required : null
   const available = typeof details.available === 'string' ? details.available : null
   const largest = typeof details.max_qty === 'string' ? tryDecimal(details.max_qty) : null
   return (
-    <Callout tone="danger" title={`Order rejected: ${humanizeCode(code).toLowerCase()}`}>
+    <Callout tone="danger" silent={silent} title={`Order rejected: ${humanizeCode(code).toLowerCase()}`}>
       <p>{message ?? REJECT_HINTS[code] ?? 'The simulator refused this order.'}</p>
       {required && available ? (
         <p className="tnum mt-1">
@@ -115,9 +115,30 @@ function PreviewPanel({ preview, currency }: { preview: OrderPreview; currency: 
           {warning}
         </Callout>
       ))}
-      {!preview.accepted ? <Rejection code={preview.reject_reason || 'rejected'} details={preview.reject_details} currency={currency} /> : null}
+      {!preview.accepted ? <Rejection code={preview.reject_reason || 'rejected'} details={preview.reject_details} currency={currency} silent /> : null}
     </section>
   )
+}
+
+/**
+ * A text for screen readers that is spoken when it first appears for `subject`. The figures on the screen follow the
+ * prices; nobody could listen to each of them.
+ */
+function SpokenOnce({ subject, text }: { subject: string; text: string | null }) {
+  const [spoken, setSpoken] = useState<{ subject: string; text: string } | null>(null)
+  if (text !== null && spoken?.subject !== subject) setSpoken({ subject, text })
+  return (
+    <p className="sr-only" aria-live="polite">
+      {text !== null && spoken?.subject === subject ? spoken.text : ''}
+    </p>
+  )
+}
+
+function estimateText(preview: OrderPreview, hasRemark: boolean, currency: string): string {
+  const estimate = preview.accepted
+    ? `Estimate: price ${formatPrice(preview.est_price, { currency })}, value ${formatMoney(preview.est_notional, { currency })}, commission ${formatMoney(preview.est_commission, { currency })}.`
+    : `Order rejected: ${humanizeCode(preview.reject_reason || 'rejected').toLowerCase()}. ${REJECT_HINTS[preview.reject_reason] ?? ''}`
+  return hasRemark ? `${estimate} There is a remark on this order.` : estimate
 }
 
 /** What the rules of the competition say about every order, before there is one to preview. */
@@ -192,12 +213,18 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
   const queryClient = useQueryClient()
   const pricedAt = worldId === LIVE_WORLD_ID ? quote?.ts : undefined
   useEffect(() => {
-    if (accountId !== null && pricedAt) void queryClient.invalidateQueries({ queryKey: tradeKeys.preview(accountId) })
+    // In a tab in the background it is asked for when somebody looks again.
+    if (accountId !== null && pricedAt) void queryClient.invalidateQueries({ queryKey: tradeKeys.preview(accountId), refetchType: document.hidden ? 'none' : 'active' })
   }, [queryClient, accountId, pricedAt])
   const previewCurrent = requestKey !== '' && requestKey === debouncedKey
   const previewData = previewCurrent ? preview.data : undefined
-  const previewError = previewCurrent && preview.error ? preview.error : null
-  const previewing = requestKey !== '' && (!previewCurrent || preview.isPending)
+  // The query forgets why it failed as soon as it asks again; the ticket goes on saying it until there is an answer.
+  const ticketKey = `${accountId} ${debouncedKey}`
+  const [failed, setFailed] = useState<{ ticketKey: string; error: Error } | null>(null)
+  if (preview.error && failed?.error !== preview.error) setFailed({ ticketKey, error: preview.error })
+  const failure = preview.error ?? (preview.isPending && failed?.ticketKey === ticketKey ? failed.error : null)
+  const previewError = previewCurrent ? failure : null
+  const previewing = requestKey !== '' && (!previewCurrent || (preview.isPending && failure === null))
   const remark = useRemark(accountId, previewData?.remarks)
   const canSubmit = accountId !== null && valid && previewData?.accepted === true && !previewing
 
@@ -256,7 +283,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
             />
           </Field>
           {tradedSymbol ? (
-            <p className="-mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted" aria-live="polite">
+            <p className="-mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
               {quote ? (
                 <>
                   <span>
@@ -274,6 +301,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
               ) : null}
             </p>
           ) : null}
+          <SpokenOnce subject={`${worldId} ${tradedSymbol}`} text={quote ? `${tradedSymbol}: last price ${formatPrice(quote.price, { currency })}` : null} />
 
           {competitionId !== null ? <CompetitionRules competitionId={competitionId} currency={currency} /> : null}
 
@@ -403,14 +431,18 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
             <Input value={state.note} onChange={(event) => update({ note: event.target.value })} maxLength={200} placeholder="Why this trade" />
           </Field>
 
+          {previewData ? <PreviewPanel preview={previewData} currency={currency} /> : null}
+          {remark.shown ? <RemarkNote remark={remark.shown} currency={currency} /> : null}
+          <SpokenOnce
+            subject={`${ticketKey} ${previewData?.accepted ? '' : previewData?.reject_reason} ${remark.shown?.kind ?? ''}`}
+            text={previewData ? estimateText(previewData, remark.shown !== null, currency) : null}
+          />
           <div aria-live="polite" className="flex flex-col gap-2">
             {previewing && valid ? (
               <p className="flex items-center gap-2 text-xs text-muted">
                 <Spinner size={14} /> Checking the order with the simulator…
               </p>
             ) : null}
-            {previewData ? <PreviewPanel preview={previewData} currency={currency} /> : null}
-            {remark.shown ? <RemarkNote remark={remark.shown} currency={currency} /> : null}
             {previewError ? (
               isApiError(previewError) ? (
                 <Rejection code={previewError.code} message={previewError.message} details={previewError.details} currency={currency} />

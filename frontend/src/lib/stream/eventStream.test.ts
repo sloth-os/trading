@@ -1,4 +1,4 @@
-import { QueryClient, QueryObserver, type QueryKey } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryObserver, type QueryKey } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { EventStreamClient, GATHER_MS, INVALIDATION_INTERVAL_MS, PATIENCE_MS, RELIEF } from './eventStream'
@@ -203,6 +203,30 @@ describe('event stream', () => {
     order() // while the answer is on its way
     await vi.advanceTimersByTimeAsync(5_000)
     expect(list.asked).toHaveLength(2)
+  })
+
+  it('rests while a page that never loaded waits for the network, and asks once when it is back', async () => {
+    const { stream, queryClient, last } = setup()
+    stream.invalidateOn('order', () => [['accounts']])
+    stream.start(queryClient)
+    last().open()
+    queryClient.mount() // follows the state of the network
+    onlineManager.setOnline(false)
+    const queryFn = vi.fn(() => Promise.resolve('now'))
+    const observer = new QueryObserver(queryClient, { queryKey: ['accounts'], queryFn })
+    const close = observer.subscribe(() => {})
+    const asked = vi.spyOn(queryClient, 'invalidateQueries')
+    last().emit('order', '{"account_id":12}')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(asked).toHaveBeenCalledTimes(1)
+    expect(queryFn).not.toHaveBeenCalled()
+    onlineManager.setOnline(true)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(observer.getCurrentResult().data).toBe('now')
+    expect(queryFn).toHaveBeenCalledTimes(1)
+    close()
+    queryClient.unmount()
+    stream.stop()
   })
 
   it('shows the state after the last event, or knows that it does not, whatever happened before', async () => {

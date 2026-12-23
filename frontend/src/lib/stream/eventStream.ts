@@ -259,8 +259,9 @@ export class EventStreamClient {
       query.invalidate() // whoever shows it next asks for it
       return
     }
-    // The query client waits for a first answer instead of asking again, so it is asked for once more after it.
-    const entry: Recent = { again: underWay && query.state.data === undefined, timer: undefined }
+    // The query client waits for a first answer instead of asking again, so it is asked for once more after it. A request
+    // that waits for the network has yet to be sent.
+    const entry: Recent = { again: query.state.fetchStatus === 'fetching' && query.state.data === undefined, timer: undefined }
     this.recent.set(query.queryHash, entry)
     const began = performance.now()
     let answered = false

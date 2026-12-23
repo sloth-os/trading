@@ -13,10 +13,11 @@ function lineKeys(standings: CompetitionStandings | undefined): string[] {
   const seen = new Map<string, number>()
   return (standings?.lines ?? []).map((line) => {
     const entry = standings?.entries[line.entry]
-    const key = entry?.is_me ? 'me' : `member ${entry?.name ?? ''}`
-    const count = (seen.get(key) ?? 0) + 1
-    seen.set(key, count)
-    return count === 1 ? key : `${key} ${count}`
+    if (entry?.is_me) return 'me'
+    const name = entry?.name ?? ''
+    const count = (seen.get(name) ?? 0) + 1
+    seen.set(name, count)
+    return `member ${name} ${count}` // always with the number: a member may be called "Mia 2" beside two called "Mia"
   })
 }
 
