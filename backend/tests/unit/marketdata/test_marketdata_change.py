@@ -159,3 +159,44 @@ async def test_the_change_is_told_although_the_stored_data_could_not_be_read(
     del source.errors["quotes"]
     assert await service._decide_again(True)
     assert told == ["live"]
+
+
+async def test_actions_are_asked_for_once_a_day_while_the_real_bars_are_missing(
+    build: Build, clock: FakeClock, source: FakeProvider
+) -> None:
+    """The stored series stays the generated one until a source of histories answers."""
+    service = await generated(build, clock, source)
+    await service.bars("KO")
+    del source.errors["quotes"]
+    source.errors["daily_bars"] = UnavailableError("no histories at the moment")
+    assert await service._decide_again(True)
+    await service.actions("KO")
+    asked = source.count("splits"), source.count("dividends")
+    for _ in range(3):
+        await service.actions("KO")
+    assert (source.count("splits"), source.count("dividends")) == asked
+    clock.advance(25 * 3600)
+    await service.actions("KO")
+    assert source.count("dividends") > asked[1]
+
+
+async def test_a_change_whose_record_could_not_be_stored_is_told(
+    build: Build, clock: FakeClock, source: FakeProvider
+) -> None:
+    """The mode is in effect as soon as the rule has applied it, also when its transaction fails at the end."""
+    service = await generated(build, clock, source)
+    told: list[str] = []
+    decide_alone = service._mode_rule
+
+    async def listener() -> None:
+        told.append(service.mode)
+
+    async def busy(answered: bool | None, apply: Any) -> None:
+        await decide_alone(answered, apply)
+        raise OSError("database is locked")
+
+    service.add_mode_listener(listener)
+    service.set_mode_rule(busy)
+    del source.errors["quotes"]
+    assert await service._decide_again(True)
+    assert service.mode == "live" and told == ["live"]

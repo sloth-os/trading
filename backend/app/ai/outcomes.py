@@ -198,7 +198,7 @@ class OutcomeService:
             except NotFound:
                 return 0
             instruments = await self._market_data.instruments_by_id({item.instrument_id for item in pending})
-            written = 0
+            written, looked_at_all = 0, True
             for item in pending:
                 instrument = instruments.get(item.instrument_id)
                 if instrument is None:
@@ -207,7 +207,9 @@ class OutcomeService:
                     written += await self._measure(market, instrument, item, again=again)
                 except Exception:
                     log.exception("the outcome of analysis %s could not be measured", item.analysis_id)
-            self._looked_at[world_id] = mode
+                    looked_at_all = False
+            if looked_at_all:
+                self._looked_at[world_id] = mode
             return written
 
     async def _pending(self, world_id: int, *, again: bool) -> list[_Pending]:

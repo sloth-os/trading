@@ -275,3 +275,18 @@ async def test_parallel_tool_loops_share_what_is_left_of_the_allowance(stack: AI
     assert stops == [LoopStop.BUDGET, LoopStop.BUDGET]
     # Each of the two may have had one request under way when the allowance was used up.
     assert 3000 <= (await stack.meter.quota(alice)).used <= 3000 + 300
+
+
+async def test_a_turn_that_ends_while_the_allowance_is_read_is_not_overlooked(
+    db: Database, settings: Settings, alice: int
+) -> None:
+    """Its rows come too late for the sum over the ledger, and it counts as running no more."""
+
+    def ends_now() -> Settings:  # asked for after the ledger was read
+        meter.note_recorded(alice, 900)
+        return settings
+
+    meter = UsageMeter(db, ends_now)
+    meter.note_received(alice, 900)
+    assert (await meter.quota(alice)).used == 900
+    assert (await UsageMeter(db, lambda: settings).quota(alice)).used == 0

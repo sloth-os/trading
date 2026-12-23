@@ -575,6 +575,9 @@ class MarketDataService:
         self._unknown: _Expiring[str, bool] = _Expiring(self._now)
         self._skip: _Expiring[tuple[Hashable, ...], bool] = _Expiring(self._now)
         self._attempts: _Expiring[tuple[Hashable, ...], bool] = _Expiring(self._now)
+        #: By instrument: the mode in which its actions were last asked for, and when. The stored series cannot tell
+        #: while it is still of the other kind or empty.
+        self._actions_asked: _Expiring[int, tuple[str, datetime]] = _Expiring(self._now)
         self._bar_retry: _Expiring[tuple[int, str], bool] = _Expiring(self._now)
         self._search_cache: _Expiring[tuple[str, int], list[SearchHit]] = _Expiring(self._now, 2_000)
         self._intraday_cache: _Expiring[tuple[int, date | None], BarData] = _Expiring(self._now, 500)
@@ -806,7 +809,12 @@ class MarketDataService:
 
     async def _decide_again(self, answered: bool | None) -> bool:
         before = self._mode
-        await self._mode_rule(answered, self._apply)
+        try:
+            await self._mode_rule(answered, self._apply)
+        except Exception:
+            if self._mode == before:
+                raise
+            logger.exception("the change of the market data mode is in effect but could not be recorded")
         if self._mode == before:
             return False
         logger.info("market data mode changed from %s to %s (%s)", before, self.mode, self._mode_reason)
@@ -2565,8 +2573,11 @@ class MarketDataService:
         if instrument.asset_class == "index":
             return True
         series = await self._series_of(instrument)
-        fits = series is not None and self._kind_fits(instrument.symbol, series.source)
-        checked = series.actions_checked_at if series is not None and fits else None
+        checked = None
+        if series is not None and self._kind_fits(instrument.symbol, series.source):
+            checked = series.actions_checked_at
+        elif (asked := self._actions_asked.get(instrument.id)) and asked[0] == self._mode_for(instrument.symbol):
+            checked = asked[1]
         if checked is not None and self._now() - checked < _ACTIONS_TTL:
             history_checked = self._history_mark(instrument, _SPLIT_HISTORY)[1]
             if splits_since is None or (history_checked is not None and history_checked >= splits_since):
@@ -2577,7 +2588,7 @@ class MarketDataService:
 
     async def _fetch_actions(self, instrument: InstrumentRef) -> bool:
         """Asks for splits and dividends and stores what is new, dividends as paid."""
-        now = self._now()
+        now, mode = self._now(), self._mode_for(instrument.symbol)
         today = self._local_today(instrument)
         backfill_start, end = self._backfill_start(today), today + _ACTIONS_LOOKAHEAD
         marks: dict[str, dict[str, str]] = {}
@@ -2644,6 +2655,7 @@ class MarketDataService:
         if missing_splits or (not dividend_answered and dividend_errors):
             self._attempts.put(("actions", instrument.id), True, _RETRY_TTL)
             return False
+        self._actions_asked.put(instrument.id, (mode, now), _ACTIONS_TTL.total_seconds())
         self._series[instrument.id] = await self._store.set_series(instrument.id, actions_checked_at=now)
         return True
 

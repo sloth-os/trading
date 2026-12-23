@@ -265,6 +265,8 @@ class UsageMeter:
         that are still running."""
         now = self._clock()
         start = _day_start(now)
+        # Read before the ledger: a call that is recorded meanwhile is then counted twice rather than not at all.
+        recorded = self._recorded.get(user_id, 0)
         async with self._db.read_session() as session:
             personal = await session.scalar(select(User.llm_daily_token_limit).where(User.id == user_id))
             used = await session.scalar(
@@ -273,7 +275,7 @@ class UsageMeter:
                 )
             )
         limit = _allowance(personal, self._settings().llm_default_daily_token_limit)
-        running = self.received(user_id) - self._recorded.get(user_id, 0)
+        running = self.received(user_id) - recorded
         return QuotaStatus(limit=limit, used=int(used or 0) + running, resets_at=start + timedelta(days=1))
 
     async def check_quota(self, user_id: int) -> QuotaStatus:

@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from app.ai.outcomes import OutcomeService, same_market, span_after
 from app.ai.scorecard import MIN_OBSERVATIONS, Observation, ScorecardService, is_right, summarize
 from app.core.config import Settings
-from app.core.errors import ValidationFailed
+from app.core.errors import ServiceUnavailable, ValidationFailed
 from app.db.models import Analysis, AnalysisOutcome
 from app.db.session import Database
 from app.marketdata.calendar import get_calendar
@@ -386,3 +386,29 @@ async def test_a_short_time_at_other_prices_costs_no_measurement(h: Harness, out
     assert await outcomes.measure_due() == 1
     outcome = (await stored(h, ident))[5]
     assert (outcome.status, outcome.symbol_return) == ("done", pytest.approx(0.05))
+
+
+async def test_a_failed_second_look_at_other_prices_is_repeated(
+    h: Harness, outcomes: OutcomeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    after(h, "SPY", [100.0] * 5)
+    ident = await analysis(h)
+    h.clock.set(AFTER_FIFTH)
+    h.market.mode = "synthetic"
+    h.market.set_bars("AAA", date(2024, 11, 1), [40.0 + index % 7 for index in range(20)])
+    after(h, "AAA", [44.0] * 5)
+    assert await outcomes.measure_due() == 1
+
+    h.market.mode = "live"
+    h.market.set_bars("AAA", date(2024, 11, 1), [100.0] * 20)
+    after(h, "AAA", [101.0, 102.0, 103.0, 104.0, 105.0])
+    with monkeypatch.context() as patch:
+
+        async def busy(*_args: Any, **_kwargs: Any) -> BarData:
+            raise ServiceUnavailable("Too many new symbols are being looked up.", code="lookup_busy")
+
+        patch.setattr(h.market, "bars", busy)
+        assert await outcomes.measure_due() == 0
+    assert (await stored(h, ident))[5].status == "other_prices"
+    assert await outcomes.measure_due() == 1
+    assert (await stored(h, ident))[5].status == "done"
