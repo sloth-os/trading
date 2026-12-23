@@ -240,7 +240,6 @@ export class EventStreamClient {
       for (const query of now) this.renew(query)
       for (const query of queriesOf(gathered.filter(isLater))) {
         if (now.has(query)) continue
-        // An answer on its way may be from before the event and would count as fresh.
         if (query.state.fetchStatus === 'fetching') this.renew(query)
         else query.invalidate()
       }
@@ -249,12 +248,16 @@ export class EventStreamClient {
 
   private renew(query: Query): void {
     const earlier = this.recent.get(query.queryHash)
+    // An answer on its way may be from before the event and would count as fresh.
+    const underWay = query.state.fetchStatus !== 'idle'
     if (earlier || !query.isActive()) {
       if (earlier) earlier.again = true
+      else if (underWay) void query.promise?.then(() => this.renew(query), () => undefined)
       query.invalidate() // whoever shows it next asks for it
       return
     }
-    const entry: Recent = { again: false, timer: undefined }
+    // The query client waits for a first answer instead of asking again, so it is asked for once more after it.
+    const entry: Recent = { again: underWay && query.state.data === undefined, timer: undefined }
     this.recent.set(query.queryHash, entry)
     const began = performance.now()
     let answered = false

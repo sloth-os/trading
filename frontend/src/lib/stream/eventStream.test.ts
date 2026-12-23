@@ -205,6 +205,54 @@ describe('event stream', () => {
     expect(list.asked).toHaveLength(2)
   })
 
+  it('shows the state after the last event, or knows that it does not, whatever happened before', async () => {
+    // Pages open and close, answers take their time and fail, and the server reads its state at any moment in between.
+    for (let seed = 1; seed <= 150; seed += 1) {
+      let random = seed
+      const chance = () => (random = (random * 48_271) % 2_147_483_647) / 2_147_483_647
+      const { stream, queryClient, last } = setup()
+      const version: Record<string, number> = { now: 1, later: 1 }
+      const changed: Record<string, number> = {}
+      let reliable = false
+      stream.invalidateOn('order', () => [['now']])
+      stream.invalidateOn('fill', () => [{ queryKey: ['later'], later: true }])
+      stream.start(queryClient)
+      last().open()
+      const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time))
+      const queryFn = async ({ queryKey }: { queryKey: QueryKey }) => {
+        await pause(chance() * 800)
+        const seen = version[String(queryKey[0])]
+        await pause(chance() * 800)
+        if (!reliable && chance() < 0.2) throw new Error('down')
+        return seen
+      }
+      const open: (() => void)[] = []
+      const show = (key: string) => open.push(new QueryObserver(queryClient, { queryKey: [key, Math.floor(chance() * 20)], queryFn, staleTime: 15_000, retry: 1 }).subscribe(() => {}))
+      for (let turn = 0; turn < 25; turn += 1) {
+        const [what, key] = [chance(), chance() < 0.7 ? 'now' : 'later']
+        if (what < 0.25) show(key)
+        else if (what < 0.45) open.pop()?.()
+        else {
+          version[key] = (version[key] as number) + 1
+          changed[key] = Date.now()
+          last().emit(key === 'now' ? 'order' : 'fill', '{"account_id":12}')
+        }
+        reliable = turn > 20
+        await vi.advanceTimersByTimeAsync(chance() * 1_500)
+      }
+      await vi.advanceTimersByTimeAsync(60_000)
+      for (const query of queryClient.getQueryCache().getAll()) {
+        const key = String(query.queryKey[0])
+        const { data, isInvalidated, status, errorUpdatedAt } = query.state
+        // Whoever opens it asks; or it says that it could not be refreshed, and nothing has happened since.
+        const known = query.isActive() ? (isInvalidated && key === 'later') || (status === 'error' && errorUpdatedAt > (changed[key] ?? 0)) : isInvalidated || data === undefined
+        if (!known) expect({ seed, key, shown: data }).toEqual({ seed, key, shown: version[key] })
+      }
+      stream.stop()
+      queryClient.clear()
+    }
+  })
+
   it('reconnects with backoff and refetches active queries when the stream is back', () => {
     const { stream, queryClient, last } = setup()
     const refresh = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()

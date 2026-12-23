@@ -104,7 +104,7 @@ event stream and stays usable; results are addressable by URL.
   whole resources.
 * The events of one moment (25 ms) share one refetch. The next refetch of the same query follows after half a second at
   the earliest, and after three times what this one took, so a slow server is asked less often. The last event of a series
-  always leads to a refetch.
+  always leads to a refetch, also when the first answer of a page that has just been opened is still on its way.
 * The list of worlds and the list of accounts are one request each for the header and all pages (`lib/lists.ts`).
 * A notification names its subject (`ref_type`, `ref_id`). Its title is a link to the page of that account, competition,
   bot, agent, proposal, analysis, backtest or optimization; following it marks the notice as read. A notice without a
