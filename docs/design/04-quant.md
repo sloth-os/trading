@@ -399,7 +399,9 @@ A deployment binds one strategy version, a symbol list and parameter values to o
   read (bought by hand, or left from other symbols of the bot). No run waits for them: while the bar of such a holding is
   late, or carries a split that the account does not carry yet, its latest price counts instead.
 * **History.** A live or replay bot loads the bars that its indicators need and, if there are more of them, those that
-  `max_holding_bars` and `every_n_bars` count since the position was opened or since the last rebalance.
+  `max_holding_bars` and `every_n_bars` count since the position was opened or since the last rebalance. Of a symbol
+  that trades rarely or has stopped they lie further back: a rule that refers to it goes on with its last value, as in a
+  backtest.
 * **State.** What a strategy remembers from bar to bar (the bar of its last rebalance, its highest equity) belongs
   to the money it was reached with: resetting the account clears it, and a deposit or withdrawal scales the
   highest equity in proportion, so that a drawdown stop reacts to losses only.

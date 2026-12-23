@@ -988,7 +988,7 @@ class Lab:
         wanted, carried_out = expected_orders(self.scenario, self.symbols, bars, day, books)
         intents = outcome.signals["intents"]
         found = [Wanted(i["symbol"], i["side"], shares=i.get("qty"), money=i.get("notional")) for i in intents]
-        if not same_orders(readable(wanted, bars, day), readable(found, bars, day)):
+        if not same_orders(wanted, found):
             self.fail(f"on {day} orders {found} instead of {wanted}; {books}")
         refused = [item for item in outcome.signals["rejections"] if item["side"] == "buy" and "in" in item["reason"]]
         sold = len(outcome.order_ids) > sum(1 for item in wanted if item.side == "buy") - len(refused)
@@ -1036,12 +1036,6 @@ class Lab:
         """Two stops of the clock lie after the end of the wait: the last attempt has been made."""
         over = max(end, self.on_since) + WAIT + ATTEMPTS
         return sum(1 for stop in stops(self.scenario) if over < stop <= now) >= 2
-
-
-def readable(orders: list[Wanted], bars: Mapping[str, Mapping[date, float]], day: date) -> list[Wanted]:
-    """Without the exits from a symbol that has stopped trading: nobody would fill them, and the few bars of it that a
-    bot still reads may not reach back to the start of the position, from which a time limit counts."""
-    return [order for order in orders if max(bars[order.symbol], default=date.min) >= day - WEEK]
 
 
 def same_orders(wanted: list[Wanted], found: list[Wanted]) -> bool:
@@ -1371,6 +1365,26 @@ SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
         symbols=("AAA",),
         series={"AAA": Series(delays=(420, 0))},
         events=(Event(0, 21 * 60 + 10, "off"), Event(1, 12 * 60, "on")),
+    )
+)
+# The last value of a reference that has stopped trading is carried on, however long ago that was.
+@example(
+    scenario=Scenario(
+        rule="sma_crossover",
+        symbols=("AAA",),
+        reference="CCC",
+        start=3,
+        days=1,
+        series={"AAA": Series(moves=(4, 0, -2, 4, -4)), "CCC": Series(moves=(4,), last=-20)},
+    )
+)
+# So is the time limit of a holding that has stopped trading: its exit waits for the day on which it trades again.
+@example(
+    scenario=Scenario(
+        rule="sma_crossover",
+        days=1,
+        series={"AAA": Series(moves=(3, -1), last=-17), "BBB": Series(moves=(-3,))},
+        held={"AAA": 10},
     )
 )
 # Money that leaves is no loss, and the account after a reset is another one: neither stops a rule that buys later.

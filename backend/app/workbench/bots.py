@@ -735,6 +735,9 @@ class BotService:
             if ref is None:
                 continue
             series = await market.bars(ref.symbol, start=start, end=bar_ts.date())
+            if len(series) < runner.decision_bars:
+                # They lie further back: the symbol trades rarely, or has stopped and its last values are carried on.
+                series = await market.bars(ref.symbol, end=bar_ts.date(), limit=runner.decision_bars)
             if not series.is_empty:
                 bars[symbol] = series if series.symbol == symbol else dataclasses.replace(series, symbol=symbol)
             if symbol in runner.traded_symbols:
