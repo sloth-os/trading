@@ -101,6 +101,26 @@ async def test_a_cancelled_reader_does_not_disturb_the_next_one(shelf: Database)
             assert await session.scalar(text("SELECT count(*) FROM books")) == 200
 
 
+async def test_a_request_that_is_cancelled_twice_leaves_no_task_that_waits_forever(shelf: Database) -> None:
+    """Such a task would keep the process from ending: the event loop waits for all of them."""
+    slow = text("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400000) SELECT max(i) FROM n")
+
+    async def read() -> None:
+        async with shelf.read_session() as session:
+            await session.execute(slow)
+
+    before = asyncio.all_tasks()
+    reader = asyncio.create_task(read())
+    await asyncio.sleep(0.01)
+    while not reader.done():
+        reader.cancel()
+        await asyncio.sleep(0)
+    left = asyncio.all_tasks() - before
+    assert left  # the connection is being closed
+    _done, waiting = await asyncio.wait(left, timeout=10)
+    assert not waiting
+
+
 async def test_a_statement_needs_one_trip_to_the_thread(shelf: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     async with shelf.read_session() as session:  # opens the connection
         await session.scalar(text("SELECT 1"))

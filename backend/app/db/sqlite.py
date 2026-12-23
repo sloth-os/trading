@@ -10,6 +10,7 @@ first does nothing in SQLite until then, and the write lock that the second take
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
@@ -120,6 +121,11 @@ class _Connection(aiosqlite.Connection):
                 self._begin_due = begin
             raise
         return result
+
+    def stop(self) -> asyncio.Future[Any] | None:
+        """End the thread. It answers the first call only: whoever waited for the answer to a second one, as ``close``
+        does after a request that was cancelled twice, would do so forever and keep the process from ending."""
+        return super().stop() if self._running else None
 
     async def commit(self) -> None:
         self._begin_due = None
