@@ -272,6 +272,9 @@ are accepted from the start to the end. The account cannot be funded, reset or c
 If there is a largest position, the ticket names the largest quantity you can still order. Orders that wait count as if they were filled. An order beyond the
 limit is refused, not cut, also one of a bot or an agent. You can always reduce a position, and one that has outgrown the limit through its price is left alone.
 
+A generated market has instruments of its own, whose names start with `SYN-`. The strategy templates name real companies: when you deploy one
+as a bot there, enter symbols such as `SYN-ALFA, SYN-BYTE` under *Symbols*.
+
 ![Standings, equity lines and rules of a competition](../images/competition.png)
 
 The standings show rank, display name, return, the difference to the benchmark since you joined, equity, the largest fall and the number of executed orders of every member, and the

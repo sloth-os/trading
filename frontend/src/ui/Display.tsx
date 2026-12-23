@@ -214,11 +214,16 @@ export interface ErrorStateProps {
   className?: string
 }
 
+/** Ref of a message that answers a press of a dialog's button: shows it when it appears below the part in view. */
+export function revealInDialog(node: HTMLElement | null) {
+  if (node?.closest('[role=dialog], [role=alertdialog]')) node.scrollIntoView({ block: 'nearest' })
+}
+
 export function ErrorState({ error, title = 'Something went wrong', onRetry, retrying = false, compact = false, className }: ErrorStateProps) {
   const api = error instanceof ApiError ? error : null
   const message = api?.message ?? (error instanceof Error && error.message ? error.message : 'An unexpected error occurred.')
   return (
-    <div role="alert" className={cn('flex flex-col items-center justify-center text-center', compact ? 'gap-1.5 px-4 py-6' : 'gap-2 px-6 py-12', className)}>
+    <div ref={revealInDialog} role="alert" className={cn('flex flex-col items-center justify-center text-center', compact ? 'gap-1.5 px-4 py-6' : 'gap-2 px-6 py-12', className)}>
       <ErrorIcon size={compact ? 22 : 28} className="text-danger" />
       <p className="text-sm font-medium text-fg">{title}</p>
       <p className="max-w-md text-sm text-muted">{message}</p>
@@ -270,11 +275,11 @@ export function KeyValueList({ items, layout = 'rows', className }: KeyValueList
     <dl className={cn(layout === 'grid' ? 'grid grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-3' : layout === 'stacked' ? 'flex flex-col gap-3' : 'divide-y divide-line', className)}>
       {items.map((item, index) => (
         <div key={index} className={layout === 'rows' ? 'flex items-baseline justify-between gap-4 py-2 first:pt-0 last:pb-0' : 'min-w-0'}>
-          <dt className="text-xs text-muted">
+          <dt className="min-w-0 text-xs text-muted">
             {item.label}
             {item.hint ? <span className="block text-subtle">{item.hint}</span> : null}
           </dt>
-          <dd className={cn('tnum min-w-0 text-sm text-fg', layout === 'rows' ? 'text-right' : 'mt-0.5')}>{item.value}</dd>
+          <dd className={cn('tnum text-sm text-fg', layout === 'rows' ? 'min-w-min text-right' : 'mt-0.5 min-w-0')}>{item.value}</dd>
         </div>
       ))}
     </dl>

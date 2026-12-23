@@ -16,7 +16,7 @@ function MoverTile({ mover }: { mover: Mover }) {
   return (
     <Link to={`/markets/${encodeURIComponent(mover.symbol)}`} className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-line bg-surface p-3 shadow-sm hover:bg-surface-2">
       <span className="truncate text-xs text-muted">{mover.name || mover.symbol}</span>
-      <span className="flex items-baseline justify-between gap-2">
+      <span className="flex flex-wrap items-baseline justify-between gap-x-2">
         <span className="tnum text-lg font-semibold text-fg">{formatPrice(mover.price)}</span>
         <Change value={mover.change_pct} kind="percent" className="text-xs" />
       </span>

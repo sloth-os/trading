@@ -8,7 +8,7 @@ import { ApiError } from '@/lib/api/errors'
 import { errorMessage } from '@/lib/api'
 import { counted } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Switch, useToast } from '@/ui'
+import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Switch, useToast, revealInDialog } from '@/ui'
 
 import { useProviderMutations, type ConnectionResult, type Preset, type Protocol, type Provider, type ProviderScope } from './api'
 import { ConnectionReport } from './ConnectionReport'
@@ -146,7 +146,11 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
         <Callout tone="info" title="Prompts are sent to this endpoint">
           Everything a feature puts into a prompt (your instructions, account and position data, market data, strategy specs) is sent to the endpoint you configure here, under that provider’s terms. The key is stored encrypted on this server and is never shown again.
         </Callout>
-        {failure ? <Callout tone="danger">{failure}</Callout> : null}
+        {failure ? (
+          <div ref={revealInDialog}>
+            <Callout tone="danger">{failure}</Callout>
+          </div>
+        ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Preset" hint="Fills the protocol and base URL of a well-known provider.">
             <Select value={state.preset} onValueChange={(key) => setState((current) => applyPreset(current, key, presets))} options={presetOptions} />
@@ -198,7 +202,11 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
         <Field label="Training data until" error={errors.trainingUntil} hint="Optional. The month the training data of this model ends, as its maker states it, for example 2025-06. No endpoint reports it. Agents in replay worlds and trials then say whether the model can know the period.">
           <Input name="training_until" value={state.trainingUntil} autoComplete="off" spellCheck={false} placeholder="YYYY-MM" maxLength={7} className="sm:max-w-48" onChange={(event) => set({ trainingUntil: event.target.value })} />
         </Field>
-        {result ? <ConnectionReport result={result} onUseUrl={(url) => set({ baseUrl: url, preset: CUSTOM_PRESET })} /> : null}
+        {result ? (
+          <div ref={revealInDialog}>
+            <ConnectionReport result={result} onUseUrl={(url) => set({ baseUrl: url, preset: CUSTOM_PRESET })} />
+          </div>
+        ) : null}
         <div className="flex flex-col gap-3">
           <Switch label={system ? 'Default shared provider' : 'Use as my default provider'} description="Features use the default unless a thread, an analysis or an agent names another provider." checked={state.isDefault} onCheckedChange={(isDefault) => set({ isDefault })} />
           <Switch label="Enabled" description="A disabled provider keeps its settings but is not used." checked={state.enabled} onCheckedChange={(enabled) => set({ enabled })} />

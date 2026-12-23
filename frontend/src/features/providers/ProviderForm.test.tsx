@@ -106,6 +106,7 @@ describe('provider form rules', () => {
 describe('ProviderForm', () => {
   it('applies a preset, shows the effective request URL and reports a failed test with the server hint', async () => {
     const user = userEvent.setup()
+    const reveal = vi.spyOn(Element.prototype, 'scrollIntoView')
     const calls = mockApi((call) => {
       if (call.path === '/llm/providers/probe') {
         return { body: connection({ error_kind: 'auth', status: 401, message: 'The API key was rejected by api.openai.com.', hint: 'Check the API key: the endpoint rejected it. It must belong to this provider and be active.' }) }
@@ -127,6 +128,8 @@ describe('ProviderForm', () => {
     await user.click(screen.getByRole('button', { name: 'Test connection' }))
 
     expect(await screen.findByText('The key was rejected')).toBeInTheDocument()
+    // The report stands below the fields, outside of the part of the dialog that is in view on most screens.
+    expect(reveal.mock.contexts).toContain(screen.getByRole('alert').parentElement)
     expect(screen.getByText(/It must belong to this provider and be active/)).toBeInTheDocument()
     expect(calls.find((call) => call.path === '/llm/providers/probe')?.body).toMatchObject({ protocol: 'openai', base_url: 'https://api.openai.com/v1', api_key: 'sk-wrong' })
   })

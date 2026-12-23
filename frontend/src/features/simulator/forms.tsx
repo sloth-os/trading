@@ -2,7 +2,7 @@
 import type { FormEvent, ReactNode } from 'react'
 
 import { errorMessage, isApiError } from '@/lib/api'
-import { Button, Callout, Checkbox, Dialog, Field, NumberInput, Select } from '@/ui'
+import { Button, Callout, Checkbox, Dialog, Field, NumberInput, Select, revealInDialog } from '@/ui'
 
 import type { CommissionKind, RulesState } from './rules'
 
@@ -10,22 +10,24 @@ export function Failure({ error, title }: { error: unknown; title: string }) {
   if (!error) return null
   const fields = isApiError(error) ? Object.entries(error.fieldErrors) : []
   return (
-    <Callout tone="danger" title={title}>
-      {fields.length > 0 ? (
-        <ul className="list-disc pl-4">
-          {fields.map(([field, message]) => (
-            <li key={field}>{message}</li>
-          ))}
-        </ul>
-      ) : (
-        errorMessage(error)
-      )}
-      {isApiError(error) ? (
-        <span className="mt-1 block text-xs text-muted">
-          Code: <code>{error.code}</code>
-        </span>
-      ) : null}
-    </Callout>
+    <div ref={revealInDialog}>
+      <Callout tone="danger" title={title}>
+        {fields.length > 0 ? (
+          <ul className="list-disc pl-4">
+            {fields.map(([field, message]) => (
+              <li key={field}>{message}</li>
+            ))}
+          </ul>
+        ) : (
+          errorMessage(error)
+        )}
+        {isApiError(error) ? (
+          <span className="mt-1 block text-xs text-muted">
+            Code: <code>{error.code}</code>
+          </span>
+        ) : null}
+      </Callout>
+    </div>
   )
 }
 

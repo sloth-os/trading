@@ -2,9 +2,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
+import { isApiError } from '@/lib/api'
 import { tryDecimal } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Button, Callout, Dialog, ErrorState, Field, Input, NumberInput, Select, Switch, useToast } from '@/ui'
+import { Button, Callout, Dialog, ErrorState, Field, Input, NumberInput, Select, Switch, revealInDialog, useToast } from '@/ui'
 
 import { useAccounts, useWorlds } from '../simulator/api'
 import { StrategyPicker, usePickedSpec, type PickedStrategy } from '../strategies/StrategyPicker'
@@ -66,6 +67,7 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
     return (accounts.data ?? []).map((item) => ({ value: String(item.id), label: `${item.name} · ${worldName.get(item.world_id) ?? `World ${item.world_id}`}`, disabled: item.automation !== null && item.automation !== undefined }))
   }, [accounts.data, worlds.data])
   const chosen = (accounts.data ?? []).find((item) => String(item.id) === account)
+  const generated = (worlds.data ?? []).find((world) => world.id === chosen?.world_id)?.data_mode === 'synthetic'
   const universe = Array.isArray(spec?.universe) ? spec.universe : []
   const overrides = parseSymbols(symbols)
   // Only what the chosen version declares: values typed for a strategy picked before are not on screen.
@@ -158,6 +160,11 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
         ) : null}
         <Switch label="Start trading at once" description="Off: the bot is created paused and trades only after you resume it." checked={active} onCheckedChange={setActive} />
         {create.error ? <ErrorState compact error={create.error} title="The bot could not be deployed" /> : null}
+        {generated && isApiError(create.error) && create.error.code === 'unknown_symbol' ? (
+          <div ref={revealInDialog}>
+            <Callout tone="info">The market of this world is generated and has instruments of its own, such as SYN-ALFA and SYN-BYTE. Enter the ones the bot should trade under Symbols.</Callout>
+          </div>
+        ) : null}
       </form>
     </Dialog>
   )
