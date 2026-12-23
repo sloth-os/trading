@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.errors import ValidationFailed
+from app.db import sqlite
 
 
 def _configure_sqlite(engine: AsyncEngine, *, immediate: bool) -> None:
@@ -84,6 +85,7 @@ class Database:
             database = make_url(url).database
             if database in (None, "", ":memory:"):
                 raise ValueError("SQLite needs a file path (in-memory databases are not supported)")
+            options["connect_args"] = {"async_creator_fn": sqlite.connect}
             self.write_engine = create_async_engine(url, **options, pool_size=1, max_overflow=0, pool_timeout=60)
             self.read_engine = create_async_engine(url, **options, pool_size=8, max_overflow=8, pool_timeout=60)
             _configure_sqlite(self.write_engine, immediate=True)

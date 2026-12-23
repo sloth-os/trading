@@ -152,6 +152,7 @@ missing row and a foreign row are indistinguishable (`404`).
 * **No I/O inside transactions.** Market data and LLM calls complete *before* a write transaction opens.
 * **SQLite.** WAL journal, `synchronous=NORMAL`, `foreign_keys=ON`, `busy_timeout`; write transactions start
   with `BEGIN IMMEDIATE`; read-only requests use deferred transactions on a separate session factory so
-  readers never block behind the writer.
+  readers never block behind the writer. The driver (`app/db/sqlite.py`) sends a statement, its rows and the `BEGIN`
+  before it in one trip to the thread of the connection; four trips per `SELECT` cost more than the queries themselves.
 * **World stepping.** A replay world advances under a per-world lock; a step is atomic per account.
 * **Idempotency.** Order submission accepts an optional client order id, unique per account.

@@ -1,0 +1,119 @@
+"""The SQLite driver that runs each statement in one trip to the worker thread behaves like the one it replaces."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from app.db import sqlite
+from app.db.session import Database
+
+
+@pytest.fixture
+async def shelf(tmp_path: Path) -> Any:
+    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'shelf.db'}")
+    async with database.write_session() as session:
+        await session.execute(text("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT UNIQUE, pages INTEGER)"))
+        await session.execute(
+            text("INSERT INTO books (title, pages) VALUES (:title, :pages)"),
+            [{"title": f"Book {index}", "pages": index} for index in range(200)],
+        )
+    yield database
+    await database.dispose()
+
+
+async def test_rows_counts_and_new_ids_arrive(shelf: Database) -> None:
+    async with shelf.write_session() as session:
+        inserted: Any = await session.execute(text("INSERT INTO books (title) VALUES ('New')"))
+        assert (inserted.lastrowid, inserted.rowcount) == (201, 1)
+        updated: Any = await session.execute(text("UPDATE books SET pages = 1 WHERE pages > 197"))
+        assert updated.rowcount == 2
+        returned = await session.execute(text("DELETE FROM books WHERE id = 201 RETURNING title, pages"))
+        assert returned.all() == [("New", None)]
+    async with shelf.read_session() as session:
+        rows = await session.execute(text("SELECT id, title FROM books ORDER BY id"))
+        assert rows.fetchone() == (1, "Book 0")
+        assert rows.fetchmany(2) == [(2, "Book 1"), (3, "Book 2")]
+        assert len(rows.all()) == 197
+        empty = await session.execute(text("SELECT id FROM books WHERE id = 0"))
+        assert (list(empty.keys()), empty.first()) == (["id"], None)
+
+
+async def test_a_reader_keeps_its_snapshot_while_another_writes(shelf: Database) -> None:
+    count = text("SELECT count(*) FROM books")
+    async with shelf.read_session() as reader:
+        assert await reader.scalar(count) == 200
+        async with shelf.write_session() as writer:
+            await writer.execute(text("DELETE FROM books WHERE id <= 50"))
+        assert await reader.scalar(count) == 200  # the transaction began with the first statement
+    async with shelf.read_session() as reader:
+        assert await reader.scalar(count) == 150
+
+
+async def test_a_failed_statement_undoes_the_transaction_and_leaves_the_connection_usable(shelf: Database) -> None:
+    with pytest.raises(IntegrityError):
+        async with shelf.write_session() as session:
+            await session.execute(text("DELETE FROM books WHERE id = 1"))
+            await session.execute(text("INSERT INTO books (title) VALUES ('Book 5')"))
+    for _ in range(20):  # more often than the pool has connections
+        with pytest.raises(OperationalError):
+            async with shelf.read_session() as session:
+                await session.execute(text("SELECT nothing FROM nowhere"))
+    async with shelf.read_session() as session:
+        assert await session.scalar(text("SELECT title FROM books WHERE id = 1")) == "Book 0"
+
+
+async def test_many_readers_and_writers_at_once_lose_nothing(shelf: Database) -> None:
+    async def turn(index: int) -> None:
+        async with shelf.write_session() as session:
+            pages = await session.scalar(text("SELECT pages FROM books WHERE id = 1"))
+            await session.execute(text("UPDATE books SET pages = :pages WHERE id = 1"), {"pages": pages + 1})
+        async with shelf.read_session() as session:
+            row = (await session.execute(text("SELECT title FROM books WHERE id = :id"), {"id": index + 1})).one()
+            assert row == (f"Book {index}",)
+
+    await asyncio.gather(*(turn(index) for index in range(60)))
+    async with shelf.read_session() as session:
+        assert await session.scalar(text("SELECT pages FROM books WHERE id = 1")) == 60
+
+
+async def test_a_cancelled_reader_does_not_disturb_the_next_one(shelf: Database) -> None:
+    slow = text("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300000) SELECT max(i) FROM n")
+
+    async def read() -> None:
+        async with shelf.read_session() as session:
+            await session.execute(slow)
+
+    tasks = [asyncio.create_task(read()) for _ in range(6)]
+    await asyncio.sleep(0.01)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    for _ in range(20):
+        async with shelf.read_session() as session:
+            assert await session.scalar(text("SELECT count(*) FROM books")) == 200
+
+
+async def test_a_statement_needs_one_trip_to_the_thread(shelf: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with shelf.read_session() as session:  # opens the connection
+        await session.scalar(text("SELECT 1"))
+    trips: list[Any] = []
+    execute: Any = sqlite._Connection._execute
+
+    async def noted(self: Any, function: Any, *args: Any, **options: Any) -> Any:
+        trips.append(function)
+        return await execute(self, function, *args, **options)
+
+    monkeypatch.setattr(sqlite._Connection, "_execute", noted)
+    async with shelf.read_session() as session:
+        for _ in range(3):
+            assert len((await session.execute(text("SELECT * FROM books"))).all()) == 200
+    assert len(trips) == 4  # three statements and the end of the transaction
+    async with shelf.read_session():
+        pass
+    assert len(trips) == 4
