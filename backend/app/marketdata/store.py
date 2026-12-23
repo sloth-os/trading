@@ -157,10 +157,6 @@ def _chunks[T](items: Sequence[T], size: int) -> Iterator[Sequence[T]]:
         yield items[offset : offset + size]
 
 
-def _like_escape(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def _to_day(value: datetime | None) -> date | None:
     return None if value is None else value.astimezone(UTC).date()
 
@@ -334,13 +330,12 @@ class MarketStore:
         needle = " ".join(query.split())
         if not needle or limit <= 0:
             return []
-        pattern = _like_escape(needle.upper())
         visible = Instrument.exchange != INTERNAL_EXCHANGE
         async with self._db.read_session() as session:
             by_symbol = (
                 await session.execute(
                     select(Instrument)
-                    .where(visible, Instrument.symbol.like(f"{pattern}%", escape="\\"))
+                    .where(visible, Instrument.symbol.startswith(needle.upper(), autoescape=True))
                     .order_by(func.length(Instrument.symbol), Instrument.symbol)
                     .limit(limit)
                 )
@@ -350,7 +345,7 @@ class MarketStore:
                 by_name = (
                     await session.execute(
                         select(Instrument)
-                        .where(visible, func.upper(Instrument.name).like(f"%{pattern}%", escape="\\"))
+                        .where(visible, Instrument.name.icontains(needle, autoescape=True))
                         .order_by(Instrument.symbol)
                         .limit(limit)
                     )

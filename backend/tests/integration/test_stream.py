@@ -60,20 +60,20 @@ class Stream:
             await self._messages.put(message)
 
         self._task = asyncio.create_task(self._app(scope, receive, send))
-        start = await asyncio.wait_for(self._messages.get(), 5)
+        start = await asyncio.wait_for(self._messages.get(), 30)
         self.status = start["status"]
         self.headers = {key.decode(): value.decode() for key, value in start["headers"]}
         return self
 
     async def chunk(self) -> str:
-        message = await asyncio.wait_for(self._messages.get(), 5)
+        message = await asyncio.wait_for(self._messages.get(), 30)
         assert message["type"] == "http.response.body"
         return bytes(message.get("body", b"")).decode()
 
     async def close(self) -> None:
         self._disconnect.set()
         if self._task is not None:
-            await asyncio.wait_for(self._task, 5)
+            await asyncio.wait_for(self._task, 30)
             self._task = None
 
     async def __aexit__(

@@ -27,8 +27,8 @@ NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-async def db(tmp_path: Path) -> AsyncIterator[Database]:
-    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
+async def db(tmp_path: Path, database_url: str | None) -> AsyncIterator[Database]:
+    database = Database(database_url or f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
     async with database.write_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     yield database
@@ -70,14 +70,16 @@ async def test_bulk_create_and_search(store: MarketStore) -> None:
             NewInstrument(symbol="AAPL", name="Apple Inc."),
             NewInstrument(symbol="AAL", name="American Airlines Group"),
             NewInstrument(symbol="MSFT", name="Microsoft Corp"),
+            NewInstrument(symbol="NSRGY", name="Nestlé S.A."),
             NewInstrument(symbol="RATE:US3M", name="AA internal", exchange="INTERNAL", asset_class="index"),
             NewInstrument(symbol="AAPL", name="duplicate in the same batch"),
         ]
     )
     await store.create_instruments([NewInstrument(symbol="MSFT", name="ignored")])
-    assert await store.count_instruments() == 5
+    assert await store.count_instruments() == 6
     assert [hit.symbol for hit in await store.search_instruments("aa")] == ["AA", "AAL", "AAPL"]
     assert [hit.symbol for hit in await store.search_instruments("airlines")] == ["AAL"]
+    assert [hit.symbol for hit in await store.search_instruments("NESTLÉ")] == ["NSRGY"]
     assert [hit.symbol for hit in await store.search_instruments("a", limit=2)] == ["AA", "AAL"]
     assert await store.search_instruments("%") == []
     found = await store.get_instruments(["MSFT", "AAPL", "NOPE"])

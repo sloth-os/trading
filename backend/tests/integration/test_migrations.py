@@ -6,6 +6,7 @@ import json
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from fastapi import FastAPI
@@ -21,7 +22,11 @@ from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import Database, make_database
 from app.main import create_app
-from tests.conftest import ADMIN_NAME
+from tests.conftest import ADMIN_NAME, POSTGRES_URL
+
+#: These tests write rows as earlier revisions stored them, in the language of SQLite. A PostgreSQL database holds no such
+#: rows: it is created with all revisions up to 0011 at once, and only later ones will find data there.
+_sqlite_only = pytest.mark.skipif(bool(POSTGRES_URL), reason="rows of earlier revisions exist on SQLite only")
 
 _INSERT_USER_AT_0001 = text(
     "INSERT INTO users (username, display_name, password_hash, role, status, locale, settings, failed_logins,"
@@ -46,6 +51,7 @@ async def test_migrated_database_matches_the_models(db: Database) -> None:
     assert existing == set(Base.metadata.tables) | {"alembic_version"}
 
 
+@_sqlite_only
 async def test_ids_are_never_reused_and_existing_rows_survive_the_change(settings: Settings) -> None:
     def table_definitions(connection: Connection) -> dict[str, str]:
         rows = connection.execute(text("SELECT name, sql FROM sqlite_master WHERE type = 'table'"))
@@ -96,6 +102,7 @@ async def test_ids_are_never_reused_and_existing_rows_survive_the_change(setting
         await database.dispose()
 
 
+@_sqlite_only
 async def test_the_id_change_can_be_undone(settings: Settings) -> None:
     database = make_database(settings)
     try:
@@ -124,6 +131,7 @@ async def test_the_id_change_can_be_undone(settings: Settings) -> None:
         await database.dispose()
 
 
+@_sqlite_only
 async def test_agent_trials_come_and_go_without_touching_other_accounts(settings: Settings) -> None:
     moment = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -183,6 +191,7 @@ async def test_agent_trials_come_and_go_without_touching_other_accounts(settings
         await database.dispose()
 
 
+@_sqlite_only
 async def test_known_browsers_come_and_go_without_touching_users_and_sessions(settings: Settings) -> None:
     def undo(connection: Connection) -> None:
         connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
@@ -224,6 +233,7 @@ async def test_known_browsers_come_and_go_without_touching_users_and_sessions(se
         await database.dispose()
 
 
+@_sqlite_only
 async def test_stored_reports_are_counted_as_tries_in_the_order_they_were_finished(settings: Settings) -> None:
     def undo(connection: Connection) -> None:
         connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
@@ -299,6 +309,7 @@ async def test_stored_reports_are_counted_as_tries_in_the_order_they_were_finish
         await database.dispose()
 
 
+@_sqlite_only
 async def test_accounts_learn_the_kind_of_their_prices_from_their_first_order(settings: Settings) -> None:
     """The stored prices are those of the latest mode. The price of the first order tells whether the account was
     opened at the same kind."""
@@ -429,6 +440,7 @@ async def test_accounts_learn_the_kind_of_their_prices_from_their_first_order(se
         await database.dispose()
 
 
+@_sqlite_only
 async def test_walk_forward_reports_move_into_their_own_column_and_back(settings: Settings) -> None:
     def undo(connection: Connection) -> None:
         connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
@@ -484,6 +496,7 @@ async def test_walk_forward_reports_move_into_their_own_column_and_back(settings
         await database.dispose()
 
 
+@_sqlite_only
 async def test_trials_learn_their_kind_of_prices_as_far_as_it_is_known(settings: Settings) -> None:
     def undo(connection: Connection) -> None:
         connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
@@ -525,6 +538,7 @@ async def test_trials_learn_their_kind_of_prices_as_far_as_it_is_known(settings:
         await database.dispose()
 
 
+@_sqlite_only
 async def test_bots_count_as_started_when_they_were_created(settings: Settings) -> None:
     def undo(connection: Connection) -> None:
         connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
@@ -570,8 +584,9 @@ async def test_bots_count_as_started_when_they_were_created(settings: Settings) 
 async def test_upgrade_is_idempotent(settings: Settings) -> None:
     database = make_database(settings)
     try:
-        assert await current_revision(database) is None
-        assert await upgrade_database(database) is True
+        if not POSTGRES_URL:  # a test gets a copy of a migrated database there
+            assert await current_revision(database) is None
+            assert await upgrade_database(database) is True
         assert await current_revision(database) == head_revision() is not None
         assert await upgrade_database(database) is False
     finally:

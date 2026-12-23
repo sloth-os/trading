@@ -5,7 +5,7 @@
 | Shape | When | Notes |
 |---|---|---|
 | **Single container, SQLite** (default) | personal use, classrooms, small teams | one process serves the API, the web client, the scheduler and the job runner; data in one volume |
-| Single container, PostgreSQL | larger installs | `SQ_DATABASE_URL=postgresql+asyncpg://…`; still one application process. The lockfile and the image ship no PostgreSQL driver and the test suite runs on SQLite only: this shape needs `asyncpg` added and is not part of the verified configuration (`tests/integration/test_api_postgres_races.py` checks the account races there when `TEST_POSTGRES_URL` names a server) |
+| Single container, PostgreSQL | the data must not live on the machine of the application, or a PostgreSQL server is already run and backed up | `SQ_DATABASE_URL=postgresql://…`; still one application process with one connection that writes, so it is not faster. See *PostgreSQL* below |
 | Several replicas | not supported in v1 | the event bus, rate limits and quote cache are in-process; the scheduler lease only prevents double scheduling |
 
 The process must run with **one worker**. CPU-bound work (backtests, optimizations) runs in spawned worker
@@ -29,6 +29,24 @@ for `/api/v1/stream` and the streaming POST endpoints. For a trial on one machin
 `SQ_ENV=dev` and `SQ_REGISTRATION_MODE=open` in `.env`: nothing is refused then, cookies are not marked `Secure`, and the
 first user who registers becomes the administrator.
 
+### PostgreSQL
+
+SQLite is the default and enough for what one process serves. On PostgreSQL the application behaves the same: write
+transactions follow each other on one connection, and a unit of work that reads sees one state of the data
+(`01-data-model.md` §10).
+
+1. Create an empty database with the encoding UTF8 and a role that owns it. The server creates and migrates the tables itself.
+2. Set `SQ_DATABASE_URL=postgresql://user:password@host/database`. When the connection leaves the machine, add
+   `?sslmode=verify-full&sslrootcert=/path/ca.pem`, or at least `?sslmode=require`. Use the address of the server itself and not
+   that of a connection pooler such as PgBouncer: the lock below and prepared statements belong to one connection. The image
+   contains the driver, a checkout gets it with `uv sync --extra postgres`.
+3. Keep the data directory: it holds the generated key when `SQ_SECRET_KEY` is not set.
+4. Back up with `pg_dump` or the tools of the provider, and the secret key separately. `scripts/backup.py` is for SQLite.
+
+In production the server holds a lock in the database for as long as it runs, and a second one refuses to start. When an update
+replaces the container, the new one therefore starts once the old one has ended. There is no tool that moves the data of an
+SQLite installation to PostgreSQL.
+
 ### First administrator
 
 In production registering never grants the administrator role, so set `SQ_ADMIN_USERNAME` and
@@ -48,6 +66,7 @@ With `SQ_ENV=production` (alias of `prod`) the server refuses to start, naming e
 | `SQ_REGISTRATION_MODE` is not set | open registration must be a decision, not a default |
 | `WEB_CONCURRENCY` is above 1 | one process only (see above) |
 | another server process holds `<data dir>/server.lock` | catches `--workers N`, a second container on the volume and a restore under a running server |
+| another server process works on the PostgreSQL database | the same for a second container with a data directory of its own |
 
 The checks run before the database is opened. The lock is an advisory file lock held for the life of the
 process, so it disappears with it.
@@ -63,7 +82,7 @@ usually touch:
 | Variable | Default | Purpose |
 |---|---|---|
 | `SQ_DATA_DIR` | `./data` | database file, generated secret key; a new directory and the files in it are readable by the server's user only |
-| `SQ_DATABASE_URL` | SQLite in the data directory | SQLAlchemy async URL |
+| `SQ_DATABASE_URL` | SQLite in the data directory | `postgresql://user:password@host/database` (§1) |
 | `SQ_ENV` | `dev` | `dev`, `production`, `test`; production enables the start-up checks |
 | `SQ_SECRET_KEY` | generated on first start (required in production) | Fernet key(s) for stored LLM keys; comma-separated while the key is changed (below), the first one encrypts |
 | `SQ_PUBLIC_URL` | empty | public origin of the deployment |
@@ -89,7 +108,7 @@ usually touch:
 * SQLite runs in WAL mode with one writer connection and a separate read pool. Keep the data directory on a
   local filesystem (not a network share).
 * Backups: for SQLite use `VACUUM INTO` or the online backup API while the service runs — never copy the live
-  file; for PostgreSQL use the usual tools. Back up the secret key separately: without it stored LLM keys cannot
+  file; for PostgreSQL use `pg_dump`. Back up the secret key separately: without it stored LLM keys cannot
   be decrypted (everything else remains usable and users re-enter their keys).
 * Market data is a cache: deleting bars only costs a re-download.
 
@@ -216,12 +235,14 @@ machine with 4 cores (the server uses one of them; the simulated pages ran on th
 
 ```bash
 cd backend && uv sync && uv run pytest -q            # backend tests (offline)
+TEST_POSTGRES_URL=postgresql+asyncpg://postgres@127.0.0.1:5432/postgres \
+  uv run --extra postgres pytest -q                  # the same on a scratch PostgreSQL server, one database per test
 SQ_LIVE_TESTS=1 uv run pytest tests/live -q          # opt-in: paced probes of the public data sources
 uv run uvicorn app.main:app --reload                 # API on :8000
 cd frontend && pnpm install && pnpm dev              # web client on :5173, proxying /api
 ```
 
-Quality gates in CI: `ruff format --check`, `ruff check`, `mypy --strict`, `pytest`, the web client's type
+Quality gates in CI: `ruff format --check`, `ruff check`, `mypy --strict`, `pytest` on both databases, the web client's type
 check, lint, unit tests and build, the OpenAPI and `.env.example` drift checks, a look at the public
 vulnerability databases (`make audit`, also weekly) and a start of the built image in production mode. The end-to-end suite against synthetic data and the demo model (`make e2e`) needs a
 Chromium installation and is run before a release, not in the workflow. The workflow definition is `ci/github-actions.yml`; copy it to `.github/workflows/ci.yml` to

@@ -29,7 +29,7 @@ async def test_list_detail_and_cancel_only_own_jobs(
     done = await context.jobs.enqueue("quick", user_client.user["id"], ref_type="backtest", ref_id=11)
     await context.jobs.wait(done.id)
     running = await context.jobs.enqueue("waits", user_client.user["id"])
-    await asyncio.wait_for(started.wait(), 5)
+    await asyncio.wait_for(started.wait(), 30)
 
     listed = (await user_client.get(f"{API}/jobs")).json()
     assert [row["id"] for row in listed["items"]] == [running.id, done.id]

@@ -44,8 +44,8 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
-async def build(tmp_path: Path, clock: FakeClock) -> AsyncIterator[Build]:
-    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
+async def build(tmp_path: Path, clock: FakeClock, database_url: str | None) -> AsyncIterator[Build]:
+    database = Database(database_url or f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
     async with database.write_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     services: list[MarketDataService] = []

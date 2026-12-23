@@ -8,7 +8,9 @@ SQLite (default)
     snapshots and never blocks behind the writer.
 
 PostgreSQL
-    One engine; ``write_session`` and ``read_session`` are the same thing.
+    The same two engines. One connection writes, so write transactions cannot overlap here either: nothing in
+    the application has to prepare for it. A unit of work that reads sees one state of the data from its first
+    statement to its last (``REPEATABLE READ``), like the snapshot of SQLite.
 
 Rule for callers: a write transaction must be short and must not await network or LLM calls.
 """
@@ -18,17 +20,24 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from collections.abc import AsyncIterator
+import re
+from collections.abc import AsyncIterator, Sequence
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from sqlalchemy import event
 from sqlalchemy.engine import ExceptionContext, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from app.core.config import Settings
+from app.core.config import ConfigurationError, Settings
 from app.core.errors import ValidationFailed
 from app.db import sqlite
+
+
+def _lower(value: Any) -> Any:
+    return value.lower() if isinstance(value, str) else value
 
 
 def _configure_sqlite(engine: AsyncEngine, *, immediate: bool) -> None:
@@ -38,6 +47,8 @@ def _configure_sqlite(engine: AsyncEngine, *, immediate: bool) -> None:
     def _on_connect(dbapi_connection: Any, _record: Any) -> None:
         # Take transaction control away from the driver (see SQLAlchemy "sqlite_transactions").
         dbapi_connection.isolation_level = None
+        # The built-in lower() knows the letters A to Z only: a search for "özil" would not find "Özil".
+        dbapi_connection.create_function("lower", 1, _lower, deterministic=True)
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
@@ -51,26 +62,65 @@ def _configure_sqlite(engine: AsyncEngine, *, immediate: bool) -> None:
         conn.exec_driver_sql(begin_sql)
 
 
-def _reject_unrepresentable_numbers(engine: AsyncEngine) -> None:
-    """A number beyond 64 bits (an id or a cursor from a request) is the caller's mistake: answer 422, not 500."""
+def _translate_errors(engine: AsyncEngine) -> None:
+    """A number beyond 64 bits (an id or a cursor from a request) is the caller's mistake: answer 422, not 500.
+    The errors of PostgreSQL quote the row in their detail: it is dropped, because errors are logged."""
 
     @event.listens_for(engine.sync_engine, "handle_error")
     def _on_error(context: ExceptionContext) -> None:
         cause: BaseException | None = context.original_exception
         while cause is not None:  # asyncpg wraps the overflow in an error of its own
+            if getattr(cause, "detail", None):
+                cause.detail = None  # type: ignore[attr-defined]
             if isinstance(cause, OverflowError):
                 raise ValidationFailed("A number in the request is out of range.", code="number_out_of_range")
             cause = cause.__cause__
 
 
+#: The null character as ``json.dumps`` writes it; a backslash of the text itself is written as two.
+_JSON_NULL = re.compile(r"(?<!\\)((?:\\\\)*)\\u0000")
+
+
 def _json_document(value: Any) -> str:
     """The text of a JSON column. Model output may contain half a surrogate pair, which no response could carry
-    afterwards: it becomes U+FFFD, and halves that arrived separately but in order become their character."""
+    afterwards: it becomes U+FFFD, and halves that arrived separately but in order become their character. So does
+    the null character, which PostgreSQL does not store."""
     text = json.dumps(value)
-    if "\\ud" not in text:
-        return text
-    raw = json.dumps(value, ensure_ascii=False)
-    return raw.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if "\\u0000" in text:
+        text = _JSON_NULL.sub(r"\1\\ufffd", text)
+    if "\\ud" in text:
+        raw = json.dumps(json.loads(text), ensure_ascii=False)
+        text = raw.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return text
+
+
+def _replace_null_characters(engine: AsyncEngine) -> None:
+    """PostgreSQL does not store the null character, which a model or a news source may send: it becomes U+FFFD."""
+
+    def clean(row: Sequence[Any]) -> tuple[Any, ...]:
+        return tuple(value.replace("\0", "\ufffd") if isinstance(value, str) else value for value in row)
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute", retval=True)
+    def _on_execute(
+        _conn: Any, _cursor: Any, statement: str, parameters: Any, _context: Any, _executemany: bool
+    ) -> tuple[str, Any]:
+        # A list holds one row per execution; many rows in one INSERT arrive as one long row.
+        return statement, [clean(row) for row in parameters] if isinstance(parameters, list) else clean(parameters)
+
+
+def make_engine(url: str, **options: Any) -> AsyncEngine:
+    """The PostgreSQL driver reads the parameters of the address itself: it knows those that hosting services give
+    out (``sslmode``, ``sslrootcert``, ``application_name``), which SQLAlchemy cannot pass on."""
+    address = make_url(url)
+    if address.get_backend_name() == "postgresql":
+        if find_spec("asyncpg") is None:
+            raise ConfigurationError(
+                "SQ_DATABASE_URL names a PostgreSQL database, whose driver is an optional part: `uv sync --extra postgres`"
+            )
+        if address.query:
+            options["connect_args"] = {"dsn": f"postgresql://?{urlencode(address.query, doseq=True)}"}
+            address = address.set(query={})
+    return create_async_engine(address, **options)
 
 
 class Database:
@@ -86,15 +136,20 @@ class Database:
             if database in (None, "", ":memory:"):
                 raise ValueError("SQLite needs a file path (in-memory databases are not supported)")
             options["connect_args"] = {"async_creator_fn": sqlite.connect}
-            self.write_engine = create_async_engine(url, **options, pool_size=1, max_overflow=0, pool_timeout=60)
-            self.read_engine = create_async_engine(url, **options, pool_size=16, max_overflow=0, pool_timeout=60)
+            snapshot = {}
+        else:
+            options["pool_pre_ping"] = True
+            snapshot = {"isolation_level": "REPEATABLE READ"}
+        options |= {"max_overflow": 0, "pool_timeout": 60}
+        self.write_engine = make_engine(url, **options, pool_size=1)
+        self.read_engine = make_engine(url, **options, **snapshot, pool_size=16)
+        if self.is_sqlite:
             _configure_sqlite(self.write_engine, immediate=True)
             _configure_sqlite(self.read_engine, immediate=False)
-        else:
-            self.write_engine = create_async_engine(url, **options, pool_size=10, max_overflow=20, pool_pre_ping=True)
-            self.read_engine = self.write_engine
-        for engine in {self.write_engine, self.read_engine}:
-            _reject_unrepresentable_numbers(engine)
+        for engine in (self.write_engine, self.read_engine):
+            _translate_errors(engine)
+            if not self.is_sqlite:
+                _replace_null_characters(engine)
         self._write_factory = async_sessionmaker(self.write_engine, expire_on_commit=False, autoflush=False)
         self._read_factory = async_sessionmaker(self.read_engine, expire_on_commit=False, autoflush=False)
 
@@ -120,8 +175,7 @@ class Database:
 
     async def dispose(self) -> None:
         await self.write_engine.dispose()
-        if self.read_engine is not self.write_engine:
-            await self.read_engine.dispose()
+        await self.read_engine.dispose()
 
 
 def _create_private_file(path: Path) -> None:

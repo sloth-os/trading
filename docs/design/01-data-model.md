@@ -3,8 +3,8 @@
 > The column-level reference generated from the code is `01a-schema-reference.md`; where it differs from
 > the tables in this document, the generated reference is authoritative.
 
-One relational schema, defined once in `backend/app/db/models/` and migrated with Alembic. The models are
-portable to PostgreSQL, but version 1 ships SQLite, and the test suite runs on it.
+One relational schema, defined once in `backend/app/db/models/` and migrated with Alembic. The database
+is SQLite by default and PostgreSQL on request (`10-operations.md` §1); the test suite runs on both.
 
 ## 1. Conventions
 
@@ -16,7 +16,7 @@ portable to PostgreSQL, but version 1 ships SQLite, and the test suite runs on i
 | Time | `UTCDateTime`: always timezone-aware UTC in Python; naive UTC in SQLite, `timestamptz` in Postgres. *World time* (the simulator clock) and *wall time* are separate columns where both matter |
 | Exact numbers | `DecimalText`: a `decimal.Decimal` stored as its canonical plain string (no exponent). Used for cash, quantities, prices of orders/fills and cost basis. Never used in SQL arithmetic or ordering |
 | Analytics numbers | `Float` (market data bars, quotes, equity snapshots, metrics) |
-| Structured blobs | `JSON` (`JSONB` on Postgres); every JSON column has a Pydantic model that validates it on write |
+| Structured blobs | `JSON` (on PostgreSQL too: `JSONB` would not keep the order of the keys); every JSON column has a Pydantic model that validates it on write |
 | Secrets | only ciphertext (`*_enc`) or hashes (`*_hash`) are stored; plaintext secrets never touch the database |
 | Ownership | every user-owned root resource has `user_id` (indexed, `ON DELETE CASCADE`); child rows are reached through their parent |
 | Soft state | no soft-delete columns except `archived` flags where the UI needs them; deleting a user cascades |
@@ -148,11 +148,15 @@ missing row and a foreign row are indistinguishable (`404`).
 
 * **Per-account serialization.** Every mutation of an account’s cash, positions or orders happens inside
   `account_guard(account_id)`: an in-process `asyncio.Lock` plus one short write transaction that re-reads the
-  account row (`SELECT … FOR UPDATE` on Postgres) and bumps `accounts.version`.
+  account row and bumps `accounts.version`.
 * **No I/O inside transactions.** Market data and LLM calls complete *before* a write transaction opens.
 * **SQLite.** WAL journal, `synchronous=NORMAL`, `foreign_keys=ON`, `busy_timeout`; write transactions start
   with `BEGIN IMMEDIATE`; read-only requests use deferred transactions on a separate session factory so
   readers never block behind the writer. The driver (`app/db/sqlite.py`) sends a statement, its rows and the beginning
   of the transaction before it in one trip to the thread of the connection; four trips per `SELECT` cost more than the queries themselves.
+* **PostgreSQL.** The same two pools: one connection writes, so write transactions follow each other as they do on SQLite and
+  no rule that counts something first needs a lock of its own; 16 connections read at `REPEATABLE READ`, which is the snapshot
+  of a deferred SQLite transaction. What PostgreSQL would refuse is settled before: the null character is refused in requests and
+  stored as U+FFFD when a model or a news source sends it, and errors lose the detail that quotes the row.
 * **World stepping.** A replay world advances under a per-world lock; a step is atomic per account.
 * **Idempotency.** Order submission accepts an optional client order id, unique per account.

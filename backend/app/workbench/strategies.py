@@ -108,10 +108,6 @@ def _description(value: str) -> str:
     return text
 
 
-def _escape_like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 class StrategyService:
     def __init__(self, db: Database, market_data: MarketData, settings_provider: Callable[[], Settings]) -> None:
         self._db = db
@@ -172,7 +168,7 @@ class StrategyService:
     ) -> list[Strategy]:
         """Up to ``limit + 1`` rows. Tags live in a JSON column, so the tag filter runs here in pages."""
         if query:
-            statement = statement.where(Strategy.name.ilike(f"%{_escape_like(query.strip())}%", escape="\\"))
+            statement = statement.where(Strategy.name.icontains(query.strip(), autoescape=True))
         wanted = None if not tag else " ".join(tag.lower().split())
         rows: list[Strategy] = []
         cursor = before_id

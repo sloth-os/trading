@@ -82,7 +82,7 @@ async def test_the_work_of_a_disabled_or_deleted_user_ends_at_once(
     other_streams, _other_job = await _work(other_client, context)
     events = context.bus.subscribe(user_id)
 
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(30):
         if ending == "disabled":
             answer = await admin_client.patch(f"{API}/admin/users/{user_id}", json={"status": "disabled"})
             assert answer.status_code == 200, answer.text

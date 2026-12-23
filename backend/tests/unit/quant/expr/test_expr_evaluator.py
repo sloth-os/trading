@@ -486,9 +486,9 @@ def test_forty_indicators_on_thirty_years_of_daily_bars_are_fast() -> None:
     timings = []
     for _ in range(5):
         ctx = context(bars)
-        started = time.perf_counter()
+        started = time.process_time()
         for node in nodes:
             evaluate(node, ctx)
-        timings.append(time.perf_counter() - started)
-    # The target is well under 100 ms; the best of five runs keeps a busy test machine from failing it.
+        timings.append(time.process_time() - started)
+    # The target is well under 100 ms of processor time; what else runs on the test machine does not count.
     assert min(timings) < 0.1, f"best of five: {min(timings) * 1000:.1f} ms"

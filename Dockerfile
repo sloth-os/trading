@@ -8,7 +8,8 @@ RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
-# --- backend: dependencies and the project installed by uv from the lockfile, no dev group -------
+# --- backend: dependencies and the project installed by uv from the lockfile, with the driver for
+#     PostgreSQL and without the dev group ---------------------------------------------------------
 FROM python:3.13-slim AS backend
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
@@ -18,12 +19,12 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 # The project is installed in place, so this path must be the same in the runtime stage.
 WORKDIR /srv/slothquant/backend
 COPY backend/pyproject.toml backend/uv.lock backend/README.md ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN uv sync --locked --no-dev --extra postgres --no-install-project
 COPY backend/app ./app
 COPY backend/alembic ./alembic
 COPY backend/alembic.ini ./
 COPY backend/scripts/backup.py backend/scripts/reset_password.py backend/scripts/reencrypt_secrets.py ./scripts/
-RUN uv sync --locked --no-dev
+RUN uv sync --locked --no-dev --extra postgres
 
 # --- runtime ------------------------------------------------------------------------------------
 FROM python:3.13-slim

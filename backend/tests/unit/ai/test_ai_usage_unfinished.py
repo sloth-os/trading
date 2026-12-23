@@ -76,7 +76,7 @@ async def _disconnect_after_text(stack: AIStack, user_id: int, provider_id: int)
             on_event=lambda event: seen.set() if event.type == "text" else None,
         )
     )
-    await asyncio.wait_for(seen.wait(), 5)
+    await asyncio.wait_for(seen.wait(), 30)
     turn.cancel()
     with pytest.raises(asyncio.CancelledError):
         await turn

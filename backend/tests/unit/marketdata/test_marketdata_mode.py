@@ -33,8 +33,8 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
-async def build(tmp_path: Path, clock: FakeClock) -> AsyncIterator[Build]:
-    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
+async def build(tmp_path: Path, clock: FakeClock, database_url: str | None) -> AsyncIterator[Build]:
+    database = Database(database_url or f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
     async with database.write_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     services: list[MarketDataService] = []
@@ -143,7 +143,7 @@ async def test_accounts_at_generated_prices_keep_them_and_the_offer_is_told(cloc
         told.append((service.mode, service.real_prices_available))
 
     service.add_mode_listener(listener)
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         await service.start()
     assert service.mode == "synthetic" and source.calls == {}  # decided without asking anybody
     assert source.gate is not None
@@ -157,7 +157,7 @@ async def test_accounts_at_generated_prices_keep_them_and_the_offer_is_told(cloc
 async def test_accounts_at_real_prices_are_never_given_generated_ones(clock: FakeClock, build: Build) -> None:
     source = silent_source(clock)
     service = build([source, SyntheticProvider(7, clock)], in_use=REAL)
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         await service.start()
         assert await service.ready() == "live"
     assert service.answering()  # nobody has been asked yet

@@ -83,6 +83,53 @@ def test_settings_from_the_environment_count_as_explicit(data_dir: Path, monkeyp
     assert production_config_errors(Settings(_env_file=None), {}) == []
 
 
+@pytest.mark.parametrize(
+    ("given", "used"),
+    [
+        ("sqlite:////srv/quant.db", "sqlite+aiosqlite:////srv/quant.db"),
+        ("sqlite+aiosqlite:////srv/quant.db", "sqlite+aiosqlite:////srv/quant.db"),
+        (
+            "postgres://sq:p%40ss@db.example.test:5433/quant",
+            "postgresql+asyncpg://sq:p%40ss@db.example.test:5433/quant",
+        ),
+        (" postgresql+asyncpg://sq@db.example.test/quant\n", "postgresql+asyncpg://sq@db.example.test/quant"),
+        (
+            "postgresql://sq@db.example.test/quant?sslmode=require",
+            "postgresql+asyncpg://sq@db.example.test/quant?sslmode=require",
+        ),
+        (
+            "postgresql+asyncpg://sq@db.example.test/quant?ssl=verify-full",
+            "postgresql+asyncpg://sq@db.example.test/quant?sslmode=verify-full",
+        ),
+    ],
+)
+def test_the_usual_forms_of_a_database_address_are_understood(given: str, used: str) -> None:
+    settings = Settings(_env_file=None, database_url=given)
+    assert settings.resolved_database_url == used
+    assert settings.is_sqlite is used.startswith("sqlite")
+
+
+@pytest.mark.parametrize(
+    ("given", "reason"),
+    [
+        ("sq:hush-hush@db.example.test/quant", "not the address"),
+        ("postgresql://sq:hush-hush@db.example.test:port/quant", "not the address"),
+        ("mysql://sq:hush-hush@db.example.test/quant", "only SQLite and PostgreSQL"),
+        ("postgresql://sq:hush-hush@db.example.test/quant", "--extra postgres"),
+        ("postgresql://sq:hush-hush@db.example.test/quant?channel_binding=require", "channel_binding"),
+    ],
+)
+async def test_start_up_says_what_is_wrong_with_the_database_address_but_not_the_password(
+    data_dir: Path, given: str, reason: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.db.session.find_spec", lambda name: None)  # without the driver
+    application = create_app(production_settings(data_dir, database_url=given))
+    with pytest.raises(ConfigurationError, match=reason) as raised:
+        async with application.router.lifespan_context(application):
+            pytest.fail("the application started")
+    assert "SQ_DATABASE_URL" in str(raised.value) and "hush" not in str(raised.value)
+
+
 async def test_start_up_refuses_an_unsafe_configuration_and_names_every_problem(data_dir: Path) -> None:
     secret = "not-a-real-key"
     settings = production_settings(data_dir, public_url=..., registration_mode=..., admin_password=secret)

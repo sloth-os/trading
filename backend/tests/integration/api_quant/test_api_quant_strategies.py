@@ -118,8 +118,10 @@ async def test_templates_filters_and_pagination(user_client: ApiClient) -> None:
         )
     ).json()
     assert [item["name"] for item in rest["items"]] == ["Mean reversion 0"] and rest["next_cursor"] is None
-    found = (await user_client.get(f"{API}/strategies", params={"q": "sma cross"})).json()["items"]
-    assert [item["id"] for item in found] == [template["id"]]
+    accented = await create_strategy(user_client, name="Über 50 %_Tage")
+    for query, expected in (("sma cross", template), ("über", accented), ("0 %_", accented)):
+        found = (await user_client.get(f"{API}/strategies", params={"q": query})).json()["items"]
+        assert [item["id"] for item in found] == [expected["id"]], query
 
 
 @pytest.mark.settings(max_strategies_per_user=2)

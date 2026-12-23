@@ -106,6 +106,10 @@ async def test_admin_manages_users(admin_client: ApiClient, user_client: ApiClie
     assert "password_hash" not in users[0]
     found = (await admin_client.get(f"{API}/admin/users", params={"q": "ALI"})).json()["items"]
     assert [row["username"] for row in found] == [USER_NAME]
+    assert (await other_client.patch(f"{API}/auth/me", json={"display_name": "Özil_10 %"})).status_code == 200
+    for query in ("özil", "ÖZIL_1", "0 %"):
+        found = (await admin_client.get(f"{API}/admin/users", params={"q": query})).json()["items"]
+        assert [row["username"] for row in found] == [OTHER_NAME], query
     user_id, admin_id = user_client.user["id"], admin_client.user["id"]
 
     own = await admin_client.patch(f"{API}/admin/users/{admin_id}", json={"status": "disabled"})

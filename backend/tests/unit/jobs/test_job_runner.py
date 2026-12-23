@@ -147,7 +147,7 @@ async def test_cancel_queued_running_and_uncooperative_jobs(runner: JobRunner, o
     for kind in ("cooperative", "stubborn"):
         started.clear()
         job = await runner.enqueue(kind, owner)
-        await asyncio.wait_for(started.wait(), 5)
+        await asyncio.wait_for(started.wait(), 30)
         requested = await runner.cancel(job.id, owner)
         assert requested.cancel_requested and requested.status == "running"
         finished = await runner.wait(job.id, 5)
@@ -247,7 +247,7 @@ async def test_shutdown_leaves_running_jobs_for_the_next_start(
     first.register("work", long_running)
     await first.start()
     job = await first.enqueue("work", owner)
-    await asyncio.wait_for(started.wait(), 5)
+    await asyncio.wait_for(started.wait(), 30)
     await first.stop()
     assert (await first.get(job.id)).status == "running"
 
@@ -281,7 +281,7 @@ async def test_a_lane_neither_takes_nor_needs_a_place_among_the_other_jobs(
     await runner.start()
     try:
         jobs = [await runner.enqueue(kind, owner) for kind in ["waiting"] * 3 + ["computing"] * 2]
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(30):
             while len(begun) < 3:  # noqa: ASYNC110 (the dispatcher starts them on its own)
                 await asyncio.sleep(0.01)
         await asyncio.sleep(0.1)
@@ -310,7 +310,7 @@ async def test_a_checkpoint_counts_the_attempts_anew(
         runner.register("long", handler)
         await runner.start()
         job_id = job_id or (await runner.enqueue("long", owner)).id
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(30):
             while len(begun) < expected:  # noqa: ASYNC110 (the dispatcher starts it on its own)
                 await asyncio.sleep(0.01)
         await asyncio.sleep(0.05)

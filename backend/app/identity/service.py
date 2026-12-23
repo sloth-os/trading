@@ -920,8 +920,9 @@ class IdentityService:
         """Users, newest first. Returns the page and the id to continue from (``None`` at the end)."""
         statement = select(User)
         if query:
-            pattern = f"%{query.lower()}%"
-            statement = statement.where(or_(User.username.like(pattern), func.lower(User.display_name).like(pattern)))
+            statement = statement.where(
+                User.username.icontains(query, autoescape=True) | User.display_name.icontains(query, autoescape=True)
+            )
         async with self._db.read_session() as session:
             return await _page(session, statement, User.id, limit, before_id)
 

@@ -1,7 +1,7 @@
 # SlothQuant backend
 
 A Python application (3.12 or newer, developed on 3.13): one FastAPI process that serves the HTTP API and the built web client, matches orders, runs the
-schedulers and hands backtests to worker processes. Data is in SQLite. The [design documents](../docs/design/00-overview.md)
+schedulers and hands backtests to worker processes. Data is in SQLite, or in PostgreSQL on request. The [design documents](../docs/design/00-overview.md)
 explain the architecture.
 
 ## Commands

@@ -12,7 +12,6 @@ from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
@@ -23,7 +22,7 @@ depends_on: str | Sequence[str] | None = None
 
 #: Primary keys and what refers to them.
 _ID = sa.BigInteger().with_variant(sa.Integer(), "sqlite")
-_JSON = sa.JSON().with_variant(postgresql.JSONB(astext_type=sa.Text()), "postgresql")
+_JSON = sa.JSON()
 
 _STRATEGIES = sa.table("strategies", sa.column("id", _ID), sa.column("tries", sa.Integer()))
 _BACKTESTS = sa.table(

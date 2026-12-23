@@ -15,16 +15,42 @@ from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 __all__ = ["ConfigurationError", "Settings", "get_settings", "production_config_errors", "reset_settings_cache"]
 
 CsvList = Annotated[list[str], NoDecode]
 
 _ENV_ALIASES = {"production": "prod", "development": "dev"}
+_DATABASE_DRIVERS = {
+    "sqlite": "sqlite+aiosqlite",
+    "postgresql": "postgresql+asyncpg",
+    "postgres": "postgresql+asyncpg",
+}
 
 
 class ConfigurationError(RuntimeError):
     """The configuration is not safe to start with; the message names every offending setting."""
+
+
+def _database_address(value: str) -> str:
+    """``value`` for the drivers in use: what hosting services give out, ``postgres://…?sslmode=require``, is
+    understood. The messages do not quote it, because it holds a password."""
+    try:
+        url = make_url(value.strip())
+    except (ArgumentError, ValueError):
+        raise ConfigurationError("SQ_DATABASE_URL is not the address of a database") from None
+    driver = _DATABASE_DRIVERS.get(url.get_backend_name())
+    if driver is None:
+        raise ConfigurationError("SQ_DATABASE_URL: only SQLite and PostgreSQL databases are supported")
+    query = dict(url.query)
+    if driver.startswith("postgresql"):
+        if "channel_binding" in query:
+            raise ConfigurationError("SQ_DATABASE_URL: the driver cannot do channel_binding, leave this parameter out")
+        if "ssl" in query:  # the way the driver spells it in Python
+            query["sslmode"] = query.pop("ssl")
+    return url.set(drivername=driver, query=query).render_as_string(hide_password=False)
 
 
 class Settings(BaseSettings):
@@ -37,7 +63,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = False
     data_dir: Path = Path("./data")
-    #: SQLAlchemy async URL. Empty = SQLite file inside ``data_dir``.
+    #: ``postgresql://user:password@host/database``. Empty = SQLite file inside ``data_dir``.
     database_url: str = ""
     #: Fernet key(s) used to encrypt stored LLM API keys; comma-separated, first one encrypts.
     #: Empty = generated on first start and kept in ``<data_dir>/secret.key``.
@@ -164,7 +190,7 @@ class Settings(BaseSettings):
     @property
     def resolved_database_url(self) -> str:
         if self.database_url:
-            return self.database_url
+            return _database_address(self.database_url)
         return f"sqlite+aiosqlite:///{(self.data_dir / 'slothquant.db').as_posix()}"
 
     @property

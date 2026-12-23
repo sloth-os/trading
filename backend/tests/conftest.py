@@ -18,18 +18,29 @@ Fixture overview
 
 Authenticated clients send the CSRF header automatically; ``client.user`` is the user's JSON.
 In tests that use ``app``, reach the database through ``context.db`` rather than the ``db`` fixture.
+
+On PostgreSQL
+-------------
+``TEST_POSTGRES_URL=postgresql+asyncpg://postgres@127.0.0.1:5432/postgres uv run --extra postgres pytest`` runs the
+suite on a scratch server: every test gets a database of its own there, which is dropped afterwards.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx2
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api.migrations import upgrade_database
 from app.api.state import AppContext
@@ -45,6 +56,9 @@ OTHER_NAME = "bob"
 ADMIN_NAME = "root"
 PASSWORD = "correct-horse-battery"
 ADMIN_PASSWORD = "admin-horse-battery"
+
+#: An administrative database of a scratch PostgreSQL server: the suite then runs there instead of on SQLite.
+POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL", "")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -97,8 +111,55 @@ def data_dir(tmp_path: Path) -> Path:
     return path
 
 
+def _in_a_loop_of_its_own(work: Coroutine[Any, Any, None]) -> None:
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(asyncio.run, work).result()
+
+
+async def _on_postgres(statement: str) -> None:
+    server = create_async_engine(POSTGRES_URL, isolation_level="AUTOCOMMIT")
+    try:
+        async with server.connect() as connection:
+            await connection.execute(text(statement))
+    finally:
+        await server.dispose()
+
+
+def _postgres_database(name: str) -> str:
+    return make_url(POSTGRES_URL).set(database=name).render_as_string(hide_password=False)
+
+
+@pytest.fixture(scope="session")
+def postgres_template() -> Iterator[str]:
+    """A migrated database, which every test gets a copy of."""
+    name = f"slothquant_template_{uuid4().hex}"
+
+    async def create() -> None:
+        await _on_postgres(f"CREATE DATABASE {name}")
+        database = Database(_postgres_database(name))
+        await upgrade_database(database)
+        await database.dispose()
+
+    _in_a_loop_of_its_own(create())
+    yield name
+    _in_a_loop_of_its_own(_on_postgres(f"DROP DATABASE {name} WITH (FORCE)"))
+
+
 @pytest.fixture
-def settings(request: pytest.FixtureRequest, data_dir: Path) -> Settings:
+def database_url(request: pytest.FixtureRequest) -> Iterator[str | None]:
+    """``None`` for the SQLite file in the data directory, or a PostgreSQL database of the test's own."""
+    if not POSTGRES_URL:
+        yield None
+        return
+    name = f"slothquant_test_{uuid4().hex}"
+    template = request.getfixturevalue("postgres_template")
+    _in_a_loop_of_its_own(_on_postgres(f"CREATE DATABASE {name} TEMPLATE {template}"))
+    yield _postgres_database(name)
+    _in_a_loop_of_its_own(_on_postgres(f"DROP DATABASE {name} WITH (FORCE)"))
+
+
+@pytest.fixture
+def settings(request: pytest.FixtureRequest, data_dir: Path, database_url: str | None) -> Settings:
     fields: dict[str, Any] = {
         "env": "test",
         "data_dir": data_dir,
@@ -109,6 +170,8 @@ def settings(request: pytest.FixtureRequest, data_dir: Path) -> Settings:
         "admin_password": ADMIN_PASSWORD,
         "worker_processes": 2,
     }
+    if database_url is not None:
+        fields["database_url"] = database_url
     marker = request.node.get_closest_marker("settings")
     if marker is not None:
         fields.update(marker.kwargs)

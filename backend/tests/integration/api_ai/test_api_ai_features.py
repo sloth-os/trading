@@ -265,10 +265,10 @@ async def test_a_chat_stays_readable_whatever_text_the_model_sends(
     user_client: ApiClient, brains: Callable[[str, Brain], list[LLMRequest]]
 ) -> None:
     """JSON can spell half a surrogate pair; stored as it is, the thread could never be sent again."""
-    brains("chat", lambda _request: DemoReply(text="Up \ud800 and \ud83d\ude80"))
+    brains("chat", lambda _request: DemoReply(text="Up \ud800 and \ud83d\ude80, not \0 or \\u0000"))
     thread = (await user_client.post(f"{API}/chat/threads", json={})).json()
     turn = await user_client.post(f"{API}/chat/threads/{thread['id']}/messages", json={"text": "Hello"})
     assert turn.status_code == 200, turn.text
     stored = await user_client.get(f"{API}/chat/threads/{thread['id']}")
     assert stored.status_code == 200, stored.text
-    assert "Up \ufffd and \U0001f680" in json.dumps(stored.json(), ensure_ascii=False)
+    assert "Up \ufffd and \U0001f680, not \ufffd or \\\\u0000" in json.dumps(stored.json(), ensure_ascii=False)

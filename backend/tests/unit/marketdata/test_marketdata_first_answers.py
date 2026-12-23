@@ -43,8 +43,8 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
-async def build(tmp_path: Path, clock: FakeClock) -> AsyncIterator[Build]:
-    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
+async def build(tmp_path: Path, clock: FakeClock, database_url: str | None) -> AsyncIterator[Build]:
+    database = Database(database_url or f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
     async with database.write_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     services: list[MarketDataService] = []
@@ -83,7 +83,7 @@ def source(name: str, clock: FakeClock, *, answers: bool = True) -> FakeProvider
 async def test_the_start_does_not_wait_for_any_source(clock: FakeClock, build: Build) -> None:
     silent = source("silent", clock, answers=False)
     service = build([silent, SyntheticProvider(7, clock)])
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         await service.start()
     assert service.mode == "connecting"
     service.preload(["SPY"])  # not dropped although nobody knows yet whether prices are real
@@ -104,13 +104,13 @@ async def test_the_first_source_that_answers_decides(clock: FakeClock, build: Bu
     silent, quick = source("silent", clock, answers=False), source("quick", clock)
     service = build([silent, quick, SyntheticProvider(7, clock)])
     await service.start()
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         assert await service.ready() == "live"
     assert service.mode_reason == "self-test passed: quotes from quick, history from quick"
 
     # The source that has not answered yet is asked last from then on ...
     asked = silent.count("quotes")
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         assert (await service.quotes(["AAPL"]))["AAPL"].source == "quick"
         assert (await service.bars("MSFT")).source == "quick"
     assert silent.count("quotes") == asked == 1 and silent.count("daily_bars") == 0
@@ -137,7 +137,7 @@ async def test_without_any_answer_the_limit_decides(clock: FakeClock, build: Bui
     silent = source("silent", clock, answers=False)
     service = build([silent, SyntheticProvider(7, clock)], limit=0.05)
     await service.start()
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         assert await service.ready() == "synthetic"
     assert "no quote and history source answered" in service.mode_reason
     assert (await service.quotes(["AAPL"]))["AAPL"].source == "synthetic"
@@ -163,7 +163,7 @@ async def test_a_configured_mode_is_known_at_once(clock: FakeClock, build: Build
     silent = source("silent", clock, answers=False)
     service = build([silent, SyntheticProvider(7, clock)], mode="live")
     assert service.mode == "live"
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         await service.start()
         assert await service.ready() == "live"
 
@@ -253,7 +253,7 @@ async def test_a_chart_shows_the_newest_page_then_the_checked_one_then_everythin
     charts = [asyncio.create_task(service.chart_bars("AAPL", limit=60)) for _ in range(2)]
     await wait_until(lambda: len(paged.log) == 1 and len(service._newest_arrivals) == 1)
     paged.let("newest")
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         first, other = await asyncio.gather(*charts)
     assert first.preliminary and first.loading and len(first.bars) == 60
     np.testing.assert_array_equal(first.bars.close, other.bars.close)

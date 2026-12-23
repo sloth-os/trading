@@ -1,60 +1,23 @@
-"""Credential and administrator races on PostgreSQL, where transactions really overlap (SQLite has one writer).
+"""Credential and administrator races: requests that arrive together and may not both win.
 
-Opt-in, because the project ships no PostgreSQL driver: install ``asyncpg`` and set ``TEST_POSTGRES_URL`` to an
-administrative database of a scratch server, e.g. ``postgresql+asyncpg://postgres@127.0.0.1:5432/postgres``.
-Every test gets a database of its own, which is dropped afterwards.
+One connection writes, on SQLite as on PostgreSQL, so their transactions follow each other. ``overlap`` holds each of
+them after its first statement until the other has got that far, or for half a second: should a second writer ever be
+allowed, they would meet there.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib.util
-import os
-from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, text
-from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import func, select
 
 from app.api.state import AppContext
-from app.core.config import Settings
 from app.db.models import ApiToken, User
 from app.identity.service import MAX_TOKENS_PER_USER
-from tests.conftest import ADMIN_NAME, ADMIN_PASSWORD, API, PASSWORD, ApiClient
-
-SERVER_URL = os.environ.get("TEST_POSTGRES_URL", "")
-
-pytestmark = pytest.mark.skipif(
-    not SERVER_URL or importlib.util.find_spec("asyncpg") is None,
-    reason="needs asyncpg and a PostgreSQL server in TEST_POSTGRES_URL",
-)
-
-
-@pytest.fixture
-async def settings(data_dir: Path) -> AsyncIterator[Settings]:
-    name = f"slothquant_test_{uuid4().hex}"
-    server = create_async_engine(SERVER_URL, isolation_level="AUTOCOMMIT")
-    async with server.connect() as connection:
-        await connection.execute(text(f"CREATE DATABASE {name}"))
-    yield Settings(
-        _env_file=None,
-        env="test",
-        data_dir=data_dir,
-        database_url=make_url(SERVER_URL).set(database=name).render_as_string(hide_password=False),
-        market_data_mode="synthetic",
-        market_poller_enabled=False,
-        scheduler_enabled=False,
-        admin_username=ADMIN_NAME,
-        admin_password=ADMIN_PASSWORD,
-    )
-    async with server.connect() as connection:
-        await connection.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
-    await server.dispose()
+from tests.conftest import ADMIN_PASSWORD, API, PASSWORD, ApiClient
 
 
 @pytest.fixture

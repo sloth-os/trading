@@ -218,7 +218,8 @@ export async function run(h) {
     await until(async () => (await refresh()).state === 'finished', 'the final standings', { timeoutMs: 60_000 })
     checkEqual(game.last_session, END, 'last session')
     await olga.page.getByText('The standings below are final.').waitFor()
-    await mia.page.getByText('Final standings').waitFor()
+    await mia.page.getByRole('heading', { name: 'Final standings' }).waitFor()
+    await mia.page.getByText('Orders are no longer accepted.').waitFor({ state: 'detached' }) // what the page says until then
     await mia.shot('final-standings')
     const order = await ben.get(`/accounts/${accounts.ben}/orders/${waiting.id}`)
     checkEqual(order.status, 'canceled', 'state of the order that was still working')

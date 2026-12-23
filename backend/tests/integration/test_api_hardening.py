@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import traceback
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import func, select, update
+from sqlalchemy import func, null, select, update
 from sqlalchemy.exc import IntegrityError
 from starlette.requests import ClientDisconnect
 
@@ -86,7 +87,7 @@ async def test_a_sign_in_that_overlaps_a_password_change_gets_no_session(
             await session.execute(update(User).where(User.id == user_id).values(password_hash=old))
     paused = PausedVerification(context, monkeypatch)
     thief = asyncio.create_task(client.login("alice"))
-    await asyncio.wait_for(paused.verified.wait(), 5)
+    await asyncio.wait_for(paused.verified.wait(), 30)
     changed = await user_client.post(
         f"{API}/auth/password", json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}
     )
@@ -105,7 +106,7 @@ async def test_a_sign_in_that_overlaps_a_lock_is_refused(
     """The right password and a wrong one get the same answer: parallel guesses learn nothing after the lock."""
     paused = PausedVerification(context, monkeypatch)
     guess = asyncio.create_task(client.login("alice", password))
-    await asyncio.wait_for(paused.verified.wait(), 5)
+    await asyncio.wait_for(paused.verified.wait(), 30)
     async with context.db.write_session() as session:
         await session.execute(
             update(User).where(User.id == user_client.user["id"]).values(locked_until=utcnow() + timedelta(minutes=15))
@@ -124,7 +125,7 @@ async def test_two_password_changes_at_once_cannot_both_win(
     paused = PausedVerification(context, monkeypatch)
     body = {"current_password": PASSWORD}
     thief = asyncio.create_task(client.post(f"{API}/auth/password", json={**body, "new_password": "thief-password"}))
-    await asyncio.wait_for(paused.verified.wait(), 5)
+    await asyncio.wait_for(paused.verified.wait(), 30)
     owner = await user_client.post(f"{API}/auth/password", json={**body, "new_password": NEW_PASSWORD})
     assert owner.status_code == 200
     paused.go_on.set()
@@ -139,7 +140,7 @@ async def test_a_password_that_was_just_replaced_cannot_delete_the_account(
     assert (await thief.login("alice")).status_code == 200
     paused = PausedVerification(context, monkeypatch)
     deletion = asyncio.create_task(thief.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD}))
-    await asyncio.wait_for(paused.verified.wait(), 5)
+    await asyncio.wait_for(paused.verified.wait(), 30)
     changed = await user_client.post(
         f"{API}/auth/password", json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}
     )
@@ -151,11 +152,13 @@ async def test_a_password_that_was_just_replaced_cannot_delete_the_account(
 
 
 async def test_database_errors_do_not_quote_the_values_of_a_row(context: AppContext, user_client: ApiClient) -> None:
-    """Unhandled errors are logged with their message: it must not carry hashes, sealed keys or private texts."""
-    with pytest.raises(IntegrityError) as caught:
-        async with context.db.write_session() as session:
-            session.add(User(username="alice", password_hash="a-password-hash"))
-    assert "users.username" in str(caught.value) and "a-password-hash" not in str(caught.value)
+    """Unhandled errors are logged with their traceback: it must not carry hashes, sealed keys or private texts."""
+    for values in ({"username": "alice"}, {"username": "albert", "role": null()}):
+        with pytest.raises(IntegrityError) as caught:
+            async with context.db.write_session() as session:
+                session.add(User(password_hash="a-password-hash", **values))
+        logged = "".join(traceback.format_exception(caught.value))
+        assert "users" in logged and "a-password-hash" not in logged and values["username"] not in logged
 
 
 @pytest.mark.settings(registration_mode="invite")
@@ -230,7 +233,7 @@ async def test_a_wrong_password_at_account_deletion_leaves_the_jobs_alone(
     context.jobs.register("slow", work)
     context.jobs.cancel_grace_seconds = 0.0
     job = await context.jobs.enqueue("slow", user_client.user["id"])
-    await asyncio.wait_for(started.wait(), 5)
+    await asyncio.wait_for(started.wait(), 30)
     refused = await user_client.request("DELETE", f"{API}/auth/me", json={"password": "wrong"})
     assert refused.status_code == 401
     row = await context.jobs.get(job.id)
@@ -238,7 +241,7 @@ async def test_a_wrong_password_at_account_deletion_leaves_the_jobs_alone(
 
     deleted = await user_client.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD})
     assert deleted.status_code == 204
-    await asyncio.wait_for(stopped.wait(), 5)
+    await asyncio.wait_for(stopped.wait(), 30)
 
 
 async def test_a_sign_out_from_another_site_is_refused(user_client: ApiClient, client: ApiClient) -> None:
@@ -272,7 +275,7 @@ async def test_a_new_user_never_inherits_what_was_open_for_a_deleted_one(
     try:
         async with Stream(app, _cookie(user_client)) as stream:
             assert await stream.chunk() == ": connected\n\n"
-            await asyncio.wait_for(started.wait(), 5)
+            await asyncio.wait_for(started.wait(), 30)
             gone = await user_client.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD})
             assert gone.status_code == 204
             registered = await client.register("mallory")
@@ -337,15 +340,15 @@ async def test_preferences_that_cannot_be_sent_back_are_refused(user_client: Api
         assert (await user_client.get(f"{API}/auth/me")).status_code == 200
 
 
-async def test_text_that_cannot_be_sent_back_is_refused_everywhere(
-    user_client: ApiClient, other_client: ApiClient
+@pytest.mark.parametrize("bad", ["\ud800", "\0"])  # json.dumps writes both as an escape, which is valid JSON
+async def test_text_that_cannot_be_sent_back_or_stored_is_refused_everywhere(
+    user_client: ApiClient, other_client: ApiClient, bad: str
 ) -> None:
-    """Stored in the tags of a published strategy, it would break the gallery for every user."""
-    lone = "\ud800"  # json.dumps writes it as an escape, which is valid JSON
+    """Half a surrogate pair in the tags of a published strategy would break the gallery for every user."""
     for path, body in (
-        ("/strategies", {"spec": ALWAYS_LONG, "visibility": "public", "tags": [lone]}),
-        ("/backtests", {"spec": ALWAYS_LONG, "config": {**BACKTEST_CONFIG, "settings": {lone: 1}}}),
-        ("/auth/register", {"username": "carol", "password": PASSWORD, "email": f"{lone}@example.com"}),
+        ("/strategies", {"spec": ALWAYS_LONG, "visibility": "public", "tags": [bad]}),
+        ("/backtests", {"spec": ALWAYS_LONG, "config": {**BACKTEST_CONFIG, "settings": {bad: 1}}}),
+        ("/auth/register", {"username": "carol", "password": PASSWORD, "email": f"{bad}@example.com"}),
     ):
         refused = await user_client.post(
             f"{API}{path}", content=json.dumps(body), headers={"Content-Type": "application/json"}

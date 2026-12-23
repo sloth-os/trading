@@ -41,8 +41,8 @@ ACTIONS = (Capability.SPLITS, Capability.DIVIDENDS)
 
 
 @pytest.fixture
-async def db(tmp_path: Path) -> AsyncIterator[Database]:
-    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
+async def db(tmp_path: Path, database_url: str | None) -> AsyncIterator[Database]:
+    database = Database(database_url or f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
     async with database.write_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     yield database

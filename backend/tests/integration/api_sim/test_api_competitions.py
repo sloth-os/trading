@@ -8,10 +8,11 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.api.state import AppContext
 from app.db.models.ai import TradeProposal
+from app.db.models.identity import User
 from app.db.models.sim import Competition, World
 from tests.conftest import API, PASSWORD, ApiClient
 from tests.integration.api_sim.support import (
@@ -432,9 +433,7 @@ async def test_the_game_goes_on_without_its_organizer(
     assert (await step(admin_client, created["world_id"]))["steps"] == 1
 
     async with context.db.write_session() as session:
-        await session.execute(select(Competition))
-        connection = await session.connection()
-        await connection.exec_driver_sql("DELETE FROM users WHERE id = ?", (user_client.user["id"],))
+        await session.execute(delete(User).where(User.id == user_client.user["id"]))
     seen = (await other_client.get(f"{API}/competitions/{created['id']}")).json()
     assert (seen["organizer"], seen["members"], seen["state"]) == (None, 1, "running")
     assert (await step(admin_client, created["world_id"], 20))["finished"]

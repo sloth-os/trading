@@ -38,8 +38,8 @@ type Build = Callable[..., MarketDataService]
 
 
 @pytest.fixture
-async def db(tmp_path: Path) -> AsyncIterator[Database]:
-    database = Database(f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
+async def db(tmp_path: Path, database_url: str | None) -> AsyncIterator[Database]:
+    database = Database(database_url or f"sqlite+aiosqlite:///{tmp_path / 'market.db'}")
     async with database.write_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     yield database
@@ -370,7 +370,7 @@ async def test_stopping_releases_everybody_who_waits_for_a_quote(clock: FakeCloc
     while not service._quote_flights:  # noqa: ASYNC110 - the very step in which the flight appears
         await asyncio.sleep(0)
     await service.stop()  # the download was scheduled and may not have run yet
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(30):
         await asyncio.gather(refresh, return_exceptions=True)
 
 

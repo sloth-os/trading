@@ -111,6 +111,7 @@ SQ_DATA_DIR=/srv/slothquant/data uv run python scripts/backup.py restore /var/ba
 ```
 
 The commands for Docker are in the [operations design](../design/10-operations.md#3-data-migrations-backups).
+With a PostgreSQL server ([when and how](../design/10-operations.md#postgresql)) use `pg_dump` instead and keep the key as described here.
 
 ## Change the master key
 

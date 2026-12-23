@@ -4,7 +4,7 @@ SlothQuant is a self-hosted platform for learning and researching systematic tra
 It simulates a brokerage on public market data, or on a generated market that works offline.
 You can trade by hand, replay the past day by day, write and backtest strategies, and run them as bots.
 A language model of your choice can analyse symbols, draft strategies, answer questions and act as a trading agent.
-It is one Python process with a web client and an SQLite database.
+It is one Python process with a web client and an SQLite database (PostgreSQL on request).
 
 > **This is a simulator for education and research. It is not investment advice.** No order is ever sent to a real market, and there
 > is no way to connect a broker. Results of a simulation or of a language model say little about future results.
@@ -204,8 +204,7 @@ key). The full list is in the [design overview](docs/design/00-overview.md#7-def
 prices before March 2007.
 
 **Not verified:** no feature has been used with a real language model: the adapters were tested against mock servers that follow the documented
-protocols, and how far repeated runs of a real agent lie apart is unknown. The CI workflow has not run on GitHub; its commands have been run by hand. PostgreSQL is
-prepared in the models, but its driver is not installed and only a few tests have run on it. No competition has been settled at the prices of a real session yet.
+protocols, and how far repeated runs of a real agent lie apart is unknown. The CI workflow has not run on GitHub; its commands have been run by hand. No competition has been settled at the prices of a real session yet.
 
 What a single feature cannot do is said in its guide.
 

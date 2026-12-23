@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import sqlite3
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
 from sqlalchemy import event
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import Engine
 
 from app.api.state import AppContext
 from app.core.events import Event
+from app.db.models.sim import World
+from app.db.session import Database
 from tests.conftest import API, ApiClient
 from tests.integration.api_sim.support import create_competition, join, replay_account, step, submit
 from tests.unit.sim.fakes import received
@@ -160,16 +162,22 @@ async def test_the_events_of_a_session_come_when_its_prices_are_there(
     """A page that read after an earlier event would show a fill next to the prices of the session before."""
     await submit(other_client, lesson["account"], qty="1")
     publish, told = context.bus.publish, []
-    file = sqlite3.connect(make_url(context.db.url).database or "")
+
+    async def day_for_another_reader() -> str:
+        db = Database(context.db.url)
+        async with db.read_session() as session:
+            world = await session.get_one(World, lesson["world"])
+        await db.dispose()
+        assert world.cursor_ts is not None
+        return world.cursor_ts.date().isoformat()
 
     def noted(item: Event) -> None:
-        (cursor,) = file.execute("SELECT cursor_ts FROM worlds WHERE id = ?", (lesson["world"],)).fetchone()
-        told.append((item.kind, cursor[:10]))
+        with ThreadPoolExecutor(1) as pool:  # this thread belongs to the server, which waits meanwhile
+            told.append((item.kind, pool.submit(asyncio.run, day_for_another_reader()).result()))
         publish(item)
 
     monkeypatch.setattr(context.bus, "publish", noted)
     session = (await step(user_client, lesson["world"]))["world"]["last_session"]
-    file.close()
     assert {kind for kind, _ in told} >= {"order", "fill", "account", "world"}
     assert {day for _, day in told} == {session}
     assert [kind for kind, _ in told].index("world") > [kind for kind, _ in told].index("account")

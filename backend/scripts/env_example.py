@@ -66,7 +66,7 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
                 value="",
             ),
             Entry("data_dir", "Directory of the database file and the generated key (a volume in the image)."),
-            Entry("database_url", "SQLAlchemy async URL; empty = SQLite file inside SQ_DATA_DIR."),
+            Entry("database_url", "postgresql://user:password@host/database; empty = SQLite file inside SQ_DATA_DIR."),
             Entry("static_dir", "Directory with the built web client; empty = API only (set by the image)."),
             Entry("trusted_proxies", "Comma-separated reverse-proxy addresses whose X-Forwarded-For is trusted."),
             Entry(

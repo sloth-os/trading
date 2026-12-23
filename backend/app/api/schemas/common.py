@@ -72,13 +72,16 @@ class RequestModel(BaseModel):
     @classmethod
     def _valid_unicode(cls, data: Any) -> Any:
         """JSON can spell half of a surrogate pair (``"\\ud800"``). Pydantic accepts it in plain strings and
-        free-form objects; once stored, no answer that contains it could be sent any more."""
+        free-form objects; once stored, no answer that contains it could be sent any more. The null character
+        cannot be stored in every database."""
         pending = [data]
         while pending:
             value = pending.pop()
             if isinstance(value, str):
                 if not value.isascii() and any("\ud800" <= char <= "\udfff" for char in value):
                     raise ValueError("the text is not valid Unicode")
+                if "\0" in value:
+                    raise ValueError("the text contains a null character")
             elif isinstance(value, dict):
                 pending.extend(value)
                 pending.extend(value.values())

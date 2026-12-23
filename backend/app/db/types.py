@@ -7,7 +7,6 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import JSON, BigInteger, DateTime, Integer, String
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Dialect
 from sqlalchemy.types import TypeDecorator
 
@@ -16,8 +15,9 @@ from app.core.money import to_text
 #: Integer primary key that autoincrements on both SQLite and PostgreSQL.
 PK = BigInteger().with_variant(Integer, "sqlite")
 
-#: JSON document (``JSONB`` on PostgreSQL).
-JSONType = JSON().with_variant(JSONB(), "postgresql")
+#: A JSON document as it was written. JSONB of PostgreSQL would sort its keys: a strategy came back with its parameters
+#: in another order than its author gave them.
+JSONType = JSON()
 
 
 class DecimalText(TypeDecorator[Decimal]):

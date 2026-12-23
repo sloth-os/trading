@@ -20,12 +20,12 @@ from typing import Any
 
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.db.models  # noqa: F401  (registers every table on the metadata)
 from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
+from app.db.session import make_engine
 from app.db.types import DecimalText, UTCDateTime
 
 config = context.config
@@ -65,7 +65,7 @@ def _run(connection: Connection) -> None:
 
 
 async def _run_with_new_engine() -> None:
-    engine = create_async_engine(get_settings().resolved_database_url, poolclass=pool.NullPool)
+    engine = make_engine(get_settings().resolved_database_url, poolclass=pool.NullPool)
     async with engine.connect() as connection:
         await connection.run_sync(_run)
         await connection.commit()

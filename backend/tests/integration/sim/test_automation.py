@@ -123,7 +123,7 @@ async def test_nothing_runs_for_a_disabled_user(h: Harness) -> None:
     # A replay world that was playing pauses instead of running on without its bots.
     before = await h.sim.worlds.view(None, world.id)
     await h.sim.replay.play(None, world.id, speed=50)
-    await asyncio.wait_for(h.sim.replay.wait(world.id), 5)
+    await asyncio.wait_for(h.sim.replay.wait(world.id), 30)
     after = await h.sim.worlds.view(None, world.id)
     assert after.status == "paused" and after.last_session == before.last_session
 

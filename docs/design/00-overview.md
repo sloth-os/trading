@@ -69,8 +69,8 @@ flowchart LR
 
 **Modular monolith.** One Python 3.13 FastAPI application, one database, one container. The API serves the
 compiled React SPA. CPU-bound work (backtests, optimizations) runs in spawned worker processes; everything else is
-asyncio. There is no mandatory broker, cache or queue service. The schema is written to run on Postgres too, but
-only SQLite is shipped and tested as a whole (`10-operations.md` §1).
+asyncio. There is no mandatory broker, cache or queue service. The database is SQLite, or PostgreSQL where one
+is preferred (`10-operations.md` §1); that adds no capacity, because the application stays one process.
 
 | Package | Responsibility | May depend on |
 |---|---|---|
@@ -173,6 +173,5 @@ and accounting code; only the market-data clock differs.
 | `POST /ai/explain`, stored conversations of the strategy builder, the agent tools `get_market_overview` and `rebalance_to_weights` | not built |
 | Internationalization | the interface is English only |
 | Administrator action to retire an instrument; staleness mark; mergers, symbol changes and delistings | not built: a position without new data keeps its last price |
-| PostgreSQL | portable models and migrations, but no driver in the lockfile; a few tests of concurrent requests have run on it, the full suite has not |
 | E-mail: verification of addresses, password reset by the users themselves; a second factor; a check against collections of breached passwords | not built |
 | Backtests on the generated market of a competition | not built: backtests use the data of the installation |

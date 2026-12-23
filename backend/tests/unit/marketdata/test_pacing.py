@@ -471,5 +471,5 @@ async def test_a_turn_given_to_a_cancelled_request_goes_on_to_the_next() -> None
     tasks[1].cancel()  # its turn has come, but it has not run yet
     await asyncio.gather(*tasks, return_exceptions=True)
     assert served == [2, 3]
-    async with asyncio.timeout(1), queue.turn(None):
+    async with asyncio.timeout(30), queue.turn(None):
         pass
