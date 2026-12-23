@@ -4,8 +4,11 @@
  * Events are hints. Subscribers react to them, and registered invalidation rules mark the matching queries
  * stale so React Query refetches what is on screen. Nothing is replayed after a reconnect: instead every
  * query is marked stale and what is on screen is refetched, because REST is the source of truth.
+ *
+ * A world that runs many sessions at once sends events faster than a page can be fetched. The first event of a
+ * query refetches it at once; those that follow within `INVALIDATION_INTERVAL_MS` share one refetch at its end.
  */
-import type { QueryClient, QueryKey } from '@tanstack/react-query'
+import { hashKey, type QueryClient, type QueryKey } from '@tanstack/react-query'
 
 import { API_BASE } from '../api/client'
 
@@ -54,6 +57,8 @@ interface EventSourceLike {
 }
 export type EventSourceFactory = (url: string) => EventSourceLike
 
+export const INVALIDATION_INTERVAL_MS = 500
+
 export interface EventStreamOptions {
   url?: string
   /** Replace the browser's EventSource (tests). */
@@ -82,6 +87,8 @@ export class EventStreamClient {
   private readonly handlers = new Map<ServerEventKind, Set<(data: never) => void>>()
   private readonly anyHandlers = new Set<AnyHandler>()
   private readonly rules = new Map<ServerEventKind, Set<(data: never) => readonly QueryKey[] | void>>()
+  /** Queries refetched a moment ago, by the hash of their key, and whether another event has come since. */
+  private readonly recent = new Map<string, { again: boolean; timer: ReturnType<typeof setTimeout> }>()
   private readonly statusListeners = new Set<(status: StreamStatus) => void>()
 
   constructor(options: EventStreamOptions = {}) {
@@ -109,6 +116,8 @@ export class EventStreamClient {
   stop(): void {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    for (const { timer } of this.recent.values()) clearTimeout(timer)
+    this.recent.clear()
     this.source?.close()
     this.source = null
     this.setStatus('idle')
@@ -166,14 +175,29 @@ export class EventStreamClient {
     for (const handler of Array.from(this.anyHandlers)) {
       safely(() => handler(kind, data))
     }
-    const client = this.queryClient
-    if (!client) return
+    if (!this.queryClient) return
     for (const rule of Array.from((this.rules.get(kind) ?? []))) {
       safely(() => {
         const keys = (rule as InvalidationRule<K>)(data)
-        for (const queryKey of keys ?? []) void client.invalidateQueries({ queryKey })
+        for (const queryKey of keys ?? []) this.invalidate(queryKey)
       })
     }
+  }
+
+  private invalidate(queryKey: QueryKey): void {
+    const id = hashKey(queryKey)
+    const earlier = this.recent.get(id)
+    if (earlier) {
+      earlier.again = true
+      return
+    }
+    const timer = setTimeout(() => {
+      const again = this.recent.get(id)?.again
+      this.recent.delete(id)
+      if (again) this.invalidate(queryKey)
+    }, INVALIDATION_INTERVAL_MS)
+    this.recent.set(id, { again: false, timer })
+    void this.queryClient?.invalidateQueries({ queryKey })
   }
 
   private connect(): void {

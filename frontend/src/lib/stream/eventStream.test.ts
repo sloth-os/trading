@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { EventStreamClient } from './eventStream'
+import { EventStreamClient, INVALIDATION_INTERVAL_MS } from './eventStream'
 
 class FakeSource {
   static instances: FakeSource[] = []
@@ -90,6 +90,28 @@ describe('event stream', () => {
     last().emit('order', '{"account_id":12,"order_id":1,"status":"new","symbol":"MSFT"}')
     last().emit('quote', '{"symbol":"MSFT","price":1,"change_pct":0,"ts":"2026-01-02T15:00:00Z","world_id":1}')
     expect(invalidate.mock.calls.map((call) => call[0])).toEqual([{ queryKey: ['orders'] }, { queryKey: ['accounts', 'detail', 12] }])
+  })
+
+  it('refetches at once on the first event, and once more for all that follow closely', () => {
+    const { stream, queryClient, last } = setup()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()
+    stream.invalidateOn('account', () => [['accounts']])
+    stream.start(queryClient)
+    last().open()
+    const emit = () => last().emit('account', '{"account_id":12}')
+    for (let session = 0; session < 20; session += 1) emit()
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(INVALIDATION_INTERVAL_MS)
+    expect(invalidate).toHaveBeenCalledTimes(2)
+    // Nothing came in the meantime: no further request, and the next event is answered at once again.
+    vi.advanceTimersByTime(INVALIDATION_INTERVAL_MS * 3)
+    expect(invalidate).toHaveBeenCalledTimes(2)
+    emit()
+    expect(invalidate).toHaveBeenCalledTimes(3)
+    emit()
+    stream.stop()
+    vi.advanceTimersByTime(INVALIDATION_INTERVAL_MS)
+    expect(invalidate).toHaveBeenCalledTimes(3)
   })
 
   it('reconnects with backoff and refetches active queries when the stream is back', () => {

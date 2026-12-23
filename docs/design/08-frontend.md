@@ -85,6 +85,8 @@ event stream and stays usable; results are addressable by URL.
 * `GET /stream` (Server-Sent Events) is opened once per tab after sign-in. Events are hints (`order`, `fill`,
   `account`, `world`, `job`, `quote`, `notification`, …; `07-api.md` §3): handlers update or invalidate
   the matching queries. REST stays the source of truth; on every reconnect the visible queries are refetched.
+  The first event refetches a query at once; more of them within half a second share one refetch, so that a world that
+  runs many sessions is not slowed down by the pages that watch it.
 * A notification names its subject (`ref_type`, `ref_id`). Its title is a link to the page of that account, competition,
   bot, agent, proposal, analysis, backtest or optimization; following it marks the notice as read. A notice without a
   subject is plain text, and a subject that is gone gives the page of its kind that says so.
