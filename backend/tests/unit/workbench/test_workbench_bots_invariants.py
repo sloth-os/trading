@@ -1038,9 +1038,9 @@ class Lab:
 
 
 def readable(orders: list[Wanted], bars: Mapping[str, Mapping[date, float]], day: date) -> list[Wanted]:
-    """Without the exits from a symbol that stopped trading long ago: a bot reads no more history than its rules need,
-    and nobody would fill them."""
-    return [order for order in orders if max(bars[order.symbol], default=date.min) >= day - 2 * WEEK]
+    """Without the exits from a symbol that has stopped trading: nobody would fill them, and the few bars of it that a
+    bot still reads may not reach back to the start of the position, from which a time limit counts."""
+    return [order for order in orders if max(bars[order.symbol], default=date.min) >= day - WEEK]
 
 
 def same_orders(wanted: list[Wanted], found: list[Wanted]) -> bool:
