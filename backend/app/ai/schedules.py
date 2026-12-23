@@ -10,6 +10,7 @@ timed out, so auto-play never runs ahead of an agent.
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from collections.abc import Callable
@@ -207,8 +208,9 @@ class AgentAutomation:
         started: list[int] = []
         for row in rows:
             try:
-                await self._agents.reschedule(row.id, after=moment)
-                run = await self._agents.launch(row.id, "schedule")
+                # Once the next instant is stored nobody starts this run any more: a lost database is waited for.
+                await self._db.persistently(functools.partial(self._agents.reschedule, row.id, after=moment))
+                run = await self._db.persistently(functools.partial(self._agents.launch, row.id, "schedule"))
             except Exception:
                 log.exception("scheduled run of agent %s could not be started", row.id)
                 continue

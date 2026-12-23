@@ -234,6 +234,30 @@ async def test_an_agent_run_that_was_stored_without_an_answer_is_closed_by_the_n
         assert list(await session.scalars(select(AgentRun.status).order_by(AgentRun.id))) == ["canceled", "done"]
 
 
+@pytest.mark.parametrize("lost", ["reschedule", "_open_run"])
+async def test_a_scheduled_run_is_not_missed_because_an_answer_was_lost(
+    user_client: ApiClient, context: AppContext, outage: Outage, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    account = (await user_client.post(f"{API}/accounts", json={"name": "Live"})).json()
+    body = {"name": "Agent", "account_id": account["id"], "config": {"universe": {"symbols": ["SYN-ALFA"]}}}
+    agent = (await user_client.post(f"{API}/agents", json=body)).json()
+    assert (await user_client.post(f"{API}/agents/{agent['id']}/start")).status_code == 200
+    agents, original, calls = context.service("agents"), getattr(context.service("agents"), lost), 0
+
+    async def lossy(*args: Any, **options: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        outage.lose_answer = calls == 1
+        return await original(*args, **options)
+
+    monkeypatch.setattr(agents, lost, lossy)
+    due = context.simulator._deps.clock() + timedelta(days=14)
+    started = await context.service("agent_automation").tick(due)
+    await asyncio.wait_for(agents.wait_idle(), LIMIT)
+    runs = (await user_client.get(f"{API}/agents/{agent['id']}/runs")).json()["items"]
+    assert [run["id"] for run in runs if run["status"] == "done"] == started and len(started) == 1
+
+
 async def test_the_automations_of_the_live_world_are_called_when_the_database_is_back(
     context: AppContext, outage: Outage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
