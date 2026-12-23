@@ -48,7 +48,7 @@ export const METRICS: Record<string, MetricDefinition> = Object.fromEntries(
     define('tracking_error', 'Tracking error', 'percent', 'Annualized standard deviation of the difference between strategy and benchmark returns.'),
     define('information_ratio', 'Information ratio', 'ratio', 'Annualized excess return over the benchmark divided by the tracking error.'),
     define('psr', 'Probabilistic Sharpe', 'probability', 'Probability that the true Sharpe ratio is above zero, given the length of the test and the skew and tails of its returns.'),
-    define('deflated_sharpe', 'Deflated Sharpe', 'probability', 'Probabilistic Sharpe corrected for the number of parameter sets tried. Below 95 % the result is not clearly better than luck.'),
+    define('deflated_sharpe', 'Deflated Sharpe', 'probability', 'Probabilistic Sharpe corrected for the number of parameter sets tried. Below 95% the result is not clearly better than luck.'),
     define('end_equity', 'Final equity', 'money', 'Account equity at the end of the test.'),
   ].map((metric) => [metric.key, metric]),
 )

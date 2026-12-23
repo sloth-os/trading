@@ -229,8 +229,8 @@ extended once is extended to all there is, so ever earlier start dates cost one 
 * **Deriving splits.** `raw close / fully adjusted close` changes on ex-dates only. The adapter compares the monthly
   series (two requests for the whole history), then the days of each month whose step ordinary dividends do not
   explain. On a day, an annotated dividend explains its share of the step; an annotated split must show in the step
-  or in the traded price; a remaining step of at least 4 % that the following sessions confirm is an action the
-  vendor does not annotate (all splits before about 2020, all spin-offs). Ratios within 0.5 % of a simple split
+  or in the traded price; a remaining step of at least 4% that the following sessions confirm is an action the
+  vendor does not annotate (all splits before about 2020, all spin-offs). Ratios within 0.5% of a simple split
   ratio are snapped to it.
 * A source that delivered the whole split or dividend history of an instrument is asked for the last thirty days
   afterwards (`Instrument.meta`: `split_history`, `dividend_history`).

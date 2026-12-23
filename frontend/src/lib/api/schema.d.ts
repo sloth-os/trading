@@ -4349,7 +4349,7 @@ export interface components {
         };
         /**
          * BracketLegIn
-         * @description An exit at an absolute ``price`` or at a ``pct`` distance from the entry fill (0.05 = 5 %).
+         * @description An exit at an absolute ``price`` or at a ``pct`` distance from the entry fill (0.05 = 5%).
          */
         BracketLegIn: {
             /** Pct */

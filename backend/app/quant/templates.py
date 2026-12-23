@@ -273,7 +273,7 @@ TEMPLATES: tuple[Template, ...] = (
         "sixty_forty",
         "60/40 portfolio",
         "allocation",
-        "Holds 60 % stocks and 40 % bonds and restores the weights every quarter. The reference point any "
+        "Holds 60% stocks and 40% bonds and restores the weights every quarter. The reference point any "
         "active strategy should beat after costs.",
         {
             "description": "Fixed-weight allocation rebalanced quarterly; positions that drifted less than two "

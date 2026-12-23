@@ -214,7 +214,7 @@ def test_short_take_profit_of_100_percent_is_an_error():
         spec["signals"]["short_entry"] = "crossunder(fast_ma, slow_ma)"
         spec["risk"] = {"take_profit_pct": 1.5, "stop_loss_pct": 0.1}
 
-    assert "short position cannot gain 100 %" in find(issues_for(change), "$.risk.take_profit_pct").message
+    assert "short position cannot gain 100%" in find(issues_for(change), "$.risk.take_profit_pct").message
 
 
 @pytest.mark.parametrize("field", ["long_entry", "long_exit", "rank_by"])

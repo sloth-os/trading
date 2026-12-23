@@ -78,7 +78,7 @@ and save them to your library. Every tool call is shown with its arguments and r
 
 With **Allow trade proposals** switched on (the default in the web client; see the settings of the conversation), it can prepare
 orders. A proposal shows the order, the account and the model's reason. **Only you can approve it.** It expires after 24 hours, or when the clock of its replay world
-moves. Proposals must respect the default limits [below](#limits-of-an-agent), such as 10 % of equity per order.
+moves. Proposals must respect the default limits [below](#limits-of-an-agent), such as 10% of equity per order.
 
 The panel at the side of each page knows which symbol, strategy or account you are looking at. A long conversation is summarized when it grows
 large; older messages stay visible to you and are no longer sent in full.
@@ -92,7 +92,7 @@ entry, stop, target and size. The numbers it works from are calculated by the se
 away from the price or on the wrong side are removed and noted. A link opens the order ticket for the symbol; you enter the
 order yourself, and an analysis never places one.
 
-The confidence is the model's own statement and not a measured probability. The model is told that 50 % means a coin toss.
+The confidence is the model's own statement and not a measured probability. The model is told that 50% means a coin toss.
 
 ### Scorecard
 
@@ -103,7 +103,7 @@ trading sessions, from the open of the next session on and with dividends. The p
 - **By rating**: how many, the median return, and how many did better than the benchmark. After *sell*, a low return is the good result.
 - **Always saying the same**: most prices rise most of the time. Somebody who always says "up" is often right without reading anything. Ratings are
   worth something only if they do better than that.
-- **Confidence**: of the cases with 70 % confidence, about 70 % should have been right. Models usually claim more than they deliver.
+- **Confidence**: of the cases with 70% confidence, about 70% should have been right. Models usually claim more than they deliver.
 
 Read it with care. Below 20 cases the page shows counts and no shares, because a share of so few is chance. Several analyses of the same symbol
 within the same weeks look at the same price movement and are not independent; the number of distinct symbols says more. In a replay of real
@@ -177,12 +177,12 @@ These are checked by the server before every order. The model is told about them
 
 | Limit | Default |
 |---|---|
-| One order | 10 % of equity |
-| One position | 25 % of equity |
-| Total exposure | 100 % of equity |
+| One order | 10% of equity |
+| One position | 25% of equity |
+| Total exposure | 100% of equity |
 | Orders | 5 per run, 20 per day |
-| Loss in one day | 5 %; after that only orders that reduce risk |
-| Decline from the agent's peak | 25 %; then the agent is paused |
+| Loss in one day | 5%; after that only orders that reduce risk |
+| Decline from the agent's peak | 25%; then the agent is paused |
 | Short selling | not allowed |
 
 Orders that reduce a position are exempt from the size and loss limits. An agent stops with an error after three failed or refused

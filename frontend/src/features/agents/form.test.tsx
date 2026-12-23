@@ -91,8 +91,8 @@ describe('AgentForm', () => {
   it('explains the default of every risk limit', () => {
     setup(valid)
     expect(screen.getByLabelText(/Largest single order/)).toHaveValue('10')
-    expect(screen.getByText(/Caps the notional of one order.*Default: 10 % of equity\./)).toBeInTheDocument()
-    expect(screen.getByText(/the agent is paused\. Default: 25 % from the peak\./)).toBeInTheDocument()
+    expect(screen.getByText(/Caps the notional of one order.*Default: 10% of equity\./)).toBeInTheDocument()
+    expect(screen.getByText(/the agent is paused\. Default: 25% from the peak\./)).toBeInTheDocument()
   })
 
   it('asks for an explicit confirmation before autonomy "execute"', async () => {

@@ -96,7 +96,7 @@ export function validateRunConfig(state: RunConfigState, limits: RunLimits = DEF
   const capital = tryDecimal(state.initialCapital)
   if (!capital || dec.sign(capital) <= 0) errors.initialCapital = 'Enter the starting capital.'
   const riskFree = tryDecimal(state.riskFreePct === '' ? '0' : state.riskFreePct)
-  if (!riskFree || dec.cmp(riskFree, '-5') < 0 || dec.cmp(riskFree, '25') > 0) errors.riskFreePct = 'Between −5 % and 25 %.'
+  if (!riskFree || dec.cmp(riskFree, '-5') < 0 || dec.cmp(riskFree, '25') > 0) errors.riskFreePct = 'Between −5% and 25%.'
   if (Object.values(state.params).some((text) => text.trim() !== '' && !tryDecimal(text))) errors.params = 'Parameter values must be numbers.'
   return errors
 }

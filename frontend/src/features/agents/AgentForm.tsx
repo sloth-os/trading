@@ -97,7 +97,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
           </div>
           {accounts.data && accounts.data.length === 0 ? <Callout tone="warning">You have no paper account yet. Create one under Simulator, then come back.</Callout> : null}
           <Field label="Instructions" error={errors.instructions} hint={`Your strategy or persona in plain words. The platform adds the risk limits and the rules of the simulation. ${state.instructions.length} of ${MAX_INSTRUCTION_CHARS} characters.`}>
-            <Textarea name="instructions" rows={6} value={state.instructions} onChange={(event) => set({ instructions: event.target.value })} placeholder="For example: hold at most four positions; buy strength after a pullback to the 20-day average; cut losers at 5 %; write a journal note about every decision." />
+            <Textarea name="instructions" rows={6} value={state.instructions} onChange={(event) => set({ instructions: event.target.value })} placeholder="For example: hold at most four positions; buy strength after a pullback to the 20-day average; cut losers at 5%; write a journal note about every decision." />
           </Field>
         </div>
       </Card>
@@ -214,7 +214,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
             {RISK_FIELDS.map((field) => {
               const help = RISK_HELP[field]
               return (
-                <Field key={field} label={`${help.label} (${help.unit})`} error={errors[field]} hint={`${help.why} Default: ${help.fallback} ${help.unit}.`}>
+                <Field key={field} label={`${help.label} (${help.unit})`} error={errors[field]} hint={`${help.why} Default: ${help.fallback}${help.unit.startsWith('%') ? '' : ' '}${help.unit}.`}>
                   <Input inputMode="decimal" value={state[field]} onChange={(event) => set({ [field]: event.target.value })} />
                 </Field>
               )

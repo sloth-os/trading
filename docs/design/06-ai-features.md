@@ -95,12 +95,12 @@ cannot change them; a violation is returned to it as a structured tool error so 
 | `allowed_symbols` | agent universe | orders outside the universe are rejected (unless universe mode is `any`) |
 | `allowed_order_types` | market, limit, stop, stop_limit, trailing_stop | |
 | `allow_short` | false | sells may not exceed the long position |
-| `max_order_pct` | 10 % of equity | notional of one order |
-| `max_position_pct` | 25 % of equity | resulting absolute position value, working orders counted as filled |
+| `max_order_pct` | 10% of equity | notional of one order |
+| `max_position_pct` | 25% of equity | resulting absolute position value, working orders counted as filled |
 | `max_gross_leverage` | 1.0 | (long + \|short\|) / equity after the order, working orders counted as filled |
 | `max_orders_per_run` / `max_orders_per_day` | 5 / 20 | |
-| `daily_loss_limit_pct` | 5 % | when today’s equity change, deposits and withdrawals left out, breaches it, only reducing orders are allowed until the next session |
-| `max_drawdown_pct` | 25 % from the agent’s equity peak | the agent is paused (`status = paused`, reason recorded); deposits and withdrawals scale the peak, a reset account or a restart after this stop begins a new one |
+| `daily_loss_limit_pct` | 5% | when today’s equity change, deposits and withdrawals left out, breaches it, only reducing orders are allowed until the next session |
+| `max_drawdown_pct` | 25% from the agent’s equity peak | the agent is paused (`status = paused`, reason recorded); deposits and withdrawals scale the peak, a reset account or a restart after this stop begins a new one |
 
 The account’s own rules (buying power, margin, shortability, market hours) still apply afterwards.
 
@@ -186,7 +186,7 @@ order ticket for the symbol — an analysis never places an order by itself.
 Single-call explanations (*explain this backtest*, *explain this order rejection*; `POST /ai/explain`) are
 **deferred**; the copilot can be asked instead.
 
-Copilot proposals are checked against the default risk limits of §3 (for example 10 % of equity per order); there
+Copilot proposals are checked against the default risk limits of §3 (for example 10% of equity per order); there
 is no per-thread setting for them.
 
 ## 7. Autonomous trading agents
@@ -253,7 +253,7 @@ orders, the figures and the reports of its runs. The market is history between t
 * **Alternatives.** Holding the benchmark; holding the agent's symbols, bought once in equal parts; optionally a strategy
   of the library. They are backtests over the same days and prices with the cash and trading rules of the account, the
   benchmark included: it is bought at the first open with costs, not at the close before it. The
-  engine keeps about 0.5 % of a full investment back for commissions. On a generated market a strategy without
+  engine keeps about 0.5% of a full investment back for commissions. On a generated market a strategy without
   generated symbols trades the symbols of the agent.
 * **What is shown.** Median, lowest and highest value of return, largest decline, trades and costs from two finished
   repetitions on, and in how many repetitions the agent earned more than each alternative. Nothing is called

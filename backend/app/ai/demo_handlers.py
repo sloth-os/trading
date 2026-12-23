@@ -328,16 +328,16 @@ def _edit(current: dict[str, Any], prompt: str) -> tuple[dict[str, Any], list[st
         for name in stop_fields:
             risk[name] = round(float(risk[name]) * 0.7, 4)
         spec["risk"] = risk
-        done.append("Tightened the stop by about 30 %.")
+        done.append("Tightened the stop by about 30%.")
     elif "stop" in lowered and stop_fields and re.search(r"wide|loose|larger|more room", lowered):
         for name in stop_fields:
             risk[name] = round(min(float(risk[name]) * 1.4, 0.9 if name != "atr_stop_multiple" else 20.0), 4)
         spec["risk"] = risk
-        done.append("Widened the stop by about 40 %.")
+        done.append("Widened the stop by about 40%.")
     profit = re.search(r"(?:take[- ]profit|profit target|target)[^.\d%]{0,20}?(\d+(?:\.\d+)?)\s*(?:%|percent)", lowered)
     if profit is not None:
         spec["risk"] = {**(spec.get("risk") or {}), "take_profit_pct": round(float(profit.group(1)) / 100.0, 4)}
-        done.append(f"Take profit at {float(profit.group(1)):g} %.")
+        done.append(f"Take profit at {float(profit.group(1)):g}%.")
     symbols = _symbols_in(prompt, limit=_MAX_STRATEGY_SYMBOLS)
     universe = [str(symbol) for symbol in spec.get("universe") or []]
     fixed_weights = (spec.get("rebalance") or {}).get("weighting") == "fixed"

@@ -67,7 +67,7 @@ class OrderArgs(ToolArgs):
     limit_price: float | None = Field(default=None, gt=0)
     stop_price: float | None = Field(default=None, gt=0)
     trail_percent: float | None = Field(
-        default=None, gt=0, lt=50, description="Trailing stop distance in percent (5 = 5 %)."
+        default=None, gt=0, lt=50, description="Trailing stop distance in percent (5 = 5%)."
     )
     time_in_force: Literal["day", "gtc"] | None = Field(default=None, description="Default: day.")
 

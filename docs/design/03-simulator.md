@@ -109,7 +109,7 @@ one kind.
   `price_kind_mismatch` when the account is bound to the former kind).
 * **Accounts from before this rule** are bound by migration 0008 as well as it can be known, by their first accepted order for a
   real symbol. The reference price of that order is compared with the stored daily bars of the seven days before it (adjusted for later
-  splits, with a margin of 2 %): within their range it has the kind of these bars, outside of it the other kind. Without such bars the source of the
+  splits, with a margin of 2%): within their range it has the kind of these bars, outside of it the other kind. Without such bars the source of the
   stored quote or price series counts, and without these the mode of the first start of the server. When a server in `hybrid` mode
   starts for the first time with this rule, all bound accounts become `mixed`.
 * **Standing still.** When the kind of an account differs from the kind of the mode, nothing happens on it: no
@@ -181,11 +181,11 @@ Checks run in this order; the first failure rejects the order with a machine-rea
 3. field shape per order type; prices positive; quantity respects the quantum (whole shares unless the account
    and the instrument allow fractions);
 4. liquidity guard (when enabled for the account, always for accounts on the public leaderboard):
-   reference price ≥ 1.00 and order quantity ≤ 10 % of the 20-day average daily volume;
+   reference price ≥ 1.00 and order quantity ≤ 10% of the 20-day average daily volume;
 5. **sells**: quantity beyond the available long position (held minus quantity reserved by other working sell
    orders) requires a margin account with shorting enabled and a shortable instrument;
 6. **buying power** (§5.1): the estimated cost of the order plus existing reservations must fit. The estimate
-   uses the limit price, or for market/stop orders the reference price plus a 2 % buffer, plus commission;
+   uses the limit price, or for market/stop orders the reference price plus a 2% buffer, plus commission;
 7. `reduce_only` orders must have a position to reduce.
 
 Validation uses a *reference price* (the latest price visible in the world). It is stored on the order
@@ -304,10 +304,10 @@ the actual fill price, so it never overspends.
 
 | Model | Parameters | Default |
 |---|---|---|
-| commission | `none` · `per_share` (rate, minimum, cap as % of notional) · `percent` (fraction of notional: 0.001 = 0.1 %, minimum) · `flat` (per order) | `none` |
+| commission | `none` · `per_share` (rate, minimum, cap as % of notional) · `percent` (fraction of notional: 0.001 = 0.1%, minimum) · `flat` (per order) | `none` |
 | slippage | basis points on every market/stop fill | 1 bp (equities), 5 bp (crypto) |
 | spread | used only when the source has no bid/ask: half-spread in bps added to market fills | 0 |
-| financing | margin interest (APR on negative cash) and stock-borrow fee (APR on short market value), accrued daily on an actual/360 basis | 8 % / 1 % |
+| financing | margin interest (APR on negative cash) and stock-borrow fee (APR on short market value), accrued daily on an actual/360 basis | 8% / 1% |
 
 ## 5. Buying power and margin
 
@@ -315,7 +315,7 @@ the actual fill price, so it never overspends.
 
 * **Cash account**: `buying_power = cash − reserved`, where `reserved` is the estimated cost of working buy
   orders. Cash can never go negative; short selling is not available.
-* Orders without a limit price are reserved at the reference price plus 2 %.
+* Orders without a limit price are reserved at the reference price plus 2%.
 * **Margin account**: with long market value `LMV`, short market value `SMV`, initial margin rate `im`
   (default 0.5, i.e. 2× leverage): `excess = equity − im × (LMV + SMV) − im × reserved_notional` and
   `buying_power = max(0, excess / im)`.
@@ -329,13 +329,13 @@ Simplifications against the United States rules, checked at the source in
   pattern-day-trader rule ended on 4 June 2026; brokers may phase in its successor, an intraday margin
   requirement, until 20 October 2027.)
 * The initial margin applies to the whole account at every opening trade. Regulation T asks for margin on the new trade only,
-  and lets earlier gains be kept as credit; an account whose equity has fallen below 50 % can therefore buy less here.
+  and lets earlier gains be kept as credit; an account whose equity has fallen below 50% can therefore buy less here.
 * No minimum equity of 2,000 dollars for a margin account.
 
 ### 5.2 Maintenance and liquidation
 
 `maintenance = 0.25 × LMV + 0.30 × SMV`. The rates are those of FINRA Rule 4210 without its floors for cheap shorts
-(at least 5 dollars a share, and below a price of 5 dollars the larger of 2.50 dollars a share and 100 %): a short position in
+(at least 5 dollars a share, and below a price of 5 dollars the larger of 2.50 dollars a share and 100%): a short position in
 a stock below about 17 dollars needs less margin here than at a broker. When `equity < maintenance`:
 
 1. the account is flagged (`margin_call_since_ts`), a notification is published, and only risk-reducing orders are
@@ -354,7 +354,7 @@ a stock below about 17 dollars needs less margin here than at a broker. When `eq
 At each session close: interest `= max(0, −cash) × rate / 360` and borrow fee `= SMV × borrow_rate / 360`
 (multiplied by the number of calendar days to the next session), posted as `interest` and `borrow_fee` ledger
 rows. Interest is charged on the net cash balance: proceeds of short sales reduce it, and a positive balance earns nothing.
-The borrow fee uses the market value; brokers commonly use 102 % of the price rounded up to a whole dollar, which
+The borrow fee uses the market value; brokers commonly use 102% of the price rounded up to a whole dollar, which
 costs clearly more only for low-priced shares. Both run from the trade, not from its settlement.
 
 ## 6. Corporate actions
@@ -454,7 +454,7 @@ they are not on the global leaderboard, and they are closed by leaving or by the
 **Largest position and lowest price.** `competition_rules.order_limit` judges an order inside the account guard, on the state it is
 going to change, so that two orders at the same moment cannot pass together.
 
-* *Largest position* (5 to 100 % of the equity). Counted is the absolute value of the position that would result if this order and every working
+* *Largest position* (5 to 100% of the equity). Counted is the absolute value of the position that would result if this order and every working
   order on the same side were filled, each at the highest price at which it can be expected to fill. An order beyond that is refused with
   `competition_position_too_large` and the largest quantity that is still possible; it is not cut, whoever sends it. The preview names this
   quantity before the order is sent (`position_limit`). A position that has grown beyond the limit through its price is not cut either, but
@@ -535,9 +535,9 @@ gets none.
 
 | Order | Remark | Shown when | Why this threshold |
 |---:|---|---|---|
-| 1 | the order would make one symbol X % of the account | the order enlarges the position, and with the working orders of its side it is worth more than 20 % of the equity (single share or coin, leveraged or inverse fund) or 40 % (other fund) | 20 to 25 % is what organizers of learning games set as the largest position. A sector or bond fund spreads the risk of a single issuer, but not that of its theme |
-| 2 | the order enlarges a position at a loss | the price is at least 5 % on the wrong side of the average cost | less is the noise of a few days |
-| 3 | a winner is sold while a loser has been held much longer | the position is reduced at a gain of at least 5 %, and another one at a loss of at least 5 % has been held for at least 28 days and three times as long | both must be clear, or the remark would come at every sale |
+| 1 | the order would make one symbol X% of the account | the order enlarges the position, and with the working orders of its side it is worth more than 20% of the equity (single share or coin, leveraged or inverse fund) or 40% (other fund) | 20 to 25% is what organizers of learning games set as the largest position. A sector or bond fund spreads the risk of a single issuer, but not that of its theme |
+| 2 | the order enlarges a position at a loss | the price is at least 5% on the wrong side of the average cost | less is the noise of a few days |
+| 3 | a winner is sold while a loser has been held much longer | the position is reduced at a gain of at least 5%, and another one at a loss of at least 5% has been held for at least 28 days and three times as long | both must be clear, or the remark would come at every sale |
 | 4 | many round trips and their cost | at least 10 round trips closed and 20 executions in the last 20 sessions, and costs above zero | one round trip every second session; the percentage then rests on at least 20 executions |
 
 * **Whole-market funds are never remarked by size.** Holding one of them is what diversification means. They are a fixed list in the module (total-market,

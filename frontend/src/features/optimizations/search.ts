@@ -95,7 +95,7 @@ export function validateSearch(state: SearchState): SearchErrors {
     if (test === null || !Number.isInteger(test) || test < 20 || test > 2500) errors.testBars = 'Between 20 and 2,500 sessions.'
   } else {
     const oos = num(state.oosPct === '' ? '0' : state.oosPct)
-    if (oos === null || oos < 0 || oos > 50) errors.oosPct = 'Between 0 % and 50 %.'
+    if (oos === null || oos < 0 || oos > 50) errors.oosPct = 'Between 0% and 50%.'
   }
   if (state.seed !== '' && (num(state.seed) === null || !Number.isInteger(num(state.seed)))) errors.seed = 'A whole number.'
   return errors

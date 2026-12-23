@@ -94,7 +94,7 @@ skipped.
 | `signals` | `long_entry`, `long_exit`, `short_entry`, `short_exit` (conditions) and `rank_by` (a number). Short rules need a margin account with shorting enabled |
 | `sizing.method` | `percent_equity` (`value` = fraction of equity per position), `fixed_notional` (`value` = money), `fixed_qty` (`value` = units), `risk_based` (`risk_pct` of equity ÷ distance to the stop; needs a stop) |
 | `sizing.max_positions`, `max_position_pct` | number of positions at a time; cap of one position as a fraction of equity |
-| `risk.stop_loss_pct`, `take_profit_pct` | exits at a distance from the actual entry price; 0.05 = 5 % |
+| `risk.stop_loss_pct`, `take_profit_pct` | exits at a distance from the actual entry price; 0.05 = 5% |
 | `risk.atr_stop_multiple`, `atr_period` | a stop at a multiple of the average true range instead of a percentage |
 | `risk.trailing_stop_pct` | a stop that follows the price; it replaces a fixed stop |
 | `risk.max_holding_bars` | closes a position after this many bars |
@@ -318,7 +318,7 @@ do not qualify; for the profit factor it takes 20, because it is not given for f
 
 The best of many tries looks good **even when no rule has any merit**. The report is built around that problem:
 
-- The last 30 % of the period is **held out**. Parameters are chosen on the first part only, and the ten best are then
+- The last 30% of the period is **held out**. Parameters are chosen on the first part only, and the ten best are then
   measured on the part they have never seen. Look at that column first.
 - The **Deflated Sharpe ratio** asks how likely the winner's Sharpe ratio is to be better than the best that luck alone
   would produce in as many tries. Below 0.95 the report says so. Every combination counts as a separate try although
@@ -374,7 +374,7 @@ Read the report in this order:
 
 1. **Unseen data only**: the joined account against the benchmark. This is the result that counts.
 2. **Walk-forward efficiency**: the yearly return on unseen data divided by the yearly return in training. Some loss is
-   normal, because the training figures belong to the best of many tries. Above 50 % much of it carried over; below, the
+   normal, because the training figures belong to the best of many tries. Above 50% much of it carried over; below, the
    search was probably fitting noise. A negative value means the account lost money on unseen data.
    Neither figure is given for fewer than 20 unseen sessions.
 3. **Windows**: whether the return comes from many windows or from a single lucky one. *Kept* marks a window in which

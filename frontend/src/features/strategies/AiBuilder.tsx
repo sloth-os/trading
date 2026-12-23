@@ -178,7 +178,7 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
           }}
         >
           <Field label="Idea" hint="Say what to buy and when, when to sell, on which symbols, and how much risk to take.">
-            <Textarea rows={4} value={prompt} maxLength={4000} placeholder="Buy large technology stocks when the 20-day average crosses above the 100-day average while the market is above its 200-day average; exit on the opposite cross; risk 8 % per position." onChange={(event) => setPrompt(event.target.value)} />
+            <Textarea rows={4} value={prompt} maxLength={4000} placeholder="Buy large technology stocks when the 20-day average crosses above the 100-day average while the market is above its 200-day average; exit on the opposite cross; risk 8% per position." onChange={(event) => setPrompt(event.target.value)} />
           </Field>
           {route.specField ? <Checkbox label="Start from the strategy in the editor" description="The model changes the current document instead of writing a new one." checked={refine} onCheckedChange={setRefine} /> : null}
           <div className="flex items-center gap-2">

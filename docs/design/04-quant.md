@@ -102,10 +102,10 @@ On each rebalance bar — the **first bar of a new period** (`daily`, `weekly`, 
    `1 − cash_buffer`; any unallocated weight goes to `fallback_symbol` when given;
 4. target value per symbol = `equity × weight`; orders are the differences from the holdings at the close. A sale is
    an order over a quantity (`difference / close`), a purchase one over an amount of money. Nothing is traded when
-   every weight is within `drift_threshold`, and a difference below 0.05 % of equity is left alone.
+   every weight is within `drift_threshold`, and a difference below 0.05% of equity is left alone.
 
 Orders execute at the next open, sells before buys; the funds check at fill time (`03-simulator.md` §4.3)
-absorbs opening gaps. Buys use at most 99.5 % of buying power (room for commissions) and are scaled down together
+absorbs opening gaps. Buys use at most 99.5% of buying power (room for commissions) and are scaled down together
 when they exceed it. Rebalance mode is long-only in v1; an existing short position is left alone with a note.
 
 ### 1.4 Validation
@@ -284,7 +284,7 @@ both rules to reports from before them, too.
 * **Search**: grid over the declared parameter ranges, or random sampling when the grid exceeds the trial cap
   (default 200). Objective: Sharpe (default), Sortino, CAGR, Calmar, total return or profit factor, with a
   minimum-trades constraint. Trials run in parallel in the process pool.
-* **In-sample / out-of-sample**: the last *x* % of the window (default 30 %) is held out. Parameters are chosen
+* **In-sample / out-of-sample**: the last *x* % of the window (default 30%) is held out. Parameters are chosen
   on the in-sample part only; the report shows both parts side by side for the top candidates.
 * **Walk-forward analysis** (`walk_forward`: `train_bars`, `test_bars`, `anchored`) repeats the search in every
   window instead of once; see below. `oos_fraction` has no effect then.

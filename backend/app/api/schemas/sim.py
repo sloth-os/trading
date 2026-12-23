@@ -266,7 +266,7 @@ class CashIn(RequestModel):
 
 
 class BracketLegIn(RequestModel):
-    """An exit at an absolute ``price`` or at a ``pct`` distance from the entry fill (0.05 = 5 %)."""
+    """An exit at an absolute ``price`` or at a ``pct`` distance from the entry fill (0.05 = 5%)."""
 
     price: PositiveDecimal | None = None
     pct: PositiveDecimal | None = None

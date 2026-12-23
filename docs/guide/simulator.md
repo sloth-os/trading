@@ -54,8 +54,8 @@ Its rules can be edited later:
 | Half-spread when the source has no bid and ask | 0 |
 | Fractional quantities | allowed |
 | Short selling | off; margin accounts only |
-| Initial margin | 50 % |
-| Interest on borrowed cash, fee for borrowed shares | 8 % and 1 % per year |
+| Initial margin | 50% |
+| Interest on borrowed cash, fee for borrowed shares | 8% and 1% per year |
 | Limit orders fill when the price | touches the limit; or must trade *through* it |
 | Share of a bar's volume an order may take | unlimited |
 | Liquidity guard | off; always on for public accounts |
@@ -90,11 +90,11 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 
 | Reason | What to do |
 |---|---|
-| `insufficient_buying_power` | reduce the size. Orders without a limit price are estimated 2 % above the current price, and open buy orders reserve money |
+| `insufficient_buying_power` | reduce the size. Orders without a limit price are estimated 2% above the current price, and open buy orders reserve money |
 | `insufficient_position` | you are selling more than you hold, or other sell orders already cover the shares |
 | `shorting_disabled`, `not_shortable` | use a margin account with short selling enabled, or another instrument |
 | `fractional_not_allowed` | use a whole quantity |
-| `liquidity_guard` | the price is below $1, or the order exceeds 10 % of the average daily volume of 20 days |
+| `liquidity_guard` | the price is below $1, or the order exceeds 10% of the average daily volume of 20 days |
 | `margin_call_reduce_only` | the account is in a margin call; only orders that reduce risk are accepted |
 | `competition_not_started`, `competition_ended`, `competition_symbol_not_allowed`, `competition_automation_not_allowed`, `competition_position_too_large`, `competition_price_too_low` | the account belongs to a [competition](#competitions), whose rules decide |
 | `not_tradable`, `no_market_data` | the instrument is an index, or has no price in this world |
@@ -108,9 +108,9 @@ same browser tab: an order that had arrived is shown to you and is not placed a 
 
 Below the preview the ticket can state a fact about your account that bears on the order, with your own figures:
 
-- the order would make one symbol a large part of your account: more than 20 % for a share, a coin or a leveraged fund, more than 40 % for other funds. Funds
+- the order would make one symbol a large part of your account: more than 20% for a share, a coin or a leveraged fund, more than 40% for other funds. Funds
   that hold a whole market, such as `SPY`, `VTI` or `SYN-MKTX`, are not remarked;
-- you are buying more of a position that is at a loss of 5 % or more;
+- you are buying more of a position that is at a loss of 5% or more;
 - you are selling a winner while you have held a loser much longer;
 - you have bought and sold again ten times or more in the last 20 sessions, and what that has cost.
 
@@ -150,7 +150,7 @@ is cancelled.
 ## Costs
 
 Commission models: none; per share with a minimum and an optional cap; a percentage with a minimum; or a flat amount per
-order. In the API a percentage is a fraction: `0.001` is 0.1 %. Slippage always works against you. Interest and borrow fees are posted at every session close for
+order. In the API a percentage is a fraction: `0.001` is 0.1%. Slippage always works against you. Interest and borrow fees are posted at every session close for
 the calendar days until the next one, on a year of 360 days. Interest is due on negative cash only; the proceeds of short sales
 count as cash, and positive cash earns nothing.
 
@@ -158,13 +158,13 @@ Every change of cash is a line in the ledger with the running balance, and the l
 
 ## Margin and short selling
 
-A margin account can hold positions worth up to twice its equity at the default initial margin of 50 %. Its equity must stay above 25 % of the
-long positions plus 30 % of the short positions. (Real brokers ask for more on cheap shorts: at least 5 dollars a share, and at least
-2.50 dollars a share or 100 % of the value when the price is below 5 dollars.) When it does not:
+A margin account can hold positions worth up to twice its equity at the default initial margin of 50%. Its equity must stay above 25% of the
+long positions plus 30% of the short positions. (Real brokers ask for more on cheap shorts: at least 5 dollars a share, and at least
+2.50 dollars a share or 100% of the value when the price is below 5 dollars.) When it does not:
 
 1. the account is in a **margin call**: you are notified and only orders that reduce risk are accepted;
 2. if it is not resolved by the next evaluation, open orders are cancelled and positions are sold down proportionally until equity is
-   110 % of the requirement. In a replay world that is the next bar, in the live world after 60 minutes or at the next open;
+   110% of the requirement. In a replay world that is the next bar, in the live world after 60 minutes or at the next open;
 3. if debt remains when every position is gone, it is written off, and the account carries the mark *blown up*.
 
 The live world evaluates margin about every five minutes and at the session close.
@@ -236,7 +236,7 @@ In a competition everybody starts with the same simulated cash in the same marke
 
 1. *New competition*: choose the market, the window, the starting cash and the rules. **The rules cannot be changed later.** You can limit the
    instruments, and forbid bots (which includes everything a script does with an API token: sending or changing orders, approving proposals) or AI agents. Four more rules are optional:
-   - **Largest position**, for example 25 %: no order may make one instrument a larger part of the account. Without it one lucky bet can win.
+   - **Largest position**, for example 25%: no order may make one instrument a larger part of the account. Without it one lucky bet can win.
    - **Lowest share price**, for example 5 dollars: cheaper shares cannot be bought or sold short, also not with a limit or stop below it.
      The rule is checked when the order is placed: a trailing stop, or a price that jumps, can still fill lower.
    - **Trades needed for a rank**: whoever has fewer filled orders is listed after all others, without a rank.
@@ -259,7 +259,7 @@ while nobody else has played.
 1. An administrator makes **one invitation for the whole class** under *Admin > Invites* (*For how many accounts?*) and hands out the link. Everybody
    registers with it, also at the same moment. See [Inviting people](operations.md#inviting-people).
 2. You make a private competition on a **generated market**: nobody can look prices up, and ten sessions fit into one lesson. Rules that suit a class: a
-   *largest position* of 25 % and a few *trades needed for a rank* (sales forced by a margin call do not count). Bots and AI agents can be forbidden.
+   *largest position* of 25% and a few *trades needed for a rank* (sales forced by a margin call do not count). Bots and AI agents can be forbidden.
 3. Hand out the **join code**. Everybody enters it under *Simulator > Competitions > Join with a code* and sees the rules before joining.
 4. When all of them are in the standings, move the clock with *Step 1 day*, and tell the class before every step.
 5. After the last session the standings are final. Everybody finds the own orders and performance through the competition's page.

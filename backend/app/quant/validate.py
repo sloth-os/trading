@@ -133,8 +133,8 @@ def _consistency_issues(spec: StrategySpec) -> list[Issue]:
                     Issue(
                         "error",
                         "$.risk.take_profit_pct",
-                        "a short position cannot gain 100 % or more; with short_entry the take-profit must be "
-                        "below 1 (for example 0.2 for 20 %)",
+                        "a short position cannot gain 100% or more; with short_entry the take-profit must be "
+                        "below 1 (for example 0.2 for 20%)",
                     )
                 )
         if sizing.method == "percent_equity" and sizing.value * sizing.max_positions > 1.0 + 1e-9:

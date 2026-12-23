@@ -22,7 +22,7 @@ function Tiles({ figures }: { figures: WalkForwardFigures }) {
   const noEfficiency = trained === null ? 'No parameter set could be chosen' : trained <= 0 ? 'There was no gain in training to compare with' : noYear
   return (
     <section aria-label="Key figures" className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      <StatTile label="Walk-forward efficiency" value={efficiency === null ? <NotGiven reason={noEfficiency} /> : share(efficiency)} hint="Yearly return on unseen data divided by the yearly return in training. Above 50 % is a good sign." />
+      <StatTile label="Walk-forward efficiency" value={efficiency === null ? <NotGiven reason={noEfficiency} /> : share(efficiency)} hint="Yearly return on unseen data divided by the yearly return in training. Above 50% is a good sign." />
       <StatTile
         label="Return a year, unseen data"
         value={tested === null ? <NotGiven reason={noYear} /> : <Change value={tested} kind="percent" />}
@@ -30,7 +30,7 @@ function Tiles({ figures }: { figures: WalkForwardFigures }) {
         deltaLabel="in training"
       />
       <StatTile label="Total return, unseen data" value={<Change value={figures.total_return} kind="percent" />} delta={figures.benchmark_return === null ? undefined : <Change value={figures.benchmark_return} kind="percent" noArrow />} deltaLabel={figures.benchmark_return === null ? undefined : 'benchmark'} />
-      <StatTile label="Stability of the parameters" value={share(figures.stability)} hint="100 %: the same choice every time. 0 %: from one end of the range to the other each time." />
+      <StatTile label="Stability of the parameters" value={share(figures.stability)} hint="100%: the same choice every time. 0%: from one end of the range to the other each time." />
       <StatTile label="Sharpe ratio" value={ratio(figures.sharpe)} />
       <StatTile label="Max drawdown" value={<Change value={figures.max_drawdown} kind="percent" noArrow />} />
       <StatTile label="Closed trades" value={count(figures.trades)} />
