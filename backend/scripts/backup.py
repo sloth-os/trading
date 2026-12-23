@@ -2,8 +2,8 @@
 
 ``create`` takes a consistent copy while the server runs (SQLite online backup API, never a copy of the live
 file), verifies it and stores the key file next to it. ``restore`` puts a backup into a data directory that
-has no database yet; the server must be stopped. Every file is created with mode 0600. PostgreSQL deployments
-use the PostgreSQL tools instead.
+has no database yet; the server must be stopped. Every file is created with mode 0600 and every directory with
+0700. PostgreSQL deployments use the PostgreSQL tools instead.
 
 When the encryption key comes from ``SQ_SECRET_KEY`` there is no key file: keep that value with the
 deployment configuration, apart from the database backups.
@@ -161,4 +161,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    os.umask(0o077)  # `docker compose exec` starts programs with 0: everybody could write to the new directories
     raise SystemExit(main())

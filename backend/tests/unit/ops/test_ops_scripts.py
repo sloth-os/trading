@@ -4,6 +4,7 @@ master key."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
 import os
 import re
@@ -353,6 +354,28 @@ async def run_script(name: str, *arguments: str, data_dir: Path, **environment: 
     )
     output, errors = await process.communicate()
     return process.returncode or 0, output.decode(), errors.decode()
+
+
+async def test_the_backup_command_creates_directories_for_their_owner_only(tmp_path: Path) -> None:
+    live = tmp_path / "live"
+    live.mkdir()
+    with contextlib.closing(sqlite3.connect(live / "slothquant.db")) as database:
+        database.execute("CREATE TABLE anything (id)")
+    previous = os.umask(0)  # as `docker compose exec` starts a program
+    try:
+        status, output, errors = await run_script("backup", "create", str(tmp_path / "new" / "backups"), data_dir=live)
+        assert status == 0, errors
+        written = next((tmp_path / "new" / "backups").iterdir())
+        assert str(written) in output
+        fresh = tmp_path / "fresh" / "data"
+        status, output, errors = await run_script("backup", "restore", str(written), data_dir=fresh)
+        assert status == 0, errors
+    finally:
+        os.umask(previous)
+    for path in (written.parent.parent, written.parent, written, fresh.parent, fresh):
+        assert path.stat().st_mode & 0o777 == 0o700, path
+    for path in (written / "slothquant.db", fresh / "slothquant.db"):
+        assert path.stat().st_mode & 0o777 == 0o600, path
 
 
 async def test_password_reset_from_the_command_line_reaches_the_running_server(tmp_path: Path) -> None:

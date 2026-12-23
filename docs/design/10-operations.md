@@ -150,7 +150,7 @@ docker compose up -d                                                      # migr
 ```
 
 A backup directory (mode 0700) holds `slothquant.db` (a self-contained file, no WAL) and `secret.key` when the key was
-generated into the data directory. Both files, and the restored ones, are created with mode 0600. With `SQ_SECRET_KEY` set there is no key file: keep that value with the
+generated into the data directory. Both files, and the restored ones, are created with mode 0600, and the directories above them, where they are missing, with 0700. With `SQ_SECRET_KEY` set there is no key file: keep that value with the
 deployment configuration. `restore` never overwrites: it refuses when the target already has a database, when
 a different key file is present or when a production server holds the data directory.
 
