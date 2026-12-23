@@ -315,7 +315,8 @@ class Wanted:
 
 
 def mean(values: list[float]) -> float:
-    return sum(values) / len(values)
+    """Exactly the price when all prices are the same, or a rule would see averages cross that are equal."""
+    return values[-1] + sum(value - values[-1] for value in values) / len(values)
 
 
 def expected_orders(
