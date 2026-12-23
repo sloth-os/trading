@@ -46,7 +46,7 @@ from app.sim.events import account_event
 from app.sim.mapping import load_state, persist
 from app.sim.price_kind import Standstill, competition_kind, standstill
 from app.sim.replay import ReplayService
-from app.sim.standings import Standing, equity_line, member_books, rank, ranked_by
+from app.sim.standings import Standing, equity_line, member_books, rank, ranked_by, valued_within_the_day
 from app.sim.worlds import CALENDARS, EARLIEST_START, LISTS_EVENT, WorldView, build_view
 
 __all__ = [
@@ -78,8 +78,6 @@ _MAX_NAME: Final = 100
 _MAX_DESCRIPTION: Final = 2000
 #: Equity lines of this many leaders are part of the standings.
 _LEADERS: Final = 5
-#: Live windows up to this length show the valuations within the day, too.
-_INTRADAY_WINDOW: Final = timedelta(days=14)
 _STANDINGS_TTL_SECONDS: Final = 10.0
 _MAX_CACHED: Final = 256
 
@@ -826,7 +824,7 @@ class CompetitionService:
                 view = await self._any(session, 0, competition_id)
                 competition = view.competition
                 market = market_for(deps, view.world, at_once=True)
-                books = [] if competition.final_standings is not None else await member_books(session, competition_id)
+                books = [] if competition.final_standings is not None else await member_books(session, competition)
             still = None if competition.closing_prices is not None else await self.clock.standstill(competition_id)
             as_of = self._as_of(view)
             if competition.final_standings is not None:
@@ -873,9 +871,8 @@ class CompetitionService:
 
     async def _line(self, session: AsyncSession, view: CompetitionView, standings: Standings, index: int) -> EquityLine:
         entry = standings.entries[index]
-        start_at, end_at = view.competition.start_at, view.competition.end_at
-        short = start_at is not None and end_at is not None and end_at - start_at <= _INTRADAY_WINDOW
-        points = await equity_line(session, entry.account_id, intraday=short, until=standings.as_of)
+        intraday = valued_within_the_day(view.competition)
+        points = await equity_line(session, entry.account_id, intraday=intraday, until=standings.as_of)
         if not entry.withdrawn and (not points or points[-1][0] < standings.as_of):
             points.append((standings.as_of, float(entry.equity)))
         return EquityLine(entry=index, points=points)

@@ -486,6 +486,30 @@ async def test_equal_results_share_a_rank(h: Harness) -> None:
     assert await results(h, competition) == {h.bob: (1, D("10000.00")), h.alice: (1, D("10000.00"))}
 
 
+@pytest.mark.parametrize(
+    ("ends", "drawdown"),
+    [
+        pytest.param(END, 10_250 / 10_500 - 1, id="a short window counts the valuations within the day"),
+        pytest.param(START + timedelta(days=15), 0.0, id="a long one the closes"),
+    ],
+)
+async def test_the_drawdown_is_the_deepest_fall_of_the_equity_line(h: Harness, ends: datetime, drawdown: float) -> None:
+    competition, _, _ = await held(h, end_at=ends)
+    for price in (110.0, 105.0, 120.0):
+        h.market.set_quote("AAA", price, open=100.0)
+        h.clock.advance(301)
+        await live_tick(h)
+    h.market.frozen = True
+    standings: Standings = await h.sim.competitions.standings(h.alice, competition)
+    bob, line = standings.entries[0], standings.lines[0]
+    assert (bob.user_id, bob.equity, bob.max_drawdown) == (h.bob, D("11000.00"), pytest.approx(drawdown))
+    peak = lowest = 1.0
+    for _, equity in line.points:
+        peak = max(peak, equity)
+        lowest = min(lowest, equity / peak)
+    assert bob.max_drawdown == pytest.approx(lowest - 1.0)
+
+
 # --- the largest position, the lowest price, the number of trades ---------------------------------------
 
 

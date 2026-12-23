@@ -173,7 +173,8 @@ class CompetitionStandingOut(ApiModel):
     #: ``return_pct`` less the return of the benchmark, dividends reinvested, since the member's own start.
     #: ``null`` while the benchmark has no price, and after a withdrawal.
     excess_return: float | None
-    #: Largest fall from a peak between session closes, a non-positive fraction.
+    #: Largest fall from a peak, a non-positive fraction: between session closes, in live competitions of up to two
+    #: weeks between the valuations every five minutes.
     max_drawdown: float
     #: Orders executed at least in part.
     trades: int

@@ -486,8 +486,8 @@ competition, but not join it again.
 **Limits.** Five competitions that have not ended per organizer (`SQ_MAX_COMPETITIONS_PER_USER`) and 100 members each
 (`SQ_MAX_COMPETITION_MEMBERS`). Competition accounts and worlds do not count against the user's limits for private ones.
 
-**Standings.** Rank, display name, equity, return on the starting cash, the difference to the benchmark, maximum drawdown between session
-closes, and the number of the member's orders that were executed at least in part; the platform's own orders, the sales of a margin call,
+**Standings.** Rank, display name, equity, return on the starting cash, the difference to the benchmark, maximum drawdown on the points of
+the equity line (session closes; in live competitions of up to two weeks also the valuations every five minutes), and the number of the member's orders that were executed at least in part; the platform's own orders, the sales of a margin call,
 do not count. Equal results share a rank. With a *minimum number of trades* (up to 100 such
 orders), members below it are listed after all others, without a rank and with the number they miss; the notice of the end tells them why. Members, the organizer and administrators see them; nobody sees the
 positions, orders or accounts of others. The five leaders' equity lines and the reader's own are part

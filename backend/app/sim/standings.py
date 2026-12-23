@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal
 
@@ -27,10 +27,20 @@ from app.sim.competition_rules import CompetitionRules, RankBy
 from app.sim.mapping import account_settings
 from app.sim.snapshots import KIND_EOD, KIND_INTRADAY
 
-__all__ = ["MemberBooks", "Standing", "equity_line", "member_books", "rank", "ranked_by"]
+__all__ = [
+    "MemberBooks",
+    "Standing",
+    "equity_line",
+    "member_books",
+    "rank",
+    "ranked_by",
+    "valued_within_the_day",
+]
 
 #: Points of one equity line.
 _LINE_POINTS: Final = 250
+#: Live windows up to this length take in the valuations within the day.
+_INTRADAY_WINDOW: Final = timedelta(days=14)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +53,7 @@ class Standing:
     rank: int | None
     equity: Decimal
     return_pct: float
-    #: Largest fall from a peak between session closes, a non-positive fraction.
+    #: Largest fall from a peak on the equity line, a non-positive fraction.
     max_drawdown: float
     #: Orders that were executed at least in part. The platform's own, the sales of a margin call, do not count.
     trades: int
@@ -91,15 +101,27 @@ class MemberBooks:
     name: str
     state: AccountState
     trades: int = 0
-    #: The deepest fall from a peak and the highest value among the end-of-day snapshots.
+    #: The deepest fall from a peak and the highest value among the valuations of the equity line.
     low: float = 0.0
     peak: float = 0.0
     #: World time at which the account was opened.
     opened_ts: datetime | None = None
 
 
-async def member_books(session: AsyncSession, competition_id: int) -> list[MemberBooks]:
+def valued_within_the_day(competition: Competition) -> bool:
+    """Whether the equity lines and the drawdown of a competition take in the valuations every few minutes: those of
+    a short window on the live market do, or a competition of one day would have nothing but its end."""
+    start_at, end_at = competition.start_at, competition.end_at
+    return start_at is not None and end_at is not None and end_at - start_at <= _INTRADAY_WINDOW
+
+
+def _kinds(intraday: bool) -> tuple[str, ...]:
+    return (KIND_EOD, KIND_INTRADAY) if intraday else (KIND_EOD,)
+
+
+async def member_books(session: AsyncSession, competition: Competition) -> list[MemberBooks]:
     """The members in the order in which they joined."""
+    competition_id = competition.id
     rows = await session.execute(
         select(CompetitionMember, Account, User.display_name, User.username)
         .join(Account, Account.id == CompetitionMember.account_id)
@@ -137,7 +159,10 @@ async def member_books(session: AsyncSession, competition_id: int) -> list[Membe
             .over(partition_by=EquitySnapshot.account_id, order_by=EquitySnapshot.ts)
             .label("peak"),
         )
-        .where(EquitySnapshot.account_id.in_(of_competition), EquitySnapshot.kind == KIND_EOD)
+        .where(
+            EquitySnapshot.account_id.in_(of_competition),
+            EquitySnapshot.kind.in_(_kinds(valued_within_the_day(competition))),
+        )
         .subquery()
     )
     falls = await session.execute(
@@ -215,10 +240,13 @@ async def equity_line(
     session: AsyncSession, account_id: int, *, intraday: bool, until: datetime
 ) -> list[tuple[datetime, float]]:
     """The account's equity over time, thinned to a size that a chart can show."""
-    kinds = (KIND_EOD, KIND_INTRADAY) if intraday else (KIND_EOD,)
     rows = await session.execute(
         select(EquitySnapshot.ts, EquitySnapshot.equity)
-        .where(EquitySnapshot.account_id == account_id, EquitySnapshot.kind.in_(kinds), EquitySnapshot.ts <= until)
+        .where(
+            EquitySnapshot.account_id == account_id,
+            EquitySnapshot.kind.in_(_kinds(intraday)),
+            EquitySnapshot.ts <= until,
+        )
         .order_by(EquitySnapshot.ts)
     )
     points = [(ensure_utc(ts), float(equity)) for ts, equity in rows]

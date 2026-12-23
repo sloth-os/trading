@@ -197,7 +197,7 @@ class CompetitionClock:
             row = await session.get(Competition, competition.id)
             if row is None:
                 return
-            books = await member_books(session, row.id)
+            books = await member_books(session, row)
         benchmark = await benchmark_returns(market_for(deps, view), row, books, noted(row, "end"))
         async with deps.db.write_session() as session:
             row = await session.get(Competition, competition.id)
