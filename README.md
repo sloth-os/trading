@@ -18,20 +18,17 @@ It is one Python process with a web client and an SQLite database.
 ## Features
 
 **Paper trading.** Cash and margin accounts; market, limit, stop, stop-limit and trailing-stop orders; brackets; commissions, slippage,
-interest, dividends and splits; a ledger that adds up to the cent; short factual remarks in the order ticket, which can be switched off.
-
-![Order ticket and positions of a paper account](docs/images/trade.png)
+interest, dividends and splits; a ledger that adds up to the cent; a performance page with your trading habits; short factual remarks in the
+order ticket, which can be switched off.
 
 **Replay worlds.** A market with its own clock: start in 2008 or 2020, step a day, press play. Nothing in it can see past
 the simulated date.
 
-![Price chart of a generated instrument with moving averages, as of the simulated date](docs/images/symbol.png)
-
 **Strategies and backtests.** Rules in a small, safe expression language with 64 functions; eight templates; costs and fills from the same engine as
-paper trading; benchmark comparison; parameter search with a held-out period and overfitting warnings; a count of all tries of a strategy beside what luck alone would show;
-bots; a screener.
+paper trading; benchmark comparison; parameter search with a held-out period or as a walk-forward analysis; a count of all tries of a strategy
+beside what luck alone would show; bots for stocks after each close and for crypto every day; a screener.
 
-![Report of a backtest with return, risk and trade statistics](docs/images/backtest.png)
+![Walk-forward analysis: the result on unseen data, and how it compares with luck](docs/images/walk-forward.png)
 
 **AI, with your own endpoint.** A copilot that uses the platform's tools, an analyst, a strategy builder and scheduled agents, over any
 OpenAI-compatible or Claude-compatible API. An agent can be repeated over the same market, to see how much of its result was chance, and a
@@ -39,12 +36,13 @@ scorecard compares the ratings of the analyst with what prices did afterwards. A
 
 ![The copilot proposing an order that waits for approval](docs/images/copilot.png)
 
-![Report of the analyst with rating, evidence and key levels](docs/images/analysis.png)
+**For groups.** Separate users, one invitation for a whole class, password resets by an administrator, a shared model with a daily allowance and
+its use per user, an opt-in leaderboard, a strategy gallery, an administration area, and an HTTP API with scoped tokens. In a competition everybody
+starts with the same cash under the same rules: live, on real history, or on a generated market in which nobody can look ahead.
 
-**For groups.** Separate users, invitations, quotas, a shared model with a daily allowance, an opt-in leaderboard, competitions on
-equal terms (public or with a join code, live, on real history or on a generated market of their own, with limits on positions and a ranking against the index), a strategy gallery, an administration area, and an HTTP API with scoped tokens.
+![Standings of a competition](docs/images/competition.png)
 
-The screenshots show the generated market and the demo model.
+The screenshots show the generated market and the demo model; the guides have more of them.
 
 ## Quick start
 
@@ -194,16 +192,21 @@ make e2e      # real-browser journeys on the built client; needs Playwright, see
 
 ## Limitations
 
-**By design:** daily bars for strategies, US stocks, funds and crypto only, US dollars only, no options or futures, no extended hours, one server process. The
-simulation does not model market impact, settlement or taxes.
+**By design:** daily bars for strategies; US stocks, funds and crypto only, in US dollars; no options or futures, no extended hours; one server process. The
+simulation does not model market impact, settlement or taxes. Mergers, symbol changes and delistings are not followed.
 
-**Not in this version:** languages other than English,
-e-mail (so a forgotten password is reset by an administrator, not by the user), a second factor, stored intraday history, and further data sources (Sina, Kraken, FRED, SEC EDGAR, Nasdaq Trader, vendors with a key).
-The full list is in the [design overview](docs/design/00-overview.md#7-deferred-designed-not-part-of-version-1).
+**Not in this version:** languages other than English, e-mail (so a forgotten password is reset by an administrator, not by the user), a second factor,
+a check against breached passwords, stored intraday history, and further data sources (Sina, Kraken, FRED, SEC EDGAR, Nasdaq Trader, vendors with a
+key). The full list is in the [design overview](docs/design/00-overview.md#7-deferred-designed-not-part-of-version-1).
 
-**Not verified:** the CI workflow has not run on GitHub yet; its commands have been run by hand. PostgreSQL is prepared in the models, but its driver is not
-installed and only a few tests have run on it. The model adapters were tested against mock servers that follow the documented protocols, never
-against a vendor's live API.
+**Depends on others:** prices come from public endpoints that can stop answering. Without Nasdaq there are no sectors, statements and headlines, and no
+prices before March 2007.
+
+**Not verified:** no feature has been used with a real language model: the adapters were tested against mock servers that follow the documented
+protocols, and how far repeated runs of a real agent lie apart is unknown. The CI workflow has not run on GitHub; its commands have been run by hand. PostgreSQL is
+prepared in the models, but its driver is not installed and only a few tests have run on it. No competition has been settled at the prices of a real session yet.
+
+What a single feature cannot do is said in its guide.
 
 ## Documentation
 

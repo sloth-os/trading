@@ -84,6 +84,8 @@ large; older messages stay visible to you and are no longer sent in full.
 
 ## Analyst
 
+![Report of the analyst with rating, evidence and key levels](../images/analysis.png)
+
 Writes a report about one symbol: rating, confidence, thesis, points for and against, key levels, risks and, optionally, a plan with
 entry, stop, target and size. The numbers it works from are calculated by the server and shown beside the report as *Data used*. Levels far
 away from the price or on the wrong side are removed and noted. A link opens the order ticket for the symbol; you enter the
@@ -153,6 +155,8 @@ An agent that normally proposes places its orders itself in a trial, because nob
 The result is a **median and a range** (lowest to highest) of return, largest decline, trades and costs, and a count: in how many repetitions the
 agent earned more than holding the benchmark, than holding its own symbols in equal parts, and than your strategy. Open a repetition to read its reports
 and orders.
+
+![Five repetitions of an agent against its alternatives, here with the demo model](../images/agent-runs.png)
 
 **What it does not show.** A few repetitions over one period say how much of the result was chance in the answers of the model. They do not say how
 the agent would do in another period, and a difference between two medians whose ranges overlap may turn around when you repeat it. The demo model

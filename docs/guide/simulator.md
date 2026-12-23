@@ -23,6 +23,8 @@ crash, the 2022 bear market and the 2017 bull run. Start dates reach back to 199
 source covers the instrument: of the real sources only Nasdaq has prices before March 2007. While it does not answer, a world that starts
 earlier has nothing to trade; the synthetic market covers every date.
 
+![Price chart in a replay world, as of the simulated date](../images/symbol.png)
+
 Indices such as `^SPX` have charts and quotes but cannot be traded; use a fund that follows them (`SPY`, `DIA`, `QQQ`).
 
 When a symbol is opened for the first time, its chart shows the newest bars after a few seconds. As long as it says
@@ -63,6 +65,8 @@ freezes the books; it does not sell the positions. At most one automation, a bot
 time. You can always trade by hand beside it.
 
 ## Orders
+
+![Order ticket and positions of a paper account](../images/trade.png)
 
 | Type | Behaviour |
 |---|---|
@@ -262,6 +266,8 @@ are accepted from the start to the end. The account cannot be funded, reset or c
 
 If there is a largest position, the ticket names the largest quantity you can still order. Orders that wait count as if they were filled. An order beyond the
 limit is refused, not cut, also one of a bot or an agent. You can always reduce a position, and one that has outgrown the limit through its price is left alone.
+
+![Standings, equity lines and rules of a competition](../images/competition.png)
 
 The standings show rank, display name, return, the difference to the benchmark since you joined, equity, the largest fall and the number of executed orders of every member, and the
 equity lines of the five leaders and yours. Nobody sees your positions or orders.

@@ -142,12 +142,12 @@ none of the keys; that one stays as it is.
 | Live simulator tick | `SQ_LIVE_TICK_SECONDS` (15 s) | refresh quotes of symbols with working orders or positions, match orders, publish updates |
 | Session maintenance | at session open and close | dividends on ex-dates, expiry of day orders, financing accrual, margin checks, equity snapshots |
 | Replay worlds | on demand / while playing | step the virtual clock, run bots and agents bound to the world |
-| Bots | after each completed session | evaluate deployed strategies |
+| Bots | after each completed session of the exchange; for symbols that trade round the clock once a day after 00:00 UTC. Missing bars are asked for again every five minutes, for up to six hours | evaluate deployed strategies |
 | Agents | per agent schedule | run model-driven agents within their budgets |
 | Market data | continuous, paced | quote polling, incremental bar refresh, corporate-action checks; while the sources are silent, or `auto` serves generated prices: asking them again after 30 seconds and then with growing pauses of up to 30 minutes |
 | Housekeeping | sessions every 6 hours, proposals every 30 s, retention at the start and once a day | removal of expired sessions and of browsers unused for a year, expiry of trade proposals, deletion of old audit entries, read notifications and headlines in batches of 500 |
 | Outcomes of analyses | at the start and every 15 minutes; a replay world after each step | record what the price did 5, 21 and 63 sessions after every analysis (`06-ai-features.md` §5) |
-| Job runner | continuous | backtests and optimizations in worker processes, analyses as async tasks |
+| Job runner | continuous | backtests and optimizations in worker processes, analyses and agent trials as async tasks |
 
 Jobs that were running when the process stopped are marked failed (or re-queued where safe) at the next start.
 
@@ -164,7 +164,7 @@ and agents keep their settings and go on when the user is enabled again.
 * `GET /api/v1/health` checks the database. It answers as soon as the database is migrated, a few seconds after the
   start: the server does not wait for its market data sources, and `market_data` is `connecting` until they have answered
   (at most eight seconds; [02](02-market-data.md) section 3). `sources_answering` is `false` while no source has prices; the server is healthy then, too, and must not be restarted for it. The health check of the container is content with that; the admin pages show market-data source health (per-source circuit
-  state, last success and last error), job queue state and the total model usage; a user sees their own usage under Settings → Model providers.
+  state, last success and last error), job queue state and the model usage, in total and for shared providers per user; a user sees their own usage under Settings → Model providers.
 * The usage ledger records every model request (tokens, duration, status) without prompt or completion text.
 
 ## 6. Capacity notes

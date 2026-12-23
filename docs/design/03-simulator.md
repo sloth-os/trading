@@ -338,7 +338,7 @@ Simplifications against the United States rules, checked at the source in
 (at least 5 dollars a share, and below a price of 5 dollars the larger of 2.50 dollars a share and 100 %): a short position in
 a stock below about 17 dollars needs less margin here than at a broker. When `equity < maintenance`:
 
-1. the account is flagged (`margin_call_since`), a notification is published, and only risk-reducing orders are
+1. the account is flagged (`margin_call_since_ts`), a notification is published, and only risk-reducing orders are
    accepted. They become `reduce_only`, so they cannot open the opposite position when a forced sale fills first;
 2. if the deficit persists at the next evaluation point (live: the next session open or 60 minutes, whichever
    comes first; replay: the next bar), the system cancels all open orders that are not reduce-only and submits `system`

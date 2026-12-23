@@ -17,9 +17,9 @@ In the web client: **Settings → API tokens**. The secret starts with `sqt_` an
 | Scope | Allows |
 |---|---|
 | `read` | every read of your own resources and of market data, and the event stream |
-| `trade` | orders, accounts, worlds, approving a trade proposal |
-| `quant` | strategies, backtests, optimizations; bots together with `trade` |
-| `ai` | analyses, copilot threads, the strategy builder, agents that propose; agents that execute together with `trade` |
+| `trade` | orders, accounts, worlds, watchlists, organizing and joining competitions, approving a trade proposal |
+| `quant` | strategies, backtests, optimizations and walk-forward analyses; bots together with `trade` |
+| `ai` | analyses, copilot threads, the strategy builder, agents that propose; agents that execute, and repeating an agent, together with `trade` |
 
 Whatever makes the platform place orders needs `trade` in addition: creating, activating or running a bot, and
 creating, starting, running or changing an agent whose autonomy is `execute`. Without it the answer is `403` with the
@@ -80,7 +80,8 @@ If the user exists already, replace `/auth/register` with `/auth/login`.
 
 **Rate limits** per user and minute: 300 market-data units (an indicator request costs three), 120 writes, 30
 expensive requests (backtests, optimizations, screens, performance reports) and 20 requests that call a model.
-Authentication routes allow 30 requests per five minutes and address.
+Sign-in is limited per address: 30 failed and 300 attempts
+altogether in five minutes, and 120 registrations per hour.
 
 ## Market data
 
@@ -214,5 +215,6 @@ wait
 | `world` | `world_id`, `cursor_ts`, `status` |
 | `job` | `job_id`, `kind`, `status`, `progress`, and which resource it belongs to |
 | `agent_run`, `proposal`, `notification` | ids and status |
+| `market_mode` | `data_mode`; the server changed between generated and real prices, so read every price again |
 
 Lines that start with a colon are heartbeats, sent every 15 seconds. A user may hold five streams at a time.

@@ -1,6 +1,6 @@
 # SlothQuant — Design Overview
 
-> Status: **v1 as built**, reconciled with the code on 2026-12-22. What was designed but is not part of
+> Status: **v1 as built**, reconciled with the code on 2026-12-23. What was designed but is not part of
 > version 1 is listed in §7 and marked *deferred* where the companion documents mention it. Companion documents
 > in this folder specify each subsystem; `docs/research/` holds the evidence the decisions are based on.
 
@@ -10,11 +10,11 @@ SlothQuant is a self-hosted, multi-user web platform for **AI-assisted quantitat
   (live world), against a replay of history at any speed (replay worlds), or against deterministic synthetic
   markets (offline / teaching / testing);
 * a **quant workbench** — a safe declarative strategy language, backtesting, parameter optimization
-  with an out-of-sample check, and one-click deployment of a strategy as a rule-based bot on a paper account;
+  with an out-of-sample check or as a walk-forward analysis, and one-click deployment of a strategy as a rule-based bot on a paper account;
 * **AI features on the user's own LLM endpoint** — any OpenAI-compatible (Chat Completions) or
   Claude-compatible (Anthropic Messages) API: natural language → strategy, an AI analyst, a tool-using copilot
   chat, and autonomous LLM trading agents that operate a paper account under hard server-side risk limits;
-* **multi-user** — accounts, roles, tenant isolation, a leaderboard, a public strategy gallery.
+* **multi-user** — accounts, roles, tenant isolation, a leaderboard, competitions on equal terms, a public strategy gallery.
 
 No real money moves anywhere in the system. There is deliberately no brokerage connectivity in v1.
 
@@ -70,7 +70,7 @@ flowchart LR
 **Modular monolith.** One Python 3.13 FastAPI application, one database, one container. The API serves the
 compiled React SPA. CPU-bound work (backtests, optimizations) runs in spawned worker processes; everything else is
 asyncio. There is no mandatory broker, cache or queue service. The schema is written to run on Postgres too, but
-only SQLite is tested and shipped (`10-operations.md` §1).
+only SQLite is shipped and tested as a whole (`10-operations.md` §1).
 
 | Package | Responsibility | May depend on |
 |---|---|---|
@@ -140,14 +140,14 @@ and accounting code; only the market-data clock differs.
 
 | Area | Capabilities |
 |---|---|
-| Accounts & identity | registration modes (open / invite / closed), admin bootstrap, sessions, API tokens, profile & preferences, audit log |
+| Accounts & identity | registration modes (open / invite / closed), invitations for one or many accounts, admin bootstrap, locks after failed sign-ins, password reset by an administrator or from the command line, sessions, API tokens with scopes, profile & preferences, audit log |
 | Market | symbol search, instrument pages (candles, volume, indicator overlays), quotes, news, fundamentals, market overview, watchlists, an expression-based screener |
-| Simulator | cash and margin paper accounts; market/limit/stop/stop-limit/trailing-stop orders; DAY/GTC/IOC/FOK; fractional and notional orders; long and short; commissions, slippage, margin interest, borrow fees; dividends and splits; positions, P&L, cash ledger, equity curve, performance analytics; account reset |
+| Simulator | cash and margin paper accounts; market/limit/stop/stop-limit/trailing-stop orders; DAY/GTC/IOC/FOK; fractional and notional orders; long and short; commissions, slippage, margin interest, borrow fees; dividends and splits; positions, P&L, cash ledger, equity curve, performance analytics with trading habits; optional remarks in the order ticket; account reset; accounts keep the kind of prices (real or generated) they were opened with |
 | Worlds | live world; replay worlds over history or synthetic data with step / play / pause / speed; point-in-time data |
-| Social | global opt-in leaderboard; public strategy gallery with forking |
-| Quant | strategy editor (form + spec), templates, validation, backtests with benchmark comparison, optimization (grid/random) with out-of-sample check, walk-forward analysis and overfitting diagnostics, bots (deployments) |
-| AI | LLM provider profiles (both protocols, model discovery, connection test); strategy builder; AI analyst (structured signal + report) with a scorecard of how its ratings turned out; copilot chat with tools and trade proposals; autonomous agents with schedules, budgets, risk limits, journals and run transcripts; usage metering |
-| Admin | users, invites, registration mode, system-wide LLM providers and quotas, data-provider health, jobs |
+| Social | global opt-in leaderboard; competitions (generated, historic or live market; public or with a join code; rules on instruments, automation, position size, share price and rank); public strategy gallery with forking |
+| Quant | strategy editor (form + spec), templates, validation, backtests with benchmark comparison, optimization (grid/random) with out-of-sample check, walk-forward analysis and overfitting diagnostics, a count of all tries of a strategy, bots (deployments) on the exchange calendar or round the clock |
+| AI | LLM provider profiles (both protocols, model discovery, connection test); strategy builder; AI analyst (structured signal + report) with a scorecard of how its ratings turned out; copilot chat with tools and trade proposals; autonomous agents with schedules, budgets, risk limits, journals and run transcripts; trials that repeat an agent over one market; usage metering |
+| Admin | users and password resets, invites, registration mode, system-wide LLM providers, quotas and use per user, data-provider health and the kind of prices, jobs, audit log |
 
 ## 6. Document map
 
@@ -172,6 +172,7 @@ and accounting code; only the market-data clock differs.
 | Intraday bar recorder | not built: intraday bars come from the source's chart of the day and are held in memory only |
 | `POST /ai/explain`, stored conversations of the strategy builder, the agent tools `get_market_overview` and `rebalance_to_weights` | not built |
 | Internationalization | the interface is English only |
-| Administrator action to retire an instrument; staleness mark | not built |
-| PostgreSQL | portable models and migrations, but no driver in the lockfile and no test run on it |
-| E-mail verification, second factor | not built |
+| Administrator action to retire an instrument; staleness mark; mergers, symbol changes and delistings | not built: a position without new data keeps its last price |
+| PostgreSQL | portable models and migrations, but no driver in the lockfile; a few tests of concurrent requests have run on it, the full suite has not |
+| E-mail: verification of addresses, password reset by the users themselves; a second factor; a check against collections of breached passwords | not built |
+| Backtests on the generated market of a competition | not built: backtests use the data of the installation |

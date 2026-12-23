@@ -277,6 +277,8 @@ exit reason, results per symbol, the order log and warnings.
 
 ### Metrics
 
+![Report of a backtest with return, risk and trade statistics](../images/backtest.png)
+
 `E` is equity per bar, `r` the simple return per bar, `A` the bars per year (252 for exchange-traded instruments, 365
 for round-the-clock ones), `rf` the annual risk-free rate of the run (default 0). `std` is the sample standard deviation. A value
 that is undefined, such as a Sharpe ratio without any variation, is shown as missing and not as zero.
@@ -365,6 +367,8 @@ Choose **Walk-forward analysis** under *Check on unseen data* in the optimizatio
   period and grows.
 
 The form shows the number of windows and backtests while you type. Aim for five windows or more.
+
+![Report of a walk-forward analysis](../images/walk-forward.png)
 
 Read the report in this order:
 

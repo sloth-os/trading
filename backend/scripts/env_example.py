@@ -84,7 +84,7 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
         (
             Entry(
                 "registration_mode",
-                "open (anyone can sign up), invite (single-use codes from an administrator) or closed.",
+                "open (anyone can sign up), invite (only with a code from an administrator) or closed.",
                 REQ,
                 value="invite",
             ),
