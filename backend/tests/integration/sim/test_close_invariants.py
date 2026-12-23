@@ -991,6 +991,14 @@ TWO_SPLITS_THE_FIRST_FORGOTTEN: Final = arranged(
     charts=(new_york(_EX, 5),),
     death=Death(new_york(_EX, 5), 2, 3 * DAY),
 )
+#: Nothing is left of the holding, but the sessions before the first split are closed on the night of the second.
+CASHED_ALTOGETHER_BEFORE_THE_NEXT_SPLIT: Final = arranged(
+    5,
+    Split("AAA", date(2024, 12, 4), Fraction(1, 10)),
+    Split("AAA", date(2024, 12, 9), Fraction(3, 2)),
+    dividends=(Dividend("AAA", date(2024, 12, 3), Fraction(1)),),
+    invented=Pause(new_york(date(2024, 12, 2), 12), new_york(date(2024, 12, 9), 2)),
+)
 _TWO_FOR_ONE: Final = Split("AAA", _EX, Fraction(2))
 MISSED_CLOSE_BEFORE_THE_FIRST_TRADE: Final = arranged(
     25, _TWO_FOR_ONE, off=(Pause(new_york(date(2024, 12, 3), 12), new_york(date(2024, 12, 5), 1)),)
@@ -1023,6 +1031,7 @@ def template() -> Iterator[Template]:
 @example(situation=SPLIT_AT_GENERATED_PRICES)
 @example(situation=TWO_SPLITS_IN_SILENCE)
 @example(situation=TWO_SPLITS_THE_FIRST_FORGOTTEN)
+@example(situation=CASHED_ALTOGETHER_BEFORE_THE_NEXT_SPLIT)
 @example(situation=MISSED_CLOSE_BEFORE_THE_FIRST_TRADE)
 @example(situation=ENDED_BEFORE_THE_SPLIT)
 @example(situation=ENDED_BEFORE_THE_SPLIT_AND_SETTLED_AT_NIGHT)

@@ -51,6 +51,7 @@ from app.sim.deps import SimDeps
 from app.sim.events import quote_event
 from app.sim.mapping import Persisted, effects_empty, load_state, persist
 from app.sim.price_kind import held_kinds, standstill, trades_at
+from app.sim.snapshots import SplitMark
 from app.sim.worlds import SplitBasis, book_price, build_view, split_bases, split_bases_change, with_basis
 
 __all__ = ["LiveCycle", "TickReport", "engine_quote"]
@@ -657,6 +658,7 @@ class LiveCycle:
         blocked = False
         for account_id, sessions in missing.items():
             symbols = hot.holdings.get(account_id, set()) | hot.working.get(account_id, set())
+            symbols |= cashed.get(account_id, {}).keys()
             # The books of an ended competition never follow a split after the end: bars and dividends go back for them.
             # Those of everybody else follow it when trading on the new basis begins.
             end_at = self._ended.get(account_id)
@@ -672,6 +674,7 @@ class LiveCycle:
                 blocked = True  # the closes follow the split; the other instruments of the account trade on
                 continue
             on_books = corporate.on_basis_of_books(actions, unbooked, local_day)
+            in_effect = corporate.splits_in_effect(actions, ex_from, unbooked)
             for day in sessions:
                 info = calendar.session(day)
                 valued = set(hot.holdings.get(account_id, ())) | {
@@ -695,6 +698,7 @@ class LiveCycle:
                     calendar=calendar,
                     actions=on_books,
                     ex_from=ex_from,
+                    in_effect=in_effect,
                     closes={
                         symbol: item.price
                         if quote_is_of_session(self._calendar(hot, symbol), day, now)
@@ -759,6 +763,7 @@ class LiveCycle:
         calendar: TradingCalendar,
         actions: Mapping[str, Sequence[ActionData]],
         ex_from: Mapping[str, datetime],
+        in_effect: Sequence[SplitMark],
         closes: Mapping[str, Decimal],
         marks: Mapping[str, Decimal] | None,
         now: datetime,
@@ -800,9 +805,14 @@ class LiveCycle:
         state = loaded.state
         effects = Effects()
         book.expire_orders(state, ts, effects)
-        await corporate.pay_dividends(session, loaded, actions, ex_from=ex_from, upto=upto, ts=ts, effects=effects)
+        await corporate.pay_dividends(
+            session, loaded, actions, ex_from=ex_from, in_effect=in_effect, upto=upto, ts=ts, effects=effects
+        )
         # Fractions of a share that a later split has turned into cash were still shares at this close.
-        cashed = await corporate.split_marks(session, account_id, after=close_ts) if made_up else []
+        cashed: list[SplitMark] = []
+        if made_up:
+            marked = await corporate.split_marks(session, account_id, after=close_ts)
+            cashed = corporate.with_unrecorded(marked, (mark for mark in in_effect if mark.ts > close_ts))
         in_lieu = sum((mark.cash for mark in cashed), Decimal(0))
         with corporate.with_fractions(state, cashed):
             days = (upto - settled).days

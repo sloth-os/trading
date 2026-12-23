@@ -46,7 +46,9 @@ __all__ = [
     "pay_dividends",
     "ratio_of",
     "split_marks",
+    "splits_in_effect",
     "with_fractions",
+    "with_unrecorded",
 ]
 
 #: ``cash_transactions.ref_type`` of the marker row that records a split on an account.
@@ -180,9 +182,37 @@ async def split_marks(
     return marks
 
 
-async def held_before(session: AsyncSession, loaded: LoadedAccount, symbol: str, moment: datetime) -> Decimal:
+def splits_in_effect(
+    actions: Mapping[str, Sequence[ActionData]], ex_from: Mapping[str, datetime], unbooked: Container[str]
+) -> list[SplitMark]:
+    """The splits among ``actions`` that the books follow: all but those ``unbooked`` (by :func:`action_key`)."""
+    return [
+        SplitMark(symbol, ex_from[key], D(action.value), Decimal(1))
+        for symbol, items in actions.items()
+        for action in items
+        if action.kind == "split" and (key := action_key(symbol, action.ex_date)) not in unbooked
+    ]
+
+
+def with_unrecorded(marks: Iterable[SplitMark], in_effect: Iterable[SplitMark]) -> list[SplitMark]:
+    """``marks`` of an account and those ``in_effect`` that it has no row of, because it held nothing when they came.
+    What it held before counts in shares of the present basis nevertheless, like prices and dividends."""
+    known = list(marks)
+    recorded = {(mark.symbol, mark.ts) for mark in known}
+    missing = [mark for mark in in_effect if (mark.symbol, mark.ts) not in recorded]
+    return sorted((*known, *missing), key=lambda mark: mark.ts)
+
+
+async def held_before(
+    session: AsyncSession,
+    loaded: LoadedAccount,
+    symbol: str,
+    moment: datetime,
+    in_effect: Iterable[SplitMark] = (),
+) -> Decimal:
     """The signed quantity the account held just before ``moment``, in shares of the present basis: the position
-    without the later fills, and with the fractions of a share that later splits have turned into cash."""
+    without the later fills, and with the fractions of a share that later splits have turned into cash. ``in_effect``
+    are splits that the account may have no row of (:func:`with_unrecorded`)."""
     account_id = loaded.account.id
     fills = await session.execute(
         select(Fill.ts, Fill.side, Fill.qty).where(
@@ -195,7 +225,7 @@ async def held_before(session: AsyncSession, loaded: LoadedAccount, symbol: str,
     # A split takes effect before the first trade on the new basis.
     events += [
         (mark.ts, 0, mark.fraction, mark.ratio)
-        for mark in await split_marks(session, account_id)
+        for mark in with_unrecorded(await split_marks(session, account_id), in_effect)
         if mark.symbol == symbol and mark.ts >= moment
     ]
     position = loaded.state.positions.get(symbol)
@@ -236,6 +266,7 @@ async def pay_dividends(
     actions: Mapping[str, Sequence[ActionData]],
     *,
     ex_from: Mapping[str, datetime],
+    in_effect: Sequence[SplitMark],
     upto: date,
     ts: datetime,
     effects: Effects,
@@ -244,7 +275,7 @@ async def pay_dividends(
 
     Sources publish a dividend weeks ahead or only on its ex-date, so the entitled quantity is worked out
     from the books: what was held when the shares went ex (``ex_from``, by :func:`action_key`). The amounts are per
-    share of the books (:func:`on_basis_of_books`).
+    share of the books (:func:`on_basis_of_books`), which follow the splits ``in_effect``.
     """
     due = {
         action_key(symbol, action.ex_date): (symbol, action)
@@ -259,7 +290,7 @@ async def pay_dividends(
     for key, (symbol, action) in due.items():
         if key in paid:
             continue
-        entitled = await held_before(session, loaded, symbol, ex_from[key])
+        entitled = await held_before(session, loaded, symbol, ex_from[key], in_effect)
         total += book.apply_dividend(
             loaded.state, symbol, D(action.value), ts, effects, qty=entitled, ref=(DIVIDEND_REF_TYPE, key)
         )
