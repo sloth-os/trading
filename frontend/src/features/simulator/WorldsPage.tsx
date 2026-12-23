@@ -62,6 +62,7 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
       title="New replay world"
       description="A replay world starts in the past. Time moves only when you step or play it, and nothing after its clock is visible."
       size="lg"
+      modalOnly
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>

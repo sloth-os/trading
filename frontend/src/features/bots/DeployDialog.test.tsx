@@ -36,3 +36,15 @@ it('sends only the parameters of the strategy that is deployed', async () => {
   expect(sent[0]?.strategy_id).toBe(2)
   expect(sent[0]?.params).toEqual({ lookback: 20 })
 })
+
+it('keeps what was typed when Escape is pressed', async () => {
+  mockApi(() => ({ body: { items: [], next_cursor: null } }))
+  const onOpenChange = vi.fn()
+  renderRoutes([{ path: '/', element: <DeployDialog open onOpenChange={onOpenChange} accountId={12} onDeployed={vi.fn()} /> }])
+  const user = userEvent.setup()
+  await user.type(await screen.findByLabelText(/^Symbols/), 'AAPL')
+  await user.keyboard('{Escape}')
+  expect(onOpenChange).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+})

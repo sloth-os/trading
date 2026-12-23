@@ -17,8 +17,20 @@ function open(dataMode: 'live' | 'synthetic') {
     if (call.path === '/worlds/scenarios') return { body: [{ key: 'dotcom_bust', name: 'Dot-com bust', start: '2000-03-01', end: '2002-10-31', description: 'The technology bubble deflates.' }] }
     return undefined
   })
-  renderWithProviders(<CreateWorldDialog onClose={vi.fn()} onCreated={vi.fn()} />)
+  const onClose = vi.fn()
+  renderWithProviders(<CreateWorldDialog onClose={onClose} onCreated={vi.fn()} />)
+  return onClose
 }
+
+it('keeps what was typed when Escape is pressed', async () => {
+  const onClose = open('synthetic')
+  const user = userEvent.setup()
+  await user.type(await screen.findByLabelText(/^Name/), 'Spring')
+  await user.keyboard('{Escape}')
+  expect(onClose).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+})
 
 it('warns that real prices may be missing in a world that starts before every source has history', async () => {
   open('live')

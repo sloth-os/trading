@@ -256,6 +256,25 @@ describe('the list', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/simulator/competitions/5'))
   })
 
+  it('says that the join code was not shown when the form was closed before the answer', async () => {
+    const competition = makeCompetition({ is_organizer: true, can_manage: true, is_member: false, account_id: null, name: 'Spring cup' })
+    let answer: (reply: MockReply) => void = () => {}
+    mockApi((call) => (call.method === 'POST' ? new Promise<MockReply>((resolve) => { answer = resolve }) : { body: { items: [], next_cursor: null } }))
+    openPage('/simulator/competitions')
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'New competition' }))
+    await user.click(await screen.findByLabelText(/^Name/))
+    await user.paste('Spring cup')
+    await user.type(screen.getByLabelText(/^First day/), '2024-01-02')
+    await user.type(screen.getByLabelText(/^Last day/), '2024-03-28')
+    await user.click(screen.getByRole('button', { name: 'Create competition' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    answer({ status: 201, body: { ...competition, join_code: 'ABCD-EFGH-JKMN-PQRS' } })
+    expect(await screen.findByText('Competition created')).toBeInTheDocument()
+    expect(screen.getByText(/its join code was not shown. Make a new one/)).toBeInTheDocument()
+    expect(screen.queryByTestId('join-code')).not.toBeInTheDocument()
+  })
+
   it('sends the window of a live competition as instants, read on the clocks of the user', async () => {
     const calls = server(makeCompetition(), (call) => (call.path === '/competitions' && call.method === 'POST' ? { status: 201, body: { ...makeCompetition({ market: 'live' }), join_code: null } } : undefined))
     renderRoutes(ROUTES, { path: '/simulator/competitions', preferences: { timeZone: 'America/New_York' } })

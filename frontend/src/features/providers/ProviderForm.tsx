@@ -127,6 +127,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
         if (!open) onCancel()
       }}
       size="lg"
+      modalOnly
       title={provider ? `Edit ${provider.name}` : system ? 'Add a shared provider' : 'Add a model provider'}
       description={system ? 'A shared provider can be used, never read, by every user and is metered against their daily token allowance.' : 'Connect any OpenAI-compatible or Anthropic-compatible endpoint with your own key.'}
       footer={

@@ -178,6 +178,16 @@ describe('ProviderForm', () => {
     expect(patch?.body).not.toHaveProperty('api_key')
   })
 
+  it('keeps a pasted key when Escape is pressed', async () => {
+    const [onCancel, user] = [vi.fn(), userEvent.setup()]
+    renderWithProviders(<ProviderForm presets={PRESETS} provider={null} onSaved={vi.fn()} onCancel={onCancel} />)
+    await user.type(screen.getByLabelText(/^API key/), 'sk-test')
+    await user.keyboard('{Escape}')
+    expect(onCancel).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
   it('stops on validation errors before calling the server', async () => {
     const user = userEvent.setup()
     const calls = mockApi(() => undefined)

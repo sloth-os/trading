@@ -94,6 +94,7 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
       open={open}
       onOpenChange={onOpenChange}
       size="lg"
+      modalOnly
       title="Deploy a bot"
       description="The bot evaluates one strategy version on every completed bar of the account’s world and submits simulated orders through the normal order checks."
       footer={

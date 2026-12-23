@@ -95,7 +95,10 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
       ...(live ? { start_at: instantFromLocal(startAt, zone), end_at: instantFromLocal(endAt, zone) } : { start, end }),
     }
     announce(create.mutateAsync(body, { onSuccess: ({ join_code, ...competition }) => onCreated(competition, join_code) }), {
-      onSuccess: (competition) => toast.success('Competition created', competition.name),
+      onSuccess: (competition) => {
+        toast.success('Competition created', competition.name)
+        if (competition.join_code) whenGone(() => toast.toast({ tone: 'warning', title: 'You had closed the form', description: `So its join code was not shown. Make a new one on the page of “${competition.name}”.` }))(competition)
+      },
       onError: whenGone((error) => toast.error('Could not create the competition', error)),
     })
   }
