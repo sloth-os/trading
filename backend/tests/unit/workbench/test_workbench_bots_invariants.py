@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import functools
 import itertools
 import os
 import shutil
@@ -63,9 +64,9 @@ SYMBOLS = (*STOCKS, *COINS)
 #: The situation begins at 15:00 UTC, in the session. New York is five hours behind.
 BEGIN = 15 * 60
 MIDNIGHT_NY, PRE_MARKET = 5 * 60, 9 * 60
-#: Minutes of a day at which the clock always stops: just after the end of the UTC day, midnight in New York, the first
-#: trades, the open, and both hours at which a session closes.
-STOPS = (2, MIDNIGHT_NY + 5, PRE_MARKET + 5, 14 * 60 + 32, 18 * 60 + 2, 21 * 60 + 2)
+#: Minutes of a day at which the clock always stops: just after the end of the UTC day, the first trades, the open and
+#: the close.
+STOPS = (2, PRE_MARKET + 5, 14 * 60 + 32, 21 * 60 + 2)
 WAIT = timedelta(hours=6)
 ATTEMPTS = timedelta(minutes=5)
 NEVER = 10**6
@@ -1026,19 +1027,19 @@ def stops(scenario: Scenario) -> list[datetime]:
     world = World(scenario)
     moments = {at(world.date(day), minute) for day in range(scenario.days + 1) for minute in STOPS}
     moments |= {at(world.date(event.day), event.minute) for event in scenario.events}
+    moments |= {completed(symbol, SHORT_SESSION) + timedelta(minutes=2) for symbol in STOCKS}
     for symbol in {*scenario.symbols, scenario.reference} - {None}:
         for day in range(scenario.days + 1):
             if trades_on(str(symbol), world.date(day)):
                 arrives = world.arrival(str(symbol), world.date(day))
                 moments |= set() if arrives is None else {arrives + timedelta(minutes=1)}
     if scenario.split is not None:
-        moments |= {world._from_midnight(scenario.split.known + 1)}
+        moments |= {world._from_midnight(scenario.split.known + 1), world._from_midnight(5)}
     limit = at(world.date(scenario.days), 23 * 60 + 59)
     return sorted(moment for moment in moments if world.now < moment <= limit)
 
 
-async def play(scenario: Scenario, config: Settings) -> None:
-    db = make_database(config)
+async def play(scenario: Scenario, db: Database, config: Settings) -> None:
     lab = Lab(scenario, db, config)
     await lab.open_lab()
     try:
@@ -1175,22 +1176,29 @@ def lab_settings(folder: Path) -> Settings:
     )
 
 
+@functools.cache
+def laboratory(empty: Path) -> tuple[Settings, Database]:
+    """One database for all situations, so that its statements are compiled once."""
+    config = lab_settings(empty / "data")
+    return config, make_database(config)
+
+
 def run(scenario: Scenario, empty: Path) -> None:
-    folder = Path(tempfile.mkdtemp(dir=empty))
-    config = lab_settings(folder / "data")
+    config, db = laboratory(empty)
+    for item in config.data_dir.iterdir():
+        item.unlink()
     for item in (empty / "empty").iterdir():
         if item.is_file():
-            shutil.copy(item, folder / "data" / item.name)
+            shutil.copy(item, config.data_dir / item.name)
     clock = bots_module.utcnow
     try:
         with (
             patch.multiple("aiosqlite.core", SimpleQueue=DirectQueue, Thread=DirectQueue),
             asyncio.Runner(loop_factory=ClockLoop) as runner,
         ):
-            runner.run(play(scenario, config))
+            runner.run(play(scenario, db, config))
     finally:
         bots_module.utcnow = clock
-        shutil.rmtree(folder, ignore_errors=True)
 
 
 def backtested(scenario: Scenario) -> None:
