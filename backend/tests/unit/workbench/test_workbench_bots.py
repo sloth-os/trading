@@ -22,7 +22,7 @@ from app.workbench.bots import AUTOMATION_KIND, BotService, DeploymentCreate, De
 from app.workbench.strategies import StrategyService
 from tests.integration.sim.support import D0, WALL_NOW, open_account, replay_world
 from tests.unit.sim.fakes import Harness, make_harness
-from tests.unit.workbench.workbench_support import ALWAYS_LONG
+from tests.unit.workbench.workbench_support import ALWAYS_LONG, started_long_ago
 
 
 @dataclass
@@ -73,6 +73,7 @@ async def live_bot(bench: Bench) -> tuple[Any, list[date]]:
     bot = await bench.bots.create(
         h.alice, DeploymentCreate(name="Live bot", strategy_id=saved.strategy.id, account_id=account.account.id)
     )
+    await started_long_ago(h.db, bot.id)
     return bot, days
 
 
@@ -214,6 +215,7 @@ async def test_a_live_rotation_on_a_cash_account_waits_for_its_sales(bench: Benc
     bot = await bench.bots.create(
         h.alice, DeploymentCreate(name="Live rotation", strategy_id=saved.strategy.id, account_id=account.account.id)
     )
+    await started_long_ago(h.db, bot.id)
     view = await h.sim.worlds.view(None, 1)
     await bench.bots.on_bar(AutomationContext(view, day_start(days[-1]), (bot.account_id,)))
     (run,) = (await bench.bots.runs(h.alice, bot.id))[0]

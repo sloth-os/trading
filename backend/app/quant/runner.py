@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -266,7 +266,13 @@ class StrategyRunner:
 
     # ---- prepare ------------------------------------------------------------------------------------
 
-    def prepare(self, bars: Mapping[str, BarData], *, should_stop: Callable[[], bool] | None = None) -> Prepared:
+    def prepare(
+        self,
+        bars: Mapping[str, BarData],
+        *,
+        round_the_clock: Collection[str] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> Prepared:
         """Evaluate every indicator and rule on ``bars`` and align the results.
 
         The master calendar is the sorted union of the traded symbols' bar keys. Each symbol is evaluated
@@ -274,6 +280,9 @@ class StrategyRunner:
         master calendar. Indicators bound to a fixed symbol are evaluated on that symbol and carried to
         every other symbol by date: a bar sees the latest reference bar keyed at or before it. A symbol
         without bars is kept as an empty series and never trades.
+
+        ``round_the_clock`` names the symbols that trade every day. Without it they are recognized by their weekend
+        bars, which takes more than the few days that some rules need.
 
         When ``should_stop`` returns true the evaluation ends with
         :class:`~app.quant.expr.EvaluationStopped`.
@@ -313,7 +322,9 @@ class StrategyRunner:
 
         stamps = [series[symbol].ts for symbol in self.traded_symbols if len(series[symbol])]
         master: IntArray = np.unique(np.concatenate(stamps)).astype(np.int64) if stamps else np.empty(0, dtype=np.int64)
-        sessions = _sessions(series, master)
+        if round_the_clock is None:
+            round_the_clock = {symbol for symbol, item in series.items() if periods_per_year(item.ts) == 365}
+        sessions = _sessions(series, master, round_the_clock)
         data = {
             symbol: self._symbol_data(
                 series[symbol], contexts[symbol], envs[symbol], master, sessions[symbol], plotted[symbol]
@@ -818,15 +829,17 @@ def _checked_bars(symbol: str, bars: BarData | None) -> BarData:
     return bars
 
 
-def _sessions(series: Mapping[str, BarData], master: IntArray) -> dict[str, BoolArray]:
+def _sessions(
+    series: Mapping[str, BarData], master: IntArray, round_the_clock: Collection[str]
+) -> dict[str, BoolArray]:
     """The dates of the master calendar on which each symbol's market held a session.
 
-    A 24x7 instrument (recognized by its weekend bars) has one every day. The others share the exchange
+    A symbol that trades ``round_the_clock`` has one every day. The others share the exchange
     calendar: a date on which none of them has a bar is a weekend or holiday, unless their last bar is
     longer ago than any exchange holiday, which means that their data has ended.
     """
     exchange_traded = {
-        symbol: bars.ts for symbol, bars in series.items() if len(bars) and periods_per_year(bars.ts) != 365
+        symbol: bars.ts for symbol, bars in series.items() if len(bars) and symbol not in round_the_clock
     }
     always = np.ones(len(master), dtype=np.bool_)
     if not exchange_traded:
@@ -873,6 +886,16 @@ def _place_flags(values: BoolArray, positions: NDArray[np.intp], total: int) -> 
 # --------------------------------------------------------------------------------------------------
 # Bridge to the simulation engine
 # --------------------------------------------------------------------------------------------------
+
+
+def closing_marks(prepared: Prepared, index: int, symbols: Iterable[str]) -> dict[str, Decimal]:
+    """Closing prices of ``symbols`` at ``index``; the last close is carried over a missing bar."""
+    out: dict[str, Decimal] = {}
+    for symbol in symbols:
+        price = to_price(float(prepared.data[symbol].mark[index]))
+        if price is not None:
+            out[symbol] = price
+    return out
 
 
 def portfolio_view(state: AccountState, valuation: Valuation) -> PortfolioView:

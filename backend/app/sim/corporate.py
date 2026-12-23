@@ -19,7 +19,7 @@ from typing import Final
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.clock import ensure_utc
+from app.core.clock import day_start, ensure_utc
 from app.core.money import D, to_text
 from app.db.models.sim import CashTransaction, Fill
 from app.engine import book
@@ -37,6 +37,7 @@ __all__ = [
     "already_applied",
     "apply_dividends",
     "apply_split",
+    "dividends_paid_ahead",
     "new_basis_from",
     "pay_dividends",
     "split_marks",
@@ -211,6 +212,22 @@ async def pay_dividends(
             loaded.state, symbol, D(action.value), ts, effects, qty=entitled, ref=(DIVIDEND_REF_TYPE, key)
         )
     return total
+
+
+async def dividends_paid_ahead(session: AsyncSession, account_id: int, day: date) -> Decimal:
+    """What the live world has already paid (charged: negative) for ex-dates after ``day``: each session close books
+    the dividends of the next one, while the closing prices of ``day`` still contain them."""
+    rows = await session.execute(
+        select(CashTransaction.ref_id, CashTransaction.amount).where(
+            CashTransaction.account_id == account_id,
+            CashTransaction.ref_type == DIVIDEND_REF_TYPE,
+            CashTransaction.ts >= day_start(day),
+        )
+    )
+    return sum(
+        (amount for key, amount in rows if date.fromisoformat(key.rpartition(":")[2]) > day),
+        _ZERO_CASH,
+    )
 
 
 async def apply_split(

@@ -89,6 +89,10 @@ class Simulator:
     def market_data(self) -> MarketData:
         return self._deps.market_data
 
+    def now(self) -> datetime:
+        """The time of the live world: the wall clock."""
+        return self._deps.clock()
+
     def follow_mode(self, control: ModeControl) -> PriceKinds:
         """Let the accounts take part in the choice between real and generated prices."""
         kinds = PriceKinds(self._deps, control)

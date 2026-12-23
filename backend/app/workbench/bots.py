@@ -17,7 +17,7 @@ import contextlib
 import dataclasses
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -46,11 +46,13 @@ from app.quant import (
     Prepared,
     SpecError,
     StrategyRunner,
+    closing_marks,
     expected_proceeds,
     portfolio_view,
     to_order_request,
 )
 from app.quant.expr import EvaluationStopped
+from app.sim import corporate
 from app.sim.automation import AutomationContext
 from app.sim.closes import traded_until
 from app.sim.guard import KeyedLocks
@@ -145,11 +147,21 @@ class _Timetable:
 
     def latest(self, now: datetime) -> SessionInfo | None:
         """The last decision bar whose data is complete at ``now``; ``close`` is when it was completed."""
-        calendar = self.always if self.round_the_clock else self.exchange
-        day = calendar.last_completed_session(now)
+        day = self._completed_on.last_completed_session(now)
         if day is not None and not self.decides_on(day):
             day = self.exchange.session_on_or_before(day)
-        return None if day is None else calendar.session(day)
+        return None if day is None else self._completed_on.session(day)
+
+    def completes(self, day: date) -> datetime:
+        """When the bars of the decision bar ``day`` were complete."""
+        info = self._completed_on.session(day)
+        if info is None:
+            raise ValueError(f"{day} is no decision bar")
+        return info.close
+
+    @property
+    def _completed_on(self) -> TradingCalendar:
+        return self.always if self.round_the_clock else self.exchange
 
 
 class _NotReady(Exception):
@@ -355,7 +367,8 @@ class BotService:
                 async with self._db.write_session() as session:
                     await session.delete(await self._owned(session, user_id, deployment_id))
                 raise
-        return await self._set(user_id, deployment_id, {"status": "active"} if data.active else {})
+        started = {"status": "active", "active_since": self._sim.now()}
+        return await self._set(user_id, deployment_id, started if data.active else {})
 
     async def _set(self, user_id: int, deployment_id: int, values: Mapping[str, Any]) -> Deployment:
         async with self._db.write_session() as session:
@@ -405,16 +418,32 @@ class BotService:
         status = changes.status
         if status == "active" and row.status != "active":
             await self._sim.automation.claim(row.account_id, AUTOMATION_KIND, row.id, user_id=user_id)
-            values.update(status="active", consecutive_failures=0, error="")
+            values.update(status="active", active_since=self._sim.now(), consecutive_failures=0, error="")
         elif status in ("paused", "stopped") and row.status != status:
             await self._sim.automation.release(row.account_id, AUTOMATION_KIND, row.id)
             self._drop_retry(row.id)
             values["status"] = status
+        elif status in (None, "active") and row.status == "active" and await self._changes_hours(row, values):
+            # Like a start: the present bar of the new hours was complete before, the bar that the old hours
+            # wait for is none of the new ones.
+            self._drop_retry(row.id)
+            values["active_since"] = self._sim.now()
         if changes.cancel_orders:
             await self._sim.automation.cancel_automation_orders(
                 row.account_id, user_id=user_id, source_ref=source_ref(row.id)
             )
         return await self._set(user_id, deployment_id, values)
+
+    async def _changes_hours(self, row: Deployment, values: Mapping[str, Any]) -> bool:
+        """Whether an edit moves a bot of the live world to other decision hours."""
+        if not {"spec", "symbols"} & values.keys():
+            return False
+        account = await self._sim.accounts.get(row.user_id, row.account_id)
+        view = await self._sim.worlds.view(None, account.world_id)
+        if not view.is_live:
+            return False
+        spec, symbols = values.get("spec", row.spec), values.get("symbols", row.symbols)
+        return await self._timetable(row, view) != await self._timetable_of(spec, row.params, symbols, view)
 
     async def delete(self, user_id: int, deployment_id: int, *, cancel_orders: bool = True) -> None:
         """Delete a bot and its run history, giving the account back."""
@@ -485,10 +514,15 @@ class BotService:
             await self._run(deployment_id, ctx.world, ctx.bar_ts, manual=False)
 
     async def _timetable(self, row: Deployment, view: WorldView) -> _Timetable:
-        """When the bot decides in the live world. A strategy that cannot be read keeps the exchange's hours: the
-        evaluation then records why it fails."""
+        """When the bot decides in the live world."""
+        return await self._timetable_of(row.spec, row.params, row.symbols, view)
+
+    async def _timetable_of(
+        self, spec: Mapping[str, Any], params: Mapping[str, float], symbols: Sequence[str], view: WorldView
+    ) -> _Timetable:
+        """A strategy that cannot be read keeps the exchange's hours: the evaluation then records why it fails."""
         try:
-            runner = StrategyRunner(row.spec, row.params or None, symbols=row.symbols or None)
+            runner = StrategyRunner(spec, params or None, symbols=symbols or None)
             data_symbols, traded = _symbols(runner.data_symbols), _symbols(runner.traded_symbols)
         except (SpecError, ValueError, ValidationFailed):
             data_symbols, traded = [], []
@@ -510,8 +544,7 @@ class BotService:
 
     async def resume_live(self) -> None:
         """After a start: evaluate the last bar of the live world for the active bots that have not been
-        evaluated on it (the process ended while they waited for its data, or was off when it was completed),
-        as long as those retries would still be running."""
+        evaluated on it: the process ended while they waited for its data, or was off when it was completed."""
         view = await self._sim.worlds.view(None, LIVE_WORLD_ID)
         async with self._db.read_session() as session:
             active = await session.scalars(
@@ -527,11 +560,8 @@ class BotService:
             rows = list(active)
         for row in rows:
             latest = (await self._timetable(row, view)).latest(view.now)
-            if latest is None or view.now - latest.close > timedelta(seconds=self._retry_window):
-                continue
-            bar_ts = day_start(latest.day)
-            if row.last_run_ts is None or row.last_run_ts < bar_ts:
-                self._start_live(row.id, view, bar_ts)
+            if latest is not None and (row.last_run_ts is None or row.last_run_ts < day_start(latest.day)):
+                self._start_live(row.id, view, day_start(latest.day))
 
     def _start_live(
         self, deployment_id: int, view: WorldView, bar_ts: datetime, round_the_clock: bool | None = None
@@ -546,18 +576,20 @@ class BotService:
     async def _live_run(
         self, deployment_id: int, view: WorldView, bar_ts: datetime, round_the_clock: bool | None
     ) -> None:
-        """Evaluate one bot. ``round_the_clock`` names the kind of bar that ended; a bot that follows the other
-        kind, or does not decide on this date, is left alone (``None``: the caller has checked it)."""
+        """Evaluate one bot, unless the bar was complete before the bot was started. ``round_the_clock`` names the
+        kind of bar that ended; a bot that follows the other kind, or does not decide on this date, is left alone
+        (``None``: the caller has checked it)."""
         try:
             async with self._live_slots:
-                if round_the_clock is not None:
-                    async with self._db.read_session() as session:
-                        row = await session.get(Deployment, deployment_id)
-                    if row is None:
-                        return
-                    timetable = await self._timetable(row, view)
-                    if timetable.round_the_clock != round_the_clock or not timetable.decides_on(bar_ts.date()):
-                        return
+                async with self._db.read_session() as session:
+                    row = await session.get(Deployment, deployment_id)
+                if row is None:
+                    return
+                timetable = await self._timetable(row, view)
+                if round_the_clock not in (None, timetable.round_the_clock) or not timetable.decides_on(bar_ts.date()):
+                    return
+                if row.active_since is not None and timetable.completes(bar_ts.date()) < row.active_since:
+                    return
                 await self._run(deployment_id, view, bar_ts, manual=False)
         except _NotReady:
             self._schedule_retry(deployment_id, view.id, bar_ts)
@@ -690,8 +722,9 @@ class BotService:
 
     async def _bars(
         self, market: WorldMarket, runner: StrategyRunner, bar_ts: datetime
-    ) -> tuple[dict[str, BarData], dict[str, InstrumentInfo]]:
-        """Bars up to the decision bar for every symbol the strategy reads, keyed like the spec."""
+    ) -> tuple[dict[str, BarData], dict[str, InstrumentInfo], set[str]]:
+        """Bars up to the decision bar for every symbol the strategy reads, keyed like the spec, the instruments it
+        trades, and which of the symbols trade every day."""
         refs = await market.resolve_many(list(runner.data_symbols))
         start = history_start(bar_ts.date(), runner.history_bars)
         bars: dict[str, BarData] = {}
@@ -705,7 +738,8 @@ class BotService:
                 bars[symbol] = series if series.symbol == symbol else dataclasses.replace(series, symbol=symbol)
             if symbol in runner.traded_symbols:
                 instruments[symbol] = dataclasses.replace(instrument_info(ref), symbol=symbol)
-        return bars, instruments
+        every_day = {symbol for symbol, ref in refs.items() if ref.calendar == CALENDAR_24X7}
+        return bars, instruments, every_day
 
     async def _late_symbols(
         self, market: WorldMarket, symbols: Sequence[str], bars: Mapping[str, BarData], day: date
@@ -753,7 +787,7 @@ class BotService:
     ) -> _Outcome:
         runner = StrategyRunner(row.spec, row.params or None, symbols=row.symbols or None)
         market = self._sim.market(view)
-        bars, instruments = await self._bars(market, runner, bar_ts)
+        bars, instruments, every_day = await self._bars(market, runner, bar_ts)
         day = bar_ts.date()
         if view.is_live:
             missing = await self._missing(row.account_id, market, runner, bars, day)
@@ -761,13 +795,14 @@ class BotService:
                 raise _NotReady(missing)
             if missing:
                 return _Outcome("skipped", {}, [], [missing])
-        prepared = await _prepare(runner, bars)
+        prepared = await _prepare(runner, bars, every_day)
         index = prepared.index_at_or_before(day)
         if index < 0 or epoch_to_date(int(prepared.ts[index])) != day:
             return _Outcome("skipped", {}, [], [f"No traded symbol has a bar on {day.isoformat()}."])
 
         async with self._db.read_session() as session:
             loaded = await load_state(session, row.account_id, user_id=row.user_id)
+            paid_ahead = await corporate.dividends_paid_ahead(session, row.account_id, day) if view.is_live else ZERO
         # Scheduled runs are idempotent per bar and symbol (a decision has at most one intent per symbol). A
         # manual run gets order ids of its own.
         key = f"bot-{row.id}-{int(bar_ts.timestamp())}"
@@ -779,9 +814,16 @@ class BotService:
         loaded.state.orders = {
             number: order for number, order in orders.items() if order.client_order_id != f"{key}-{order.symbol}"
         }
-        marks = await market.marks(loaded.state.positions) if loaded.state.positions else {}
+        closes = closing_marks(prepared, index, loaded.state.positions.keys() & prepared.data.keys())
+        unknown = loaded.state.positions.keys() - closes.keys()
+        marks = closes | (await market.marks(unknown) if unknown else {})
         portfolio = portfolio_view(loaded.state, book.valuation(loaded.state, marks))
-        decision = runner.decide(prepared, index, portfolio, row.state or None)
+        if paid_ahead:
+            portfolio = dataclasses.replace(
+                portfolio, equity=portfolio.equity - float(paid_ahead), cash=portfolio.cash - float(paid_ahead)
+            )
+        previous = _continued(row.state, loaded.account, portfolio.equity)
+        decision = runner.decide(prepared, index, portfolio, previous or None)
 
         if not await self._owner_active(row):
             return _Outcome("skipped", {}, [], ["The account of the owner was disabled during the evaluation."])
@@ -811,7 +853,7 @@ class BotService:
             else:
                 rejections.append(result)
                 lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): rejected, {result['reason']}.")
-        state = _next_state(decision, row.state, rejections, accepted_sell)
+        state = _next_state(decision, previous, rejections, accepted_sell) | _funding(loaded.account)
         if state.get("last_rebalance_ts") != decision.state.get("last_rebalance_ts"):
             lines.append("The rebalance could not buy before its sales settle; it is repeated on the next bar.")
         signals = {
@@ -847,15 +889,34 @@ class BotService:
         return result.order.id
 
 
-async def _prepare(runner: StrategyRunner, bars: Mapping[str, BarData]) -> Prepared:
+async def _prepare(runner: StrategyRunner, bars: Mapping[str, BarData], round_the_clock: Collection[str]) -> Prepared:
     """Evaluate the strategy's series in a thread, within a time budget: rules can be slow."""
     deadline = time.monotonic() + _EVALUATION_SECONDS
     try:
-        return await asyncio.to_thread(runner.prepare, bars, should_stop=lambda: time.monotonic() > deadline)
+        return await asyncio.to_thread(
+            runner.prepare, bars, round_the_clock=round_the_clock, should_stop=lambda: time.monotonic() > deadline
+        )
     except EvaluationStopped:
         raise AppError(
             f"The rules could not be evaluated within {_EVALUATION_SECONDS:.0f} seconds.", code="strategy_too_slow"
         ) from None
+
+
+def _funding(account: Account) -> dict[str, Any]:
+    """What the state of a strategy was reached with: it is no result of the strategy when these change."""
+    return {"resets": account.reset_count, "net_deposits": str(account.net_deposits)}
+
+
+def _continued(state: Mapping[str, Any], account: Account, equity: float) -> dict[str, Any]:
+    """The state of the strategy for its next decision. A reset of the account begins it anew. A deposit or a
+    withdrawal scales the highest equity, so that the drawdown stop sees gains and losses only."""
+    if state.get("resets", account.reset_count) != account.reset_count:
+        return {}
+    moved = float(account.net_deposits - Decimal(state.get("net_deposits", account.net_deposits)))
+    continued = dict(state)
+    if moved and equity > 0 and equity - moved > 0 and continued.get("peak_equity"):
+        continued["peak_equity"] *= equity / (equity - moved)
+    return continued
 
 
 def _next_state(

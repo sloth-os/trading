@@ -400,6 +400,10 @@ A bot runs one strategy version on one paper account.
 - If a symbol has a price but no history, the bot skips the bar and says so in its runs, not in a notification. If that
   stays so, take the symbol out.
 - After the server was off, a bot decides on the latest completed bar only; the decisions it missed are not made up.
+- A bot that you start decides for the first time on the next bar to be completed. To have it decide at once on the
+  last one, use *Run now*.
+- It counts the value of the account at the closing prices of the bar, like a backtest. Deposits and withdrawals do not
+  count as gains or losses, and a reset of the account also resets what the strategy remembers.
 - An account has at most one automation at a time, a bot or an agent. Pausing or stopping the bot frees the account; it
   does not close positions.
 - Every run is recorded with the rules that fired, the orders and any refusal. Bot orders pass the same checks as yours.

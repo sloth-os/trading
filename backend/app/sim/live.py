@@ -873,7 +873,8 @@ class LiveCycle:
 
     async def awaiting_split(self, account_id: int, symbols: Iterable[str]) -> set[str]:
         """Those of ``symbols`` with a split that the bars carry and the books of the account do not: from midnight
-        of the ex-date until trading on the new basis begins, and as long as the split could not be booked."""
+        of the ex-date until trading on the new basis begins, and as long as the split is not booked. One that is
+        found here and that nobody has told the books of is booked by the next tick."""
         md = self._deps.market_data
         now = self._deps.clock()
         wanted = set(symbols)
@@ -883,21 +884,28 @@ class LiveCycle:
             (item["symbol"], date.fromisoformat(item["ex_date"])) for item in settings.get(_SPLITS_DUE_KEY, [])
         ]
         announced += [(action.symbol, action.ex_date) for action in self._pending_splits]
+        async with self._deps.db.read_session() as session:
+            rows = await session.execute(
+                select(Position.symbol, Position.opened_ts).where(Position.account_id == account_id)
+            )
+            held_since = {symbol: ensure_utc(opened_ts) for symbol, opened_ts in rows}
         waiting = wanted & self._unsplit(account_id)
         for symbol in sorted(wanted - self._overdue.keys()):
             calendar = md.calendar_for(await md.resolve(symbol))
             today = now.astimezone(calendar.tz).date()
             stored = await md.actions(symbol, start=today - timedelta(days=_ACTION_LOOKBACK_DAYS), end=today)
-            coming = any(
-                action.kind == "split"
-                and action.value != 1
-                and now < corporate.new_basis_from(calendar, action.ex_date)
-                for action in stored
-            )
-            if coming or any(
-                name == symbol and ex_date <= today and corporate.action_key(name, ex_date) not in done
-                for name, ex_date in announced
-            ):
+            due = {ex_date for name, ex_date in announced if name == symbol and ex_date <= today}
+            for action in stored:
+                if action.kind != "split" or action.value == 1:
+                    continue
+                new_basis = corporate.new_basis_from(calendar, action.ex_date)
+                if now < new_basis:
+                    waiting.add(symbol)
+                elif corporate.action_key(symbol, action.ex_date) not in done and action.ex_date not in due:
+                    self._on_split(action)
+                    if symbol in held_since and held_since[symbol] < new_basis:
+                        waiting.add(symbol)
+            if any(corporate.action_key(symbol, ex_date) not in done for ex_date in due):
                 waiting.add(symbol)
         return waiting
 

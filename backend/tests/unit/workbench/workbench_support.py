@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from app.db.models.quant import Deployment
+from app.db.session import Database
 from app.marketdata.types import BarData, date_to_epoch
 
 TREND: dict[str, Any] = {
@@ -30,6 +32,14 @@ ALWAYS_LONG: dict[str, Any] = {
     "sizing": {"method": "percent_equity", "value": 0.5, "max_positions": 1},
     "risk": {"stop_loss_pct": 0.5},
 }
+
+
+async def started_long_ago(db: Database, bot_id: int) -> None:
+    """Lets a bot decide on the bars before the clock of the test, which it was only created at."""
+    async with db.write_session() as session:
+        bot = await session.get(Deployment, bot_id)
+        assert bot is not None
+        bot.active_since = datetime(2024, 1, 1, tzinfo=UTC)
 
 
 def wave_bars(symbol: str, start: date, count: int, *, base: float = 100.0, period: float = 60.0) -> BarData:

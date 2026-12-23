@@ -29,7 +29,6 @@ import numpy as np
 
 from app.core.money import D, div, money, mul
 from app.engine import book
-from app.engine.costs import to_price
 from app.engine.types import (
     AccountSettings,
     AccountState,
@@ -61,6 +60,7 @@ from app.quant.results import (
 from app.quant.runner import (
     Prepared,
     StrategyRunner,
+    closing_marks,
     portfolio_view,
     submit_intents,
 )
@@ -174,7 +174,7 @@ def run_backtest(
             session = _bars_at(prepared, index, ts, {order.symbol for order in state.orders.values()} - waiting)
             book.process_bar(state, instrument_map, session, marks, ts, ts, effects)
 
-        marks = _marks_at(prepared, index, state.positions)
+        marks = closing_marks(prepared, index, state.positions)
         if state.kind == "margin":
             # Like the simulator: today's close is financed until the next bar.
             days = (int(prepared.ts[index + 1]) - stamp) // SECONDS_PER_DAY if index < last else 0
@@ -363,16 +363,6 @@ def _waiting_symbols(prepared: Prepared, index: int, state: AccountState, *, rot
     if rotation and any(order.side is Side.SELL and order.symbol in waiting for order in working):
         waiting |= {order.symbol for order in working if order.side is Side.BUY}
     return waiting
-
-
-def _marks_at(prepared: Prepared, index: int, symbols: Iterable[str]) -> dict[str, Decimal]:
-    """Closing prices of ``symbols`` at ``index``; the last close is carried over a missing bar."""
-    out: dict[str, Decimal] = {}
-    for symbol in symbols:
-        price = to_price(float(prepared.data[symbol].mark[index]))
-        if price is not None:
-            out[symbol] = price
-    return out
 
 
 def benchmark_curve(

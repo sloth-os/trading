@@ -385,11 +385,21 @@ A deployment binds one strategy version, a symbol list and parameter values to o
   waited for, unless its sources do not answer or have a later price, for which they are asked). It waits in the same way while the bars of a traded
   symbol carry a split that the account does not carry yet: between midnight of the ex-date and the first trading on the
   new basis (`03-simulator.md` §6), or while the split cannot be booked. A run started by hand in that time is recorded as
-  skipped and leaves the bar to the scheduled run. A holding without any bar is not sold by a rebalance; its value counts
+  skipped and leaves the bar to the scheduled run. A split that the action history lists and that the live cycle has not
+  been told of is handed to it at that moment. A holding without any bar is not sold by a rebalance; its value counts
   as invested and the other symbols share the rest. The bots
   of all users are evaluated independently, so a slow one does not cost the others their bar. After a longer
-  downtime only the latest completed bar is evaluated: older decisions could not be executed any more.
-  The decisions are those of the backtest; execution differs in one point. In a backtest the buys of a rebalance wait together
+  downtime only the latest completed bar is evaluated: older decisions could not be executed any more. That bar is always
+  evaluated or recorded as skipped, however long the server was off, unless a later one has been completed.
+  A bar that was complete before the bot was started (`deployments.active_since`) is not decided on; a
+  change of the symbols or rules that moves an active bot to other hours of the table counts as a start.
+* **Valuation.** The live bot counts equity as the backtest does: positions at the closes of the decision bar, whatever
+  the quotes are when it runs, and without the dividends of the next session, which the close of a session books in
+  advance (`03-simulator.md`) and which are still part of that close.
+* **State.** What a strategy remembers from bar to bar (the bar of its last rebalance, its highest equity) belongs
+  to the money it was reached with: resetting the account clears it, and a deposit or withdrawal scales the
+  highest equity in proportion, so that a drawdown stop reacts to losses only.
+* **Difference in execution.** The decisions are those of the backtest; execution differs in one point. In a backtest the buys of a rebalance wait together
   with a sale whose market is closed (§4). Live, a purchase of a 24×7 instrument that the account can already afford is
   made at once.
 * Orders are idempotent per bot, bar and symbol: a run that is repeated after an interruption places exactly the

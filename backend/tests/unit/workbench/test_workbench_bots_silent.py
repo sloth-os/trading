@@ -13,6 +13,7 @@ from app.sim.automation import AutomationContext
 from app.workbench.bots import DeploymentCreate
 from tests.integration.sim.support import open_account
 from tests.unit.workbench.test_workbench_bots import Bench, bench, live_bot, wait_for_runs
+from tests.unit.workbench.workbench_support import started_long_ago
 
 __all__ = ["bench"]
 
@@ -83,6 +84,7 @@ async def test_a_symbol_with_a_price_but_no_bars_is_waited_for(bench: Bench) -> 
     bot = await bench.bots.create(
         h.alice, DeploymentCreate(name="Halves", strategy_id=saved.strategy.id, account_id=account_id)
     )
+    await started_long_ago(h.db, bot.id)
     bars, h.market._bars["BBB"] = h.market._bars["BBB"], {}
     view = await h.sim.worlds.view(None, 1)
     await bench.bots.on_bar(AutomationContext(view, day_start(days[-1]), (account_id,)))

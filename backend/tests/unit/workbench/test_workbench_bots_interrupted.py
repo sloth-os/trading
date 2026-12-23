@@ -23,6 +23,7 @@ from app.workbench.bots import AUTOMATION_KIND, BotService, DeploymentCreate, De
 from app.workbench.strategies import StrategyService
 from tests.integration.sim.support import WALL_NOW, open_account, replay_world
 from tests.unit.sim.fakes import Harness, make_harness
+from tests.unit.workbench.workbench_support import started_long_ago
 
 #: The session before the wall clock's Monday.
 LAST = date(2024, 11, 29)
@@ -67,9 +68,11 @@ class Bench:
     async def bot(self, spec: dict[str, Any], name: str = "Bot", *, world_id: int = 1) -> Any:
         account = await open_account(self.h, self.h.alice, world_id, name=name)
         saved = await self.strategies.create(self.h.alice, spec)
-        return await self.bots.create(
+        bot = await self.bots.create(
             self.h.alice, DeploymentCreate(name=name, strategy_id=saved.strategy.id, account_id=account.account.id)
         )
+        await started_long_ago(self.h.db, bot.id)
+        return bot
 
     async def context(self, day: date, *bots: Any) -> AutomationContext:
         view = await self.h.sim.worlds.view(None, 1)
