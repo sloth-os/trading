@@ -210,6 +210,7 @@ async def test_what_a_search_found_among_the_stand_ins_is_not_kept(
     gate, reached, read = asyncio.Event(), asyncio.Event(), service._store.get_instruments
 
     async def slow(*args: Any, **kwargs: Any) -> Any:
+        service._store.get_instruments = read
         reached.set()
         await gate.wait()
         return await read(*args, **kwargs)
@@ -218,10 +219,7 @@ async def test_what_a_search_found_among_the_stand_ins_is_not_kept(
     late = asyncio.create_task(service.search("KO"))
     await reached.wait()
     del source.errors["quotes"]
-    change = asyncio.create_task(service._decide_again(True))
-    while service.mode == "synthetic":
-        await asyncio.sleep(0)
+    assert await service._decide_again(True)
     gate.set()
     await late
-    assert await change
     assert [hit.name for hit in await service.search("KO")] == ["KO Inc"]

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import ensure_utc
 from app.db.models.identity import User
-from app.db.models.sim import Account, Competition, CompetitionMember, EquitySnapshot, Fill, Position
+from app.db.models.sim import Account, Competition, CompetitionMember, EquitySnapshot, Fill, Order, Position
 from app.engine import book
 from app.engine.types import AccountState
 from app.engine.types import Position as EnginePosition
@@ -45,7 +45,7 @@ class Standing:
     return_pct: float
     #: Largest fall from a peak between session closes, a non-positive fraction.
     max_drawdown: float
-    #: Orders that were executed at least in part.
+    #: Orders that were executed at least in part. The platform's own, the sales of a margin call, do not count.
     trades: int
     withdrawn: bool
     #: Return of the benchmark since the member's own start; ``None`` when unknown, and after a withdrawal.
@@ -122,7 +122,8 @@ async def member_books(session: AsyncSession, competition_id: int) -> list[Membe
         )
     trades = await session.execute(
         select(Fill.account_id, func.count(Fill.order_id.distinct()))
-        .where(Fill.account_id.in_(of_competition))
+        .join(Order, Order.id == Fill.order_id)
+        .where(Fill.account_id.in_(of_competition), Order.source != "system")
         .group_by(Fill.account_id)
     )
     for account_id, count in trades:

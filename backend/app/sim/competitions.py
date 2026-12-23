@@ -212,6 +212,7 @@ class CompetitionService:
         self.clock = CompetitionClock(deps, automation)
         replay.on_competition_step = self.clock.follow_world
         self._cache: dict[int, tuple[float, tuple[Any, ...], Standings]] = {}
+        self._generation = 0
 
     def _calendar(self, view: WorldView) -> TradingCalendar:
         return self._deps.market_data.calendar(view.calendar)
@@ -742,6 +743,11 @@ class CompetitionService:
             self._cache[competition_id] = (time.monotonic() + _STANDINGS_TTL_SECONDS, key, result)
             return result
 
+    def invalidate(self) -> None:
+        """Forget the cached standings of all competitions (a user was deleted, whose name they may show)."""
+        self._generation += 1
+        self._cache.clear()
+
     def _cached(self, competition_id: int, key: tuple[Any, ...]) -> Standings | None:
         found = self._cache.get(competition_id)
         return found[2] if found is not None and found[0] > time.monotonic() and found[1] == key else None
@@ -757,7 +763,7 @@ class CompetitionService:
             ).first()
         if row is None:
             raise _not_found()
-        return (*row, self.clock.changes.get(competition_id, 0), self._deps.market_data.mode)
+        return (*row, self.clock.changes.get(competition_id, 0), self._deps.market_data.mode, self._generation)
 
     async def _compute(self, competition_id: int) -> Standings:
         deps = self._deps

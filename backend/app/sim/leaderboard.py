@@ -168,7 +168,7 @@ class Leaderboard:
         self._generation = 0
 
     def invalidate(self) -> None:
-        """Forget the cached standings (an account became public or private, was reset or closed)."""
+        """Forget the cached standings (an account became public or private, was reset or closed, or its user deleted)."""
         self._generation += 1
         self._cache.clear()
 

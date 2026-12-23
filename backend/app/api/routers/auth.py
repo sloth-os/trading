@@ -25,6 +25,7 @@ from app.api.deps import (
     rate_limit_user,
     signed_in_with_scope,
 )
+from app.api.routers.leaderboard import Board
 from app.api.state import AppContext
 from app.core.errors import AppError
 from app.identity.schemas import (
@@ -43,6 +44,7 @@ from app.identity.schemas import (
     UserOut,
 )
 from app.identity.service import PasswordProof, Principal, SessionGrant
+from app.sim.service import Simulator
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -141,10 +143,18 @@ async def update_me(body: ProfileUpdate, principal: CurrentPrincipal, ctx: Conte
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT, dependencies=_password_limits)
 async def delete_me(
-    body: AccountDeletion, principal: CurrentPrincipal, response: Response, ctx: Context, ip: ClientAddress
+    body: AccountDeletion,
+    principal: CurrentPrincipal,
+    response: Response,
+    ctx: Context,
+    ip: ClientAddress,
+    board: Board,
 ) -> None:
     """Delete the account and everything it owns. The current password is required."""
     await ctx.identity.delete_account(principal.user.id, body.password, session_id=principal.session_id, ip=ip)
+    board.invalidate()
+    if isinstance(ctx.simulator, Simulator):
+        ctx.simulator.competitions.invalidate()
     await ctx.end_user_work(principal.user.id)
     clear_session_cookie(response, ctx.settings)
 

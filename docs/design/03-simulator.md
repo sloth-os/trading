@@ -478,10 +478,11 @@ competition, but not join it again.
 (`SQ_MAX_COMPETITION_MEMBERS`). Competition accounts and worlds do not count against the user's limits for private ones.
 
 **Standings.** Rank, display name, equity, return on the starting cash, the difference to the benchmark, maximum drawdown between session
-closes, and the number of orders that were executed at least in part. Equal results share a rank. With a *minimum number of trades* (up to 100 such
+closes, and the number of the member's orders that were executed at least in part; the platform's own orders, the sales of a margin call,
+do not count. Equal results share a rank. With a *minimum number of trades* (up to 100 such
 orders), members below it are listed after all others, without a rank and with the number they miss; the notice of the end tells them why. Members, the organizer and administrators see them; nobody sees the
 positions, orders or accounts of others. The five leaders' equity lines and the reader's own are part
-of the answer. Standings are computed at most once in ten seconds per competition, or when its clock has moved.
+of the answer. Standings are computed at most once in ten seconds per competition, or when its clock has moved or a user was deleted.
 
 **Difference to the benchmark.** The member's return less the return of the world's benchmark (dividends reinvested) since the member's own start: the
 start of the competition, or the moment of joining for those who came later. The organizer can rank by it, but only where joining after the start is

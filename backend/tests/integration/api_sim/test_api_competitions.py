@@ -16,12 +16,14 @@ from app.db.models.sim import Competition, World
 from tests.conftest import API, PASSWORD, ApiClient
 from tests.integration.api_sim.support import (
     SYMBOL,
+    create_account,
     create_competition,
     create_world,
     join,
     step,
     submit,
 )
+from tests.integration.api_sim.test_api_sim_access import seed_history
 
 ClientFactory = Callable[..., Awaitable[ApiClient]]
 ORDER = {"symbol": SYMBOL, "side": "buy", "qty": "10"}
@@ -161,6 +163,25 @@ async def test_the_result_of_a_deleted_member_stays_without_the_name(
     after = await stored()
     assert after == {True: {**before[True], "name": "Deleted user"}, False: before[False]}
     assert len((await _standings(user_client, created["id"]))["entries"]) == 2
+
+
+async def test_the_name_of_a_deleted_user_leaves_every_ranking_at_once(
+    context: AppContext, user_client: ApiClient, other_client: ApiClient
+) -> None:
+    created = await create_competition(user_client, visibility="public")
+    for client in (user_client, other_client):
+        await join(client, created["id"])
+    public = await create_account(other_client, 1, name="Winner")
+    await seed_history(context, public["id"], [100_000, 101_000, 102_000, 103_000, 104_000, 105_000, 106_000])
+    await other_client.patch(f"{API}/accounts/{public['id']}", json={"is_public": True})
+    path = f"{API}/leaderboard"
+    assert len((await _standings(user_client, created["id"]))["entries"]) == 2
+    assert [row["trader"] for row in (await user_client.get(path)).json()["entries"]] == ["bob"]
+
+    deleted = await other_client.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD})
+    assert deleted.status_code == 204, deleted.text
+    assert [row["name"] for row in (await _standings(user_client, created["id"]))["entries"]] == ["alice"]
+    assert (await user_client.get(path)).json()["entries"] == []
 
 
 async def test_the_world_is_read_by_those_who_take_part_and_moved_by_its_managers(

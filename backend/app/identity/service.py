@@ -685,7 +685,7 @@ class IdentityService:
                     raise Conflict("The only administrator cannot delete their account.", code="last_admin")
             await self._leave_results(session, user_id)
             await session.delete(row)
-            self._audit(session, "user.delete", None, target_type="user", target_id=str(user_id))
+            self._audit(session, "user.delete", None, target_type="user", target_id=str(user_id), ip=ip)
 
     @staticmethod
     async def _leave_results(session: AsyncSession, user_id: int) -> None:

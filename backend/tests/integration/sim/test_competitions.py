@@ -574,6 +574,24 @@ async def test_members_with_too_few_trades_follow_the_others_without_a_rank(h: H
     }
 
 
+async def test_the_sale_of_a_margin_call_is_no_trade_of_the_member(h: Harness) -> None:
+    competition = await compete(h, min_trades=2, account_kind="margin")
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(150))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 40.0, open=100.0)
+    for seconds in (300, 3600, 20):  # the margin call, the end of the time to act, the sale
+        h.clock.advance(seconds)
+        await live_tick(h)
+    fills, _ = await h.sim.orders.fills(h.bob, account)
+    assert [fill.side for fill in fills] == ["sell", "buy"]
+    [entry] = (await h.sim.competitions.standings(h.bob, competition)).entries
+    assert (entry.trades, entry.trades_missing, entry.unranked) == (1, 1, "too_few_trades")
+
+
 async def test_a_competition_from_before_these_rules_goes_on(h: Harness) -> None:
     """Its stored rules and final standings lack the newer entries."""
     competition, account = await limited(h, max_position_pct=None)

@@ -311,6 +311,16 @@ async def test_wrong_answers_count_like_failed_sign_ins_of_that_browser(
         assert await session.scalar(select(func.count()).select_from(ApiToken)) == 0
 
 
+async def test_the_deletion_of_an_account_is_recorded_with_its_address(
+    context: AppContext, user_client: ApiClient
+) -> None:
+    [registered] = await audit(context, "user.register") or await audit(context, "user.login")
+    answer = await user_client.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD})
+    assert answer.status_code == 204
+    [entry] = await audit(context, "user.delete")
+    assert (entry.target_id, entry.ip) == (str(user_client.user["id"]), registered.ip) and entry.ip
+
+
 # --- common passwords -------------------------------------------------------------------------------
 
 
