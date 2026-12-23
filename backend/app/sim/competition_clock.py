@@ -287,6 +287,9 @@ class CompetitionClock:
                 row = await session.get(Competition, competition.id)
                 if row is None:
                     raise _NotReady("it was deleted")
+                kind = await competition_kind(session, row.id)
+                if kind is not None and standstill(kind, deps.market_data.mode) is not None:
+                    raise _NotReady("the server changed the kind of its prices while they were read")
                 if end is not None:
                     row.rules = with_note(row.rules, end, "end")
                 row.closing_prices = {symbol: str(price) for symbol, price in prices.items()}

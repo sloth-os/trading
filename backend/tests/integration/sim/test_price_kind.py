@@ -401,3 +401,34 @@ async def test_a_competition_is_settled_at_its_own_kind_of_prices(h: Harness) ->
     await live_tick(h)
     assert (await h.sim.competitions.get(h.alice, competition)).state == "finished"
     assert await results(h, competition) == {h.bob: (1, D("10500.00")), h.alice: (2, D("10000.00"))}
+
+
+async def test_closing_prices_read_during_the_change_are_not_kept(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """They are determined once, so prices of the other kind would decide the competition for good."""
+    competition = await compete(h, late_join=True)
+    trader = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, trader, market_buy(50))
+    h.market.set_quote("AAA", 110.0, open=100.0)
+    h.clock.advance(301)
+    await live_tick(h)
+    clock = h.sim.competitions.clock
+    read = clock._live_prices
+
+    async def changed_meanwhile(*args: object) -> object:
+        h.market.mode = "synthetic"
+        h.market.set_quote("AAA", 7.0, open=7.0)
+        return await read(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(clock, "_live_prices", changed_meanwhile)
+    h.clock.set(END)
+    await live_tick(h)
+    assert (await h.sim.competitions.get(h.bob, competition)).state == "settling"
+    monkeypatch.setattr(clock, "_live_prices", read)
+    h.market.set_quote("AAA", 112.0, open=100.0)
+    h.clock.advance(60)
+    switch(h, "live")
+    await live_tick(h)
+    assert (await h.sim.competitions.get(h.bob, competition)).state == "finished"
+    assert await results(h, competition) == {h.bob: (1, D("10100.00"))}
