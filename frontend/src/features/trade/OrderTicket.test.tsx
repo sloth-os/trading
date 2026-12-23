@@ -1,9 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { settingKey, writeSetting } from '@/lib/hooks/useLocalSetting'
+import { eventStream } from '@/lib/stream/eventStream'
 import { createTestQueryClient, renderWithProviders } from '@/test/render'
 
 import { tradeKeys } from './api'
@@ -56,8 +57,8 @@ describe('ticket rules', () => {
   })
 })
 
-function setup(handler: (call: MockCall) => MockReply) {
-  const calls = mockApi((call) => {
+function setup(handler: (call: MockCall) => MockReply | Promise<MockReply>) {
+  const calls: MockCall[] = mockApi((call) => {
     if (call.path === '/market/search') return { body: [] }
     if (call.path === '/market/quotes') return { body: { world_id: 1, quotes: [makeQuote()], missing: [] } }
     return handler(call)
@@ -116,6 +117,33 @@ describe('OrderTicket', () => {
     expect((order?.body as { client_order_id: string } | undefined)?.client_order_id).toMatch(/^web-/)
     // The ticket is ready for the next order.
     expect(within(ticket).getByLabelText(/^Quantity/)).toHaveValue('')
+  })
+
+  it('renews the estimate when the price moves, and the order can be placed meanwhile', async () => {
+    let answer: ((value: MockReply) => void) | undefined
+    const { calls, user, ticket } = setup((call) => {
+      if (call.path !== '/accounts/12/orders/preview') return undefined
+      if (previews() === 1) return { body: makePreview() }
+      return new Promise<MockReply>((resolve) => { answer = resolve })
+    })
+    const previews = () => calls.filter((call) => call.path === '/accounts/12/orders/preview').length
+    const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+    await within(ticket).findByText('$189.12')
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+
+    const moved = { symbol: 'AAPL', price: 190.5, change_pct: 0.017, ts: '2026-03-02T15:00:20Z' }
+    act(() => eventStream.dispatch('quote', { ...moved, world_id: 2 }))
+    expect(previews()).toBe(1) // of another world
+    act(() => eventStream.dispatch('quote', { ...moved, world_id: 1 }))
+    await waitFor(() => expect(answer).toBeDefined())
+    expect(within(ticket).getByText('$190.50')).toBeInTheDocument()
+    const preview = within(ticket).getByRole('region', { name: 'Order preview' })
+    expect(preview).toHaveTextContent('$1,891.40')
+    expect(submit).toBeEnabled()
+    expect(within(ticket).queryByText(/Checking the order/)).not.toBeInTheDocument()
+    answer?.({ body: makePreview({ est_price: '190.55', est_notional: '1905.50' }) })
+    await waitFor(() => expect(preview).toHaveTextContent('$1,905.50'))
   })
 
   it('blocks submission when the preview is refused and says why', async () => {

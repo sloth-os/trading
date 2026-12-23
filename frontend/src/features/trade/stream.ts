@@ -9,7 +9,7 @@ import { accountKeys, competitionKeys, marketKeys, worldKeys } from '@/lib/query
 import { eventStream } from '@/lib/stream/eventStream'
 
 import { tradeKeys } from './api'
-import { LIVE_WORLD_ID } from './types'
+import { LIVE_WORLD_ID, type AccountDetail, type Position } from './types'
 
 let registered = false
 
@@ -29,12 +29,26 @@ function accountsIn(queryClient: QueryClient, worldId: number): number[] {
   return [...ids].filter((id) => (worldOf.get(id) ?? worldId) === worldId)
 }
 
+/** Whether the account holds the symbol, as far as the pages know. */
+function holds(queryClient: QueryClient, accountId: number, symbol: string): boolean {
+  const positions = queryClient.getQueryData<Position[]>(tradeKeys.positions(accountId)) ?? queryClient.getQueryData<AccountDetail>(tradeKeys.detail(accountId))?.positions
+  return positions?.some((position) => position.symbol === symbol) ?? false
+}
+
 export function registerSimulatorStreamRules(): void {
   if (registered) return
   registered = true
   const listsLater = { queryKey: accountKeys.lists(), later: true }
   eventStream.invalidateOn('order', (event) => [tradeKeys.account(event.account_id), listsLater])
   eventStream.invalidateOn('fill', (event) => [tradeKeys.account(event.account_id), listsLater])
+  // A new live price moves the accounts that hold the symbol. A page nobody looks at asks when it is looked at again.
+  eventStream.invalidateOn('quote', (event, queryClient) =>
+    event.world_id === LIVE_WORLD_ID
+      ? accountsIn(queryClient, LIVE_WORLD_ID)
+          .filter((accountId) => holds(queryClient, accountId, event.symbol))
+          .flatMap((accountId) => [tradeKeys.detail(accountId), tradeKeys.positions(accountId)].map((queryKey) => ({ queryKey, later: document.hidden })))
+      : [],
+  )
   // A replay world that moved has new prices and new valuations.
   eventStream.invalidateOn('world', (event, queryClient) =>
     event.world_id === LIVE_WORLD_ID

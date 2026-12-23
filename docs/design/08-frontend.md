@@ -92,6 +92,7 @@ event stream and stays usable; results are addressable by URL.
 
   | Event | Refetched | Written from the event | Only marked: the next page that opens asks again |
   |---|---|---|---|
+  | `quote`, the live world | values of the accounts that hold the symbol (detail, positions), the estimate of an open order ticket; nothing in a tab in the background until it is looked at again | the price in watchlists, on the symbol page and in the ticket | |
   | `world`, a replay | values of the accounts in that world (detail, positions, equity, performance, habits, order preview), its prices; unless it plays also the competition and its standings | the world in the list and in the header | lists of accounts |
   | `order`, `fill` | everything about that account | | lists of accounts |
   | `account` | everything about that account; with `listed` also the lists of accounts | | lists of accounts |

@@ -172,6 +172,11 @@ ordinary failures.
 A symbol becomes hot or warm through `watch(symbols, tier, ttl)`; interest expires unless renewed, so abandoned
 symbols stop costing upstream requests. The number of hot symbols is capped (`SQ_MARKET_MAX_HOT_SYMBOLS`).
 
+**Showing and settling.** A quote serves for `SQ_QUOTE_TTL_SECONDS` (15; 60 before and after the session). After that the
+next request has to wait its turn at the source, seconds at times. A page, an order ticket and the acceptance of an order
+do not wait for it (`quotes(..., at_once=True)`): up to four times that age they get the quote in memory, and the next one
+is fetched behind their back. A fill, the close of a session, the settlement of a competition and a bot do wait.
+
 **Loading ahead.** After start-up the quotes and the daily history of the overview's instruments, the default benchmark
 and the main crypto pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`) are loaded in the background. Start-up does not wait for
 it; a user's request waits for at most the one request that is already out. `synthetic` mode and a server without the

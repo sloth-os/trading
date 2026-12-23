@@ -265,7 +265,9 @@ class FakeMarketData:
         self._quotes[symbol] = quote
         return quote
 
-    async def quotes(self, symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
+    async def quotes(
+        self, symbols: Sequence[str], *, max_age: float | None = None, at_once: bool = False
+    ) -> dict[str, QuoteData]:
         found = sorted(ref.symbol for ref in (await self.resolve_many(symbols)).values())
         self.quote_calls.append((tuple(found), max_age))
         now = self._clock()

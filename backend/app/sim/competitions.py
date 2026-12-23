@@ -825,7 +825,7 @@ class CompetitionService:
             async with deps.db.read_session() as session:
                 view = await self._any(session, 0, competition_id)
                 competition = view.competition
-                market = market_for(deps, view.world)
+                market = market_for(deps, view.world, at_once=True)
                 books = [] if competition.final_standings is not None else await member_books(session, competition_id)
             still = None if competition.closing_prices is not None else await self.clock.standstill(competition_id)
             as_of = self._as_of(view)

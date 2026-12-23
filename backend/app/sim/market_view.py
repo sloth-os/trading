@@ -96,8 +96,13 @@ def price_source(market_data: MarketData, view: WorldView) -> PriceSource:
 class WorldMarket:
     """Market data clipped to a world's clock."""
 
-    def __init__(self, market_data: MarketData, view: WorldView, *, benchmark_symbol: str = "SPY") -> None:
+    def __init__(
+        self, market_data: MarketData, view: WorldView, *, benchmark_symbol: str = "SPY", at_once: bool = False
+    ) -> None:
+        """``at_once``: live prices for a page or an order ticket, which do not wait for the next ones of the
+        source (see :meth:`app.marketdata.api.MarketData.quotes`). What is settled at a price does wait."""
         self._md = market_data
+        self._at_once = at_once
         self._prices = price_source(market_data, view)
         self.view = view
         self._benchmark = benchmark_symbol
@@ -262,7 +267,7 @@ class WorldMarket:
         if not instruments:
             return {}
         if self.view.is_live:
-            return await self._md.quotes(sorted(instruments), max_age=max_age)
+            return await self._md.quotes(sorted(instruments), max_age=max_age, at_once=self._at_once)
         ordered = sorted(instruments)
         series = await asyncio.gather(
             *(self._prices.bars(symbol, end=self.view.last_session, limit=2) for symbol in ordered)
@@ -297,7 +302,7 @@ class WorldMarket:
         if self.view.is_replay:
             return await self._last_closes(wanted)
         marks: dict[str, Decimal] = {}
-        for symbol, quote in (await self._md.quotes(wanted)).items():
+        for symbol, quote in (await self._md.quotes(wanted, at_once=self._at_once)).items():
             price = book_price(quote, self.view.split_bases)
             if price is not None:
                 marks[symbol] = price

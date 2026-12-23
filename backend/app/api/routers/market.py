@@ -115,7 +115,7 @@ async def _world_market(
     world_id: Annotated[int, Query(description="The world whose clock applies (default: the live world).")] = 1,
 ) -> WorldMarket:
     """The market of a world the caller may read; another user's replay world answers 404."""
-    return await sim.market_for(user.id, world_id)
+    return await sim.market_for(user.id, world_id, at_once=True)
 
 
 Market = Annotated[WorldMarket, Depends(_world_market)]

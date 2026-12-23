@@ -428,6 +428,36 @@ async def test_quote_ttl_and_batching(db: Database, clock: FakeClock) -> None:
     assert all(quote.observed_at == clock.now for quote in refreshed.values())
 
 
+async def test_a_page_gets_the_last_quote_while_the_next_one_waits_its_turn(db: Database, clock: FakeClock) -> None:
+    provider = fake("one", clock)
+    service = make_service(db, [provider], clock)
+    first = await service.quotes(["AAPL", "MSFT"], at_once=True)  # nothing to show yet: waited for
+    assert first.keys() == {"AAPL", "MSFT"}
+
+    clock.advance(20)
+    provider.gate = asyncio.Event()  # the source is slow from now on
+    async with asyncio.timeout(1):
+        assert await service.quotes(["AAPL", "MSFT"], at_once=True) == first
+        assert await service.quotes(["AAPL"], at_once=True) == {"AAPL": first["AAPL"]}
+    strict = asyncio.create_task(service.quotes(["AAPL"]))  # what is settled at a price waits for the new one
+    await asyncio.sleep(0.01)
+    assert not strict.done()
+    provider.gate.set()
+    assert (await strict)["AAPL"].observed_at == clock.now
+    assert provider.calls["quotes"] == [["AAPL", "MSFT"], ["AAPL", "MSFT"]]  # one request for all of them
+    assert (await service.quotes(["MSFT"], at_once=True))["MSFT"].observed_at == clock.now
+
+    # After a minute, or next to a symbol without a quote, there is nothing to show that is recent enough.
+    for symbols, seconds in ((["AAPL"], 61), (["AAPL", "NVDA"], 20)):
+        clock.advance(seconds)
+        provider.gate.clear()
+        waiting = asyncio.create_task(service.quotes(symbols, at_once=True))
+        await asyncio.sleep(0.01)
+        assert not waiting.done()
+        provider.gate.set()
+        assert {quote.observed_at for quote in (await waiting).values()} == {clock.now}
+
+
 async def test_quotes_settle_after_the_close(db: Database, clock: FakeClock) -> None:
     provider = fake("one", clock)
     service = make_service(db, [provider], clock)

@@ -205,12 +205,17 @@ class MarketData(Protocol):
 
     # ------------------------------------------------------------------ quotes
 
-    async def quotes(self, symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
+    async def quotes(
+        self, symbols: Sequence[str], *, max_age: float | None = None, at_once: bool = False
+    ) -> dict[str, QuoteData]:
         """Latest quotes keyed by canonical symbol.
 
         Served from memory when younger than ``max_age`` seconds (default: the configured quote TTL),
         otherwise refreshed in batches. Symbols without any usable price are omitted. Also registers
         interest in the symbols (see :meth:`watch`).
+
+        ``at_once``: for whoever shows the prices. A refresh waits its turn at the source, seconds at times;
+        quotes that have only just become too old are returned meanwhile and replaced in the background.
         """
         ...
 

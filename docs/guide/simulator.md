@@ -125,7 +125,7 @@ and similar game elements led to more, and more random, trading. There are none 
 
 ## How orders fill
 
-**Live.** Quotes are polled about every 15 seconds. An order can fill only on a quote observed after you submitted it, made during
+**Live.** Quotes are polled about every 15 seconds, and the values of your account follow them on the open page. An order can fill only on a quote observed after you submitted it, made during
 regular hours. Buys use the ask and sells the bid when the source has a plausible pair, otherwise the last price, plus
 slippage for market and stop orders. Orders waiting for the open fill at the official opening price. A price that is touched between two polls is not seen.
 

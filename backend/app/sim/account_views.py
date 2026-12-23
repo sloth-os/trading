@@ -201,7 +201,10 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
             if item.account.id not in still and item.state.positions:
                 worlds[item.world.id] = item.world
                 wanted[item.world.id] |= item.state.positions.keys()
-        marks = {world_id: await market_for(deps, view).marks(wanted[world_id]) for world_id, view in worlds.items()}
+        marks = {
+            world_id: await market_for(deps, view, at_once=True).marks(wanted[world_id])
+            for world_id, view in worlds.items()
+        }
         if not (marks and bound and deps.market_data.mode != mode):
             break
         # The prices changed their kind while they were read.

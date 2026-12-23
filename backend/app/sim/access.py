@@ -82,8 +82,9 @@ class AccountContext:
     mode: str = ""
 
 
-def market_for(deps: SimDeps, view: WorldView) -> WorldMarket:
-    return WorldMarket(deps.market_data, view, benchmark_symbol=deps.settings().benchmark_symbol)
+def market_for(deps: SimDeps, view: WorldView, *, at_once: bool = False) -> WorldMarket:
+    benchmark = deps.settings().benchmark_symbol
+    return WorldMarket(deps.market_data, view, benchmark_symbol=benchmark, at_once=at_once)
 
 
 async def account_row(session: AsyncSession, user_id: int | None, account_id: int) -> Account:
@@ -140,7 +141,7 @@ async def open_account(
     extra_symbols: Iterable[str] = (),
     with_marks: bool = True,
 ) -> AccountContext:
-    """Read the account, its world and the prices of its holdings (no lock, no write)."""
+    """Read the account, its world and the prices of its holdings (no lock, no write), as its pages show them."""
     async with deps.db.read_session() as session:
         account = await account_row(session, user_id, account_id)
         view = await world_view(deps, session, account.world_id)
@@ -149,7 +150,7 @@ async def open_account(
     # Whoever is bound to a kind of prices has to know which one there is.
     mode = deps.market_data.mode if account.price_kind is None else await deps.market_data.ready()
     still = standstill(account.price_kind, mode)
-    market = market_for(deps, view)
+    market = market_for(deps, view, at_once=True)
     marks: dict[str, Decimal] = {}
     wanted = symbols | set(extra_symbols)
     if still is not None:

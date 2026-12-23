@@ -517,9 +517,9 @@ class Sources(FakeMarketData):
     def answering(self, symbol: str | None = None) -> bool:
         return self.sources_answer or not self.asked
 
-    async def quotes(self, symbols: Any, *, max_age: float | None = None) -> Any:
+    async def quotes(self, symbols: Any, **options: Any) -> Any:
         self.asked = True
-        return await super().quotes(symbols, max_age=max_age)
+        return await super().quotes(symbols, **options)
 
     async def bars(self, symbol: str, **options: Any) -> Any:
         self.asked = True

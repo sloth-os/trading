@@ -182,6 +182,8 @@ _EXTENDED_HOURS_TTL: Final = 60.0
 _CLOSED_TTL: Final = 300.0
 #: The poller renews every price it watches well within this time, also while its sources are slow.
 _OLD_QUOTE_TTL: Final = 300.0
+#: A page is shown a quote up to this many times older than it may be while the next one is fetched.
+_MEANWHILE: Final = 4
 #: Delayed sources publish the final price of a session some time after the close.
 _SETTLE_AFTER_CLOSE: Final = timedelta(minutes=20)
 _QUOTE_INTEREST_TTL: Final = 120.0
@@ -2168,12 +2170,21 @@ class MarketDataService:
 
     # ------------------------------------------------------------------ quotes
 
-    def _is_fresh(self, instrument: InstrumentRef, quote: QuoteData | None, now: datetime, max_age: float) -> bool:
+    def _is_fresh(
+        self,
+        instrument: InstrumentRef,
+        quote: QuoteData | None,
+        now: datetime,
+        max_age: float,
+        *,
+        meanwhile: bool = False,
+    ) -> bool:
         """Whether the cached quote is good enough. While the market is closed a quote taken after the
-        final price settled stays fresh until the next pre-market: nothing is fetched for nothing."""
+        final price settled stays fresh until the next pre-market: nothing is fetched for nothing.
+        ``meanwhile``: good enough to be shown until the next one is there."""
         if quote is None:
             return False
-        age = (now - quote.observed_at).total_seconds()
+        age = (now - quote.observed_at).total_seconds() / (_MEANWHILE if meanwhile else 1)
         calendar = self.calendar_for(instrument)
         state = calendar.market_state(now)
         if state == "regular":
@@ -2211,7 +2222,9 @@ class MarketDataService:
             chain = [provider for provider in chain if provider.name != SYNTHETIC]
         return chain
 
-    async def quotes(self, symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
+    async def quotes(
+        self, symbols: Sequence[str], *, max_age: float | None = None, at_once: bool = False
+    ) -> dict[str, QuoteData]:
         found, _ = await self._resolve_known(symbols)
         instruments = {ref.symbol: ref for ref in found.values()}
         self._register(instruments, TIER_WARM, _QUOTE_INTEREST_TTL)
@@ -2219,7 +2232,14 @@ class MarketDataService:
         ttl = self._settings.quote_ttl_seconds if max_age is None else max(0.0, max_age)
         stale = [ref for ref in instruments.values() if not self._is_fresh(ref, self._quotes.get(ref.symbol), now, ttl)]
         if stale:
-            await self._refresh_quotes(stale, PRIORITY_INTERACTIVE)
+            refresh = self._refresh_quotes(stale, PRIORITY_INTERACTIVE)
+            # One request for all of them: whoever has to wait for one symbol gets the others with it.
+            if at_once and all(
+                self._is_fresh(ref, self._quotes.get(ref.symbol), now, ttl, meanwhile=True) for ref in stale
+            ):
+                self._spawn(refresh, "marketdata:quotes-behind")
+            else:
+                await refresh
         return {symbol: quote for symbol in instruments if (quote := self._quotes.get(symbol)) is not None}
 
     def cached_quote(self, symbol: str) -> QuoteData | None:

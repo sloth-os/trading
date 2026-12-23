@@ -3,7 +3,7 @@
  * previewed by the server (cost, fees, buying-power effect) before it can be submitted; a rejected order
  * shows the simulator's reason from the error envelope.
  */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { isApiError, type ApiError } from '@/lib/api'
@@ -33,7 +33,7 @@ import {
   type TicketField,
   type TicketState,
 } from './ticket'
-import { humanizeCode, ORDER_TYPE_LABELS, TIF_LABELS, type OrderPreview, type OrderType, type Position, type TimeInForce } from './types'
+import { humanizeCode, LIVE_WORLD_ID, ORDER_TYPE_LABELS, TIF_LABELS, type OrderPreview, type OrderType, type Position, type TimeInForce } from './types'
 import { isUnanswered } from './unanswered'
 
 export interface OrderTicketProps {
@@ -180,17 +180,24 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
   const requestKey = request ? JSON.stringify(request) : ''
   const debouncedKey = useDebounce(requestKey, 350)
   const preview = useQuery({
-    queryKey: [...tradeKeys.account(accountId ?? 0), 'preview', debouncedKey],
+    queryKey: tradeKeys.preview(accountId ?? 0, debouncedKey),
     queryFn: ({ signal }) => previewOrder(accountId as number, JSON.parse(debouncedKey) as ReturnType<typeof buildOrderRequest>, signal),
     enabled: accountId !== null && debouncedKey !== '',
     retry: false,
     staleTime: 5_000,
     gcTime: 30_000,
   })
+  // A new live price renews the estimate. The one at hand is good enough to submit meanwhile: the simulator checks the
+  // order again when it is submitted and when it is filled.
+  const queryClient = useQueryClient()
+  const pricedAt = worldId === LIVE_WORLD_ID ? quote?.ts : undefined
+  useEffect(() => {
+    if (accountId !== null && pricedAt) void queryClient.invalidateQueries({ queryKey: tradeKeys.preview(accountId) })
+  }, [queryClient, accountId, pricedAt])
   const previewCurrent = requestKey !== '' && requestKey === debouncedKey
   const previewData = previewCurrent ? preview.data : undefined
   const previewError = previewCurrent && preview.error ? preview.error : null
-  const previewing = requestKey !== '' && (!previewCurrent || preview.isFetching)
+  const previewing = requestKey !== '' && (!previewCurrent || preview.isPending)
   const remark = useRemark(accountId, previewData?.remarks)
   const canSubmit = accountId !== null && valid && previewData?.accepted === true && !previewing
 

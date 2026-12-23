@@ -31,9 +31,9 @@ async def test_a_quote_fetched_while_an_order_is_prepared_cannot_fill_it(
     account_id = (await open_account(h, h.alice, LIVE)).account.id
     fetch = h.market.quotes
 
-    async def slow(symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
+    async def slow(symbols: Sequence[str], **options: Any) -> dict[str, QuoteData]:
         h.clock.advance(1)
-        found = await fetch(symbols, max_age=max_age)
+        found = await fetch(symbols, **options)
         h.clock.advance(1)
         return found
 

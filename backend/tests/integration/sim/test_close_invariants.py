@@ -311,7 +311,9 @@ class Sources(FakeMarketData):
         self._quotes[symbol] = quote
         return quote
 
-    async def quotes(self, symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
+    async def quotes(
+        self, symbols: Sequence[str], *, max_age: float | None = None, at_once: bool = False
+    ) -> dict[str, QuoteData]:
         result = {}
         for symbol in sorted(ref.symbol for ref in (await self.resolve_many(symbols)).values()):
             cached = self._quotes.get(symbol)

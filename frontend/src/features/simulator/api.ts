@@ -124,6 +124,7 @@ export function useAccountValues(includeClosed: boolean) {
       eventStream.invalidateOn('order', stale),
       eventStream.invalidateOn('fill', stale),
       eventStream.invalidateOn('world', (event) => (event.world_id === LIVE_WORLD_ID ? [] : stale())),
+      eventStream.invalidateOn('quote', () => [{ queryKey: accountKeys.lists(), later: document.hidden }]),
     ]
     return () => off.forEach((remove) => remove())
   }, [])

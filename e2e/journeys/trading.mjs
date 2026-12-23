@@ -572,6 +572,14 @@ export async function run(h) {
     await page.getByRole('table', { name: 'Watchlist Robots' }).getByRole('link', { name: SYMBOL }).waitFor()
     await page.getByRole('table', { name: 'Positions' }).getByRole('link', { name: LIVE_SYMBOL }).waitFor()
     await page.getByRole('table', { name: 'Recent fills' }).getByRole('link', { name: LIVE_SYMBOL }).waitFor()
+    // The account follows the prices without a reload.
+    const held = page.getByRole('table', { name: 'Positions' }).getByRole('row', { name: new RegExp(LIVE_SYMBOL) })
+    const values = async () => [await held.textContent(), await page.getByText('Unrealized P&L', { exact: true }).first().locator('..').textContent()]
+    const [position, unrealized] = await values()
+    await until(async () => {
+      const [nextPosition, nextUnrealized] = await values()
+      return nextPosition !== position && nextUnrealized !== unrealized
+    }, 'the position and the account to follow the price')
     await trader.shot('dashboard-live')
     await trader.checkLayout('dashboard-live')
   })

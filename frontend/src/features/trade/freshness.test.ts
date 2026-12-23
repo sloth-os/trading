@@ -12,7 +12,7 @@ import { eventStream, GATHER_MS, type ServerEventKind, type ServerEventMap } fro
 
 import { tradeKeys } from './api'
 import { registerSimulatorStreamRules } from './stream'
-import { makeAccount, makeWorld } from './testing'
+import { makeAccount, makePosition, makeWorld } from './testing'
 
 const IN_GAME = 12
 const LIVE = 13
@@ -24,7 +24,7 @@ const ofAccount = (id: number, name: string): Record<string, QueryKey> => ({
   [`${name} equity`]: tradeKeys.equity(id, '3m'),
   [`${name} performance`]: tradeKeys.performance(id),
   [`${name} habits`]: tradeKeys.habits(id),
-  [`${name} preview`]: [...tradeKeys.account(id), 'preview', 'ticket'],
+  [`${name} preview`]: tradeKeys.preview(id, 'ticket'),
   [`${name} orders`]: tradeKeys.orders(id, { status: 'open' }),
   [`${name} order`]: tradeKeys.order(id, 345),
   [`${name} fills`]: tradeKeys.fills(id),
@@ -73,7 +73,7 @@ beforeEach(() => {
   vi.stubGlobal('EventSource', SilentSource)
   const game = makeAccount({ id: IN_GAME, world_id: 2 })
   const live = makeAccount({ id: LIVE, world_id: 1 })
-  const data: Record<string, unknown> = { worlds: [makeWorld({ id: 1, kind: 'live' }), makeWorld()], 'game world': makeWorld(), accounts: [game, live], 'all accounts': [game, live], 'game detail': game, 'live detail': live }
+  const data: Record<string, unknown> = { worlds: [makeWorld({ id: 1, kind: 'live' }), makeWorld()], 'game world': makeWorld(), accounts: [game, live], 'all accounts': [game, live], 'game detail': game, 'live detail': live, 'game positions': [makePosition()], 'live positions': [makePosition()] }
   for (const [name, queryKey] of Object.entries(KEYS)) {
     queryClient.setQueryData(queryKey, data[name] ?? 'old')
     const queryFn = () => {
@@ -94,6 +94,7 @@ afterEach(() => {
 
 const MOVED = { world_id: 2, name: 'Time machine', cursor_ts: '2024-01-04T00:00:00Z', now_ts: '2024-01-04T21:00:00Z', last_session: '2024-01-04', end: null, speed: 1, status: 'paused', phase: 'idle' }
 const ORDER = { order_id: 345, symbol: 'SYN-ALFA' }
+const PRICE = { price: 188, change_pct: 0.01, ts: '2026-03-03T15:00:00Z' }
 
 type Row<K extends ServerEventKind = ServerEventKind> = {
   event: string
@@ -135,6 +136,8 @@ const TABLE: Row[] = [
     later: LISTS,
     spared: [...OWN_EVENTS, ...OF_LIVE],
   }),
+  row({ event: 'a new price of a symbol that an account in the live world holds', kind: 'quote', data: { ...PRICE, symbol: 'AAPL', world_id: 1 }, before: [], now: ['live detail', 'live positions'] }),
+  row({ event: 'a new price of a symbol that is only watched', kind: 'quote', data: { ...PRICE, symbol: 'MSFT', world_id: 1 }, before: [], now: [] }),
   row({ event: 'an order', kind: 'order', data: { ...ORDER, account_id: IN_GAME, status: 'new' }, before: [...GAME, ...LISTS], now: GAME, later: LISTS }),
   row({ event: 'a fill', kind: 'fill', data: { ...ORDER, account_id: IN_GAME, fill_id: 1, side: 'buy', qty: '1', price: '10' }, before: [...GAME, ...LISTS], now: GAME, later: LISTS }),
   row({ event: 'the books of an account', kind: 'account', data: { account_id: IN_GAME, listed: false }, before: ALL_ACCOUNTS, now: GAME, later: LISTS, spared: OF_LIVE }),
@@ -166,6 +169,15 @@ it.each(TABLE)('$event', async ({ kind, data, before, now, written = [], later =
   }
   // Nothing that was refreshed before is left out without a reason in the table.
   if (before.length > 0) expect(sorted([...now, ...written, ...later, ...spared])).toEqual(sorted(before))
+})
+
+it('follows the prices only while somebody looks at the page', async () => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  eventStream.dispatch('quote', { ...PRICE, symbol: 'AAPL', world_id: 1 })
+  await vi.advanceTimersByTimeAsync(GATHER_MS)
+  expect(asked).toEqual([])
+  expect(queryClient.getQueryState(tradeKeys.positions(LIVE))?.isInvalidated).toBe(true) // asked for on return
+  vi.restoreAllMocks()
 })
 
 it('asks for an account whose world is not known when any replay world moves', async () => {

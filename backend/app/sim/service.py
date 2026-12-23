@@ -109,13 +109,15 @@ class Simulator:
     def set_notifier(self, notifier: Notifier | None) -> None:
         self._deps.notify = notifier
 
-    def market(self, view: WorldView) -> WorldMarket:
-        """Market data clipped to ``view``'s clock."""
-        return market_for(self._deps, view)
+    def market(self, view: WorldView, *, at_once: bool = False) -> WorldMarket:
+        """Market data clipped to ``view``'s clock; ``at_once`` for a page that shows its prices."""
+        return market_for(self._deps, view, at_once=at_once)
 
-    async def market_for(self, user_id: int | None, world_id: int = LIVE_WORLD_ID) -> WorldMarket:
+    async def market_for(
+        self, user_id: int | None, world_id: int = LIVE_WORLD_ID, *, at_once: bool = False
+    ) -> WorldMarket:
         """The market of a world the user may read (404 for another user's replay world)."""
-        return self.market(await self.world(user_id, world_id))
+        return self.market(await self.world(user_id, world_id), at_once=at_once)
 
     async def world(self, user_id: int | None, world_id: int) -> WorldView:
         """A world as of now for whoever may read it (404 for another user's replay world)."""

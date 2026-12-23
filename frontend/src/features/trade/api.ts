@@ -20,6 +20,7 @@ export const tradeKeys = {
   fills: (accountId: number, params?: object) => accountKeys.scope('of', accountId, 'fills', params ?? {}),
   ledger: (accountId: number, params?: object) => accountKeys.scope('of', accountId, 'ledger', params ?? {}),
   trades: (accountId: number, params?: object) => accountKeys.scope('of', accountId, 'trades', params ?? {}),
+  preview: (accountId: number, ticket?: string) => (ticket === undefined ? accountKeys.scope('of', accountId, 'preview') : accountKeys.scope('of', accountId, 'preview', ticket)),
   equity: (accountId: number, range: EquityRange) => accountKeys.scope('of', accountId, 'equity', range),
   performance: (accountId: number) => accountKeys.scope('of', accountId, 'performance'),
   habits: (accountId: number) => accountKeys.scope('of', accountId, 'habits'),

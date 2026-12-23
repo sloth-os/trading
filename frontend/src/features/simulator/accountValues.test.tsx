@@ -42,7 +42,7 @@ afterEach(() => {
 
 const MOVED = { world_id: 2, name: 'Time machine', cursor_ts: '2024-01-04T00:00:00Z', now_ts: '2024-01-04T21:00:00Z', last_session: '2024-01-04', end: null, speed: 1, status: 'paused', phase: 'idle' }
 
-it('shows the present values of the accounts after a session and after a fill, and asks for them only while it is open', async () => {
+it('shows the present values of the accounts after a session, a fill and a new price, and asks for them only while it is open', async () => {
   let equity = '100075.00'
   const calls = mockApi((call) => {
     if (call.path === '/accounts') return { body: { items: [makeAccount({ world_id: 2, equity })], next_cursor: null } }
@@ -58,6 +58,9 @@ it('shows the present values of the accounts after a session and after a fill, a
   equity = '100300.00'
   act(() => eventStream.dispatch('account', { account_id: 12, listed: false }))
   expect(await screen.findByText(/100,300/)).toBeInTheDocument()
+  equity = '100350.00'
+  act(() => eventStream.dispatch('quote', { world_id: 1, symbol: 'AAPL', price: 188, change_pct: 0.01, ts: '2026-03-03T15:00:00Z' }))
+  expect(await screen.findByText(/100,350/)).toBeInTheDocument()
   expect(calls.filter((call) => call.path === '/worlds')).toHaveLength(1)
 
   page.unmount()
