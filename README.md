@@ -130,7 +130,8 @@ An account keeps the kind of prices it was opened with, real or generated, and s
 an answer from the sources prices keep their last value and orders wait. See [Running a server](docs/guide/operations.md#real-and-generated-prices).
 
 - The sources are public web endpoints without a contract. They can be **delayed**, change or refuse to answer. Check their terms for your use.
-- Requests are paced per host. The first use of a symbol downloads its history: a chart shows the newest bars after a few seconds, everything that calculates waits up to 20 seconds for the checked history; after that it is stored. The
+- Requests are paced per host. The first use of a symbol downloads its history: a chart shows the newest bars after a few seconds, everything that calculates waits up to 20 seconds for the checked history; after that it is stored.
+  A first backtest over several new symbols can take a minute or two. The
   instruments of the market overview are loaded in the background after start-up.
 - Prices are adjusted for splits and not for dividends; dividends are paid as cash.
 - **Generated data is labelled** wherever it appears: a *Synthetic data* badge, the source shown with a quote, and a warning in backtests. Known symbols such
