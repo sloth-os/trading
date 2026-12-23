@@ -475,7 +475,7 @@ export class Actor {
     return this.harness.shot(this.page, name)
   }
 
-  /** What is cut off sideways: the page, a control of the header or, on a desktop screen, a table inside its card. */
+  /** What is cut off sideways: the page, a control of the header, a tile or, on a desktop screen, a table inside its card. */
   async layoutProblems() {
     return this.page.evaluate(async () => {
       // After a change of the window size the page needs a frame to notice and one to draw.
@@ -495,6 +495,9 @@ export class Actor {
         if (box.left < 0 || box.right > window.innerWidth) found.push(`"${name}" of the header is outside the window`)
       })
       for (const button of header) if (button.matches('button') && wider(button) > 0) found.push(`the content of "${button.getAttribute('aria-label') ?? button.textContent}" of the header sticks out by ${wider(button)} px`)
+      for (const tile of document.querySelectorAll('main a, main dl > div')) {
+        if (tile.checkVisibility() && getComputedStyle(tile).overflowX === 'visible' && wider(tile) > 1) found.push(`"${tile.innerText.slice(0, 40)}" by ${wider(tile)} px`)
+      }
       if (window.innerWidth < 1280) return found
       for (const table of document.querySelectorAll('table')) {
         const by = wider(table.parentElement)

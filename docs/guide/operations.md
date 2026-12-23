@@ -138,6 +138,9 @@ run it again. Backups made before the change still need the old key, so keep it 
 Run `make audit` now and then: it looks the exact versions of all dependencies up in the public vulnerability databases. When it names a
 package, get a newer version of the platform or update that package in the lockfile.
 
+The days and hours of the New York Stock Exchange come with the platform: a table until the end of 2027, and the standing holiday rules after it.
+Closures that nobody planned, such as a day of mourning, are unknown to it until `backend/scripts/gen_calendar.py` has been run again; do that once a year.
+
 ## Health
 
 `GET /api/v1/health` answers `{"status": "ok", ...}` when the database works. After a start its `market_data` is `connecting` for up to
