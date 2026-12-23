@@ -180,6 +180,8 @@ _RATES_RETRY: Final = timedelta(minutes=30)
 _WARM_POLL_SECONDS: Final = 55.0
 _EXTENDED_HOURS_TTL: Final = 60.0
 _CLOSED_TTL: Final = 300.0
+#: The poller renews every price it watches well within this time, also while its sources are slow.
+_OLD_QUOTE_TTL: Final = 300.0
 #: Delayed sources publish the final price of a session some time after the close.
 _SETTLE_AFTER_CLOSE: Final = timedelta(minutes=20)
 _QUOTE_INTEREST_TTL: Final = 120.0
@@ -2597,9 +2599,15 @@ class MarketDataService:
 
     def _awaits_quote(self, symbol: str) -> bool:
         quote = self._quotes.get(symbol)
+        if quote is not None and quote.prev_close is None and ("prev_close", symbol) in self._flights:
+            return True
+        if self._unquoted.has(symbol) or self._unknown.has(symbol):
+            return False  # asked for in vain
         if quote is None:
-            return not self._unquoted.has(symbol) and not self._unknown.has(symbol)
-        return quote.prev_close is None and ("prev_close", symbol) in self._flights
+            return True
+        # Nobody has looked at it for a while: the next round of the poller replaces the old price.
+        instrument = self._instruments.get(symbol)
+        return instrument is not None and not self._is_fresh(instrument, quote, self._now(), _OLD_QUOTE_TTL)
 
     async def _poll_loop(self) -> None:
         tick = max(1.0, self._settings.live_tick_seconds)

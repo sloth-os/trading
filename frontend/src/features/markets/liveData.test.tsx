@@ -34,7 +34,7 @@ function show(path: string, answers: Record<string, unknown | ((call: MockCall) 
 describe('market overview', () => {
   const overview = (fields: object) => ({ world_id: 1, now_ts: TS, indices: [], watchlist: [], loading: 0, ...fields })
 
-  it('says that the first prices are being loaded and asks again soon', async () => {
+  it('says that prices are being loaded and asks again soon', async () => {
     let asked = 0
     show('/markets', {
       '/market/overview': () => {
@@ -42,10 +42,10 @@ describe('market overview', () => {
         return asked === 1 ? overview({ loading: 10 }) : overview({ indices: [{ symbol: '^SPX', name: 'S&P 500', price: 6800.5, change_pct: 0.01, ts: TS }] })
       },
     })
-    expect(await screen.findByText(/Prices are being loaded for the first time. 10 are still to come/)).toBeInTheDocument()
+    expect(await screen.findByText(/Prices are being loaded\. 10 are still to come/)).toBeInTheDocument()
     expect(screen.queryByText(/No market data/i)).not.toBeInTheDocument()
     expect(await screen.findByText('S&P 500', {}, { timeout: 5000 })).toBeInTheDocument()
-    expect(screen.queryByText(/being loaded for the first time/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/being loaded/)).not.toBeInTheDocument()
   }, 10_000)
 })
 

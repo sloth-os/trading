@@ -99,7 +99,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /market/bars?symbol=&timeframe=&start=&end=&limit=&basis=` | OHLCV bars; `basis` = `split` (default) or `total` (dividend-adjusted). `preliminary=true` (charts only): at the first use of a symbol the newest bars at once, with `preliminary` (splits not checked) and `loading` (ask again) in the answer; without it the answer waits for the checked history ([02](02-market-data.md) section 3) |
 | `POST /market/indicators` | evaluate strategy-language expressions for chart overlays |
 | `GET /market/news?symbol=` · `GET /market/fundamentals/{symbol}` | headlines; key figures with their source, and `missing`: what no answering source offers |
-| `GET /market/overview` · `GET /market/clock` | the main indices, broad index funds and the symbols of the caller’s watchlists with their change, and `loading`: how many first prices are still on their way; session state and next open/close |
+| `GET /market/overview` · `GET /market/clock` | the main indices, broad index funds and the symbols of the caller’s watchlists with their change, and `loading`: how many prices are still on their way, first ones and replacements of old ones; session state and next open/close |
 | `POST /market/screen` | filter and rank up to 200 symbols with expressions, with up to six extra columns |
 | `GET /watchlists` · `POST /watchlists` · `PATCH/DELETE /watchlists/{id}` · `POST /watchlists/{id}/items` · `PUT/DELETE /watchlists/{id}/items/{symbol}` | watchlists; `POST …/items` appends up to 200 symbols to whatever the list holds by then |
 

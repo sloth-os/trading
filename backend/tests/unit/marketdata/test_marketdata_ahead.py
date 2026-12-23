@@ -163,6 +163,28 @@ async def test_a_symbol_without_a_price_does_not_load_forever(clock: FakeClock, 
     assert service.cached_quote("AAPL") is not None and service.loading(["AAPL"]) == set()
 
 
+async def test_a_price_from_before_the_opening_is_still_to_come(clock: FakeClock, build: Build) -> None:
+    source = FakeProvider("one", PRICES, clock=clock)
+    service = build([source])
+    clock.set(datetime(2026, 12, 17, 23, 0, tzinfo=UTC))  # Thursday evening, the closing price has settled
+    await service.quotes(["SPY"])
+    clock.set(datetime(2026, 12, 18, 7, 0, tzinfo=UTC))  # before the pre-market: it is the latest price there is
+    assert service.loading(["SPY"]) == set()
+    clock.set(datetime(2026, 12, 18, 14, 39, tzinfo=UTC))  # the market has been open for nine minutes
+    assert service.loading(["SPY"]) == {"SPY"}
+    service.watch(["SPY"], tier="warm")
+    await service.poll_once()
+    assert service.loading(["SPY"]) == set()
+    clock.advance(75)  # the poller comes round about once a minute
+    assert service.loading(["SPY"]) == set()
+    clock.advance(600)
+    source.errors["quotes"] = UnavailableError("down")
+    assert service.loading(["SPY"]) == {"SPY"}
+    service.watch(["SPY"], tier="warm")
+    await service.poll_once()
+    assert service.loading(["SPY"]) == set()  # asked for in vain: nobody is kept waiting
+
+
 async def test_failed_preloading_ends(clock: FakeClock, build: Build) -> None:
     source = FakeProvider("one", PRICES, clock=clock)
     source.errors = {"quotes": UnavailableError("down"), "daily_bars": UnavailableError("down")}

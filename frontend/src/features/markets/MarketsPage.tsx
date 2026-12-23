@@ -74,7 +74,7 @@ export function MarketsPage() {
               <div className="flex flex-col gap-4">
                 {loading > 0 ? (
                   <p role="status" className="text-sm text-muted">
-                    Prices are being loaded for the first time. {loading === 1 ? 'One is' : `${loading} are`} still to come.
+                    Prices are being loaded. {loading === 1 ? 'One is' : `${loading} are`} still to come.
                   </p>
                 ) : null}
                 {indices.length > 0 || loading > 0 ? (

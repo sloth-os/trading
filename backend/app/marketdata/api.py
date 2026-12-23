@@ -235,8 +235,9 @@ class MarketData(Protocol):
         ...
 
     def loading(self, symbols: Iterable[str], *, history: bool = False) -> set[str]:
-        """Those of ``symbols`` (canonical) whose first price is still being asked for; with ``history``,
-        those whose daily bars :meth:`preload` has not loaded yet. Never performs I/O."""
+        """Those of ``symbols`` (canonical) that wait for a price: their first one, or a new one because the last
+        dates from before the market opened or from minutes ago. With ``history``, those whose daily bars
+        :meth:`preload` has not loaded yet. Never performs I/O."""
         ...
 
     def has_news_source(self, instrument: InstrumentRef) -> bool:

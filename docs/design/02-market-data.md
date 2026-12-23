@@ -175,8 +175,9 @@ symbols stop costing upstream requests. The number of hot symbols is capped (`SQ
 **Loading ahead.** After start-up the quotes and the daily history of the overview's instruments, the default benchmark
 and the main crypto pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`) are loaded in the background. Start-up does not wait for
 it; a user's request waits for at most the one request that is already out. `synthetic` mode and a server without the
-poller load nothing ahead. While first prices are on their way, `GET /market/overview` counts them in `loading`, and the
-page says so and asks again every three seconds. The first use of any other symbol takes as long as its paced downloads:
+poller load nothing ahead. While prices are on their way (the first ones, or new ones for symbols nobody has looked at for
+five minutes, so that yesterday's close does not stand beside today's prices), `GET /market/overview` counts them in
+`loading`, and the page says so and asks again every three seconds. The first use of any other symbol takes as long as its paced downloads:
 about 17 seconds for a stock listed since 2007 that comes from Tencent (six requests, three seconds apart).
 
 **The first chart.** A chart needs the last few hundred bars only, so it does not wait for all of that. A source whose
