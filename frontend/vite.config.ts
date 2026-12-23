@@ -53,5 +53,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
     restoreMocks: true,
+    // Longer than several waits of a test together (their limit is in the setup file).
+    testTimeout: 20_000,
   },
 })

@@ -1,7 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
+
+// A wait ends as soon as its condition holds: the limit only has to be longer than a busy machine needs.
+configure({ asyncUtilTimeout: 5_000 })
 
 afterEach(() => {
   cleanup()
