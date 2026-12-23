@@ -295,6 +295,7 @@ def test_remap_order_ids():
     book.remap_order_ids(state, eff, {parent.id: 7, child.id: 8})
     assert parent.id == 7 and child.id == 8 and child.parent_order_id == 7 and child.oco_group == "oco-7"
     assert set(state.orders) == {7, 8} and {e.order_id for e in eff.events} == {7, 8}
+    assert [e.data for e in eff.events if e.order_id == 8] == [{"leg": "stop_loss", "parent": 7}]
 
 
 def test_fractional_clip_spends_cash_exactly():

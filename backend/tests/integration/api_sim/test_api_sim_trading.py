@@ -75,6 +75,8 @@ async def test_a_full_trading_session_in_a_replay_world(user_client: ApiClient) 
     assert detail["status"] == "filled" and detail["filled_qty"] == "10" and len(detail["fills"]) == 1
     assert {event["kind"] for event in detail["events"]} >= {"accepted", "fill"}
     assert {leg["status"] for leg in detail["legs"]} == {"new"}
+    exit_order = (await user_client.get(f"{API}/accounts/{account_id}/orders/{detail['legs'][0]['id']}")).json()
+    assert exit_order["events"][0]["data"]["parent"] == exit_order["parent_order_id"] == parent["id"]
     fill = detail["fills"][0]
     assert fill["market_ts"].startswith("2023-03-02") and D(fill["notional"]) == D(fill["qty"]) * D(fill["price"])
     assert_decimal_strings(fill, "qty", "price", "notional", "commission", "realized_pnl")

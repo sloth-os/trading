@@ -88,9 +88,11 @@ describe('OrdersTable', () => {
   const rejected = makeOrder({ id: 346, symbol: 'MSFT', type: 'market', limit_price: null, status: 'rejected', reject_reason: 'insufficient_buying_power' })
 
   it('filters by status, shows the timeline and cancels after confirmation', async () => {
+    const detail = makeOrderDetail()
+    detail.events[0] = { id: 1, ts: '2026-03-02T15:04:05Z', kind: 'accepted', data: { leg: 'stop_loss', parent: 344 } }
     const calls = mockApi((call) => {
       if (call.path === '/accounts/12/orders' && call.method === 'GET') return { body: { items: call.query.get('status') === 'open' ? [working] : [working, rejected], next_cursor: null } }
-      if (call.path === '/accounts/12/orders/345' && call.method === 'GET') return { body: makeOrderDetail() }
+      if (call.path === '/accounts/12/orders/345' && call.method === 'GET') return { body: detail }
       if (call.path === '/accounts/12/orders/345' && call.method === 'DELETE') return { body: makeOrder({ status: 'canceled' }) }
       return undefined
     })
@@ -111,7 +113,7 @@ describe('OrdersTable', () => {
     await user.click(within(row).getByText('Working'))
     const drawer = await screen.findByRole('dialog', { name: /Order #345/ })
     const timeline = (await within(drawer).findByRole('heading', { name: 'Status timeline' })).parentElement?.querySelector('ol') as HTMLElement
-    expect(within(timeline).getAllByRole('listitem').map((item) => item.textContent)).toEqual([expect.stringContaining('Accepted'), expect.stringContaining('Fill')])
+    expect(within(timeline).getAllByRole('listitem').map((item) => item.textContent)).toEqual([expect.stringMatching(/^Accepted.*leg stop loss · parent 344$/), expect.stringContaining('Fill')])
     expect(drawer).toHaveTextContent('10 at $187.40')
 
     // Cancel asks first.

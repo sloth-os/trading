@@ -1270,7 +1270,11 @@ def remap_order_ids(state: AccountState, effects: Effects, mapping: Mapping[int,
         )
         for f in effects.fills
     ]
-    effects.events[:] = [OrderEvent(mapping.get(e.order_id, e.order_id), e.ts, e.kind, e.data) for e in effects.events]
+    for index, noted in enumerate(effects.events):
+        data = noted.data
+        if data.get("parent") in mapping:  # an exit names its entry
+            data = {**data, "parent": mapping[data["parent"]]}
+        effects.events[index] = OrderEvent(mapping.get(noted.order_id, noted.order_id), noted.ts, noted.kind, data)
     effects.cash[:] = [
         CashEntry(
             c.ts,

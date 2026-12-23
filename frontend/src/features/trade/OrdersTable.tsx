@@ -142,7 +142,7 @@ const EVENT_LABELS: Record<string, string> = {
 function eventText(data: Record<string, unknown>): string {
   return Object.entries(data)
     .filter(([, value]) => typeof value === 'string' || typeof value === 'number')
-    .map(([key, value]) => `${humanizeCode(key).toLowerCase()} ${String(value)}`)
+    .map(([key, value]) => `${humanizeCode(key).toLowerCase()} ${String(value).replaceAll('_', ' ')}`)
     .join(' · ')
 }
 
