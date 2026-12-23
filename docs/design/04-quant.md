@@ -100,8 +100,9 @@ On each rebalance bar — the **first bar of a new period** (`daily`, `weekly`, 
 3. weights: `equal`, `inverse_volatility` (1/σ of daily returns over `vol_window`), `score` (proportional to
    positive `rank_by` values) or `fixed` (the `weights` map, e.g. 60/40); cap at `max_weight`; scale to
    `1 − cash_buffer`; any unallocated weight goes to `fallback_symbol` when given;
-4. target quantity per symbol = `equity × weight / close`; orders are the differences from current holdings,
-   skipped when the weight drift is below `drift_threshold`.
+4. target value per symbol = `equity × weight`; orders are the differences from the holdings at the close. A sale is
+   an order over a quantity (`difference / close`), a purchase one over an amount of money. Nothing is traded when
+   every weight is within `drift_threshold`, and a difference below 0.05 % of equity is left alone.
 
 Orders execute at the next open, sells before buys; the funds check at fill time (`03-simulator.md` §4.3)
 absorbs opening gaps. Buys use at most 99.5 % of buying power (room for commissions) and are scaled down together
