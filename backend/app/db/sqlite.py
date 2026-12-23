@@ -99,18 +99,26 @@ class _Connection(aiosqlite.Connection):
     async def run(self, statement: Callable[[sqlite3.Cursor], object]) -> _Result:
         """Run ``statement`` on a cursor of its own on the worker thread and bring back the outcome."""
         begin, self._begin_due = self._begin_due, None
+        begun = begin is None
 
         def work() -> _Result:
+            nonlocal begun
             cursor = self._conn.cursor()
             try:
                 if begin is not None:
                     cursor.execute(begin)
+                    begun = True
                 statement(cursor)
                 return _Result(cursor)
             finally:
                 cursor.close()
 
-        result: _Result = await self._execute(work)  # type: ignore[no-untyped-call]
+        try:
+            result: _Result = await self._execute(work)  # type: ignore[no-untyped-call]
+        except sqlite3.Error:
+            if not begun:  # locked by another process: whoever goes on must not do so outside a transaction
+                self._begin_due = begin
+            raise
         return result
 
     async def commit(self) -> None:

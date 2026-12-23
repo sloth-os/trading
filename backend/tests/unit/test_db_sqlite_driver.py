@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -139,5 +140,28 @@ async def test_a_transaction_that_may_write_holds_the_lock_from_its_first_statem
         other.execute("BEGIN IMMEDIATE")  # free again, and the change is there
         assert other.execute("SELECT count(*) FROM books").fetchone() == (199,)
         other.execute("ROLLBACK")
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_after_a_begin_that_was_locked_out_the_session_goes_on_in_a_transaction(
+    shelf: Database, tmp_path: Path, nested: bool
+) -> None:
+    async with shelf.write_session() as session:
+        await session.execute(text("PRAGMA busy_timeout=10"))
+    other = sqlite3.connect(tmp_path / "shelf.db", isolation_level=None)
+    remove = text("DELETE FROM books WHERE id = 1")
+    try:
+        other.execute("BEGIN IMMEDIATE")  # the command line tool, for example
+        with pytest.raises(RuntimeError, match="changed my mind"):
+            async with shelf.write_session() as session:
+                with pytest.raises(OperationalError, match="locked"):
+                    async with session.begin_nested() if nested else contextlib.nullcontext():
+                        await session.execute(remove)
+                other.execute("ROLLBACK")
+                await session.execute(remove)
+                raise RuntimeError("changed my mind")
+        assert other.execute("SELECT count(*) FROM books").fetchone() == (200,)
     finally:
         other.close()

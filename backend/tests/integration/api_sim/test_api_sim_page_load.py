@@ -29,7 +29,7 @@ def statements() -> Iterator[list[str]]:
     seen: list[str] = []
 
     def note(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
-        if not statement.startswith("BEGIN"):
+        if not statement.startswith("BEGIN") and "FROM jobs" not in statement:  # the job worker asks at any time
             seen.append(statement)
 
     event.listen(Engine, "before_cursor_execute", note)
