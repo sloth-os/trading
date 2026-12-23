@@ -103,10 +103,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const serverPrefs = useMemo(() => (user ? preferencesOf(user) : null), [user])
   const profile = useRef<StoredPrefs>(DEFAULTS)
   const underWay = useRef<Preferences[]>([])
-  // Changes belong to the user who made them. This runs before the profile of the next one is read below.
-  useEffect(() => {
-    underWay.current = []
-  }, [user?.id])
+  // Changes belong to the user who made them. This runs before the profile of the next one is read below, and when a
+  // direct change of user replaces this provider.
+  useEffect(
+    () => () => {
+      underWay.current = []
+    },
+    [user?.id],
+  )
   useEffect(() => {
     if (!serverPrefs) return
     profile.current = {
@@ -146,8 +150,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         await updateProfile({ settings: { ...patch } })
         settled()
       } catch (error) {
-        settled()
-        setStored(withChanges(profile.current, underWay.current))
+        // The appearance may be another user's by now.
+        if (underWay.current.includes(patch)) {
+          settled()
+          setStored(withChanges(profile.current, underWay.current))
+        }
         throw error
       }
     },

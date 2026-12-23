@@ -7,6 +7,7 @@ import { apiError, mockApi, type MockReply } from '@/features/trade/testing'
 import { makeUser } from '@/test/render'
 
 import type { User } from './api/types'
+import { settingKey, writeSetting } from './hooks/useLocalSetting'
 import { PreferencesProvider, usePreferences } from './preferences'
 import { SessionProvider, StaticSessionProvider } from './session'
 
@@ -85,20 +86,25 @@ describe('two changes at once', () => {
     )
   }
 
-  /** A server that answers every change when the test says so. */
+  const settle = () => new Promise((done) => setTimeout(done, 20))
+  /** What the server holds. */
+  let held: { id: number; settings: Record<string, unknown> }
+
+  /** A server that answers every change when the test says so: it takes it, refuses it, or takes it and its answer is lost. */
   async function open() {
     vi.stubGlobal('EventSource', class { addEventListener() {} close() {} })
-    let settings: Record<string, unknown> = { theme: 'light', color_convention: 'green_up' }
-    const waiting: ((refused?: boolean) => Promise<void>)[] = []
+    held = { id: 1, settings: { theme: 'light', color_convention: 'green_up' } }
+    const waiting: ((outcome?: 'taken' | 'refused' | 'lost') => Promise<void>)[] = []
     mockApi((call) => {
       if (call.path !== '/auth/me') return undefined
-      if (call.method === 'GET') return { body: { user: makeUser({ settings }), csrf_token: 'token' } }
-      return new Promise<MockReply>((resolve) => {
-        waiting.push((refused) =>
+      if (call.method === 'GET') return { body: { user: makeUser(held), csrf_token: 'token' } }
+      return new Promise<MockReply>((resolve, reject) => {
+        waiting.push((outcome = 'taken') =>
           act(async () => {
-            if (!refused) settings = { ...settings, ...(call.body as { settings: object }).settings }
-            resolve(refused ? apiError(503, 'service_unavailable', 'Not now.') : { body: makeUser({ settings }) })
-            await new Promise((done) => setTimeout(done, 20))
+            if (outcome !== 'refused') held = { ...held, settings: { ...held.settings, ...(call.body as { settings: object }).settings } }
+            if (outcome === 'lost') reject(new TypeError('Failed to fetch'))
+            else resolve(outcome === 'refused' ? apiError(422, 'validation_failed', 'No.') : { body: makeUser(held) })
+            await settle()
           }),
         )
       })
@@ -133,7 +139,7 @@ describe('two changes at once', () => {
 
   it('a refusal takes back its own change only', async () => {
     const waiting = await open()
-    await waiting[0]?.(true)
+    await waiting[0]?.('refused')
     expect(screen.getByText('light, red_up')).toBeInTheDocument()
     await waitFor(() => expect(waiting).toHaveLength(2))
     await waiting[1]?.()
@@ -156,5 +162,43 @@ describe('two changes at once', () => {
     rerender(page(null))
     rerender(page(makeUser({ id: 2, settings: { theme: 'light' } })))
     expect(await screen.findByText('light, green_up')).toBeInTheDocument()
+  })
+  it('shows what the server holds when only the answer was lost', async () => {
+    const waiting = await open()
+    await waiting[0]?.('lost')
+    await waitFor(() => expect(waiting).toHaveLength(2))
+    await waiting[1]?.('refused')
+    expect(await screen.findByText('dark, green_up')).toBeInTheDocument()
+  })
+
+  it('a refusal does not bring back what another window has replaced since', async () => {
+    const waiting = await open()
+    await waiting[0]?.()
+    // The other window saved it, and the shared copy of the appearance told this one.
+    held = { ...held, settings: { ...held.settings, theme: 'system' } }
+    act(() => writeSetting(settingKey('prefs'), JSON.stringify({ theme: 'system', color_convention: 'red_up', timezone: null })))
+    await waitFor(() => expect(waiting).toHaveLength(2))
+    await waiting[1]?.('refused')
+    expect(await screen.findByText('system, green_up')).toBeInTheDocument()
+  })
+
+  it('a change that fails after another user signed in does not touch what that user sees', async () => {
+    const waiting = await open()
+    // Signed in as someone else in another window: this page starts anew.
+    held = { id: 2, settings: { theme: 'system' } }
+    act(() => void window.dispatchEvent(new Event('focus')))
+    expect(await screen.findByText('system, green_up')).toBeInTheDocument()
+    await waiting[0]?.('refused')
+    await act(settle)
+    expect(screen.getByText('system, green_up')).toBeInTheDocument()
+  })
+
+  it('the change of the next user does not wait for an answer to the one before', async () => {
+    const waiting = await open()
+    held = { id: 2, settings: { theme: 'system' } }
+    act(() => void window.dispatchEvent(new Event('focus')))
+    expect(await screen.findByText('system, green_up')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Dark' }))
+    await waitFor(() => expect(waiting).toHaveLength(2))
   })
 })
