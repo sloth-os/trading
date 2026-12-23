@@ -219,7 +219,7 @@ An agent = instructions (the user’s strategy/persona in prose) + provider/mode
 
 | World | Schedule kinds |
 |---|---|
-| live | `after_close` (default: two minutes after each session close), `interval` (every N ≥ 5 minutes, optionally only during the regular session), `market_open` (+N minutes), `market_close` (−N minutes), `daily` (HH:MM UTC, for 24×7 universes) |
+| live | `after_close` (default: 25 minutes after each session close, when the daily bar with the settled closing price is there), `interval` (every N ≥ 5 minutes, optionally only during the regular session), `market_open` (+N minutes), `market_close` (−N minutes), `daily` (HH:MM UTC, for 24×7 universes) |
 | replay | `every_bars` (every N bars, whatever the kind). After a step, the world is `settling` until due agents finish (each within its own run budget; agents of one world run one after the other); auto-play waits for them |
 
 Running an agent in a replay world over a historical window is the platform’s **agent backtest**. The UI states

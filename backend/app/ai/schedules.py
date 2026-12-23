@@ -47,8 +47,9 @@ log = logging.getLogger(__name__)
 
 AUTOMATION_KIND: Final = "agent"
 MIN_INTERVAL_MINUTES: Final = 5
-#: An ``after_close`` run starts this long after the closing bell, when end-of-day bookkeeping is done.
-AFTER_CLOSE_GRACE: Final = timedelta(minutes=2)
+#: An ``after_close`` run starts this long after the closing bell: real closing prices settle twenty minutes after it,
+#: and the daily bar and the end-of-day bookkeeping follow.
+AFTER_CLOSE_GRACE: Final = timedelta(minutes=25)
 _MAX_SESSION_MINUTES: Final = 389
 _SESSIONS_AHEAD: Final = 12
 _CLOCK_TIME: Final = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")

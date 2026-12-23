@@ -127,7 +127,7 @@ market, uses tools, trades within its limits, keeps a journal and ends with a su
 |---|---|---|
 | Autonomy | *propose* (you approve each order) or *execute* (orders are placed at once) | propose |
 | Universe | a list of up to 30 symbols, or any symbol of its world | list |
-| Schedule, live world | after the close, around the open, before the close, every N minutes (at least 5), daily at a UTC time | after the close |
+| Schedule, live world | after the close (25 minutes later, with the day's final prices), around the open, before the close, every N minutes (at least 5), daily at a UTC time | after the close |
 | Schedule, replay world | every N bars | every bar |
 | Budget per run | model rounds, tokens, seconds | 12, 200,000, 180 |
 

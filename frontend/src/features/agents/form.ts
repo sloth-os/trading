@@ -20,7 +20,7 @@ export const ORDER_TYPES: readonly { value: OrderTypeName; label: string }[] = [
 ]
 
 export const SCHEDULE_KINDS: readonly { value: ScheduleKind; label: string; description: string }[] = [
-  { value: 'after_close', label: 'After each session close', description: 'Once per trading day, two minutes after the close, on the day’s final prices.' },
+  { value: 'after_close', label: 'After each session close', description: 'Once per trading day, 25 minutes after the close, on the day’s final prices.' },
   { value: 'market_open', label: 'After the market opens', description: 'Once per trading day, a number of minutes after the open.' },
   { value: 'market_close', label: 'Before the market closes', description: 'Once per trading day, a number of minutes before the close.' },
   { value: 'interval', label: 'At a fixed interval', description: 'Every N minutes (at least 5), by default only while the regular session is open.' },
