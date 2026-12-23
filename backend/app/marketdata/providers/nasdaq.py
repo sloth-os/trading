@@ -43,6 +43,7 @@ from app.marketdata.providers.common import (
     clean_url,
     display_parts,
     epoch_ms_to_utc,
+    last_final_session,
     parse_decimal,
     parse_float,
     parse_iso_instant,
@@ -84,8 +85,6 @@ _CODE_UNKNOWN_SYMBOL: Final = 1001
 _AUTOCOMPLETE_MAX: Final = 10
 _HISTORICAL_LIMIT: Final = 9999
 _NEWS_MAX: Final = 50
-#: Local time after which the bar of the current session counts as final.
-_SESSION_SETTLED: Final = time(16, 15)
 
 _MARKET_STATES: Final = {
     "pre market": "pre",
@@ -737,9 +736,8 @@ class NasdaqProvider(BaseProvider):
             if "." not in symbol:
                 raise
             rows = await self._historical(symbol, asset, start, now, priority)
-        local = now.astimezone(NEW_YORK)
-        final_day = local.date() if local.time() >= _SESSION_SETTLED else local.date() - timedelta(days=1)
-        bars = build_bars(instrument.symbol, rows, now=now, source=NAME, start=start, end=min(end, final_day))
+        final, _ = last_final_session(now)
+        bars = build_bars(instrument.symbol, rows, now=now, source=NAME, start=start, end=min(end, final))
         if bars.is_empty:
             raise NoDataError(f"chart: no completed bars between {start} and {end}", provider=NAME)
         return bars

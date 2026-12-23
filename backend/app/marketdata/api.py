@@ -223,6 +223,15 @@ class MarketData(Protocol):
         """The quote in memory, however old. Never performs I/O."""
         ...
 
+    async def closing_quotes(self, symbols: Sequence[str]) -> dict[str, QuoteData]:
+        """Quotes with the closing price of the last completed session of each instrument, by canonical symbol.
+
+        The latest quote does not tell it: right after the close it is from before, and some sources go on with the
+        trades after hours. An instrument is left out as long as its closing price is not published, which takes the
+        sources about a minute, and when none of those that answer tells it. Then only the daily bar does.
+        """
+        ...
+
     def watch(self, symbols: Iterable[str], *, tier: str = "hot", ttl: float = 180.0) -> None:
         """Asks the poller to keep these symbols fresh for ``ttl`` seconds (``hot`` ≈ every tick,
         ``warm`` ≈ every minute). The simulator re-registers symbols with working orders or positions."""

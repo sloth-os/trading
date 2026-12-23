@@ -80,6 +80,8 @@ class FakeMarketData:
         self.frozen = False
         #: What the facade says about its sources (``frozen`` alone is a source nobody has noticed to be silent).
         self.sources_answer = True
+        #: How long after a session its closing price can be asked for; ``None``: only the daily bar tells it.
+        self.closes_after: timedelta | None = timedelta(0)
         self.quote_calls: list[tuple[tuple[str, ...], float | None]] = []
 
     # ------------------------------------------------------------------ scripting
@@ -286,6 +288,23 @@ class FakeMarketData:
 
     def cached_quote(self, symbol: str) -> QuoteData | None:
         return self._quotes.get(symbol)
+
+    async def closing_quotes(self, symbols: Sequence[str]) -> dict[str, QuoteData]:
+        found: dict[str, QuoteData] = {}
+        for symbol in symbols:
+            calendar = self.calendar_for(self._instruments[symbol])
+            day = calendar.last_completed_session(self._clock())
+            session = None if day is None else calendar.session(day)
+            if session is None or self.closes_after is None:
+                continue
+            published = session.close + self.closes_after
+            quote = self._quotes.get(symbol)
+            late = quote is None or quote.observed_at < published
+            if late and self._clock() >= published and self.answering(symbol) and not self.frozen:
+                quote = self._observe(symbol)
+            if quote is not None and quote.observed_at >= published:
+                found[symbol] = quote
+        return found
 
     def watch(self, symbols: Iterable[str], *, tier: str = "hot", ttl: float = 180.0) -> None:
         for symbol in symbols:

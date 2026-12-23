@@ -49,10 +49,12 @@ from app.marketdata.providers.base import (
 )
 from app.marketdata.providers.common import (
     NEW_YORK,
+    SETTLED_AFTER,
     RawBar,
     build_bars,
     build_quote,
     clean_text,
+    last_final_session,
     parse_float,
     parse_iso_instant,
     parse_positive,
@@ -118,9 +120,6 @@ _QUOTE_FIELDS: Final = 50
 _ETF_MARK: Final = "GP-ETF"
 #: Market values are given in units of 100 million.
 _VALUE_UNIT: Final = 1e8
-
-#: Local time after which the bar of the current session counts as final.
-_SESSION_SETTLED: Final = time(16, 15)
 
 #: Ranges up to this long are compared day by day at once instead of by month first.
 _SHORT_RANGE: Final = timedelta(days=120)
@@ -576,6 +575,7 @@ class TencentProvider(BaseProvider):
     requires_key: ClassVar[bool] = False
     #: Trade times lag by seconds in the regular session; there is no extended-hours trading in it.
     delayed: ClassVar[bool] = False
+    closes_after: ClassVar[timedelta | None] = SETTLED_AFTER
 
     def __init__(self, fetcher: Fetcher, *, clock: Callable[[], datetime] = utcnow) -> None:
         self._fetcher = fetcher
@@ -639,6 +639,10 @@ class TencentProvider(BaseProvider):
     async def _kline(
         self, url: str, code: str, period: str, first: date | None, last: date | None, count: int, priority: str
     ) -> list[KlineRow]:
+        """A window up to today is asked for without an end: only then does it contain the latest session, which the
+        vendor files hours after the close."""
+        if last is not None and last >= self._today():
+            last = None
         window = [day.isoformat() if day is not None else "" for day in (first, last)]
         fields = [code, period, *window, str(count), *(["qfq"] if url == TOTAL_URL else [])]
         payload = await self._fetcher.get_json(
@@ -701,12 +705,6 @@ class TencentProvider(BaseProvider):
             self._keep(code, known)
         return [row for row in known.rows if start <= row.day <= end]
 
-    def _last_final(self, end: date) -> date:
-        """The last day up to ``end`` whose bar is final: the one of the running session is not until shortly
-        after the regular close."""
-        local = self._clock().astimezone(NEW_YORK)
-        return min(end, local.date() if local.time() >= _SESSION_SETTLED else local.date() - timedelta(days=1))
-
     def _completed_bars(self, instrument: InstrumentRef, rows: Sequence[KlineRow], start: date, end: date) -> BarData:
         bars = build_bars(
             instrument.symbol,
@@ -726,9 +724,9 @@ class TencentProvider(BaseProvider):
         """As-traded daily bars back to March 2007. The bar of the running session is left out until
         shortly after the regular close."""
         code = await self._code(instrument, priority)
-        last = self._last_final(end)
-        settled = datetime.combine(last, _SESSION_SETTLED, tzinfo=NEW_YORK)
-        rows = await self._daily(code, start, last, priority, not_before=settled) if start <= last else []
+        final, since = last_final_session(self._clock())
+        last = min(end, final)
+        rows = await self._daily(code, start, last, priority, not_before=since) if start <= last else []
         return self._completed_bars(instrument, rows, start, end)
 
     async def newest_bars(
@@ -736,8 +734,8 @@ class TencentProvider(BaseProvider):
     ) -> BarData:
         """The last 2,000 bars. It is the first request of :meth:`daily_bars`, which goes on from there."""
         code = await self._code(instrument, priority)
-        first, last, until = max(start, _HISTORY_START), self._last_final(end), self._until(end)
         now = self._clock()
+        first, last, until = max(start, _HISTORY_START), min(end, last_final_session(now)[0]), self._until(end)
         page = await self._kline(RAW_URL, code, "day", first, until, _RAW_PAGE, priority)
         rows = [row for row in page if first <= row.day <= until]
         self._keep(code, _Download(first if len(page) < _RAW_PAGE else rows[0].day, until, now, rows))
@@ -841,7 +839,7 @@ class TencentProvider(BaseProvider):
         self._adjusted = {key: item for key, item in self._adjusted.items() if now - item.at < _REUSE}
         known = self._adjusted.get((code, last))
         # A full page is the same for every earlier first day.
-        if known is None or not (known.start == first or (len(known.rows) == _TOTAL_PAGE and first < known.start)):
+        if known is None or not (known.start == first or (len(known.rows) >= _TOTAL_PAGE and first < known.start)):
             rows = await self._kline(TOTAL_URL, code, "day", first, last, _TOTAL_PAGE, priority)
             known = self._adjusted[code, last] = _Download(first, last, now, rows)
         return known.rows

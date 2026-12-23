@@ -22,7 +22,7 @@ from app.core.clock import ensure_utc
 from app.core.errors import NotFound
 from app.db.models.sim import Competition
 from app.marketdata.types import date_to_epoch, epoch_to_date
-from app.sim.closes import CLOSE_HISTORY, quote_is_of_session
+from app.sim.closes import CLOSE_HISTORY, TIMELY, quote_is_of_session, trades_on
 from app.sim.market_view import WorldMarket
 
 if TYPE_CHECKING:
@@ -32,8 +32,6 @@ __all__ = ["BenchmarkMark", "benchmark_returns", "mark_at", "noted", "with_note"
 
 #: Entry of ``competitions.rules``: ``{"start": mark, "end": mark, "joined": {account id: mark}}``.
 _KEY: Final = "benchmark"
-#: A quote taken this long after a moment still counts as the price of the moment.
-_TIMELY: Final = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +77,8 @@ async def mark_at(
     """The benchmark at ``at``, a present or past moment of the world; ``None`` without any price.
 
     A moment within a session is known only while it is the present. When it has passed, the close before it is
-    taken, or with ``otherwise="after"`` the close of its own session.
+    taken, or with ``otherwise="after"`` what the positions are valued at then: the latest price while the session
+    goes on, else its close.
     """
     if market.view.is_replay:
         return None if market.view.last_session is None else BenchmarkMark(market.view.last_session)
@@ -92,24 +91,27 @@ async def mark_at(
     last = calendar.last_completed_session(at)
     if last is None:
         return None
-    now = market.view.now
-    present = now - at <= _TIMELY if session is not None else quote_is_of_session(calendar, last, now)
-    target = session.day if session is not None and not present and otherwise == "after" else last
+    now, after = market.view.now, otherwise == "after"
+    present = session is not None and (trades_on(calendar, at, now) if after else now - at <= TIMELY)
+    target = session.day if session is not None and after and not present else last
     bars = await market.bars(symbol, start=target - CLOSE_HISTORY, end=target)
     if bars.is_empty:
         return None
     known, close = epoch_to_date(int(bars.ts[-1])), float(bars.close[-1])
-    if known == target and (session is None or not present):
-        return BenchmarkMark(known, certain=session is None or otherwise == "after")
-    if not present:
+    if known == target and not present:
+        return BenchmarkMark(known, certain=session is None or after)
+    if not present and not quote_is_of_session(calendar, target, now):
         return BenchmarkMark(known, certain=False)
     # Either the session is in progress, or the bar of the last one has not arrived yet.
-    day = last if session is None else session.day
-    price = (await market.marks([symbol])).get(symbol)
+    price = None if present else (await market.closing_marks([symbol])).get(symbol)
+    certain = present or price is not None
+    if price is None:
+        price = (await market.marks([symbol])).get(symbol)
     if price is None or close <= 0:
         return BenchmarkMark(known, certain=False)
+    day = session.day if session is not None and present else target
     paid = await market.actions(symbol, start=known + timedelta(days=1), end=day, kinds=("dividend",))
-    return BenchmarkMark(known, (float(price) + sum(item.value for item in paid)) / close)
+    return BenchmarkMark(known, (float(price) + sum(item.value for item in paid)) / close, certain)
 
 
 def _start_of(competition: Competition, member: MemberBooks, market: WorldMarket) -> BenchmarkMark | None:

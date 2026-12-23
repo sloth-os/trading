@@ -1,0 +1,242 @@
+"""Real closing prices are known some time after the bell. Until then nothing is closed or settled at others."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+from app.db.models.sim import EquitySnapshot
+from app.engine.types import OrderRequest, Side
+from app.marketdata.types import CALENDAR_24X7
+from tests.integration.sim.support import assert_books_reconcile, open_account
+from tests.integration.sim.test_competitions import (
+    MONDAY,
+    START,
+    buy,
+    compete,
+    differences,
+    enter,
+    live_tick,
+    restart,
+    results,
+    seen,
+)
+from tests.integration.sim.test_live_cycle import CLOSE, LIVE, bought, listed, market_buy
+from tests.unit.sim.fakes import Harness
+
+D = Decimal
+SETTLED = timedelta(minutes=20)
+
+
+@pytest.fixture(autouse=True)
+async def market(h: Harness) -> None:
+    """A real source: 100 at the bell, 103 in the closing auction, which it shows twenty minutes later."""
+    await listed(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    h.market.closes_after = SETTLED
+    await h.sim.live.tick()
+
+
+async def closes(h: Harness, account_id: int) -> list[tuple[datetime, float]]:
+    async with h.db.read_session() as session:
+        rows = await session.scalars(
+            select(EquitySnapshot)
+            .where(EquitySnapshot.account_id == account_id, EquitySnapshot.kind == "eod")
+            .order_by(EquitySnapshot.ts)
+        )
+        return [(row.ts, row.equity) for row in rows if row.ts >= CLOSE]
+
+
+async def coin(h: Harness, price: float = 50.0) -> None:
+    await h.market.add_instrument("CCC-USD", asset_class="crypto", calendar=CALENDAR_24X7)
+    h.market.set_bars("CCC-USD", date(2024, 11, 25), [price] * 7)
+    h.market.set_quote("CCC-USD", price, open=price)
+
+
+async def test_a_session_is_closed_at_the_price_of_the_closing_auction(h: Harness) -> None:
+    holder = (await open_account(h, h.alice, LIVE, name="holder")).account.id
+    idle = (await open_account(h, h.alice, LIVE, name="idle")).account.id
+    await bought(h, holder, 10)
+    h.clock.set(CLOSE + timedelta(seconds=5))
+    assert (await h.sim.live.tick()).session_closed == MONDAY
+    assert [equity for _, equity in await closes(h, idle)] == [10_000.0], (
+        "without holdings there is nothing to wait for"
+    )
+    h.market.set_quote("AAA", 103.0, open=100.0, ts=CLOSE + timedelta(seconds=38))
+    for minutes in (1, 10, 19):
+        h.clock.set(CLOSE + timedelta(minutes=minutes))
+        await h.sim.live.tick()
+        assert await closes(h, holder) == []
+        assert h.sim.live._behind == frozenset(), "an ordinary evening is no reason to stop the account"
+    h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
+    await h.sim.live.tick()
+    assert await closes(h, holder) == [(CLOSE, 10_030.0)]
+    asked = len(h.market.quote_calls)
+    h.clock.advance(15)
+    await h.sim.live.tick()
+    assert len(await closes(h, holder)) == 1 and len(h.market.quote_calls) <= asked + 1
+    await assert_books_reconcile(h, holder)
+
+
+async def test_the_daily_bar_tells_the_close_where_no_quote_does(h: Harness) -> None:
+    """A source that goes on with the trades after hours: its 107 is no closing price."""
+    h.market.closes_after = None
+    holder = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, holder, 10)
+    h.market.set_quote("AAA", 107.0, open=100.0)
+    h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
+    await h.sim.live.tick()
+    assert await closes(h, holder) == [] and h.sim.live._behind == frozenset()
+    h.market.set_bar("AAA", MONDAY, 103.0)
+    h.clock.advance(15)
+    await h.sim.live.tick()
+    assert await closes(h, holder) == [(CLOSE, 10_030.0)]
+
+
+async def test_a_close_that_nobody_tells_is_given_up_without_a_value(h: Harness) -> None:
+    h.market.closes_after = None
+    holder = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, holder, 10)
+    for minutes in (0.1, 26, 39):
+        h.clock.set(CLOSE + timedelta(minutes=minutes))
+        await h.sim.live.tick()
+        assert (await h.sim.accounts.get(h.alice, holder)).last_bar_ts != datetime(2024, 12, 2, tzinfo=UTC)
+    assert h.sim.live._behind == {holder}
+    h.clock.set(CLOSE + timedelta(minutes=42))
+    await h.sim.live.tick()
+    assert (await h.sim.accounts.get(h.alice, holder)).last_bar_ts == datetime(2024, 12, 2, tzinfo=UTC)
+    assert await closes(h, holder) == [] and h.sim.live._behind == frozenset()
+
+
+async def test_coins_trade_on_while_the_close_of_the_shares_is_awaited(h: Harness) -> None:
+    await coin(h)
+    account = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, account, 10)
+    await bought(h, account, 20, "CCC-USD")
+    h.clock.set(CLOSE + timedelta(seconds=5))
+    await h.sim.live.tick()
+    await h.sim.orders.submit(h.alice, account, OrderRequest("CCC-USD", Side.SELL, qty=D(20)))
+    h.market.set_quote("CCC-USD", 60.0, open=50.0)
+    h.clock.advance(60)
+    assert (await h.sim.live.tick()).fills == 1
+    h.market.set_quote("AAA", 103.0, open=100.0, ts=CLOSE + timedelta(seconds=38))
+    h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
+    await h.sim.live.tick()
+    assert [equity for _, equity in await closes(h, account)] == [10_230.0]
+
+
+async def test_an_account_with_coins_only_is_closed_at_once(h: Harness) -> None:
+    await coin(h)
+    account = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, account, 20, "CCC-USD")
+    h.market.set_quote("CCC-USD", 60.0, open=50.0)
+    h.clock.set(CLOSE + timedelta(seconds=5))
+    await h.sim.live.tick()
+    assert await closes(h, account) == [(CLOSE, 10_200.0)]
+
+
+async def test_a_competition_is_settled_at_the_closing_prices(h: Harness) -> None:
+    """The benchmark closes at 408 after 400 at the start and 404 at the bell."""
+    await listed(h, "SPY", 400.0)
+    h.market.set_quote("SPY", 400.0, open=400.0)
+    competition = await compete(h, end_at=CLOSE, late_join=True, rank_by="excess_return")
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(50))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 101.0, open=100.0)
+    h.market.set_quote("SPY", 404.0, open=400.0)
+    h.clock.set(CLOSE + timedelta(seconds=5))
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "settling"
+    h.market.set_quote("AAA", 103.0, open=100.0, ts=CLOSE + timedelta(seconds=38))
+    h.market.set_quote("SPY", 408.0, open=400.0, ts=CLOSE)
+    h.clock.set(CLOSE + timedelta(minutes=19))
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "settling"
+    h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10150.00"))}
+    assert await differences(h, competition) == {h.bob: (1, -0.005)}
+    assert await closes(h, account) == [(CLOSE, 10_150.0)]
+
+
+async def test_an_end_within_the_session_is_settled_at_once(h: Harness) -> None:
+    competition = await compete(h)
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(50))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 101.0, open=100.0)
+    h.clock.set(datetime(2024, 12, 2, 18, 0, 5, tzinfo=UTC))
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10050.00"))}
+
+
+@pytest.mark.parametrize("benchmark", ["SPY", "CCC-USD"])
+async def test_coins_count_at_their_price_of_the_end(h: Harness, benchmark: str) -> None:
+    """The settlement waits for the closing price of the shares. What the coin does meanwhile is not part of it."""
+    await listed(h, "SPY", 400.0)
+    await coin(h)
+    h.settings.benchmark_symbol = benchmark
+    competition = await compete(h, end_at=CLOSE, late_join=True, rank_by="excess_return")
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(10))
+    await h.sim.orders.submit(h.bob, account, market_buy(20, "CCC-USD"))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("CCC-USD", 60.0, open=50.0)
+    h.clock.set(CLOSE + timedelta(seconds=5))
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "settling"
+    h.market.set_quote("CCC-USD", 90.0, open=50.0)
+    h.market.set_quote("AAA", 103.0, open=100.0, ts=CLOSE + timedelta(seconds=38))
+    h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10230.00"))}
+    moved = {"SPY": 0.0, "CCC-USD": 0.2}[benchmark]
+    [row] = (await h.sim.competitions.standings(h.alice, competition)).entries
+    assert row.excess_return == pytest.approx(0.023 - moved)
+
+
+async def test_silent_sources_are_waited_for_without_a_limit(h: Harness) -> None:
+    competition = await compete(h, end_at=CLOSE)
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(50))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.frozen, h.market.sources_answer = True, False
+    for hours in (0.01, 0.5, 1, 6, 12):
+        h.clock.set(CLOSE + timedelta(hours=hours))
+        await live_tick(h)
+        assert (await seen(h, competition)).state == "settling"
+    h.market.frozen, h.market.sources_answer = False, True
+    h.market.set_quote("AAA", 103.0, open=100.0, ts=CLOSE + timedelta(seconds=38))
+    h.clock.advance(60)
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10150.00"))}
+
+
+async def test_a_server_that_returns_before_the_next_session_uses_the_closing_price(h: Harness) -> None:
+    competition = await compete(h, end_at=CLOSE)
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(50))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.set_quote("AAA", 103.0, open=100.0, ts=CLOSE + timedelta(seconds=38))
+    await restart(h, CLOSE + timedelta(hours=9))
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10150.00"))}

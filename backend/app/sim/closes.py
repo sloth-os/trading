@@ -1,7 +1,9 @@
 """Valuation prices of the sessions the live world closes.
 
-Right after a close the latest quote is the price of that session. Once the market of an instrument has traded
-again, only the stored daily bar of the session still tells its closing price.
+The closing price of a session is not the latest quote at the bell: the closing auction comes after it, and some
+sources go on with the trades after hours. It is known when the prices have settled, twenty minutes after the close:
+from sources whose quotes rest at it until the market trades again
+(:meth:`app.marketdata.api.MarketData.closing_quotes`), and from the daily bar. Generated prices are settled at once.
 """
 
 from __future__ import annotations
@@ -18,21 +20,35 @@ from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.types import BarData, date_to_epoch, epoch_to_date
 from app.sim.corporate import new_basis_from
 
-__all__ = ["CLOSE_HISTORY", "SessionClose", "quote_is_of_session", "session_of", "stored_close", "traded_until"]
+__all__ = [
+    "CLOSE_HISTORY",
+    "TIMELY",
+    "SessionClose",
+    "has_closed",
+    "quote_is_of_session",
+    "session_of",
+    "stored_close",
+    "traded_until",
+    "trades_on",
+]
 
 #: Bars to load before the first session in question: the last price of an instrument that did not trade on it.
 CLOSE_HISTORY: Final = timedelta(days=14)
+#: A quote taken this long after a moment still counts as the price of the moment.
+TIMELY: Final = timedelta(minutes=5)
 #: An instrument whose last bar is older than this and that has no later price has stopped trading.
 _ENDED_AFTER: Final = timedelta(days=7)
 
 
 @dataclass(frozen=True, slots=True)
 class SessionClose:
-    """The price of an instrument at the end of a session. ``certain`` is false while the bar of that session is
-    missing although it should exist; ``price`` is then the one before it, if any."""
+    """The price of an instrument at the end of a session. ``certain`` is false while the closing price is not known
+    although there must be one; ``price`` is then the latest one that is, if any."""
 
     price: Decimal | None
     certain: bool
+    #: From the daily bars, which carry a split from midnight of its ex-date on. Quotes are on the basis of the books.
+    stored: bool = False
 
 
 def session_of(calendar: TradingCalendar, at: datetime) -> date:
@@ -51,6 +67,19 @@ def quote_is_of_session(calendar: TradingCalendar, day: date, now: datetime) -> 
     return now < new_basis_from(calendar, calendar.next_session(day))
 
 
+def has_closed(calendar: TradingCalendar, day: date, now: datetime) -> bool:
+    """Whether the session of ``day`` is over. That of a coin ends hours after the close of the exchanges."""
+    session = calendar.session(day)
+    return session is None or now >= session.close
+
+
+def trades_on(calendar: TradingCalendar, at: datetime, now: datetime) -> bool:
+    """Whether the latest price counts for the moment ``at`` within a session: while that session goes on, and for a
+    moment just before its end that is looked at only now. Otherwise the closing price of :func:`session_of` does."""
+    session = calendar.session_at(at)
+    return session is not None and (now < session.close or now - at <= TIMELY)
+
+
 def traded_until(market_data: MarketData, symbol: str, calendar: TradingCalendar) -> date | None:
     """The day of the latest known price of ``symbol``; ``None`` while its sources are silent."""
     if not market_data.answering(symbol):
@@ -66,9 +95,9 @@ def stored_close(bars: BarData, calendar: TradingCalendar, day: date, *, last_tr
     index = int(np.searchsorted(bars.ts, date_to_epoch(day), side="right")) - 1
     price = None if index < 0 else to_price(float(bars.close[index]))
     if price is None:
-        return SessionClose(None, certain=False)
+        return SessionClose(None, certain=False, stored=True)
     traded = epoch_to_date(int(bars.ts[index]))
     is_last = index == len(bars) - 1
     ended = last_traded is not None and last_traded <= traded and day - traded > _ENDED_AFTER
     missing = is_last and traded < day and not ended and calendar.is_session(day)
-    return SessionClose(price, certain=not missing)
+    return SessionClose(price, certain=not missing, stored=True)

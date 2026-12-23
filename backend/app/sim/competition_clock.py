@@ -5,8 +5,9 @@ that follows: telling the members, and at the end freezing the accounts and stor
 live cycle asks after every tick (:meth:`CompetitionClock.sweep`), the stepper after every step of a
 competition's world, so an end that passed while the server was off is settled soon after the next start.
 
-A competition whose accounts stand still (:mod:`app.sim.price_kind`) is neither started nor settled, and one whose
-closing prices are missing because their sources do not answer waits for them.
+A competition whose accounts stand still (:mod:`app.sim.price_kind`) is neither started nor settled. A live one that
+ends at the close of a session, or after it, waits for the closing prices (:mod:`app.sim.closes`); the prices of what
+trades on, coins for example, are taken at the end. As long as sources do not answer, it waits for them.
 
 A settlement can be interrupted at any point. It proceeds in steps that are each one transaction: first the
 closing prices of the competition are stored, then every account is frozen and valued at them, last come the
@@ -19,6 +20,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final
@@ -35,7 +37,14 @@ from app.sim import snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
 from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
-from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, session_of, stored_close, traded_until
+from app.sim.closes import (
+    CLOSE_HISTORY,
+    quote_is_of_session,
+    session_of,
+    stored_close,
+    traded_until,
+    trades_on,
+)
 from app.sim.competition_rules import CompetitionRules, has_ended, has_started
 from app.sim.corporate import new_basis_from
 from app.sim.deps import Notifier, SimDeps
@@ -50,12 +59,24 @@ __all__ = ["CompetitionClock"]
 
 log = logging.getLogger(__name__)
 
-#: How long the last sessions and closing prices of a live competition are waited for.
-_PATIENCE: Final = timedelta(minutes=30)
+#: How long the last sessions and closing prices of a live competition are waited for. They are there twenty minutes
+#: after the close, and a source that does not have the daily bar then is asked again a quarter of an hour later.
+_PATIENCE: Final = timedelta(minutes=45)
 
 
 class _NotReady(Exception):
     """Something the settlement needs is missing for the moment."""
+
+
+@dataclass(slots=True)
+class _Ending:
+    """What is known of a competition that has ended and waits for its settlement."""
+
+    #: Since when prices are missing although their sources answer.
+    waits_since: datetime | None = None
+    #: The first prices after the end of what trades on. The later ones are none of the competition's.
+    moving: dict[str, Decimal] = field(default_factory=dict)
+    benchmark: BenchmarkMark | None = None
 
 
 class CompetitionClock:
@@ -67,7 +88,7 @@ class CompetitionClock:
         self.locks = KeyedLocks()
         #: ``await notify(user_id, kind, title, body, competition_id)``.
         self.notify: Notifier | None = None
-        self._waiting_since: dict[int, datetime] = {}
+        self._endings: dict[int, _Ending] = {}
         #: Counts the changes of standings that no clock shows (see :class:`CompetitionService`).
         self.changes: dict[int, int] = {}
 
@@ -223,7 +244,7 @@ class CompetitionClock:
         if stored is None:
             return
         row, world, standings, users = stored
-        self._waiting_since.pop(competition.id, None)
+        self._endings.pop(competition.id, None)
         self.changed(competition.id)
         if view.is_replay:
             publish_world(deps, world, users)
@@ -277,6 +298,7 @@ class CompetitionClock:
                         .distinct()
                     )
                 )
+            await self._note_present(competition.id, view, symbols, ends_at)
             if view.is_live:
                 calendar = deps.market_data.calendar(view.calendar)
                 last = calendar.last_completed_session(ends_at)
@@ -290,7 +312,11 @@ class CompetitionClock:
                 prices = await self._live_prices(competition.id, view, symbols, ends_at)
             else:
                 prices = await market_for(deps, view).marks(symbols)
-            end = await self._benchmark_end(competition, view, ends_at)
+            end = self._ending(competition.id).benchmark
+            needed = CompetitionRules.of(competition).rank_by == "excess_return"
+            if needed and end is None and self._patient(competition.id, [deps.settings().benchmark_symbol]):
+                raise _NotReady("the closing price of the benchmark is missing")
+            end = end or await mark_at(market_for(deps, view), ends_at, otherwise="after")
             async with deps.db.write_session() as session:
                 row = await session.get(Competition, competition.id)
                 if row is None:
@@ -304,44 +330,70 @@ class CompetitionClock:
             return prices
         return {symbol: Decimal(price) for symbol, price in competition.closing_prices.items()}
 
-    async def _benchmark_end(
-        self, competition: Competition, view: WorldView, ends_at: datetime
-    ) -> BenchmarkMark | None:
-        """Where the benchmark stood at the end. It is waited for when the ranking depends on it."""
-        market = market_for(self._deps, view)
-        mark = await mark_at(market, ends_at, otherwise="after")
-        needed = CompetitionRules.of(competition).rank_by == "excess_return"
-        if needed and (mark is None or not mark.certain) and self._patient(competition.id, [market.benchmark_symbol]):
-            raise _NotReady("the closing price of the benchmark is missing")
-        return mark
+    def _ending(self, competition_id: int) -> _Ending:
+        return self._endings.setdefault(competition_id, _Ending())
+
+    async def _note_present(self, competition_id: int, view: WorldView, symbols: list[str], ends_at: datetime) -> None:
+        """Note what the end needs of the present, whatever else is waited for: the prices of what trades on and,
+        as soon as it is certain, where the benchmark stood."""
+        market, ending = market_for(self._deps, view), self._ending(competition_id)
+        mark = ending.benchmark or await mark_at(market, ends_at, otherwise="after")
+        moving = [
+            symbol
+            for symbol, ref in (await market.resolve_many(symbols) if view.is_live else {}).items()
+            if symbol not in ending.moving
+            and trades_on(market.calendar_for(ref), ends_at, view.now)
+            and self._deps.market_data.answering(symbol)
+        ]
+        prices = await market.marks(moving) if moving else {}
+        if (await self.standstill(competition_id)) is not None:
+            raise _NotReady("the server changed the kind of its prices while they were read")
+        ending.benchmark = mark if mark is not None and mark.certain else None
+        ending.moving.update(prices)
 
     def _patient(self, competition_id: int, symbols: Iterable[str]) -> bool:
         """Whether to go on waiting for prices of ``symbols``. The time that this may take runs while their sources
         answer; as long as one is silent, the wait has no limit."""
-        now = self._deps.clock()
+        ending = self._ending(competition_id)
         if not all(self._deps.market_data.answering(symbol) for symbol in symbols):
-            self._waiting_since.pop(competition_id, None)
+            ending.waits_since = None
             return True
-        return now - self._waiting_since.setdefault(competition_id, now) < _PATIENCE
+        ending.waits_since = ending.waits_since or self._deps.clock()
+        return self._deps.clock() - ending.waits_since < _PATIENCE
 
     async def _live_prices(
         self, competition_id: int, view: WorldView, symbols: list[str], ends_at: datetime
     ) -> dict[str, Decimal]:
-        """The latest prices while the market has not moved on from the session of the end. After that the
-        closing price of that session, on the basis that the positions had then."""
+        """For an end within a session the latest prices while it goes on, else the closing prices of the session of
+        the end, on the basis that the positions had then."""
         deps = self._deps
         market = market_for(deps, view)
+        known = self._ending(competition_id).moving
+        calendars = {symbol: market.calendar_for(ref) for symbol, ref in (await market.resolve_many(symbols)).items()}
+        #: Their markets have not traded since the session of the end.
+        resting = [
+            symbol
+            for symbol, calendar in calendars.items()
+            if symbol not in known
+            and not trades_on(calendar, ends_at, view.now)
+            and quote_is_of_session(calendar, session_of(calendar, ends_at), view.now)
+        ]
+        known = {**known, **(await market.closing_marks(resting) if resting else {})}
 
         async def price_of(symbol: str) -> tuple[Decimal | None, bool]:
             try:
                 calendar = deps.market_data.calendar_for(await market.resolve(symbol))
+                if symbol in known:
+                    return known[symbol], True
+                if trades_on(calendar, ends_at, view.now):
+                    return (await market.marks([symbol])).get(symbol), False
                 day = session_of(calendar, ends_at)
-                if quote_is_of_session(calendar, day, view.now):
-                    price = (await market.marks([symbol])).get(symbol)
-                    return price, deps.market_data.answering(symbol)
                 bars = await market.bars(symbol, start=day - CLOSE_HISTORY)
-                known = traded_until(deps.market_data, symbol, calendar)
-                close = stored_close(bars, calendar, day, last_traded=known)
+                traded = traded_until(deps.market_data, symbol, calendar)
+                close = stored_close(bars, calendar, day, last_traded=traded)
+                if symbol in resting and not close.certain:
+                    # Until the closing price is published the latest one stands in.
+                    return (await market.marks([symbol])).get(symbol), False
                 if close.price is None:
                     return None, False
                 price = close.price

@@ -62,6 +62,8 @@ class Vendor:
         self.search = fixture_text("tencent_search_spy.txt")
         #: (basis, code, period) -> rows in the vendor's column order.
         self.rows: dict[tuple[str, str, str], list[list[Any]]] = {}
+        #: The latest session until the vendor files it, hours after its close: only a window without an end has it.
+        self.unfiled: date | None = None
         #: Minute line answers by code.
         self.minutes: dict[str, Any] = {}
         self.calls: list[tuple[str, str, str]] = []
@@ -112,6 +114,10 @@ class Vendor:
         assert (adjust == ["qfq"]) == total
         assert int(count) <= (800 if total else 2000)
         rows = self.rows.get(("total" if total else "raw", code, period), [])
+        if last and self.unfiled is not None and period == "day":
+            rows = [row for row in rows if row[0] < self.unfiled.isoformat()]
+        if total and not last:
+            first = ""  # observed on 23 December 2026: the adjusted series ignores the start then
         window = [row for row in rows if (not first or row[0] >= first) and (not last or row[0] <= last)]
         key = f"qfq{period}" if total else period
         return {"code": 0, "msg": "", "data": {code: {key: window[-int(count) :], "version": "16"}}}
@@ -263,7 +269,7 @@ async def test_indices_have_quotes_and_history_but_no_actions() -> None:
 
     vendor.calls.clear()
     bars = await provider.daily_bars(SPX, date(2026, 12, 17), date(2026, 12, 22))
-    assert vendor.params() == ["us.INX,day,2026-12-17,2026-12-22,2000"] and len(vendor.calls) == 1
+    assert vendor.params() == ["us.INX,day,2026-12-17,,2000"] and len(vendor.calls) == 1
     assert [epoch_to_date(int(ts)) for ts in bars.ts] == [date(2026, 12, day) for day in (17, 18, 21)]
     assert (bars.open[-1], bars.high[-1], bars.low[-1], bars.close[-1]) == (7345.25, 7366.67, 7316.62, 7349.16)
 
@@ -455,22 +461,36 @@ async def test_bars_and_actions_of_one_instrument_share_a_download() -> None:
     assert (await provider.daily_bars(AAPL, days[0], days[-2])).last_date == days[-2]
     found = await provider.dividends(AAPL, days[0], date(2027, 2, 20))
     assert [(item.ex_date, item.value) for item in found] == [(days[-1], 0.5)]
-    assert vendor.params() == ["usAAPL.OQ,day,2026-12-01,2026-12-22,2000"]
+    assert vendor.params() == ["usAAPL.OQ,day,2026-12-01,,2000"]
 
 
-async def test_the_forming_session_is_left_out() -> None:
-    days = weekdays(date(2026, 12, 14), 6)  # through Monday the 21st
+@pytest.mark.parametrize(
+    ("last", "close"),
+    [
+        (date(2026, 12, 21), datetime(2026, 12, 21, 21, 0, tzinfo=UTC)),
+        pytest.param(date(2026, 12, 24), datetime(2026, 12, 24, 18, 0, tzinfo=UTC), id="half day"),
+    ],
+)
+async def test_the_latest_session_is_a_bar_from_twenty_minutes_after_its_close(last: date, close: datetime) -> None:
+    days = [day for day in weekdays(date(2026, 12, 14), 9) if day <= last]
     vendor = Vendor()
     vendor.rows["raw", "usAAPL.OQ", "day"] = generated([(day, 100.0) for day in days])
-    clock = [datetime(2026, 12, 21, 21, 12, tzinfo=UTC)]  # 16:12 in New York
+    vendor.unfiled = last
+    clock = [close + timedelta(minutes=18)]
     provider = TencentProvider(vendor, clock=lambda: clock[0])
-    assert (await provider.daily_bars(AAPL, days[0], days[-1])).last_date == days[-2]
-    await provider.dividends(AAPL, days[0], days[-1])
+    assert (await provider.daily_bars(AAPL, days[0], last)).last_date == days[-2]
+    assert (await provider.newest_bars(AAPL, days[0], last)).last_date == days[-2]
     downloads = len(vendor.params())
-    clock[0] = datetime(2026, 12, 21, 21, 16, tzinfo=UTC)
     # Rows downloaded before the bar was final are not used for it.
-    assert (await provider.daily_bars(AAPL, days[0], days[-1])).last_date == days[-1]
+    clock[0] = close + timedelta(minutes=21)
+    assert (await provider.daily_bars(AAPL, days[0], last)).last_date == last
     assert len(vendor.params()) == downloads + 1
+    clock[0] = close + timedelta(minutes=30)
+    assert (await provider.newest_bars(AAPL, days[0], last)).last_date == last
+    # A window that ends earlier keeps its end.
+    clock[0] = close + timedelta(days=30)
+    assert (await provider.daily_bars(AAPL, days[0], days[-2])).last_date == days[-2]
+    assert vendor.params()[-1] == f"usAAPL.OQ,day,{days[0]},{days[-2]},2000"
 
 
 async def test_empty_and_changed_bar_responses() -> None:

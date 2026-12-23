@@ -83,7 +83,7 @@ from app.marketdata.providers.base import (
     UnavailableError,
     UnknownBatchSymbolError,
 )
-from app.marketdata.providers.common import is_latin_text, snap_ratio
+from app.marketdata.providers.common import SETTLED_AFTER, is_latin_text, snap_ratio
 from app.marketdata.reference import BUILT_IN_SOURCE, WELL_KNOWN
 from app.marketdata.store import (
     INTERNAL_EXCHANGE,
@@ -184,8 +184,6 @@ _CLOSED_TTL: Final = 300.0
 _OLD_QUOTE_TTL: Final = 300.0
 #: A page is shown a quote up to this many times older than it may be while the next one is fetched.
 _MEANWHILE: Final = 4
-#: Delayed sources publish the final price of a session some time after the close.
-_SETTLE_AFTER_CLOSE: Final = timedelta(minutes=20)
 _QUOTE_INTEREST_TTL: Final = 120.0
 _FUTURE_TOLERANCE: Final = timedelta(minutes=2)
 _FLUSH_SECONDS: Final = 30.0
@@ -604,6 +602,8 @@ class MarketDataService:
         self._uncarried: dict[int, tuple[date, datetime, list[ActionData]]] = {}
 
         self._quotes: dict[str, QuoteData] = {}
+        #: Closing prices that were asked for because the latest quote does not tell them (:meth:`closing_quotes`).
+        self._closing: dict[str, QuoteData] = {}
         self._quote_flights: dict[str, asyncio.Future[None]] = {}
         #: Symbols without a price although their sources were asked.
         self._unquoted: _Expiring[str, bool] = _Expiring(self._now)
@@ -884,9 +884,10 @@ class MarketDataService:
         self._rates_valid_until = None
 
     def _drop_unfit_quotes(self) -> None:
-        self._quotes = {
-            symbol: quote for symbol, quote in self._quotes.items() if self._kind_fits(symbol, quote.source)
-        }
+        self._quotes, self._closing = (
+            {symbol: quote for symbol, quote in quotes.items() if self._kind_fits(symbol, quote.source)}
+            for quotes in (self._quotes, self._closing)
+        )
         self._dirty = {key: quote for key, quote in self._dirty.items() if self._kind_fits(quote.symbol, quote.source)}
 
     def hold_kinds(self, kinds: Mapping[str, str]) -> None:
@@ -1667,13 +1668,20 @@ class MarketDataService:
             else:
                 if generated and not wants_generated:
                     steps.append(_STEP_UPGRADE)
-                if series.coverage_end < last:
+                if series.coverage_end < (last if generated else self._last_final(instrument, last)):
                     steps.append(_STEP_INCREMENTAL)
                 elif (
                     want_start is not None and series.coverage_start is not None and want_start < series.coverage_start
                 ):
                     steps.append(_STEP_EXTEND)
         return next((step for step in steps if not self._bar_retry.has((instrument.id, step))), None)
+
+    def _last_final(self, instrument: InstrumentRef, last: date) -> date:
+        """The last session up to ``last`` whose bar real sources can have: right after a close they are not asked."""
+        if instrument.is_24x7:
+            return last
+        final = self.calendar_for(instrument).last_completed_session(self._now() - SETTLED_AFTER)
+        return last if final is None else min(last, final)
 
     async def _ensure_daily(self, instrument: InstrumentRef, last: date, want_start: date | None) -> None:
         # A step changes the series or marks itself as tried, so the plan converges; several steps can
@@ -1871,7 +1879,8 @@ class MarketDataService:
         )
         await self._store.replace_series(coverage, bars, actions=splits)
         self._series_changed(instrument, coverage)
-        if bars.last_date is not None and bars.last_date < last:
+        due = last if provider.name == SYNTHETIC else self._last_final(instrument, last)
+        if bars.last_date is not None and bars.last_date < due:
             self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
         if provider.name == SYNTHETIC and not self._wants_synthetic(instrument):
             self._bar_retry.put((instrument.id, _STEP_UPGRADE), True, _BAR_RETRY_TTL)
@@ -1908,6 +1917,7 @@ class MarketDataService:
         calendar = self.calendar_for(instrument)
         overlap_start = calendar.add_sessions(end, -(OVERLAP_SESSIONS - 1))
         generated = series.source == SYNTHETIC
+        last = last if generated else self._last_final(instrument, last)
         chain = sorted(self._bar_chain(instrument, generated=generated), key=lambda p: p.name != series.source)
         answer = await self._fetch_daily(instrument, chain, overlap_start, last, PRIORITY_POLLING)
         provider, fresh = answer.provider, answer.value
@@ -1936,7 +1946,8 @@ class MarketDataService:
                 return
             # Others rewrite it late: the bars before the ex-date stay on the basis they were stored on.
             late = bool(await self._uncarried_splits(instrument, series))
-            await self._store.upsert_bars(instrument.id, new)
+            # The last stored bar is renewed along: late trades and corrections came after it was stored.
+            await self._store.upsert_bars(instrument.id, fresh.window(start=end))
             refreshed_at = series.refreshed_at if late else self._now()
             updated = await self._store.set_series(instrument.id, coverage_end=new.last_date, refreshed_at=refreshed_at)
             self._series_changed(instrument, updated)
@@ -2189,12 +2200,14 @@ class MarketDataService:
         state = calendar.market_state(now)
         if state == "regular":
             return age <= max_age
-        if state in ("pre", "post"):
-            return age <= max(max_age, _EXTENDED_HOURS_TTL)
         completed = calendar.last_completed_session(now)
         session = None if completed is None else calendar.session(completed)
+        if state == "post" and session is not None and quote.observed_at < session.close and not meanwhile:
+            return False  # the session has ended since
+        if state in ("pre", "post"):
+            return age <= max(max_age, _EXTENDED_HOURS_TTL)
         if session is not None:
-            settled = session.close + _SETTLE_AFTER_CLOSE
+            settled = session.close + SETTLED_AFTER
             if quote.observed_at >= settled:
                 return True
             if now >= settled:
@@ -2248,6 +2261,40 @@ class MarketDataService:
         except ValueError:
             return None
 
+    async def closing_quotes(self, symbols: Sequence[str]) -> dict[str, QuoteData]:
+        found, _ = await self._resolve_known(symbols)
+        closing: dict[str, QuoteData] = {}
+        wanted: list[InstrumentRef] = []
+        for instrument in {ref.symbol: ref for ref in found.values()}.values():
+            symbol = instrument.symbol
+            known = [quote for quotes in (self._closing, self._quotes) if (quote := quotes.get(symbol)) is not None]
+            quote = next((quote for quote in known if self._tells_close(instrument, quote)), None)
+            if quote is not None:
+                closing[symbol] = quote
+            elif not instrument.is_24x7:
+                wanted.append(instrument)
+        if wanted:
+            for instrument, quote in await self._collect_quotes(wanted, PRIORITY_INTERACTIVE, closing=True):
+                misplaced = self._is_misplaced(instrument, quote, await self._series_of(instrument))
+                fits = not misplaced and self._kind_fits(instrument.symbol, quote.source)
+                if fits and self._tells_close(instrument, quote):
+                    self._closing[instrument.symbol] = closing[instrument.symbol] = quote
+        return closing
+
+    def _tells_close(self, instrument: InstrumentRef, quote: QuoteData) -> bool:
+        """Whether ``quote`` shows the closing price of the instrument's last completed session."""
+        source = next((provider for provider in self._providers if provider.name == quote.source), None)
+        if source is None or self.calendar_for(instrument).is_open(quote.observed_at):
+            return False
+        return self._tells_closes_at(source, instrument, quote.observed_at)
+
+    def _tells_closes_at(self, source: MarketDataProvider, instrument: InstrumentRef, at: datetime) -> bool:
+        """Whether the quotes of ``source`` have come to rest at the instrument's last closing price by ``at``."""
+        calendar = self.calendar_for(instrument)
+        completed = calendar.last_completed_session(self._now())
+        session = None if completed is None else calendar.session(completed)
+        return source.closes_after is not None and session is not None and at >= session.close + source.closes_after
+
     async def _refresh_quotes(self, instruments: Sequence[InstrumentRef], priority: str) -> None:
         """Refreshes the quotes of ``instruments``; a symbol that is being refreshed already is awaited,
         not fetched twice."""
@@ -2284,11 +2331,22 @@ class MarketDataService:
                 flight.set_result(None)
 
     async def _collect_quotes(
-        self, instruments: Sequence[InstrumentRef], priority: str
+        self, instruments: Sequence[InstrumentRef], priority: str, *, closing: bool = False
     ) -> list[tuple[InstrumentRef, QuoteData]]:
         """Walks every instrument down its chain; instruments that share the next source are asked in
-        batches, different sources concurrently."""
+        batches, different sources concurrently. ``closing``: only sources that tell the closing price by now and
+        that are not silent."""
         chains = {ref.symbol: await self._priced_chain(Capability.QUOTES, ref) for ref in instruments}
+        if closing:
+            now = self._now()
+            chains = {
+                ref.symbol: [
+                    provider
+                    for provider in chains[ref.symbol]
+                    if self._tells_closes_at(provider, ref, now) and not self._is_silent(provider.name)
+                ]
+                for ref in instruments
+            }
         position = dict.fromkeys(chains, 0)
         pending = {ref.symbol: ref for ref in instruments}
         accepted: list[tuple[InstrumentRef, QuoteData]] = []
@@ -2317,6 +2375,8 @@ class MarketDataService:
                     else:
                         accepted.append((instrument, quote))
                         del pending[instrument.symbol]
+        if closing:
+            return accepted
         priced = {instrument.symbol for instrument, _ in accepted}
         for symbol in chains:
             if symbol in priced:

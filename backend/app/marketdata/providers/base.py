@@ -14,7 +14,7 @@ given, chains and caching live in the service. Adapters therefore only
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 from enum import StrEnum
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
@@ -140,6 +140,9 @@ class MarketDataProvider(Protocol):
     requires_key: ClassVar[bool]
     #: True when quotes are delayed by the source (about 15 minutes for most free sources).
     delayed: ClassVar[bool]
+    #: How long after a session its quotes have come to rest at the closing price, where they stay until the next one.
+    #: ``None`` when they follow the trades after hours: they do not tell the closing price then.
+    closes_after: ClassVar[timedelta | None]
     #: True when :meth:`splits` knows the whole history of an instrument; False for a calendar of recent
     #: and announced splits. As-traded bars and old dividends need a complete history to be converted.
     complete_split_history: ClassVar[bool]
@@ -216,6 +219,7 @@ class BaseProvider:
     bar_basis: ClassVar[str] = BASIS_SPLIT
     requires_key: ClassVar[bool] = False
     delayed: ClassVar[bool] = True
+    closes_after: ClassVar[timedelta | None] = None
     complete_split_history: ClassVar[bool] = True
 
     def _unsupported(self, what: str) -> NotSupportedError:

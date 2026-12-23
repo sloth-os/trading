@@ -427,7 +427,16 @@ async def test_a_competition_is_settled_at_its_own_kind_of_prices(h: Harness) ->
     assert await results(h, competition) == {h.bob: (1, D("10500.00")), h.alice: (2, D("10000.00"))}
 
 
-async def test_closing_prices_read_during_the_change_are_not_kept(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("step", "equity"),
+    [
+        ("_note_present", "10100.00"),  # nothing was noted at the end: the latest price after the return counts
+        ("_live_prices", "10000.00"),
+    ],
+)
+async def test_closing_prices_read_during_the_change_are_not_kept(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, step: str, equity: str
+) -> None:
     """They are determined once, so prices of the other kind would decide the competition for good."""
     competition = await compete(h, late_join=True)
     trader = await enter(h, competition, h.bob)
@@ -438,21 +447,21 @@ async def test_closing_prices_read_during_the_change_are_not_kept(h: Harness, mo
     h.clock.advance(301)
     await live_tick(h)
     clock = h.sim.competitions.clock
-    read = clock._live_prices
+    read = getattr(clock, step)
 
     async def changed_meanwhile(*args: object) -> object:
         h.market.mode = "synthetic"
         h.market.set_quote("AAA", 7.0, open=7.0)
-        return await read(*args)  # type: ignore[arg-type]
+        return await read(*args)
 
-    monkeypatch.setattr(clock, "_live_prices", changed_meanwhile)
+    monkeypatch.setattr(clock, step, changed_meanwhile)
     h.clock.set(END)
     await live_tick(h)
     assert (await h.sim.competitions.get(h.bob, competition)).state == "settling"
-    monkeypatch.setattr(clock, "_live_prices", read)
+    monkeypatch.setattr(clock, step, read)
     h.market.set_quote("AAA", 112.0, open=100.0)
     h.clock.advance(60)
     switch(h, "live")
     await live_tick(h)
     assert (await h.sim.competitions.get(h.bob, competition)).state == "finished"
-    assert await results(h, competition) == {h.bob: (1, D("10100.00"))}
+    assert await results(h, competition) == {h.bob: (1, D(equity))}

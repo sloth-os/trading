@@ -311,6 +311,13 @@ class WorldMarket:
             marks.update(await self._last_closes(missing))
         return marks
 
+    async def closing_marks(self, symbols: Iterable[str]) -> dict[str, Decimal]:
+        """Closing prices of the last session (live world), as far as the sources tell them already: see
+        :meth:`app.marketdata.api.MarketData.closing_quotes`."""
+        quotes = await self._md.closing_quotes(sorted(set(symbols)))
+        bases = self.view.split_bases
+        return {symbol: price for symbol, quote in quotes.items() if (price := book_price(quote, bases)) is not None}
+
     async def reference_price(self, symbol: str) -> Decimal | None:
         """The latest price visible in the world, as stored on a new order (``ref_price``)."""
         instrument = await self.resolve(symbol)

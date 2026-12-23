@@ -966,6 +966,7 @@ class SyntheticProvider(BaseProvider):
     asset_classes: ClassVar[frozenset[str]] = frozenset(ASSET_CLASSES)
     max_quote_batch: ClassVar[int] = 500
     delayed: ClassVar[bool] = False
+    closes_after: ClassVar[timedelta | None] = timedelta(0)
 
     def __init__(self, seed: Seed, clock: Callable[[], datetime] = utcnow) -> None:
         self._seed = _seed_text(seed)

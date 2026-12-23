@@ -11,6 +11,9 @@ The accounts of a competition stand still from its end on: no quote, session or 
 accounts that were opened at another kind of prices than the present one (:mod:`app.sim.price_kind`), until it
 returns; only a split of the shares they hold is booked, as it changes no value. While the sources of an instrument
 are silent, nothing is valued or closed at its last price.
+
+An account is closed at the closing prices of its holdings, which are known some time after the bell
+(:mod:`app.sim.closes`). An account without holdings, or whose prices are known, does not wait for the others.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ import contextlib
 import functools
 import logging
 import math
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -46,7 +49,15 @@ from app.marketdata.types import CALENDAR_24X7, ActionData, BarData, QuoteData
 from app.sim import corporate, snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
-from app.sim.closes import CLOSE_HISTORY, SessionClose, quote_is_of_session, session_of, stored_close, traded_until
+from app.sim.closes import (
+    CLOSE_HISTORY,
+    SessionClose,
+    has_closed,
+    quote_is_of_session,
+    session_of,
+    stored_close,
+    traded_until,
+)
 from app.sim.competition_rules import ended_live_accounts
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
@@ -71,6 +82,9 @@ _SPLITS_DUE_KEY: Final = "splits_due"
 _SPLITS_REMEMBERED: Final = 500
 #: Corporate actions are looked up this many days back at a session close: some sources publish them late.
 _ACTION_LOOKBACK_DAYS: Final = 10
+#: The closing prices of real markets have settled before this time is over. Until then it is no reason for concern that
+#: one is missing, and the accounts that need it go on: their shares do not trade anyway.
+_CLOSES_SETTLED: Final = timedelta(minutes=25)
 #: How long the closing price of a missed session is waited for before the session is closed without a snapshot.
 _CLOSE_PATIENCE: Final = timedelta(minutes=15)
 #: A longer pause between two ticks means that nobody watched the market (the server was off, or the machine
@@ -159,11 +173,12 @@ class LiveCycle:
         self._overdue: dict[str, frozenset[int] | None] = {}
         #: The UTC day the automations have been called for, as stored in the world's settings.
         self._utc_day: date | None = None
-        #: Accounts may still lack the close of a session: one failed, or a previous process ended.
+        #: Accounts may still lack the close of a session: its prices have not settled yet, one failed, or a previous
+        #: process ended.
         self._closes_missing = True
         #: The mode in which the present tick reads its prices.
         self._mode = ""
-        #: The accounts known to lack one. They are neither matched nor valued meanwhile.
+        #: The accounts known to lack one that should be there. They are neither matched nor valued meanwhile.
         self._behind: frozenset[int] = frozenset()
         #: Since when a closing price is waited for.
         self._price_missing_since: datetime | None = None
@@ -635,8 +650,9 @@ class LiveCycle:
             return 0
 
         days = sorted(set().union(*missing.values()))
+        quoted = await self._closing_quotes(held, last, hot, now)
         # Loading the bars may reveal a split, and the dividends are stated on the basis of all known splits.
-        bars = await self._bars_since(days[0], held, hot, now)
+        bars = await self._bars_since(days[0], held, quoted.keys(), hot, now)
         splits = await self._due_splits(now) if self._pending_splits else 0
         actions, ex_from = await self._actions_between(lookback, calendar.next_session(last), held | ordered | traded)
         for symbol in sorted(actions):
@@ -661,17 +677,26 @@ class LiveCycle:
             marks.update(await market_for(deps, build_view(world, deps.market_data, now)).marks(unquoted))
         silent = {symbol for symbol in held if not deps.market_data.answering(symbol)}
         last_traded = {symbol: traded_until(deps.market_data, symbol, self._calendar(hot, symbol)) for symbol in held}
-        prices: dict[date, dict[str, SessionClose]] = {}
-        for day in days:
-            prices[day] = {
-                # The latest quote is not the close while the sources are silent: it may be hours older.
-                symbol: SessionClose(marks.get(symbol), certain=symbol not in silent)
-                if quote_is_of_session(own := self._calendar(hot, symbol), day, now)
-                else stored_close(bars[symbol], own, day, last_traded=last_traded[symbol])
-                for symbol in held
-            }
+        closing = {symbol: book_price(quote, self._split_bases) for symbol, quote in quoted.items()}
 
+        def price_of(symbol: str, day: date) -> SessionClose:
+            own = self._calendar(hot, symbol)
+            rests = quote_is_of_session(own, day, now)
+            if rests and not has_closed(own, day, now):
+                # Its market trades on: the latest price, unless the sources are silent. It may be hours old then.
+                return SessionClose(marks.get(symbol), certain=symbol not in silent)
+            if rests and (price := closing.get(symbol)) is not None:
+                return SessionClose(price, certain=True)
+            stored = stored_close(bars[symbol], own, day, last_traded=last_traded[symbol])
+            # Until its closing price is known the latest one stands in.
+            return SessionClose(marks.get(symbol), certain=False) if rests and not stored.certain else stored
+
+        prices = {day: {symbol: price_of(symbol, day) for symbol in held} for day in days}
+
+        ended = calendar.session(last)
+        unsettled = ended is not None and now < ended.close + _CLOSES_SETTLED
         patient = self._price_missing_since is None or now - self._price_missing_since < _CLOSE_PATIENCE
+        expecting = False
         waiting: set[int] = set()
         overdue = False
         failed: set[int] = set()
@@ -703,6 +728,9 @@ class LiveCycle:
                 uncertain = [
                     symbol for symbol in sorted(valued) if symbol in prices[day] and not prices[day][symbol].certain
                 ]
+                if uncertain and day == last and unsettled:
+                    expecting = True
+                    break
                 # Patience is for a source that answers without having the price yet, not for its silence.
                 unheard = not silent.isdisjoint(uncertain)
                 if uncertain and (patient or unheard):
@@ -720,9 +748,7 @@ class LiveCycle:
                     ex_from=ex_from,
                     in_effect=in_effect,
                     closes={
-                        symbol: item.price
-                        if quote_is_of_session(self._calendar(hot, symbol), day, now)
-                        else item.price * left_out.get(symbol, 1)
+                        symbol: item.price * left_out.get(symbol, 1) if item.stored else item.price
                         for symbol, item in prices[day].items()
                         if item.price is not None
                     },
@@ -737,15 +763,32 @@ class LiveCycle:
             log.warning("%d accounts wait for the closing prices of missed sessions", len(waiting))
         self._price_missing_since = (self._price_missing_since or now) if overdue else None
         self._behind = frozenset(waiting | failed)
-        self._closes_missing = blocked or bool(self._behind)
+        self._closes_missing = blocked or expecting or bool(self._behind)
         return splits
 
-    async def _bars_since(self, first: date, held: Iterable[str], hot: _Hot, now: datetime) -> dict[str, BarData]:
-        """Daily bars of the holdings whose market has traded again since the session of ``first``."""
+    async def _closing_quotes(self, held: Iterable[str], last: date, hot: _Hot, now: datetime) -> dict[str, QuoteData]:
+        """The settled closing prices of the holdings whose market rests since its session of ``last``."""
+        resting = [
+            symbol
+            for symbol in sorted(held)
+            if has_closed(own := self._calendar(hot, symbol), last, now) and quote_is_of_session(own, last, now)
+        ]
+        try:
+            return await self._deps.market_data.closing_quotes(resting) if resting else {}
+        except AppError as exc:
+            log.warning("closing prices unavailable for %d symbols: %s", len(resting), exc.code)
+            return {}
+
+    async def _bars_since(
+        self, first: date, held: Iterable[str], quoted: Collection[str], hot: _Hot, now: datetime
+    ) -> dict[str, BarData]:
+        """Daily bars of the holdings whose session of ``first`` is over, but not of those whose market has not
+        traded since and whose closing price is ``quoted``."""
         md = self._deps.market_data
 
         async def load(symbol: str) -> BarData:
-            if quote_is_of_session(self._calendar(hot, symbol), first, now):
+            own = self._calendar(hot, symbol)
+            if quote_is_of_session(own, first, now) and (symbol in quoted or not has_closed(own, first, now)):
                 return BarData(symbol=symbol)
             try:
                 return await md.bars(symbol, start=first - CLOSE_HISTORY)

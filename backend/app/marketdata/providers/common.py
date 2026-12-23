@@ -19,12 +19,17 @@ from typing import Final
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
-from app.marketdata.types import TIMEFRAME_DAILY, BarData, QuoteData
+from app.marketdata.calendar import get_calendar
+from app.marketdata.types import CALENDAR_XNYS, TIMEFRAME_DAILY, BarData, QuoteData
 
 NEW_YORK: Final = ZoneInfo("America/New_York")
 
 #: Clock skew accepted before a timestamp counts as lying in the future.
 FUTURE_TOLERANCE: Final = timedelta(minutes=2)
+
+#: The prices of a session have settled this long after its close: a closing auction can end minutes after the bell,
+#: and what delayed sources show of it comes a quarter of an hour later.
+SETTLED_AFTER: Final = timedelta(minutes=20)
 
 #: Decimals kept for prices: vendor series carry float noise such as ``23.713716599999998``.
 PRICE_DECIMALS: Final = 6
@@ -235,6 +240,16 @@ def display_parts(value: object) -> tuple[date, time | None] | None:
         return day, time(hour, int(match[5]), int(match[6] or 0))
     except ValueError:
         return None
+
+
+def last_final_session(now: datetime) -> tuple[date, datetime]:
+    """The last session of the New York exchanges whose daily bar is final, and since when it is."""
+    calendar = get_calendar(CALENDAR_XNYS)
+    last = calendar.last_completed_session(now - SETTLED_AFTER)
+    session = None if last is None else calendar.session(last)
+    if session is None:
+        raise ValueError(f"no session before {now}")
+    return session.day, session.close + SETTLED_AFTER
 
 
 # ------------------------------------------------------------------------------------------- validation
