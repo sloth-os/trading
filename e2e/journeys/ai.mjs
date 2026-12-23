@@ -262,7 +262,10 @@ export async function run(h) {
     await user.goto('/ai/analyst')
     await page.getByRole('link', { name: 'Scorecard', exact: true }).click()
     // The figures of the choice before make way while the next ones load, and both look alike: only the answer tells them apart.
-    const answered = page.waitForResponse((response) => response.url().includes('/ai/analyses/scorecard') && response.url().includes(past.id))
+    const answered = page.waitForResponse((response) => {
+      const { pathname, searchParams } = new URL(response.url())
+      return pathname.endsWith('/ai/analyses/scorecard') && searchParams.get('world_id') === String(past.id)
+    })
     await page.getByRole('combobox', { name: 'World' }).selectOption({ label: 'Scorecard world' })
     await answered
     await page.getByText('Too few cases for a verdict').waitFor()
