@@ -525,6 +525,48 @@ async def test_trials_learn_their_kind_of_prices_as_far_as_it_is_known(settings:
         await database.dispose()
 
 
+async def test_bots_count_as_started_when_they_were_created(settings: Settings) -> None:
+    def undo(connection: Connection) -> None:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        config = alembic_config()
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0010")
+
+    ts = "2026-12-18 00:00:00.000000"
+    database = make_database(settings)
+    try:
+        await upgrade_database(database, "0010")
+        async with database.write_session() as session:
+            await session.execute(_INSERT_USER_AT_0001, {"username": "first"})
+            for statement in (
+                "INSERT INTO worlds (kind, name, calendar, timeframe, data_mode, seed, status, phase, speed, settings, updated_at,"
+                " created_at) VALUES ('live', 'Live', 'XNYS', '1d', 'synthetic', 1, 'running', 'idle', 0, '{}', :ts, :ts)",
+                "INSERT INTO accounts (user_id, world_id, name, kind, currency, starting_cash, cash, realized_pnl,"
+                " fees_paid, dividends, financing, net_deposits, settings, status, is_public, reset_count,"
+                " blown_up_count, version, updated_at, created_at) VALUES (1, 1, 'a', 'cash', 'USD', '1', '1', '0',"
+                " '0', '0', '0', '1', '{}', 'active', 0, 0, 0, 0, :ts, :ts)",
+                "INSERT INTO deployments (user_id, spec, account_id, name, symbols, params, status, state,"
+                " consecutive_failures, error, updated_at, created_at) VALUES (1, '{}', 1, 'Bot', '[]', '{}',"
+                " 'active', '{}', 0, '', :ts, :ts)",
+            ):
+                await session.execute(text(statement), {"ts": ts})
+        await upgrade_database(database)
+        async with database.read_session() as session:
+            bot = (await session.scalars(select(models.Deployment))).one()
+            assert bot.active_since == datetime(2026, 12, 18, tzinfo=UTC)
+
+        engine = create_async_engine(database.url, poolclass=NullPool)
+        async with engine.connect() as connection:
+            await connection.run_sync(undo)
+            await connection.commit()
+        await engine.dispose()
+        async with database.read_engine.connect() as connection:
+            assert (await connection.execute(text("SELECT name FROM deployments"))).scalars().all() == ["Bot"]
+        assert await upgrade_database(database) is True
+    finally:
+        await database.dispose()
+
+
 async def test_upgrade_is_idempotent(settings: Settings) -> None:
     database = make_database(settings)
     try:

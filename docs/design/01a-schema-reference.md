@@ -659,6 +659,7 @@ A rule-based bot: one strategy version bound to one paper account.
 | `params` | JSON | no |  |
 | `status` | String(16) | no |  |
 | `state` | JSON | no |  |
+| `active_since` | UTCDateTime | yes |  |
 | `last_run_ts` | UTCDateTime | yes |  |
 | `consecutive_failures` | Integer | no |  |
 | `error` | Text | no |  |

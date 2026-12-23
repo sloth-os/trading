@@ -125,6 +125,8 @@ class Deployment(Base, TimestampMixin):
     params: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)  # active|paused|stopped|error
     state: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
+    #: When the bot was last started, or moved to other decision hours. Earlier bars are not decided on.
+    active_since: Mapped[datetime | None] = mapped_column(UTCDateTime)
     last_run_ts: Mapped[datetime | None] = mapped_column(UTCDateTime)
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error: Mapped[str] = mapped_column(Text, default="", nullable=False)
