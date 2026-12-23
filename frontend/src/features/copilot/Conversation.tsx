@@ -258,7 +258,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
           else if (scrollTop < lastTop.current) stick.current = false
           lastTop.current = scrollTop
         }}
-        className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto', compact ? 'p-3' : 'p-4')}
+        className={cn('flex min-h-32 flex-1 flex-col overflow-y-auto', compact ? 'p-3' : 'p-4')}
       >
         <div ref={content} className="flex shrink-0 grow flex-col gap-4">
           {threadId !== null && thread.isPending && !showLive ? (

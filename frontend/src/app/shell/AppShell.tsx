@@ -122,7 +122,7 @@ export function AppShell({ registry }: { registry: Registry }) {
                   <h2 className="text-sm font-semibold">{panel.title}</h2>
                   <IconButton label={`Close ${panel.title}`} icon={<CloseIcon size={16} />} size="sm" onClick={() => setPanelOpen(false)} />
                 </div>
-                <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                   <ErrorBoundary>
                     <Suspense
                       fallback={

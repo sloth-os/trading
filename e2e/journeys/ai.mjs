@@ -171,6 +171,21 @@ export async function run(h) {
     await user.shot('order-too-large')
   })
 
+  await h.step('beside a page the copilot scrolls the conversation, not its message field', async () => {
+    await user.goto('/markets')
+    await page.getByRole('button', { name: 'Open Copilot' }).click()
+    const panel = page.getByRole('complementary', { name: 'Copilot' })
+    await panel.getByLabel('Conversation', { exact: true }).selectOption({ label: `Buy 5 ${OTHER_SYMBOL}` })
+    const field = panel.getByLabel('Message to the copilot')
+    const log = panel.getByRole('log', { name: 'Messages' })
+    await until(() => log.evaluate((element) => element.scrollHeight > element.clientHeight && element.scrollHeight - element.scrollTop - element.clientHeight < 2), 'the end of a long conversation in view')
+    const { y, height } = await field.boundingBox()
+    check(y + height <= page.viewportSize().height, `the message field ends at ${y + height} pixels, below the window`)
+    await user.shot('docked')
+    await panel.getByRole('button', { name: 'Close Copilot' }).click()
+    await panel.waitFor({ state: 'hidden' })
+  })
+
   await h.step('Stop leaves a well-formed conversation that goes on', async () => {
     const pace = (milliseconds) => (path) => {
       const database = new DatabaseSync(path)
