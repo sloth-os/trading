@@ -37,6 +37,7 @@ from app.sim.automation import AutomationService
 from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
 from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, session_of, stored_close, traded_until
 from app.sim.competition_rules import CompetitionRules, has_ended, has_started
+from app.sim.corporate import new_basis_from
 from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
 from app.sim.guard import KeyedLocks
@@ -338,8 +339,10 @@ class CompetitionClock:
                     return None, False
                 price = close.price
                 for split in await market.actions(symbol, start=day + timedelta(days=1), kinds=("split",)):
-                    # On its ex-date the bars carry a split from midnight on, before the first trade.
-                    if split.ex_date <= view.now.astimezone(calendar.tz).date():
+                    # On its ex-date the bars carry a split from midnight on, before the first trade. The positions
+                    # carry it as well when trading on the new basis began before the end.
+                    carried = split.ex_date <= view.now.astimezone(calendar.tz).date()
+                    if carried and new_basis_from(calendar, split.ex_date) >= ends_at:
                         price *= Decimal(str(split.value))
                 return price, close.certain
             except AppError as exc:

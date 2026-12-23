@@ -361,6 +361,34 @@ async def test_missed_sessions_are_closed_as_they_were_before_a_split_after_the_
     assert values[MONDAY] == 10_150.0 and values[tuesday] == 10_100.0
 
 
+@pytest.mark.parametrize("back", [None, FRIDAY_SESSION], ids=["at once", "friday"])
+async def test_an_end_before_the_opening_of_the_day_of_a_split(h: Harness, back: datetime | None) -> None:
+    """The new shares trade from 4:00 in New York on: at 6:00 the accounts hold them, and the last closing price is
+    one of them."""
+    tuesday = date(2024, 12, 3)
+    competition, bob, _ = await held(h, end_at=datetime(2024, 12, 4, 11, 0, tzinfo=UTC))
+    for day, price in ((MONDAY, 50.5), (tuesday, 51.0)):
+        h.market.set_bar("AAA", day, price)
+    h.market.set_quote("AAA", 102.0, open=101.0, ts=datetime(2024, 12, 3, 21, 0, tzinfo=UTC))
+    h.clock.set(datetime(2024, 12, 3, 21, 1, tzinfo=UTC))
+    await live_tick(h)
+    h.market.add_action("AAA", WEDNESDAY, "split", 2.0)
+    h.clock.set(datetime(2024, 12, 4, 9, 30, tzinfo=UTC))
+    await h.sim.live.apply_split((await h.market.actions("AAA", kinds=("split",)))[0])
+    await live_tick(h)
+    [position] = (await h.sim.accounts.detail(h.bob, bob)).positions
+    assert position.qty == D(100)
+    if back is None:
+        h.clock.set(datetime(2024, 12, 4, 11, 0, 5, tzinfo=UTC))
+    else:
+        for day in (WEDNESDAY, THURSDAY):
+            h.market.set_bar("AAA", day, 70.0)
+        await restart(h, back)
+        h.market.set_quote("AAA", 70.0, open=70.0, ts=back)
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10100.00")), h.alice: (2, D("10040.00"))}
+
+
 async def test_missing_closing_prices_are_waited_for(h: Harness) -> None:
     competition, _, _ = await held(h)
     h.market.set_quote("AAA", 80.0, open=70.0)

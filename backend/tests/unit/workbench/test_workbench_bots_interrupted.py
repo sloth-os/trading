@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -251,6 +251,7 @@ async def test_a_symbol_without_data_for_weeks_does_not_hold_up_the_rest(bench: 
     bot = await bench.bot(BASKET | {"signals": {"long_entry": "close > sma(close, 15) / 2", "long_exit": "close < 1"}})
     for day in [day for day in bench.h.market._bars["BBB"] if day > date(2024, 11, 12)]:
         del bench.h.market._bars["BBB"][day]
+    bench.h.market.set_quote("BBB", 100.0, ts=datetime(2024, 11, 12, 21, 0, tzinfo=UTC))  # its last trade
     await bench.bots.on_bar(await bench.context(LAST, bot))
     (run,) = await bench.runs(bot)
     assert run.status == "done"

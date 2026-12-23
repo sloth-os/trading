@@ -38,13 +38,18 @@ async def test_a_bot_waits_for_a_source_that_does_not_answer(bench: Bench, store
     assert (run.status, run.world_ts, len(run.order_ids)) == ("done", day_start(days[-1]), 1)
 
 
-async def test_a_quote_newer_than_the_bars_shows_that_they_are_late(bench: Bench) -> None:
-    """The source of quotes answers, the one of histories does not."""
+@pytest.mark.parametrize("stored", ["nothing", "bars of last month"])
+@pytest.mark.parametrize("asked", [True, False])
+async def test_a_quote_newer_than_the_bars_shows_that_they_are_late(bench: Bench, stored: str, asked: bool) -> None:
+    """The source of quotes answers, the one of histories does not. Nobody else may have asked for a quote of a
+    symbol that the account does not hold."""
     h = bench.h
     bot, days = await live_bot(bench)
     bars = h.market._bars["AAA"]
-    h.market._bars["AAA"] = {day: bar for day, bar in bars.items() if day < days[-1] - timedelta(days=9)}
-    await h.market.quotes(["AAA"])
+    limit = days[-1] - timedelta(days=9)
+    h.market._bars["AAA"] = {} if stored == "nothing" else {day: bar for day, bar in bars.items() if day < limit}
+    if asked:
+        await h.market.quotes(["AAA"])
     view = await h.sim.worlds.view(None, 1)
     await bench.bots.on_bar(AutomationContext(view, day_start(days[-1]), (bot.account_id,)))
     assert (await bench.bots.runs(h.alice, bot.id))[0] == []

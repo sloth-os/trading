@@ -713,6 +713,10 @@ class BotService:
         """Traded and reference symbols whose market had a session on ``day`` but whose bar is not there."""
         behind = [symbol for symbol in symbols if symbol not in bars or (bars[symbol].last_date or day) < day]
         refs = await market.resolve_many(behind) if behind else {}
+        # Nobody else may have asked for the present price of a symbol that the account does not hold.
+        ended = [bars[symbol].last_date if symbol in bars else None for symbol in refs]
+        if any(last is None or last < day - _ENDED_AFTER for last in ended):
+            await self._sim.market_data.quotes([ref.symbol for ref in refs.values()])
 
         def late(symbol: str) -> bool:
             if symbol not in refs or not (calendar := market.calendar_for(refs[symbol])).is_session(day):
