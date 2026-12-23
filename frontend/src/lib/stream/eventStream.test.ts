@@ -1,7 +1,7 @@
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryObserver, type QueryKey } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { EventStreamClient, INVALIDATION_INTERVAL_MS } from './eventStream'
+import { EventStreamClient, GATHER_MS, INVALIDATION_INTERVAL_MS, PATIENCE_MS, RELIEF } from './eventStream'
 
 class FakeSource {
   static instances: FakeSource[] = []
@@ -80,38 +80,129 @@ describe('event stream', () => {
     expect(good).toHaveBeenCalledTimes(1)
   })
 
-  it('invalidates the query keys registered for an event', () => {
+  /** A query on screen whose answers take `time()` ms; `asked` holds when each request began. */
+  function onScreen(queryClient: QueryClient, queryKey: QueryKey, time: () => number = () => 0) {
+    const asked: number[] = []
+    const queryFn = () => {
+      asked.push(performance.now())
+      return new Promise<number>((resolve) => setTimeout(() => resolve(asked.length), time()))
+    }
+    queryClient.setQueryData(queryKey, 0)
+    const close = new QueryObserver(queryClient, { queryKey, queryFn, staleTime: Infinity }).subscribe(() => {})
+    return { asked, close, state: () => queryClient.getQueryState(queryKey) }
+  }
+
+  it('refetches the queries on screen that are registered for an event', async () => {
     const { stream, queryClient, last } = setup()
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
-    stream.invalidateOn('order', (event) => [['orders'], ['accounts', 'detail', event.account_id]])
+    const orders = onScreen(queryClient, ['orders', 'page'])
+    const account = onScreen(queryClient, ['accounts', 12, 'detail'])
+    const ledger = onScreen(queryClient, ['accounts', 12, 'ledger'])
+    const other = onScreen(queryClient, ['accounts', 13, 'detail'])
+    queryClient.setQueryData(['orders', 'hidden'], 0)
+    stream.invalidateOn('order', (event) => [['orders'], { queryKey: ['accounts', event.account_id], except: ['ledger'] }])
     stream.invalidateOn('quote', () => undefined)
     stream.start(queryClient)
     last().open()
-    last().emit('order', '{"account_id":12,"order_id":1,"status":"new","symbol":"MSFT"}')
     last().emit('quote', '{"symbol":"MSFT","price":1,"change_pct":0,"ts":"2026-01-02T15:00:00Z","world_id":1}')
-    expect(invalidate.mock.calls.map((call) => call[0])).toEqual([{ queryKey: ['orders'] }, { queryKey: ['accounts', 'detail', 12] }])
+    last().emit('order', '{"account_id":12,"order_id":1,"status":"new","symbol":"MSFT"}')
+    await vi.advanceTimersByTimeAsync(GATHER_MS)
+    expect([orders, account, ledger, other].map((query) => query.asked.length)).toEqual([1, 1, 0, 0])
+    // Nobody sees this one now: it is fetched when it is shown.
+    expect(queryClient.getQueryState(['orders', 'hidden'])?.isInvalidated).toBe(true)
   })
 
-  it('refetches at once on the first event, and once more for all that follow closely', () => {
+  it('refetches once for all events of a moment, and once more for all that follow closely', async () => {
     const { stream, queryClient, last } = setup()
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue()
+    const { asked } = onScreen(queryClient, ['accounts', 'list'])
     stream.invalidateOn('account', () => [['accounts']])
+    stream.invalidateOn('order', () => [['accounts', 'list']])
     stream.start(queryClient)
     last().open()
     const emit = () => last().emit('account', '{"account_id":12}')
     for (let session = 0; session < 20; session += 1) emit()
-    expect(invalidate).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(INVALIDATION_INTERVAL_MS)
-    expect(invalidate).toHaveBeenCalledTimes(2)
-    // Nothing came in the meantime: no further request, and the next event is answered at once again.
-    vi.advanceTimersByTime(INVALIDATION_INTERVAL_MS * 3)
-    expect(invalidate).toHaveBeenCalledTimes(2)
+    last().emit('order', '{"account_id":12,"order_id":1,"status":"new","symbol":"MSFT"}')
+    await vi.advanceTimersByTimeAsync(GATHER_MS)
+    expect(asked).toHaveLength(1)
     emit()
-    expect(invalidate).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(INVALIDATION_INTERVAL_MS - 2)
+    expect(asked).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(asked).toHaveLength(2)
+    // Nothing came in the meantime: no further request, and the next event is answered at once again.
+    await vi.advanceTimersByTimeAsync(INVALIDATION_INTERVAL_MS * 3)
+    expect(asked).toHaveLength(2)
+    emit()
+    await vi.advanceTimersByTimeAsync(GATHER_MS)
+    expect(asked).toHaveLength(3)
     emit()
     stream.stop()
-    vi.advanceTimersByTime(INVALIDATION_INTERVAL_MS)
-    expect(invalidate).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(INVALIDATION_INTERVAL_MS * 3)
+    expect(asked).toHaveLength(3)
+  })
+
+  it('asks a slow server less often, never twice at a time, and always after the last event', async () => {
+    const { stream, queryClient, last } = setup()
+    const slow = onScreen(queryClient, ['accounts', 'slow'], () => 1_000)
+    const quick = onScreen(queryClient, ['accounts', 'quick'], () => 20)
+    stream.invalidateOn('account', () => [['accounts']])
+    stream.start(queryClient)
+    last().open()
+    let final = 0
+    for (let time = 0; time < 10_000; time += 100) {
+      last().emit('account', '{"account_id":12}')
+      final = performance.now()
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    await vi.advanceTimersByTimeAsync(10_000)
+    const pauses = (asked: number[]) => asked.slice(1).map((time, index) => time - (asked[index] as number))
+    expect(Math.min(...pauses(slow.asked))).toBeGreaterThanOrEqual(RELIEF * 1_000)
+    expect(Math.min(...pauses(quick.asked))).toBeGreaterThanOrEqual(INVALIDATION_INTERVAL_MS)
+    // Each has its own pace: the slow one does not hold up the other.
+    expect(slow.asked.length).toBeGreaterThanOrEqual(4)
+    expect(quick.asked.length).toBeGreaterThanOrEqual(18)
+    for (const { asked, state } of [slow, quick]) {
+      expect(asked.at(-1)).toBeGreaterThanOrEqual(final)
+      expect(state()?.isInvalidated).toBe(false)
+    }
+  })
+
+  it('goes on after a refetch that failed or got no answer', async () => {
+    const { stream, queryClient, last } = setup()
+    const lost = onScreen(queryClient, ['accounts', 'lost'], () => 10 * PATIENCE_MS)
+    let failures = 0
+    queryClient.setQueryData(['accounts', 'failing'], 0)
+    new QueryObserver(queryClient, { queryKey: ['accounts', 'failing'], queryFn: () => Promise.reject(new Error(String((failures += 1)))), retry: false, staleTime: Infinity }).subscribe(() => {})
+    stream.invalidateOn('account', () => [['accounts']])
+    stream.start(queryClient)
+    last().open()
+    for (let turn = 0; turn < 2; turn += 1) {
+      last().emit('account', '{"account_id":12}')
+      await vi.advanceTimersByTimeAsync(RELIEF * PATIENCE_MS + GATHER_MS)
+    }
+    expect(lost.asked).toHaveLength(2)
+    expect(failures).toBe(2)
+  })
+
+  it('leaves what is only out of date and not shown for later, unless an answer from before is on its way', async () => {
+    const { stream, queryClient, last } = setup()
+    const list = onScreen(queryClient, ['accounts', 'list'], () => 100)
+    stream.invalidateOn('order', () => [{ queryKey: ['accounts'], later: true }])
+    stream.invalidateOn('account', () => [['accounts', 'list']])
+    stream.start(queryClient)
+    last().open()
+    const order = () => last().emit('order', '{"account_id":12,"order_id":1,"status":"new","symbol":"MSFT"}')
+    order()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(list.asked).toHaveLength(0)
+    expect(list.state()?.isInvalidated).toBe(true)
+    // The same event with a rule that wants it now.
+    last().emit('account', '{"account_id":12}')
+    order()
+    await vi.advanceTimersByTimeAsync(GATHER_MS + 50)
+    expect(list.asked).toHaveLength(1)
+    order() // while the answer is on its way
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(list.asked).toHaveLength(2)
   })
 
   it('reconnects with backoff and refetches active queries when the stream is back', () => {

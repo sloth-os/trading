@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { useSelection } from '@/app/selection'
-import { accountKeys, worldKeys } from '@/lib/query'
+import { accountList, worldList } from '@/lib/lists'
 import { Button, useToast } from '@/ui'
 
 import { useSelect } from './useSelect'
@@ -25,13 +25,13 @@ export function TradeButton({ worldId, accountId }: { worldId: number; accountId
   /** Whether the lists behind the selection hold both, so that the selection can change to them. */
   const listed = () => {
     const holds = (queryKey: readonly unknown[], id: number) => queryClient.getQueryData<{ id: number }[] | null>(queryKey)?.some((item) => item.id === id) ?? false
-    return holds(worldKeys.list(), worldId) && holds(accountKeys.list(), accountId)
+    return holds(worldList().queryKey, worldId) && holds(accountList().queryKey, accountId)
   }
   const open = async () => {
     setGoing(true)
     if (!ready && !listed()) {
       // Joined or created in another window since the lists were read.
-      await Promise.all([worldKeys.list(), accountKeys.list()].map((queryKey) => queryClient.refetchQueries({ queryKey, exact: true })))
+      await Promise.all([worldList().queryKey, accountList().queryKey].map((queryKey) => queryClient.refetchQueries({ queryKey, exact: true })))
       if (!listed()) {
         setGoing(false)
         toast.toast({ tone: 'danger', title: 'Could not open the account for trading', description: 'The server does not list it at the moment. Try again, or select it at the top of the page.' })

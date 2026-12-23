@@ -5,10 +5,13 @@
  * stale so React Query refetches what is on screen. Nothing is replayed after a reconnect: instead every
  * query is marked stale and what is on screen is refetched, because REST is the source of truth.
  *
- * A world that runs many sessions at once sends events faster than a page can be fetched. The first event of a
- * query refetches it at once; those that follow within `INVALIDATION_INTERVAL_MS` share one refetch at its end.
+ * One session of a world sends several events in a row (orders, fills, the account, the world), and a world that runs
+ * many sessions sends them faster than a page can be fetched. What events make stale is therefore collected for
+ * `GATHER_MS`, and each query of it that is on screen is refetched once. Until its next refetch at least
+ * `INVALIDATION_INTERVAL_MS` pass, and at least `RELIEF` times as long as this one took, so that many open pages cannot
+ * overload a server. Events that come in the meantime share that next refetch: the last one always leads to one.
  */
-import { hashKey, type QueryClient, type QueryKey } from '@tanstack/react-query'
+import type { Query, QueryClient, QueryFilters, QueryKey } from '@tanstack/react-query'
 
 import { API_BASE } from '../api/client'
 
@@ -17,14 +20,28 @@ export interface ServerEventMap {
   quote: { symbol: string; price: number; change_pct: number; ts: string; world_id: number }
   order: { account_id: number; order_id: number; status: string; symbol: string }
   fill: { account_id: number; order_id: number; fill_id: number; symbol: string; side: string; qty: string; price: string }
-  account: { account_id: number }
-  world: { world_id: number; cursor_ts: string | null; status: string }
+  /** `listed`: also what a list of accounts says about it has changed (its name, its status, its automation). */
+  account: { account_id: number; listed?: boolean }
+  /** Everything about a world that can change. */
+  world: {
+    world_id: number
+    cursor_ts: string | null
+    status: string
+    phase?: string
+    name?: string
+    now_ts?: string
+    last_session?: string | null
+    end?: string | null
+    speed?: number
+  }
   job: { job_id: number; kind: string; status: string; progress: number | null; ref_type: string; ref_id: string | number }
   agent_run: { agent_id: number; run_id: number; status: string; step: number | null }
   proposal: { proposal_id: number; status: string }
   notification: { id: number; kind: string; title: string; ref_type: string; ref_id: string }
   /** The server changed between real and generated prices, or learned that real ones can be had. */
   market_mode: { data_mode: string }
+  /** This tab was too slow to read its events, and some were left out. */
+  missed: Record<string, never>
 }
 
 export type ServerEventKind = keyof ServerEventMap
@@ -39,14 +56,21 @@ export const SERVER_EVENT_KINDS: readonly ServerEventKind[] = [
   'proposal',
   'notification',
   'market_mode',
+  'missed',
 ]
 
 export type StreamStatus = 'idle' | 'connecting' | 'open' | 'reconnecting'
 
 export type ServerEventHandler<K extends ServerEventKind> = (data: ServerEventMap[K]) => void
 type AnyHandler = (kind: ServerEventKind, data: unknown) => void
-/** Returns the query keys (prefixes) to invalidate for an event; return nothing to skip. */
-export type InvalidationRule<K extends ServerEventKind> = (data: ServerEventMap[K]) => readonly QueryKey[] | void
+/**
+ * What is stale: the queries under a key, `except` those whose key goes on with one of these parts. With `later` they
+ * are not refetched now, but when a component asks for them again: nothing on screen shows what has changed.
+ */
+export type Stale = QueryKey | { queryKey: QueryKey; except?: readonly string[]; later?: boolean }
+/** Returns what an event makes stale; return nothing to skip. The query client serves to look at what is known. */
+export type InvalidationRule<K extends ServerEventKind> = (data: ServerEventMap[K], queryClient: QueryClient) => readonly Stale[] | void
+type AnyRule = (data: never, queryClient: QueryClient) => readonly Stale[] | void
 
 interface EventSourceLike {
   readyState: number
@@ -57,7 +81,13 @@ interface EventSourceLike {
 }
 export type EventSourceFactory = (url: string) => EventSourceLike
 
+/** Events of one session arrive within a few milliseconds of each other. */
+export const GATHER_MS = 25
 export const INVALIDATION_INTERVAL_MS = 500
+/** A refetch that took one second is not repeated before three have passed since it began. */
+export const RELIEF = 3
+/** A refetch without an answer after this time does not hold up the next one. */
+export const PATIENCE_MS = 10_000
 
 export interface EventStreamOptions {
   url?: string
@@ -68,6 +98,11 @@ export interface EventStreamOptions {
   maxDelay?: number
   /** Random 0..1 source for jitter (tests pass a constant). */
   random?: () => number
+}
+
+interface Recent {
+  again: boolean
+  timer: ReturnType<typeof setTimeout> | undefined
 }
 
 export class EventStreamClient {
@@ -86,9 +121,12 @@ export class EventStreamClient {
 
   private readonly handlers = new Map<ServerEventKind, Set<(data: never) => void>>()
   private readonly anyHandlers = new Set<AnyHandler>()
-  private readonly rules = new Map<ServerEventKind, Set<(data: never) => readonly QueryKey[] | void>>()
-  /** Queries refetched a moment ago, by the hash of their key, and whether another event has come since. */
-  private readonly recent = new Map<string, { again: boolean; timer: ReturnType<typeof setTimeout> }>()
+  private readonly rules = new Map<ServerEventKind, Set<AnyRule>>()
+  /** What the events of the last moment have made stale. */
+  private gathered: Stale[] = []
+  private gathering: ReturnType<typeof setTimeout> | null = null
+  /** Queries refetched a moment ago, by their hash, and whether another event has come since. */
+  private readonly recent = new Map<string, Recent>()
   private readonly statusListeners = new Set<(status: StreamStatus) => void>()
 
   constructor(options: EventStreamOptions = {}) {
@@ -116,6 +154,9 @@ export class EventStreamClient {
   stop(): void {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    if (this.gathering) clearTimeout(this.gathering)
+    this.gathering = null
+    this.gathered = []
     for (const { timer } of this.recent.values()) clearTimeout(timer)
     this.recent.clear()
     this.source?.close()
@@ -154,9 +195,9 @@ export class EventStreamClient {
       set = new Set()
       this.rules.set(kind, set)
     }
-    set.add(rule as (data: never) => readonly QueryKey[] | void)
+    set.add(rule as AnyRule)
     return () => {
-      set.delete(rule as (data: never) => readonly QueryKey[] | void)
+      set.delete(rule as AnyRule)
     }
   }
 
@@ -175,29 +216,60 @@ export class EventStreamClient {
     for (const handler of Array.from(this.anyHandlers)) {
       safely(() => handler(kind, data))
     }
-    if (!this.queryClient) return
+    const queryClient = this.queryClient
+    if (!queryClient) return
     for (const rule of Array.from((this.rules.get(kind) ?? []))) {
       safely(() => {
-        const keys = (rule as InvalidationRule<K>)(data)
-        for (const queryKey of keys ?? []) this.invalidate(queryKey)
+        for (const stale of (rule as InvalidationRule<K>)(data, queryClient) ?? []) this.refresh(stale)
       })
     }
   }
 
-  private invalidate(queryKey: QueryKey): void {
-    const id = hashKey(queryKey)
-    const earlier = this.recent.get(id)
-    if (earlier) {
-      earlier.again = true
+  /** Refetch what is on screen of `stale`, together with what other events of this moment concern. */
+  refresh(stale: Stale): void {
+    this.gathered.push(stale)
+    this.gathering ??= setTimeout(() => {
+      this.gathering = null
+      const gathered = this.gathered
+      this.gathered = []
+      const cache = this.queryClient?.getQueryCache()
+      if (!cache) return
+      const isLater = (item: Stale) => 'later' in item && item.later === true
+      const queriesOf = (items: Stale[]) => new Set(items.flatMap((item) => cache.findAll(filtersOf(item))))
+      const now = queriesOf(gathered.filter((item) => !isLater(item)))
+      for (const query of now) this.renew(query)
+      for (const query of queriesOf(gathered.filter(isLater))) {
+        if (now.has(query)) continue
+        // An answer on its way may be from before the event and would count as fresh.
+        if (query.state.fetchStatus === 'fetching') this.renew(query)
+        else query.invalidate()
+      }
+    }, GATHER_MS)
+  }
+
+  private renew(query: Query): void {
+    const earlier = this.recent.get(query.queryHash)
+    if (earlier || !query.isActive()) {
+      if (earlier) earlier.again = true
+      query.invalidate() // whoever shows it next asks for it
       return
     }
-    const timer = setTimeout(() => {
-      const again = this.recent.get(id)?.again
-      this.recent.delete(id)
-      if (again) this.invalidate(queryKey)
-    }, INVALIDATION_INTERVAL_MS)
-    this.recent.set(id, { again: false, timer })
-    void this.queryClient?.invalidateQueries({ queryKey })
+    const entry: Recent = { again: false, timer: undefined }
+    this.recent.set(query.queryHash, entry)
+    const began = performance.now()
+    let answered = false
+    const next = () => {
+      if (answered || this.recent.get(query.queryHash) !== entry) return // told already, or stopped meanwhile
+      answered = true
+      clearTimeout(entry.timer)
+      const took = performance.now() - began
+      entry.timer = setTimeout(() => {
+        this.recent.delete(query.queryHash)
+        if (entry.again) this.renew(query)
+      }, Math.max(INVALIDATION_INTERVAL_MS, RELIEF * took) - took)
+    }
+    entry.timer = setTimeout(next, PATIENCE_MS)
+    void this.queryClient?.invalidateQueries({ queryKey: query.queryKey, exact: true }).then(next, next)
   }
 
   private connect(): void {
@@ -254,6 +326,12 @@ export class EventStreamClient {
     this.currentStatus = status
     for (const listener of Array.from(this.statusListeners)) safely(() => listener(status))
   }
+}
+
+function filtersOf(stale: Stale): QueryFilters {
+  if (!('queryKey' in stale)) return { queryKey: stale }
+  const { queryKey, except = [] } = stale
+  return { queryKey, predicate: (query) => !except.includes(String(query.queryKey[queryKey.length])) }
 }
 
 function safely(run: () => void): void {

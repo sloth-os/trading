@@ -9,11 +9,10 @@
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { http } from '@/lib/api/client'
 import { ApiError } from '@/lib/api/errors'
-import { itemsOf, type AccountSummary, type Page, type WorldSummary } from '@/lib/api/types'
+import type { AccountSummary, WorldSummary } from '@/lib/api/types'
 import { useLocalSetting } from '@/lib/hooks/useLocalSetting'
-import { accountKeys, worldKeys } from '@/lib/query'
+import { accountList, worldList } from '@/lib/lists'
 import { useSession } from '@/lib/session'
 
 export interface SelectionValue {
@@ -65,16 +64,6 @@ const EMPTY: SelectionValue = {
 
 const SelectionContext = createContext<SelectionValue>(EMPTY)
 
-/** A missing route (404) or a forbidden one means "this server has no simulator yet", not an error to show. */
-async function listOrNull<T>(path: string): Promise<T[] | null> {
-  try {
-    return itemsOf(await http.get<Page<T> | T[]>(path, { query: { limit: 200 } }))
-  } catch (error) {
-    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return null
-    throw error
-  }
-}
-
 /** Pick the valid selection for what the server lists. Exported for tests. */
 export function resolveSelection(
   stored: StoredSelection,
@@ -96,16 +85,14 @@ export function SelectionProvider({ children, enabled = true }: { children: Reac
   const [stored, setStored] = useLocalSetting<StoredSelection>('selection', NONE, { userId: storageUserId, validate: isStored })
 
   const worldsQuery = useQuery({
-    queryKey: worldKeys.list(),
-    queryFn: () => listOrNull<WorldSummary>('/worlds'),
+    ...worldList(),
     enabled: userId !== null,
     staleTime: 30_000,
     retry: false,
   })
   const hasWorlds = Array.isArray(worldsQuery.data)
   const accountsQuery = useQuery({
-    queryKey: accountKeys.list(),
-    queryFn: () => listOrNull<AccountSummary>('/accounts'),
+    ...accountList(),
     enabled: userId !== null && hasWorlds,
     staleTime: 30_000,
     retry: false,
@@ -131,7 +118,7 @@ export function SelectionProvider({ children, enabled = true }: { children: Reac
     }
     let current = true
     const refetch = (queryKey: QueryKey) => queryClient.refetchQueries({ queryKey, exact: true }, { throwOnError: true })
-    Promise.all([refetch(worldKeys.list()), refetch(accountKeys.list())]).then(
+    Promise.all([refetch(worldList().queryKey), refetch(accountList().queryKey)]).then(
       () => current && setLooked({ worldId: stored.worldId, accountId: stored.accountId }),
       // Not confirmed: the shared setting stays as it is, this tab shows its fallback meanwhile.
       () => undefined,

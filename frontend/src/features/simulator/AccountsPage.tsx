@@ -8,7 +8,7 @@ import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, Checkbox, ConfirmDialog, DataTable, EmptyState, Field, Input, NumberInput, PlusIcon, SegmentedControl, Select, Switch, useToast, type Column } from '@/ui'
 
 import type { Account, World } from '../trade/types'
-import { useAccountMutations, useAccounts, useWorlds } from './api'
+import { useAccountMutations, useAccountValues, useWorlds } from './api'
 import { Failure, FormDialog, RulesFields } from './forms'
 import { DEFAULT_RULES, rulesFromSettings, rulesToSettings, type RulesState } from './rules'
 import { useSelect } from './useSelect'
@@ -179,7 +179,7 @@ type DialogState = { kind: 'create' } | { kind: 'settings' | 'cash' | 'reset' | 
 export function AccountsPage() {
   const selection = useSelection()
   const [includeClosed, setIncludeClosed] = useState(false)
-  const accounts = useAccounts(includeClosed)
+  const accounts = useAccountValues(includeClosed)
   const worlds = useWorlds()
   const { close } = useAccountMutations()
   const toast = useToast()

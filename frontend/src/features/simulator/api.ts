@@ -1,11 +1,17 @@
 /** Worlds, accounts (management) and the leaderboard. */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 
 import { api, unwrap } from '@/lib/api/client'
+import { accountList, worldList } from '@/lib/lists'
 import { accountKeys, competitionKeys, createKeys, marketKeys, worldKeys } from '@/lib/query'
+import { eventStream } from '@/lib/stream/eventStream'
 
 import { invalidateAccount } from '../trade/api'
-import type { Account, AccountCreate, AccountDetail, AccountUpdate, Leaderboard, LeaderboardPeriod, Page, Scenario, StepResult, World, WorldCreate } from '../trade/types'
+import { LIVE_WORLD_ID, type Account, type AccountCreate, type AccountDetail, type AccountUpdate, type Leaderboard, type LeaderboardPeriod, type Scenario, type StepResult, type World, type WorldCreate } from '../trade/types'
+
+/** What the clock controls change in a world. */
+const MOVES = ['now_ts', 'status', 'phase', 'speed'] as const satisfies readonly (keyof World)[]
 
 export const leaderboardKeys = createKeys('leaderboard')
 
@@ -19,10 +25,12 @@ export function useWorld(worldId: number | null) {
   })
 }
 
+const orEmpty = <T>(items: T[] | null): T[] => items ?? []
+
 export function useWorlds() {
   return useQuery({
-    queryKey: worldKeys.scope('all'),
-    queryFn: async (): Promise<World[]> => ((await unwrap(api.GET('/api/v1/worlds'))) as Page<World>).items,
+    ...worldList<World>(),
+    select: orEmpty,
   })
 }
 
@@ -37,6 +45,9 @@ export function useScenarios(enabled = true) {
 
 /** After the clock moved: the world itself, its prices and every valuation in it. */
 function worldMoved(queryClient: QueryClient, world: World): void {
+  // The event of the last session is usually here before the answer, and has refreshed all of this already.
+  const known = queryClient.getQueryData<World>(worldKeys.detail(world.id))
+  if (eventStream.status === 'open' && known && MOVES.every((field) => known[field] === world[field])) return
   queryClient.setQueryData(worldKeys.detail(world.id), world)
   void queryClient.invalidateQueries({ queryKey: worldKeys.all })
   void queryClient.invalidateQueries({ queryKey: marketKeys.scope('world', world.id) })
@@ -99,9 +110,24 @@ export function useWorldClock(worldId: number | null) {
 
 export function useAccounts(includeClosed = false) {
   return useQuery({
-    queryKey: accountKeys.list({ includeClosed, full: true }),
-    queryFn: async (): Promise<Account[]> => ((await unwrap(api.GET('/api/v1/accounts', { params: { query: { include_closed: includeClosed } } }))) as Page<Account>).items,
+    ...accountList<Account>(includeClosed),
+    select: orEmpty,
   })
+}
+
+/** The accounts with values that are on screen: they are asked for again whenever a value may have changed. */
+export function useAccountValues(includeClosed: boolean) {
+  useEffect(() => {
+    const stale = () => [accountKeys.lists()]
+    const off = [
+      eventStream.invalidateOn('account', stale),
+      eventStream.invalidateOn('order', stale),
+      eventStream.invalidateOn('fill', stale),
+      eventStream.invalidateOn('world', (event) => (event.world_id === LIVE_WORLD_ID ? [] : stale())),
+    ]
+    return () => off.forEach((remove) => remove())
+  }, [])
+  return useAccounts(includeClosed)
 }
 
 export function useAccountMutations() {
