@@ -95,6 +95,7 @@ event stream and stays usable; results are addressable by URL.
   | `world`, a replay | values of the accounts in that world (detail, positions, equity, performance, habits, order preview), its prices; unless it plays also the competition and its standings | the world in the list and in the header | lists of accounts |
   | `order`, `fill` | everything about that account | | lists of accounts |
   | `account` | everything about that account; with `listed` also the lists of accounts | | lists of accounts |
+  | `lists` | competitions, worlds, lists of accounts | | |
   | `notification` of a competition | competitions, worlds, accounts | | |
   | `market_mode`, `missed`, a reconnect | everything | | |
 

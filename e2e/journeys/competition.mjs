@@ -99,8 +99,19 @@ export async function run(h) {
     await mia.register({ username: 'mia', displayName: 'Mia' })
     await ben.register({ username: 'ben', displayName: 'Ben' })
     await joinWithCode(mia, code)
+    // Another window of Ben, open at his accounts, and the page of the organizer follow without a reload.
+    const window = await ben.page.context().newPage()
+    const listening = window.waitForResponse('**/api/v1/stream')
+    await window.goto('/simulator/accounts')
+    await window.getByText('No paper account yet').waitFor()
+    await listening
     // Case, spaces and dashes do not matter.
     await joinWithCode(ben, ` ${code.toLowerCase().replaceAll('-', ' ')} `)
+    const row = window.getByRole('row').filter({ has: window.getByRole('link', { name: NAME }) })
+    await row.getByRole('cell', { name: NAME, exact: true }).first().waitFor()
+    checkEqual(await window.getByText(/Replay world \d/).count(), 0, 'worlds without their name')
+    await window.close()
+    await olga.page.getByText(/^2 of \d+$/).waitFor()
     const again = await mia.api('POST', '/competitions/join', { code })
     checkEqual(again.status, 409, 'status of joining twice')
     checkEqual(again.body.error.code, 'already_member', 'reason for refusing the second account')

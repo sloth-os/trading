@@ -213,6 +213,7 @@ wait
 | `quote` | `symbol`, `price`, `change_pct`, `ts`, `world_id`; only for symbols you requested recently or hold |
 | `order`, `fill`, `account` | ids and state of what changed in one of your accounts |
 | `world` | `world_id`, `cursor_ts`, `status`, `phase` |
+| `lists` | nothing; a world or a competition of yours was created, renamed or deleted, or somebody joined or left it: read the lists again |
 | `job` | `job_id`, `kind`, `status`, `progress`, and which resource it belongs to |
 | `agent_run`, `proposal`, `notification` | ids and status |
 | `market_mode` | `data_mode`; the server changed between generated and real prices, so read every price again |

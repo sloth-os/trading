@@ -181,3 +181,39 @@ async def test_the_events_of_a_session_come_when_its_prices_are_there(
     assert {kind for kind, _ in told} >= {"order", "fill", "account", "world"}
     assert {day for _, day in told} == {session}
     assert [kind for kind, _ in told].index("world") > [kind for kind, _ in told].index("account")
+
+
+async def test_other_windows_learn_which_worlds_and_competitions_there_are(
+    context: AppContext, user_client: ApiClient, other_client: ApiClient, admin_client: ApiClient
+) -> None:
+    clients = (user_client, other_client, admin_client)
+    inboxes = [context.bus.subscribe(int(client.user["id"])) for client in clients]
+
+    def told() -> tuple[bool, bool]:
+        organizer, member, stranger = (any(event.kind == "lists" for event in received(inbox)) for inbox in inboxes)
+        assert not stranger
+        return organizer, member
+
+    async def send(client: ApiClient, method: str, path: str, **body: Any) -> dict[str, Any]:
+        response = await client.request(method, f"{API}{path}", json=body or None)
+        assert response.status_code < 300, response.text
+        answer: dict[str, Any] = response.json() if response.content else {}
+        return answer
+
+    world = await send(other_client, "POST", "/worlds", start="2023-03-06", data_mode="synthetic")
+    assert told() == (False, True)
+    await send(other_client, "PATCH", f"/worlds/{world['id']}", name="Bank run")
+    assert told() == (False, True)
+    await send(other_client, "DELETE", f"/worlds/{world['id']}")
+    assert told() == (False, True)
+
+    game = await create_competition(user_client)
+    assert told() == (True, False)
+    await join(other_client, game["id"], game["join_code"])
+    assert told() == (True, True)
+    await send(user_client, "PATCH", f"/competitions/{game['id']}", name="Summer cup")
+    assert told() == (True, True)
+    await send(other_client, "POST", f"/competitions/{game['id']}/leave")
+    assert told() == (True, True)
+    await send(user_client, "DELETE", f"/competitions/{game['id']}")
+    assert told() == (True, False)

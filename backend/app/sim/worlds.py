@@ -33,6 +33,7 @@ from app.sim.hidden import world_visible
 
 __all__ = [
     "DATA_MODES",
+    "LISTS_EVENT",
     "MAX_SPEED",
     "MIN_SPEED",
     "SCENARIOS",
@@ -54,6 +55,9 @@ __all__ = [
     "world_user_ids",
 ]
 
+#: Tells the open pages of a user that a world or a competition of theirs was created, renamed or deleted, or that
+#: they or, for the organizer, somebody else joined or left: which worlds, accounts and competitions there are.
+LISTS_EVENT: Final = "lists"
 DATA_MODES: Final = ("market", "synthetic")
 CALENDARS: Final = (CALENDAR_XNYS, CALENDAR_24X7)
 MIN_SPEED: Final = 0.1
@@ -488,6 +492,7 @@ class WorldService:
             )
             session.add(world)
             await session.flush()
+        self._deps.bus.emit(LISTS_EVENT, user_id)
         return self._view(world)
 
     async def update(self, user_id: int, world_id: int, data: WorldUpdate) -> WorldView:
@@ -508,6 +513,7 @@ class WorldService:
             if data.clear_end or data.end is not None:
                 self._change_end(world, None if data.clear_end else data.end)
             await session.flush()
+        self._deps.bus.emit(LISTS_EVENT, user_id)
         return self._view(world, competition)
 
     def _change_end(self, world: World, end: date | None) -> None:
@@ -534,3 +540,4 @@ class WorldService:
             if world.status == "running":
                 raise Conflict("Pause the world before deleting it.", code="world_running")
             await session.delete(world)
+        self._deps.bus.emit(LISTS_EVENT, user_id)

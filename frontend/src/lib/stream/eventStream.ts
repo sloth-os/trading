@@ -34,6 +34,8 @@ export interface ServerEventMap {
     end?: string | null
     speed?: number
   }
+  /** A world or a competition was created, renamed or deleted, or somebody joined or left one. */
+  lists: Record<string, never>
   job: { job_id: number; kind: string; status: string; progress: number | null; ref_type: string; ref_id: string | number }
   agent_run: { agent_id: number; run_id: number; status: string; step: number | null }
   proposal: { proposal_id: number; status: string }
@@ -51,6 +53,7 @@ export const SERVER_EVENT_KINDS: readonly ServerEventKind[] = [
   'fill',
   'account',
   'world',
+  'lists',
   'job',
   'agent_run',
   'proposal',

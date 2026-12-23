@@ -139,6 +139,7 @@ const TABLE: Row[] = [
   row({ event: 'a fill', kind: 'fill', data: { ...ORDER, account_id: IN_GAME, fill_id: 1, side: 'buy', qty: '1', price: '10' }, before: [...GAME, ...LISTS], now: GAME, later: LISTS }),
   row({ event: 'the books of an account', kind: 'account', data: { account_id: IN_GAME, listed: false }, before: ALL_ACCOUNTS, now: GAME, later: LISTS, spared: OF_LIVE }),
   row({ event: 'the name, status or automation of an account', kind: 'account', data: { account_id: IN_GAME, listed: true }, before: ALL_ACCOUNTS, now: [...GAME, ...LISTS], spared: OF_LIVE }),
+  row({ event: 'a competition joined in another window', kind: 'lists', data: {}, before: [], now: [...WORLDS, ...LISTS, 'competition', 'standings'] }),
   row({
     event: 'the end of a competition',
     kind: 'notification',

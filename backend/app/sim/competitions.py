@@ -47,7 +47,7 @@ from app.sim.mapping import load_state, persist
 from app.sim.price_kind import Standstill, competition_kind, standstill
 from app.sim.replay import ReplayService
 from app.sim.standings import Standing, equity_line, member_books, rank, ranked_by
-from app.sim.worlds import CALENDARS, EARLIEST_START, WorldView, build_view
+from app.sim.worlds import CALENDARS, EARLIEST_START, LISTS_EVENT, WorldView, build_view
 
 __all__ = [
     "MARKETS",
@@ -395,6 +395,7 @@ class CompetitionService:
             )
             session.add(competition)
             await session.flush()
+        self._lists_changed(user_id)
         return await self.get(user_id, competition.id), code
 
     @staticmethod
@@ -529,6 +530,8 @@ class CompetitionService:
                 start_at, end_at = data.start_at or competition.start_at, data.end_at or competition.end_at
                 self._check_live_window(start_at, end_at)
                 competition.start_at, competition.end_at = start_at, end_at
+            members = await self._member_ids(session, competition_id)
+        self._lists_changed(user_id, competition.created_by, *members)
         return await self.get(user_id, competition_id)
 
     async def new_code(self, user_id: int, competition_id: int) -> str:
@@ -565,11 +568,7 @@ class CompetitionService:
             session = await stack.enter_async_context(deps.db.write_session())
             view = await self._managed(session, user_id, competition_id)
             await self._check_deletable(session, user_id, view)
-            members = set(
-                await session.scalars(
-                    select(CompetitionMember.user_id).where(CompetitionMember.competition_id == competition_id)
-                )
-            )
+            members = await self._member_ids(session, competition_id)
             accounts = await self._account_ids(session, competition_id)
             await session.execute(delete(Account).where(Account.id.in_(accounts)))
             await session.execute(delete(Competition).where(Competition.id == competition_id))
@@ -577,6 +576,7 @@ class CompetitionService:
                 await session.execute(delete(World).where(World.id == view.world.id))
         self._cache.pop(competition_id, None)
         self.clock.changes.pop(competition_id, None)
+        self._lists_changed(user_id, view.competition.created_by, *members)
         await self.clock.tell(
             view.competition,
             members - {user_id},
@@ -584,6 +584,15 @@ class CompetitionService:
             f"Competition deleted: {view.competition.name}",
             "The competition and its accounts no longer exist.",
         )
+
+    def _lists_changed(self, *user_ids: int | None) -> None:
+        for user_id in {item for item in user_ids if item is not None}:
+            self._deps.bus.emit(LISTS_EVENT, user_id)
+
+    @staticmethod
+    async def _member_ids(session: AsyncSession, competition_id: int) -> set[int]:
+        members = select(CompetitionMember.user_id).where(CompetitionMember.competition_id == competition_id)
+        return set(await session.scalars(members))
 
     @staticmethod
     async def _account_ids(session: AsyncSession, competition_id: int) -> list[int]:
@@ -686,6 +695,7 @@ class CompetitionService:
                 competition.rules = with_note(competition.rules, mark, "joined", account.id)
         self.clock.changed(competition_id)
         deps.bus.publish(account_event(user_id, account.id))
+        self._lists_changed(user_id, competition.created_by)
         return await self.get(user_id, competition_id)
 
     async def _joining_mark(self, competition_id: int) -> BenchmarkMark | None:
@@ -743,6 +753,7 @@ class CompetitionService:
             deps.bus.publish(account_event(user_id, account_id))
         else:
             await announce(deps, persisted)
+        self._lists_changed(user_id, competition.created_by)
 
     # ------------------------------------------------------------------ standings
 

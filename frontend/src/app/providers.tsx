@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 
 import { applyWorld } from '@/lib/lists'
 import { PreferencesProvider } from '@/lib/preferences'
-import { accountKeys, createQueryClient, notificationKeys, worldKeys } from '@/lib/query'
+import { accountKeys, competitionKeys, createQueryClient, notificationKeys, worldKeys } from '@/lib/query'
 import { SessionProvider } from '@/lib/session'
 import { eventStream } from '@/lib/stream/eventStream'
 import { ConfirmProvider, ToastProvider } from '@/ui'
@@ -19,6 +19,7 @@ export function registerCoreInvalidations(): () => void {
     eventStream.invalidateOn('world', (event, client) => (applyWorld(client, event) ? [] : [worldKeys.all])),
     // The lists are on every page, but only for names and states. A page that shows values asks for them itself.
     eventStream.invalidateOn('account', (event) => [accountKeys.scope('of', event.account_id), { queryKey: accountKeys.lists(), later: event.listed === false }]),
+    eventStream.invalidateOn('lists', () => [worldKeys.all, accountKeys.lists(), competitionKeys.all]),
     // Every price, valuation and standing on the screen may be of another kind now: the empty key matches all.
     eventStream.invalidateOn('market_mode', () => [[]]),
     eventStream.invalidateOn('missed', () => [[]]),

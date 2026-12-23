@@ -230,6 +230,7 @@ refreshes everything it shows. A reader that is too slow for its events loses th
 | `fill` | `{account_id, order_id, fill_id, symbol, side, qty, price}` | the account owner |
 | `account` | `{account_id, listed}` (cash, margin state or positions changed; `listed`: also what a list says about the account, such as name, status or automation) | the account owner |
 | `world` | `{world_id, name, cursor_ts, now_ts, last_session, end, speed, status, phase}`: everything about a world that can change, as `GET /worlds/{id}` gives it. After a session it follows the events of the orders and accounts, and all of them come once the clock has moved | the owner of the world; for a competition its members and its organizer |
+| `lists` | `{}`; a world or a competition was created, renamed or deleted, or somebody joined or left one | the user who did it, so that their other windows follow; the organizer of the competition, and its members when it is changed or deleted |
 | `job` | `{job_id, kind, status, progress, ref_type, ref_id}` | the job owner |
 | `agent_run` | `{agent_id, run_id, status, step}` | the agent owner |
 | `proposal` | `{proposal_id, status}` | the proposal owner |
