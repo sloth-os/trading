@@ -46,7 +46,7 @@ from app.sim.access import AccountContext, account_row, announce, mutation, open
 from app.sim.competition_rules import CompetitionRules, OrderLimit, order_limit, refusal
 from app.sim.deps import SimDeps
 from app.sim.mapping import LoadedAccount, load_state, persist
-from app.sim.price_kind import bind, keep_kind
+from app.sim.price_kind import bind, keep_kind, standstill
 from app.sim.remarks import Remark, recent_trading, remarks_for
 from app.sim.snapshots import RoundTrip, round_trips
 
@@ -277,6 +277,9 @@ class OrderService:
         context.mode = await self._deps.market_data.ready()
         instrument = await market.resolve(request.symbol)
         ref_price = await market.reference_price(instrument.symbol)
+        if (still := standstill(context.account.price_kind, self._deps.market_data.mode)) is not None:
+            # The account traded when its holdings were priced: the order is not judged by prices of two kinds.
+            raise still.refusal()
         if ref_price is not None:
             context.marks[instrument.symbol] = ref_price
         settings = context.account.settings or {}

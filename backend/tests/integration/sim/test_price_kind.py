@@ -144,6 +144,30 @@ async def test_an_order_that_crosses_the_change_is_not_taken_by_a_bound_account(
     assert len((await h.sim.orders.list(h.alice, account_id))[0]) == 1
 
 
+@pytest.mark.parametrize("action", ["submit", "preview", "close_position"])
+async def test_an_order_is_not_judged_by_prices_of_two_kinds(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """The mode changes after the holdings were priced: neither a refusal for want of buying power nor a stored
+    order may come from the price of the other kind."""
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, account_id, 10)
+    prepare = h.sim.orders._prepare
+
+    async def changed_meanwhile(*args: object, **kwargs: object) -> object:
+        h.market.mode = "synthetic"
+        h.market.set_quote("AAA", 1_000_000.0, open=1_000_000.0)
+        h.market._quotes.clear()
+        return await prepare(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(h.sim.orders, "_prepare", changed_meanwhile)
+    wanted = "AAA" if action == "close_position" else OrderRequest("AAA", Side.BUY, qty=D(1))
+    with pytest.raises(Conflict) as refused:
+        await getattr(h.sim.orders, action)(h.alice, account_id, wanted)
+    assert refused.value.code == "price_kind_mismatch"
+    assert len((await h.sim.orders.list(h.alice, account_id))[0]) == 1
+
+
 async def test_an_account_is_not_valued_at_prices_read_during_the_change(
     h: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -999,6 +999,12 @@ CASHED_ALTOGETHER_BEFORE_THE_NEXT_SPLIT: Final = arranged(
     dividends=(Dividend("AAA", date(2024, 12, 3), Fraction(1)),),
     invented=Pause(new_york(date(2024, 12, 2), 12), new_york(date(2024, 12, 9), 2)),
 )
+#: At the generated price the holding would be worth so little that nothing could be bought; the reason to refuse the
+#: order is the kind of prices, not the buying power.
+ORDER_WHILE_THE_KIND_CHANGES: Final = replace(
+    arranged(25, invented=Pause(new_york(date(2024, 12, 2), 12), new_york(date(2024, 12, 3), 2))),
+    private=Books(margin=False, fractions=False, shares={"AAA": Fraction(99)}),
+)
 _TWO_FOR_ONE: Final = Split("AAA", _EX, Fraction(2))
 MISSED_CLOSE_BEFORE_THE_FIRST_TRADE: Final = arranged(
     25, _TWO_FOR_ONE, off=(Pause(new_york(date(2024, 12, 3), 12), new_york(date(2024, 12, 5), 1)),)
@@ -1032,6 +1038,7 @@ def template() -> Iterator[Template]:
 @example(situation=TWO_SPLITS_IN_SILENCE)
 @example(situation=TWO_SPLITS_THE_FIRST_FORGOTTEN)
 @example(situation=CASHED_ALTOGETHER_BEFORE_THE_NEXT_SPLIT)
+@example(situation=ORDER_WHILE_THE_KIND_CHANGES)
 @example(situation=MISSED_CLOSE_BEFORE_THE_FIRST_TRADE)
 @example(situation=ENDED_BEFORE_THE_SPLIT)
 @example(situation=ENDED_BEFORE_THE_SPLIT_AND_SETTLED_AT_NIGHT)

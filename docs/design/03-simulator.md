@@ -106,7 +106,8 @@ one kind.
 * **Binding.** The first accepted order for a real symbol binds the account: `accounts.price_kind` is `real` in `live` mode,
   `generated` in `synthetic` mode and `mixed` in `hybrid` mode. Orders for `SYN-…` instruments bind nothing. A reset
   removes the binding. If the mode changes while an order is under way, the order is refused (`409 prices_changed`, or
-  `price_kind_mismatch` when the account is bound to the former kind).
+  `price_kind_mismatch` when the account is bound to the former kind). It is not judged at the new price first: no
+  refusal for lack of buying power is shown or stored then, and a preview or the closing of a position ends the same way.
 * **Accounts from before this rule** are bound by migration 0008 as well as it can be known, by their first accepted order for a
   real symbol. The reference price of that order is compared with the stored daily bars of the seven days before it (adjusted for later
   splits, with a margin of 2%): within their range it has the kind of these bars, outside of it the other kind. Without such bars the source of the
