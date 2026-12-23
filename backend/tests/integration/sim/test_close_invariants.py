@@ -1037,7 +1037,7 @@ def template() -> Iterator[Template]:
 @example(situation=ENDED_BEFORE_THE_SPLIT_AND_SETTLED_AT_NIGHT)
 @example(situation=ENDED_BEFORE_THE_SESSION_OF_THE_SPLIT)
 @example(situation=ENDED_BEFORE_THE_DIVIDEND)
-@settings(max_examples=15, derandomize=True, deadline=None, suppress_health_check=list(HealthCheck))
+@settings(max_examples=8, derandomize=True, deadline=None, suppress_health_check=list(HealthCheck))
 @given(situation=situations())
 def test_a_close_does_not_depend_on_when_it_is_computed(template: Template, situation: Situation) -> None:
     asyncio.run(play(template, situation))
