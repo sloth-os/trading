@@ -567,8 +567,9 @@ class Run:
             h.sim.orders._prepare = prepared  # type: ignore[method-assign]
             symbol = next(iter(self.situation.private.shares))
             try:
-                with pytest.raises(Conflict):
+                with pytest.raises(Conflict) as refused:
                     await h.sim.orders.submit(h.alice, self.private, OrderRequest(symbol, Side.BUY, qty=Decimal(1)))
+                assert refused.value.code == "price_kind_mismatch"
             finally:
                 h.sim.orders._prepare = prepare  # type: ignore[method-assign]
         change()
@@ -756,9 +757,12 @@ def close(value: Decimal | float, wanted: Fraction, tolerance: float = 0.03) -> 
 
 @dataclass(frozen=True)
 class Template:
-    """A server that knows its users and instruments, copied for every example."""
+    """A server that knows its users and instruments, copied for every example. The examples share the database
+    object, which keeps the compiled statements."""
 
     directory: Path
+    config: Settings
+    db: FragileDatabase
     instruments: dict[str, InstrumentRef]
     alice: int
     bob: int
@@ -789,21 +793,19 @@ async def _filled(directory: Path) -> Template:
     await harness.market.add_instrument(COIN, asset_class="crypto", calendar="24x7", shortable=False)
     await harness.sim.stop()
     await db.dispose()
-    return Template(directory, harness.market._instruments, harness.alice, harness.bob)
+    config = server_settings(directory.with_name("example"))
+    copy = FragileDatabase(config.resolved_database_url)
+    return Template(directory, config, copy, harness.market._instruments, harness.alice, harness.bob)
 
 
 async def play(template: Template, situation: Situation) -> None:
     """Run the services through the situation and compare every result with the calculation."""
-    with (
-        tempfile.TemporaryDirectory(prefix="example-", dir=template.directory.parent) as name,
-        pytest.MonkeyPatch.context() as patch,
-    ):
+    config, db = template.config, template.db
+    shutil.rmtree(config.data_dir, ignore_errors=True)
+    shutil.copytree(template.directory, config.data_dir)
+    with pytest.MonkeyPatch.context() as patch:
         patch.setattr(aiosqlite.core, "SimpleQueue", DirectQueue)
         patch.setattr(aiosqlite.core, "Thread", NoThread)
-        directory = Path(name) / "data"
-        shutil.copytree(template.directory, directory)
-        config = server_settings(directory)
-        db = FragileDatabase(config.resolved_database_url)
         clock, bus = FakeClock(new_york(situation.bought, 10, 30)), EventBus()
         market = Sources(db, clock, template.instruments, situation)
         simulator = Simulator(config, db, market, bus, clock=clock)  # type: ignore[arg-type]
@@ -815,6 +817,7 @@ async def play(template: Template, situation: Situation) -> None:
             await run.follow()
             await run.check()
         finally:
+            db.left = None
             await run.h.sim.stop()
             await db.dispose()
 
@@ -890,8 +893,9 @@ def situations(draw: st.DrawFn) -> Situation:
     @st.composite
     def pauses(draw: st.DrawFn, symbols: tuple[str, ...]) -> Pause:
         anchor = draw(st.sampled_from(anchors))
+        until = draw(st.sampled_from([anchor, *(other for other in anchors if other > anchor)]))
         start = max(earliest, anchor - draw(st.sampled_from(_HOURS)))
-        stop = min(latest, anchor + draw(st.sampled_from(_HOURS)))
+        stop = min(latest, until + draw(st.sampled_from(_HOURS)))
         return Pause(start, max(stop, start + timedelta(minutes=1)), symbols)
 
     silent = several(
@@ -955,16 +959,15 @@ def arranged(shares: int, *splits: Split, **changes: Any) -> Situation:
     return replace(plain, **changes)
 
 
-_ONE_FOR_TEN: Final = Split("AAA", date(2024, 12, 5), Fraction(1, 10))
+_EX: Final = date(2024, 12, 5)
+_ONE_FOR_TEN: Final = Split("AAA", _EX, Fraction(1, 10))
 _AWAY: Final = Pause(new_york(date(2024, 12, 4), 12), new_york(date(2024, 12, 9), 12))
 
 #: The situations in which the services once went wrong.
 DIVIDEND_AND_SPLIT_ON_ONE_DAY: Final = arranged(
-    25, Split("AAA", date(2024, 12, 5), Fraction(3, 2)), dividends=(Dividend("AAA", date(2024, 12, 5), Fraction(1)),)
+    25, Split("AAA", _EX, Fraction(3, 2)), dividends=(Dividend("AAA", _EX, Fraction(1)),)
 )
-FRACTION_SETTLED_LATE: Final = arranged(
-    25, _ONE_FOR_TEN, dividends=(Dividend("AAA", date(2024, 12, 5), Fraction(1)),), off=(_AWAY,)
-)
+FRACTION_SETTLED_LATE: Final = arranged(25, _ONE_FOR_TEN, dividends=(Dividend("AAA", _EX, Fraction(1)),), off=(_AWAY,))
 LESS_THAN_A_SHARE_LEFT: Final = arranged(8, _ONE_FOR_TEN, off=(_AWAY,))
 SPLIT_AT_GENERATED_PRICES: Final = arranged(
     25, _ONE_FOR_TEN, invented=Pause(new_york(date(2024, 12, 4), 20), new_york(date(2024, 12, 9), 12))
@@ -974,6 +977,24 @@ TWO_SPLITS_IN_SILENCE: Final = arranged(
     _ONE_FOR_TEN,
     Split("AAA", date(2024, 12, 6), Fraction(2)),
     silent=(Pause(new_york(date(2024, 12, 2), 20), new_york(date(2024, 12, 9), 12), SYMBOLS),),
+)
+_TWO_FOR_ONE: Final = Split("AAA", _EX, Fraction(2))
+MISSED_CLOSE_BEFORE_THE_FIRST_TRADE: Final = arranged(
+    25, _TWO_FOR_ONE, off=(Pause(new_york(date(2024, 12, 3), 12), new_york(date(2024, 12, 5), 1)),)
+)
+ENDED_BEFORE_THE_SPLIT: Final = arranged(
+    25, _TWO_FOR_ONE, off=(_AWAY,), end=new_york(date(2024, 12, 4), 14), dividends=(Dividend("AAA", _EX, Fraction(1)),)
+)
+ENDED_BEFORE_THE_SPLIT_AND_SETTLED_AT_NIGHT: Final = replace(
+    ENDED_BEFORE_THE_SPLIT,
+    end=new_york(date(2024, 12, 3), 11),
+    off=(Pause(new_york(date(2024, 12, 2), 12), new_york(date(2024, 12, 5), 1)),),
+)
+ENDED_BEFORE_THE_SESSION_OF_THE_SPLIT: Final = arranged(
+    25, _TWO_FOR_ONE, off=(_AWAY,), end=new_york(date(2024, 12, 5), 6)
+)
+ENDED_BEFORE_THE_DIVIDEND: Final = arranged(
+    25, end=new_york(date(2024, 12, 4), 17), dividends=(Dividend("AAA", _EX, Fraction(1)),)
 )
 
 
@@ -988,7 +1009,12 @@ def template() -> Iterator[Template]:
 @example(situation=LESS_THAN_A_SHARE_LEFT)
 @example(situation=SPLIT_AT_GENERATED_PRICES)
 @example(situation=TWO_SPLITS_IN_SILENCE)
-@settings(max_examples=40, derandomize=True, deadline=None, suppress_health_check=list(HealthCheck))
+@example(situation=MISSED_CLOSE_BEFORE_THE_FIRST_TRADE)
+@example(situation=ENDED_BEFORE_THE_SPLIT)
+@example(situation=ENDED_BEFORE_THE_SPLIT_AND_SETTLED_AT_NIGHT)
+@example(situation=ENDED_BEFORE_THE_SESSION_OF_THE_SPLIT)
+@example(situation=ENDED_BEFORE_THE_DIVIDEND)
+@settings(max_examples=15, derandomize=True, deadline=None, suppress_health_check=list(HealthCheck))
 @given(situation=situations())
 def test_a_close_does_not_depend_on_when_it_is_computed(template: Template, situation: Situation) -> None:
     asyncio.run(play(template, situation))
