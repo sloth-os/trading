@@ -116,6 +116,21 @@ it("does not send the thread's earlier account along with a world in which no ac
   expect(JSON.parse(bodies[0] as string).context).toMatchObject({ world_id: 2, account_id: null })
 })
 
+it('sends nothing before the selected world and account are known', async () => {
+  const posted: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if ((input instanceof Request ? input.method : init?.method) === 'POST') posted.push(url)
+    return url.includes('/llm/') ? json([]) : json({ items: [], next_cursor: null })
+  })
+  renderRoutes([{ path: '/', element: <StaticSelectionProvider value={{ available: true, loading: true }}><Conversation threadId={null} onThreadCreated={() => undefined} /></StaticSelectionProvider> }])
+  await userEvent.setup().type(screen.getByLabelText('Message to the copilot'), 'Buy 10 AAPL{Enter}')
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Buy 10 AAPL' })).toBeDisabled()
+  expect(screen.getByLabelText('Message to the copilot')).toHaveValue('Buy 10 AAPL')
+  expect(posted).toEqual([])
+})
+
 it('keeps a conversation on screen when reading it again fails, and says so', async () => {
   let failing = false
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {

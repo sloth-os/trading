@@ -168,11 +168,13 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
 
   const archived = detail?.archived === true
   const tooLong = text.length > MAX_MESSAGE_CHARS
-  const canSend = text.trim().length > 0 && !tooLong && !active && !creating && !archived
+  // Until the selection is known, a message would go to the live market without an account.
+  const busy = active || creating || selection.loading
+  const canSend = text.trim().length > 0 && !tooLong && !busy && !archived
 
   const send = async (message: string) => {
     const body = message.trim()
-    if (!body || active || creating) return
+    if (!body || busy) return
     setFailure(null)
     let id = threadId
     if (id === null) {
@@ -262,7 +264,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
             <p className="text-xs text-muted">The copilot looks things up with the platform’s tools, which you can inspect, and can prepare trades as proposals for you to approve. It is not investment advice.</p>
             <div className="flex flex-wrap justify-center gap-2">
               {suggestions.map((suggestion) => (
-                <Button key={suggestion} size="sm" onClick={() => void send(suggestion)} disabled={active || creating}>
+                <Button key={suggestion} size="sm" onClick={() => void send(suggestion)} disabled={busy}>
                   {suggestion}
                 </Button>
               ))}
