@@ -60,6 +60,7 @@ If another server has taken it meanwhile, the first one writes nothing any more 
   an optimization or a trial that needed the database starts again from the beginning, once; an agent run that was under way
   is recorded as failed. An approved proposal is closed when the database is back, by the orders that its account then has.
   A tool of the AI whose write got no answer says that nobody knows whether it was carried out, so that the model looks first.
+  The answer of a model that arrives meanwhile is kept until it can be stored with the tokens it has used; the chat waits for that.
 * The health check answers within three seconds and fails while the database does not answer. Nothing is gained by restarting the application then.
 
 At the start the server waits 30 seconds for the database. It stops with a message when the password is wrong, the encoding is not

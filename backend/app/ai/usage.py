@@ -296,36 +296,51 @@ class UsageMeter:
     # ------------------------------------------------------------------ ledger
 
     async def record(self, records: Sequence[UsageRecord]) -> None:
-        """Write ledger rows (one short transaction; call it after the model answered, never during). The rows of
-        a user who was deleted meanwhile are dropped, like the user's earlier ones."""
+        """Write ledger rows (one short transaction; call it after the model answered, never during), however long the
+        database is away: the tokens are spent, and without this the answer would be lost as well. The rows of a user
+        who was deleted meanwhile are dropped, like the user's earlier ones."""
         if not records:
             return
-        now = self._clock()
-        async with self._db.write_session() as session:
-            users = set(await session.scalars(select(User.id).where(User.id.in_({item.user_id for item in records}))))
-            for item in records:
-                if item.user_id not in users:
-                    continue
-                session.add(
-                    LLMUsage(
-                        ts=now,
-                        user_id=item.user_id,
-                        provider_id=item.provider_id,
-                        shared=item.shared,
-                        protocol=item.protocol[:16],
-                        model=item.model[:128],
-                        feature=item.feature[:16],
-                        ref_type=item.ref_type[:32],
-                        ref_id=item.ref_id[:64],
-                        input_tokens=min(item.usage.input_tokens, MAX_TOKEN_COUNT),
-                        output_tokens=min(item.usage.output_tokens, MAX_TOKEN_COUNT),
-                        cache_read_tokens=min(item.usage.cache_read_tokens, MAX_TOKEN_COUNT),
-                        cache_write_tokens=min(item.usage.cache_write_tokens, MAX_TOKEN_COUNT),
-                        duration_ms=item.duration_ms,
-                        status=item.status,
-                        error_code=item.error_code[:64],
-                    )
+        now, first, repeated = self._clock(), records[0], False
+
+        async def store() -> None:
+            nonlocal repeated
+            async with self._db.write_session() as session:
+                if repeated and await session.scalar(
+                    select(LLMUsage.id)
+                    .where(LLMUsage.ts == now, LLMUsage.user_id == first.user_id, LLMUsage.ref_id == first.ref_id[:64])
+                    .limit(1)
+                ):
+                    return  # stored already, only the answer of the database was lost
+                repeated = True
+                users = set(
+                    await session.scalars(select(User.id).where(User.id.in_({item.user_id for item in records})))
                 )
+                for item in records:
+                    if item.user_id not in users:
+                        continue
+                    session.add(
+                        LLMUsage(
+                            ts=now,
+                            user_id=item.user_id,
+                            provider_id=item.provider_id,
+                            shared=item.shared,
+                            protocol=item.protocol[:16],
+                            model=item.model[:128],
+                            feature=item.feature[:16],
+                            ref_type=item.ref_type[:32],
+                            ref_id=item.ref_id[:64],
+                            input_tokens=min(item.usage.input_tokens, MAX_TOKEN_COUNT),
+                            output_tokens=min(item.usage.output_tokens, MAX_TOKEN_COUNT),
+                            cache_read_tokens=min(item.usage.cache_read_tokens, MAX_TOKEN_COUNT),
+                            cache_write_tokens=min(item.usage.cache_write_tokens, MAX_TOKEN_COUNT),
+                            duration_ms=item.duration_ms,
+                            status=item.status,
+                            error_code=item.error_code[:64],
+                        )
+                    )
+
+        await self._db.persistently(store)
 
     async def report(self, user_id: int, *, days: int = 30) -> UsageReport:
         """The user's usage of the last ``days`` days (UTC), grouped by day (newest first), feature and model."""

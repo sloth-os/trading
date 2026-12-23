@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -22,7 +23,8 @@ from app.ai.providers import ProviderUpdate
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound
 from app.core.events import Event
-from app.db.models import ChatThread, TradeProposal
+from app.db.models import ChatMessage, ChatThread, LLMUsage, TradeProposal
+from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.llm.demo import ScriptedClient, ScriptStep
 from app.llm.types import LLMError, LLMRequest, LLMResult, StopReason, StreamEvent
@@ -211,6 +213,42 @@ async def test_a_turn_cancelled_again_and_again_closes_before_the_next_one(
     await _say(env, thread_id, "Go on.", "Once upon a time.")
     assert (await _roles(env, thread_id))[2:] == [("user", ""), ("assistant", "end_turn")]
     assert_well_formed(env.factory.requests[-1].messages)
+
+
+@pytest.mark.parametrize("table", [LLMUsage, ChatMessage])
+@pytest.mark.parametrize("answer_lost", [True, False])
+async def test_an_answer_that_ends_without_a_database_is_kept_and_counted_once(
+    env: Env, monkeypatch: pytest.MonkeyPatch, table: type[Any], answer_lost: bool
+) -> None:
+    """The database goes away when the turn stores its usage or its messages; or it stores them and does not say so."""
+    thread_id, _account_id = await _thread(env)
+    write_session, attempts = env.h.db.write_session, 0
+
+    @contextlib.asynccontextmanager
+    async def unreliable() -> AsyncIterator[Any]:
+        nonlocal attempts
+        async with write_session() as session:
+            yield session
+            rows = [*session.new, *session.identity_map.values()]
+            roles = [getattr(row, "role", "") for row in rows if isinstance(row, table)]
+            ends = bool(roles) and roles != ["user"]
+            attempts += ends
+            if ends and attempts <= 2 and not answer_lost:
+                raise DatabaseUnavailable("away")
+        if ends and attempts <= 2 and answer_lost:
+            raise DatabaseUnavailable("lost during the commit")
+
+    monkeypatch.setattr("app.db.session._REPEAT_SECONDS", 0.01)
+    monkeypatch.setattr(env.h.db, "write_session", unreliable)
+    events = await _say(env, thread_id, "Hello.", "Good morning.")
+    assert names(events)[-1] == "message.end" and attempts >= 1
+    detail = await env.chat.get_thread(env.h.alice, thread_id)
+    assert [(row.role, visible_text(row.parts)) for row in detail.messages] == [
+        ("user", "Hello."),
+        ("assistant", "Good morning."),
+    ]
+    assert events[-1].data["message_id"] == detail.messages[-1].id
+    assert len(await env.stack.usage_rows()) == 1
 
 
 async def test_history_is_well_formed_after_a_tool_error_and_a_provider_error(env: Env) -> None:

@@ -212,6 +212,28 @@ async def test_an_agent_that_works_during_the_absence_is_not_left_running(
     assert (await user_client.get(f"{API}/accounts/{account['id']}")).json()["automation"] is None
 
 
+async def test_an_agent_run_that_was_stored_without_an_answer_is_closed_by_the_next_one(
+    user_client: ApiClient, context: AppContext, outage: Outage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _world, account = await replay_account(user_client)
+    body = {"name": "Agent", "account_id": account["id"], "config": {"universe": {"symbols": ["SYN-ALFA"]}}}
+    agent = (await user_client.post(f"{API}/agents", json=body)).json()
+    agents = context.service("agents")
+    open_run = agents._open_run
+
+    async def lossy(*args: Any, **options: Any) -> Any:
+        outage.lose_answer = True
+        return await open_run(*args, **options)
+
+    monkeypatch.setattr(agents, "_open_run", lossy)
+    assert (await user_client.post(f"{API}/agents/{agent['id']}/run")).status_code == 503
+    monkeypatch.setattr(agents, "_open_run", open_run)
+    assert (await user_client.post(f"{API}/agents/{agent['id']}/run")).status_code < 300
+    await asyncio.wait_for(agents.wait_idle(), LIMIT)
+    async with context.db.read_session() as session:
+        assert list(await session.scalars(select(AgentRun.status).order_by(AgentRun.id))) == ["canceled", "done"]
+
+
 async def test_the_automations_of_the_live_world_are_called_when_the_database_is_back(
     context: AppContext, outage: Outage, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -31,7 +31,7 @@ from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.context import ORDER_TYPES, OrderTypeName, RiskLimits, ToolContext, TradePermission, build_tool_context
@@ -868,6 +868,13 @@ class AgentService:
         now = self._clock()
         view = await self._world_of(row.user_id, row.account_id)
         async with self._db.write_session() as session:
+            if reserved:
+                # One that was stored without an answer of the database: nobody has worked on it.
+                await session.execute(
+                    update(AgentRun)
+                    .where(AgentRun.agent_id == row.id, AgentRun.status == "running")
+                    .values(status="canceled", error="The database was away when the run began.", finished_at=now)
+                )
             run = AgentRun(
                 agent_id=row.id,
                 user_id=row.user_id,
