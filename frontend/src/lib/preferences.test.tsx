@@ -139,4 +139,22 @@ describe('two changes at once', () => {
     await waiting[1]?.()
     expect(screen.getByText('light, red_up')).toBeInTheDocument()
   })
+
+  it('a change that is still on its way when its user leaves is not shown to the next one', async () => {
+    const updateProfile = () => new Promise<User>(() => {})
+    const page = (user: User | null) => (
+      <StaticSessionProvider value={{ user, updateProfile }}>
+        <PreferencesProvider>
+          <Probe />
+          <Choices />
+        </PreferencesProvider>
+      </StaticSessionProvider>
+    )
+    const { rerender } = render(page(makeUser({ id: 1, settings: { theme: 'light' } })))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Dark' }))
+    expect(screen.getByText('dark, green_up')).toBeInTheDocument()
+    rerender(page(null))
+    rerender(page(makeUser({ id: 2, settings: { theme: 'light' } })))
+    expect(await screen.findByText('light, green_up')).toBeInTheDocument()
+  })
 })
