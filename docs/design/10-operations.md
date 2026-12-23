@@ -167,7 +167,7 @@ The script needs the server's settings (`SQ_DATA_DIR` or `SQ_DATABASE_URL`) and 
 prints the temporary password to standard output and everything else to standard error, exits with status 1 for an
 unknown user and writes an audit entry marked `command_line`. The server may keep running: it holds no copy of users
 or sessions, so the old password, the sessions and the API tokens stop working with the next request; an event stream that
-is already open ends within a minute, when the server checks its session again.
+is already open ends within about a minute, when the server checks its session again.
 
 ### Changing the master key
 

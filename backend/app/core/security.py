@@ -144,7 +144,7 @@ def make_secret_box(settings: Settings) -> SecretBox:
     except ValueError:
         if settings.secret_key is not None and settings.secret_key.get_secret_value().strip():
             advice = (
-                "SQ_SECRET_KEY holds something that is not a key. Put back the one this installation was set up with: "
+                "SQ_SECRET_KEY holds something that is not a key. Put back the one this installation has used so far: "
                 "the stored model keys cannot be read without it. For a new installation `make secret-key` prints one"
             )
         else:
