@@ -87,7 +87,7 @@ class Database:
                 raise ValueError("SQLite needs a file path (in-memory databases are not supported)")
             options["connect_args"] = {"async_creator_fn": sqlite.connect}
             self.write_engine = create_async_engine(url, **options, pool_size=1, max_overflow=0, pool_timeout=60)
-            self.read_engine = create_async_engine(url, **options, pool_size=8, max_overflow=8, pool_timeout=60)
+            self.read_engine = create_async_engine(url, **options, pool_size=16, max_overflow=0, pool_timeout=60)
             _configure_sqlite(self.write_engine, immediate=True)
             _configure_sqlite(self.read_engine, immediate=False)
         else:
