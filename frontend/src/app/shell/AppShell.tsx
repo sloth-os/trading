@@ -59,9 +59,14 @@ export function AppShell({ registry }: { registry: Registry }) {
   const PanelIcon = panel?.icon
 
   // After a navigation, start reading at the top of the new page, with nothing in front of it.
+  const shown = useRef(location.pathname)
   useEffect(() => {
     main.current?.scrollTo?.({ top: 0 })
     setCovering(false)
+    if (shown.current === location.pathname) return
+    shown.current = location.pathname
+    // The control that led here went away with its page: the keyboard goes on in the new one, not at the start of the document.
+    if (document.activeElement === document.body) main.current?.focus({ preventScroll: true })
   }, [location.pathname])
 
   return (

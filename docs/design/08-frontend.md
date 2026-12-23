@@ -139,7 +139,8 @@ themes). Figures that do not fit a tile are set in smaller type, never cut off. 
 `execute`) require confirmation. An overlay gives the focus back to the control it was opened from (for a menu item: the
 button of the menu; when the control is gone or disabled by then: the page), and a button that waits for an answer
 keeps the focus and takes no second press. At the last page of a list the focus goes on to the way back, and the other
-way round. What is shown only
+way round. When a change of page takes away the control that had the focus (the button of a form that led there), the focus
+goes to the content of the new page. What is shown only
 once (a token, a code, a temporary password) and long forms do not close on Escape or a click beside them. Empty states explain what to do next; errors show the server's message and
 error code.
 

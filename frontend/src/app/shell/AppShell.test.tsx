@@ -52,3 +52,43 @@ describe('the docked panel', () => {
     expect(screen.queryByText('Docked conversation')).not.toBeInTheDocument()
   })
 })
+
+describe('the keyboard after a change of page', () => {
+  beforeEach(() => void mockApi(() => undefined))
+  afterEach(() => vi.unstubAllGlobals())
+
+  const open = (path: string) =>
+    renderRoutes(
+      [
+        {
+          path: '/',
+          element: <AppShell registry={registry} />,
+          children: [
+            { path: 'form', element: <button>Start</button> },
+            { path: 'result', element: <p>The result</p> },
+          ],
+        },
+      ],
+      { path, session: { status: 'authenticated', user: makeUser() } },
+    )
+
+  it('goes on in the new page when the control that led there is gone', async () => {
+    const { router } = open('/form')
+    const start = await screen.findByRole('button', { name: 'Start' })
+    // A page that was opened directly starts at the top, with the link that skips the navigation.
+    expect(document.body).toHaveFocus()
+    start.focus()
+    await act(() => router.navigate('/result'))
+    expect(await screen.findByText('The result')).toBeInTheDocument()
+    expect(screen.getByRole('main')).toHaveFocus()
+  })
+
+  it('stays where it is when its control is still there', async () => {
+    const { router } = open('/form')
+    await screen.findByRole('button', { name: 'Start' })
+    const home = screen.getByRole('link', { name: /start page/ })
+    home.focus()
+    await act(() => router.navigate('/result'))
+    expect(home).toHaveFocus()
+  })
+})
