@@ -1,15 +1,17 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderRoutes } from '@/test/render'
 
 import { NoAccount } from '../trade/NoAccount'
 import { apiError, makeCompetition, makeWorld, mockApi, type MockCall, type MockReply } from '../trade/testing'
-import type { Competition, CompetitionStandings } from '../trade/types'
+import type { Competition, CompetitionStanding, CompetitionStandings } from '../trade/types'
+import type { useCompetitionStandings } from './competitionApi'
 import { parseSymbols } from './CompetitionForms'
 import { CompetitionPage } from './CompetitionPage'
-import { standingsSeries } from './CompetitionStandings'
+import { assignSlots, CompetitionStandingsView, standingsSeries } from './CompetitionStandings'
 import { CompetitionsPage } from './CompetitionsPage'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -307,6 +309,41 @@ describe('the equity lines', () => {
   it('keep the time of day when an account has several points on one day', () => {
     const points = [{ ts: '2026-03-02T15:00:00Z', equity: 100000 }, { ts: '2026-03-02T16:00:00Z', equity: 100100 }]
     expect(standingsSeries({ ...STANDINGS, lines: [{ entry: 0, points }] })[0]?.data[0]?.time).toBe(Date.parse('2026-03-02T15:00:00Z') / 1000)
+  })
+
+  it('give the first colour to the user, and a free one to who is new among the leaders', () => {
+    const first = assignSlots({}, ['member Zoe', 'me', 'member Ben'])
+    expect(first).toEqual({ me: 0, 'member Ben': 1, 'member Zoe': 2 })
+    expect(assignSlots(first, ['member Ben', 'member Zoe', 'me'])).toBe(first)
+    expect(assignSlots(first, ['member Zoe', 'member Cleo', 'me'])).toEqual({ me: 0, 'member Cleo': 1, 'member Zoe': 2 })
+  })
+
+  it('keep their colours when the ranks change', async () => {
+    const [mia, alice, zoe] = STANDINGS.entries as [CompetitionStanding, CompetitionStanding, CompetitionStanding]
+    const [ofMia, ofAlice] = STANDINGS.lines as [CompetitionStandings['lines'][number], CompetitionStandings['lines'][number]]
+    const swapped = { ...STANDINGS, entries: [{ ...alice, rank: 1 }, { ...mia, rank: 2 }, zoe], lines: [{ ...ofAlice, entry: 0 }, { ...ofMia, entry: 1 }] }
+    function Page() {
+      const [data, setData] = useState(STANDINGS)
+      const query = { data, isPending: false, error: null } as unknown as ReturnType<typeof useCompetitionStandings>
+      return (
+        <>
+          <button type="button" onClick={() => setData(swapped)}>Swap</button>
+          <CompetitionStandingsView competition={makeCompetition()} query={query} />
+        </>
+      )
+    }
+    renderRoutes([{ path: '/', element: <Page /> }])
+    const colour = (name: string) => within(screen.getByRole('list', { name: 'Legend' })).getByText(name).parentElement?.querySelector<HTMLElement>('[aria-hidden]')?.style.background
+    const before = [colour('1. Mia'), colour('2. Alice (you)')]
+    expect(new Set(before.filter(Boolean)).size).toBe(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Swap' }))
+    expect([colour('2. Mia'), colour('1. Alice (you)')]).toEqual(before)
+  })
+
+  it('tell two members of the same name apart', () => {
+    const [mia, , zoe] = STANDINGS.entries as [CompetitionStanding, CompetitionStanding, CompetitionStanding]
+    const twins = { ...STANDINGS, entries: [mia, { ...mia, rank: 2 }, zoe] }
+    expect(new Set(standingsSeries(twins).map((item) => item.id)).size).toBe(2)
   })
 })
 
