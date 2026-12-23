@@ -53,3 +53,11 @@ it.each([true, false])('offers to end the API tokens with a password change (on 
   await waitFor(() => expect(changePassword).toHaveBeenCalledWith('my-old-password', 'my-new-password', { keepTokens: !end }))
   expect(await screen.findByText(end ? 'Ended: 1 other session and 2 API tokens.' : 'Ended: 1 other session.')).toBeInTheDocument()
 })
+
+it('says why the profile was not saved when the reason belongs to no field of the form', async () => {
+  const refusal = new ApiError({ status: 422, code: 'validation_failed', message: 'Some values are not valid.', details: { fields: [{ field: 'settings', message: 'Too large.' }] } })
+  const user = setup(<ProfileSection />, { updateProfile: vi.fn().mockRejectedValue(refusal) })
+  await user.type(screen.getByLabelText(/Display name/), ' B.')
+  await user.click(screen.getByRole('button', { name: 'Save profile' }))
+  expect(await screen.findByText('Some values are not valid.')).toBeInTheDocument()
+})

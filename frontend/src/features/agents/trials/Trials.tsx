@@ -2,6 +2,7 @@
 import { Link, useNavigate } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
+import { formatDate } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Card, Change, DataTable, EmptyState, PageHeader, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
@@ -65,7 +66,7 @@ export function TrialsTable({ agentId }: { agentId?: number }) {
       cell: (row) => (
         <span className="text-xs">
           {row.market === 'generated' ? 'Generated, ' : ''}
-          <span className="whitespace-nowrap">{row.first_session}</span> to <span className="whitespace-nowrap">{row.last_session}</span>
+          <span className="whitespace-nowrap">{formatDate(row.first_session)}</span> to <span className="whitespace-nowrap">{formatDate(row.last_session)}</span>
         </span>
       ),
     },

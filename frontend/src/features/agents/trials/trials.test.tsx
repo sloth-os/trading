@@ -199,6 +199,7 @@ describe('the page of a trial', () => {
   it('says that the spread of the demo model is zero because it always answers the same', async () => {
     open(makeTrial({ provider: { id: 1, name: 'Demo', protocol: 'mock', demo: true }, training: { state: 'untrained', until: null } }))
     expect(await screen.findByText('The spread is zero because this is the demo model')).toBeInTheDocument()
+    expect(screen.getByText(/2 sessions from Jun 3, 2024 to Jun 4, 2024/)).toBeInTheDocument()
   })
 
   it('gives no median for one repetition, and says why the trial stopped', async () => {

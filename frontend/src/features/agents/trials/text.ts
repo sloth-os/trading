@@ -1,6 +1,6 @@
 /** The figures of a trial in sentences. They say what was counted and never that something is proven. */
 import type { TimeSeries } from '@/charts'
-import { counted, formatMoney, formatNumber, formatPercent } from '@/lib/format'
+import { counted, formatDate, formatMoney, formatNumber, formatPercent } from '@/lib/format'
 
 import type { Alternative, Spread, Trial, TrialDetail, TrialPlan } from './api'
 
@@ -23,7 +23,7 @@ export function alternativeName(alternative: Pick<Alternative, 'key' | 'label' |
 
 export function marketText(trial: Pick<Trial | TrialPlan, 'market' | 'first_session' | 'last_session' | 'sessions' | 'decide_every'>): string {
   const rhythm = trial.decide_every === 1 ? 'a decision before every session' : `a decision every ${trial.decide_every} sessions`
-  return `${trial.market === 'generated' ? 'Generated market' : 'History'}, ${counted(trial.sessions, 'session')} from ${trial.first_session} to ${trial.last_session}, ${rhythm}`
+  return `${trial.market === 'generated' ? 'Generated market' : 'History'}, ${counted(trial.sessions, 'session')} from ${formatDate(trial.first_session)} to ${formatDate(trial.last_session)}, ${rhythm}`
 }
 
 export function progressText(trial: Trial): string {

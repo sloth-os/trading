@@ -57,6 +57,8 @@ describe('one competition', () => {
     openPage()
     const table = await screen.findByRole('table', { name: 'Standings' })
     await within(table).findByText('Mia')
+    // The time below the table is one of the competition's market, not today's.
+    expect(within(screen.getByText(/^As of/)).getByText('sim')).toBeInTheDocument()
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows).toHaveLength(3)
     expect(rows[0]).toHaveTextContent(/1\s*Mia.*\+1\.50%/)

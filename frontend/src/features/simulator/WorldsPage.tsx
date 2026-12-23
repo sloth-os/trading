@@ -26,13 +26,15 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [scenario, setScenario] = useState('')
-  const [dataMode, setDataMode] = useState<WorldCreate['data_mode']>(meta.data?.data_mode === 'synthetic' ? 'synthetic' : 'market')
+  const [chosenMode, setChosenMode] = useState<WorldCreate['data_mode'] | null>(null)
   const [calendar, setCalendar] = useState<WorldCreate['calendar']>('XNYS')
   const [speed, setSpeed] = useState('1')
   const [touched, setTouched] = useState(false)
   const toast = useToast()
   const whenGone = useWhenGone()
 
+  // Until the user has chosen: the server may still be finding out whether it has real prices.
+  const dataMode = chosenMode ?? (meta.data?.data_mode === 'synthetic' ? 'synthetic' : 'market')
   const today = new Date().toISOString().slice(0, 10)
   const chosen = scenarios.data?.find((item) => item.key === scenario)
   const startError = source === 'date' ? (!start ? 'Choose the first day of the replay.' : start >= today ? 'The start date must be in the past.' : undefined) : undefined
@@ -104,7 +106,7 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
           <Field label="Data" hint={dataMode === 'synthetic' ? 'A generated market: only the built-in SYN- instruments exist. Works offline.' : 'Real historical prices from the market data source.'}>
             <Select
               value={dataMode}
-              onValueChange={setDataMode}
+              onValueChange={setChosenMode}
               options={[
                 { value: 'market', label: 'Real history' },
                 { value: 'synthetic', label: 'Synthetic market' },

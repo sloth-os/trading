@@ -1,8 +1,10 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { renderRoutes } from '@/test/render'
+import { SelectionProvider } from '@/app/selection'
+import { makeUser, renderRoutes } from '@/test/render'
 
 import { apiError, makeAccount, makeCompetition, makeFill, makeOrder, makeOrderDetail, makePosition, makeWorld, mockApi } from '../trade/testing'
 import type { AccountDetail } from '../trade/types'
@@ -84,4 +86,32 @@ it('says so when the account is gone', async () => {
   server()
   renderRoutes(ROUTES, { path: '/simulator/accounts/99' })
   expect(await screen.findByText('This account does not exist')).toBeInTheDocument()
+})
+
+/** The account page below the real selection; the list of accounts holds the account from the given read on. */
+function tradeWith(listedFromRead: number) {
+  const account = makeAccount({ world_id: makeWorld().id })
+  let reads = 0
+  mockApi((call) => {
+    const page = (items: unknown[]) => ({ body: { items, next_cursor: null } })
+    if (call.path === '/worlds') return page([makeWorld()])
+    if (call.path === '/accounts') return page((reads += 1) >= listedFromRead ? [account] : [])
+    if (call.path === '/accounts/12') return { body: account }
+    return undefined
+  })
+  const route = (path: string, element: ReactNode) => ({ path, element: <SelectionProvider>{element}</SelectionProvider> })
+  renderRoutes([route('/simulator/accounts/:accountId', <AccountPage />), route('/trade', <p>The trading page</p>)], { path: '/simulator/accounts/12', session: { user: makeUser() } })
+}
+
+it('trades with an account that was opened in another window since the list was read', async () => {
+  tradeWith(2)
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Trade' }))
+  expect(await screen.findByText('The trading page')).toBeInTheDocument()
+})
+
+it('does not wait for ever for an account that the server does not list', async () => {
+  tradeWith(Infinity)
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'Trade' }))
+  expect(await screen.findByText('Could not open the account for trading')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Trade' })).toBeEnabled()
 })

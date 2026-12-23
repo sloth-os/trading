@@ -6,6 +6,9 @@ import { Button, Callout, Card, Field, Input, KeyValueList, Time, useToast } fro
 
 import { PasswordAgainField, passwordProblem } from '../auth/PasswordAgain'
 
+/** The fields of the form that show a message of their own. */
+const FIELDS = ['display_name', 'email']
+
 export function ProfileSection() {
   const user = useUser()
   const { updateProfile } = useSession()
@@ -35,7 +38,7 @@ export function ProfileSection() {
     } catch (error) {
       const refused = passwordProblem(error)
       if (refused) setFields({ current_password: refused })
-      else if (error instanceof ApiError && error.isValidation) setFields(error.fieldErrors)
+      else if (error instanceof ApiError && error.isValidation && FIELDS.some((field) => field in error.fieldErrors)) setFields(error.fieldErrors)
       else if (error instanceof ApiError && error.code === 'already_exists') setFields({ email: error.message })
       else setFailure(error instanceof Error ? error.message : 'Could not save the profile.')
     } finally {
