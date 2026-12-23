@@ -1520,6 +1520,7 @@ class MarketDataService:
         return sorted(hits.values(), key=rank)[:limit]
 
     async def _remote_search(self, needle: str, limit: int) -> list[SearchHit]:
+        mode = self.mode
         chain = self._chain(Capability.SEARCH)
         real = [provider for provider in chain if provider.name != SYNTHETIC]
 
@@ -1558,7 +1559,7 @@ class MarketDataService:
         ][:limit]
         if answer.provider is not None:
             result = await self._with_english_names(answer.provider, result)
-        if not refused:
+        if not refused and self.mode == mode:  # hits of the other kind of prices are not kept
             self._search_cache.put((needle.upper(), limit), result, _SEARCH_TTL)
         return result
 

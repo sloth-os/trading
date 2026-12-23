@@ -200,3 +200,28 @@ async def test_a_change_whose_record_could_not_be_stored_is_told(
     del source.errors["quotes"]
     assert await service._decide_again(True)
     assert service.mode == "live" and told == ["live"]
+
+
+async def test_what_a_search_found_among_the_stand_ins_is_not_kept(
+    build: Build, clock: FakeClock, source: FakeProvider
+) -> None:
+    """The change happens while the search looks up which of its hits are known here."""
+    service = await generated(build, clock, source)
+    gate, reached, read = asyncio.Event(), asyncio.Event(), service._store.get_instruments
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        reached.set()
+        await gate.wait()
+        return await read(*args, **kwargs)
+
+    service._store.get_instruments = slow
+    late = asyncio.create_task(service.search("KO"))
+    await reached.wait()
+    del source.errors["quotes"]
+    change = asyncio.create_task(service._decide_again(True))
+    while service.mode == "synthetic":
+        await asyncio.sleep(0)
+    gate.set()
+    await late
+    assert await change
+    assert [hit.name for hit in await service.search("KO")] == ["KO Inc"]
