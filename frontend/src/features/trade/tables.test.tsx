@@ -9,7 +9,7 @@ import { AccountSummary } from './AccountSummary'
 import { FillsTable } from './ActivityTables'
 import { OrdersTable } from './OrdersTable'
 import { PositionsTable } from './PositionsTable'
-import { apiError, makeAccount, makeFill, makeOrder, makeOrderDetail, makePosition, mockApi } from './testing'
+import { apiError, makeAccount, makeFill, makeOrder, makeOrderDetail, makePosition, mockApi, type MockReply } from './testing'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -45,6 +45,22 @@ describe('PositionsTable', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Close position' }))
     await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/accounts/12/positions/MSFT/close')).toBe(true))
     expect(await screen.findByText('Closing order submitted')).toBeInTheDocument()
+  })
+
+  it('gives the keyboard focus back to the row while the order is on its way, and takes no second one', async () => {
+    const calls = mockApi((call) => (call.method === 'GET' ? { body: [makePosition(), makePosition({ symbol: 'MSFT' })] } : new Promise<MockReply>(() => {})))
+    renderRoutes([{ path: '/', element: <PositionsTable accountId={12} /> }])
+    const user = userEvent.setup()
+    const close = await screen.findByRole('button', { name: 'Close MSFT position' })
+    close.focus()
+    await user.keyboard('{Enter}')
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Close position' }))
+    const orders = () => calls.filter((call) => call.method === 'POST')
+    await waitFor(() => expect(orders()).toHaveLength(1))
+    await waitFor(() => expect(close).toHaveFocus())
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close AAPL position' })).toBeDisabled()
   })
 
   it('shows the average cost below the price where the card has no room for its column', async () => {

@@ -1,5 +1,5 @@
 /** Table primitives, DataTable (sorting, cursor pagination, row actions, states) and Pagination. */
-import { useCallback, useMemo, useState, type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from 'react'
 
 import { cn } from '@/lib/cn'
 import { isSameClock, zoneLabel } from '@/lib/format/datetime'
@@ -93,6 +93,15 @@ export interface PaginationProps {
 
 /** Previous / next for the API's cursor pagination (total counts are not available by design). */
 export function Pagination({ hasPrevious, hasNext, onPrevious, onNext, page, pageSize, pageSizeOptions = [25, 50, 100, 200], onPageSizeChange, count, busy = false, className }: PaginationProps) {
+  const previous = useRef<HTMLButtonElement>(null)
+  const next = useRef<HTMLButtonElement>(null)
+  // Arrived at the first or the last page: the button that led there is disabled and would drop the keyboard focus.
+  useLayoutEffect(() => {
+    if (!hasNext && document.activeElement === next.current) previous.current?.focus()
+    if (!hasPrevious && document.activeElement === previous.current) next.current?.focus()
+  }, [hasPrevious, hasNext])
+  /** While a page loads a button takes no clicks but stays focusable, for the same reason. */
+  const turn = (possible: boolean, onClick: () => void) => ({ disabled: !possible, 'aria-disabled': busy || undefined, onClick: busy ? undefined : onClick })
   const sizes = pageSize === undefined || pageSizeOptions.includes(pageSize) ? pageSizeOptions : [...pageSizeOptions, pageSize].sort((a, b) => a - b)
   return (
     <nav aria-label="Pagination" className={cn('flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-muted', className)}>
@@ -117,10 +126,10 @@ export function Pagination({ hasPrevious, hasNext, onPrevious, onNext, page, pag
         ) : null}
       </div>
       <div className="flex items-center gap-2">
-        <Button size="sm" onClick={onPrevious} disabled={!hasPrevious || busy} leftIcon={<ChevronLeftIcon size={14} />}>
+        <Button ref={previous} size="sm" {...turn(hasPrevious, onPrevious)} leftIcon={<ChevronLeftIcon size={14} />}>
           Previous
         </Button>
-        <Button size="sm" onClick={onNext} disabled={!hasNext || busy} rightIcon={<ChevronRightIcon size={14} />}>
+        <Button ref={next} size="sm" {...turn(hasNext, onNext)} rightIcon={<ChevronRightIcon size={14} />}>
           Next
         </Button>
       </div>

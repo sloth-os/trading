@@ -131,6 +131,28 @@ describe('DataTable', () => {
     expect(pagination.onNext).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the keyboard focus on the button while the page loads, and turns one page only', async () => {
+    const user = userEvent.setup()
+    const onNext = vi.fn()
+    const pages = (busy: boolean, hasNext = true) => <Pagination hasPrevious hasNext={hasNext} onPrevious={vi.fn()} onNext={onNext} busy={busy} />
+    const { rerender } = render(pages(false))
+    const next = screen.getByRole('button', { name: /Next/ })
+    next.focus()
+    await user.keyboard('{Enter}')
+    rerender(pages(true))
+    // Browsers take the focus from a button that gets disabled; the test environment does not.
+    expect(next).toBeEnabled()
+    expect(next).toHaveAttribute('aria-disabled', 'true')
+    await user.keyboard('{Enter}')
+    expect(onNext).toHaveBeenCalledTimes(1)
+    rerender(pages(false))
+    await user.keyboard('{Enter}')
+    expect(onNext).toHaveBeenCalledTimes(2)
+    // On the last page there is no next one: the way back gets the focus.
+    rerender(pages(false, false))
+    expect(screen.getByRole('button', { name: /Previous/ })).toHaveFocus()
+  })
+
   it('opens a row with the keyboard when rows are clickable', async () => {
     const user = userEvent.setup()
     const open = vi.fn()

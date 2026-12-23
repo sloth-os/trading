@@ -137,7 +137,9 @@ themes, reduced-motion respected, responsive layouts down to a phone of 390 px: 
 tables scroll inside their own container (`e2e/journeys/layout.mjs` checks every page at 390, 820 and 1280 px in both
 themes). Figures that do not fit a tile are set in smaller type, never cut off. Destructive or irreversible actions (account reset, world deletion, agent autonomy
 `execute`) require confirmation. An overlay gives the focus back to the control it was opened from (for a menu item: the
-button of the menu), and a button that waits for an answer keeps the focus and takes no second press. What is shown only
+button of the menu; when the control is gone or disabled by then: the page), and a button that waits for an answer
+keeps the focus and takes no second press. At the last page of a list the focus goes on to the way back, and the other
+way round. What is shown only
 once (a token, a code, a temporary password) and long forms do not close on Escape or a click beside them. Empty states explain what to do next; errors show the server's message and
 error code.
 

@@ -86,7 +86,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
                 Trade
               </Button>
             ) : null}
-            <Button size="sm" variant="danger-ghost" onClick={() => void closePosition(row)} aria-label={`Close ${row.symbol} position`} disabled={close.isPending}>
+            <Button size="sm" variant="danger-ghost" onClick={() => void closePosition(row)} aria-label={`Close ${row.symbol} position`} loading={close.isPending && close.variables === row.symbol} disabled={close.isPending}>
               Close
             </Button>
           </span>
@@ -97,7 +97,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
     return compact ? shown.filter((column) => !['avg_cost', 'realized'].includes(column.id)).map((column) => ({ ...column, sortValue: undefined })) : shown
     // closePosition changes every render; the columns only depend on what it closes over through `close`.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [currency, compact, readOnly, onTrade, close.isPending])
+  }, [currency, compact, readOnly, onTrade, close.isPending, close.variables])
 
   return (
     <DataTable

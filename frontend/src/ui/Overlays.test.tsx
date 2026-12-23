@@ -53,6 +53,25 @@ it('gives the focus back to the control a dialog was opened from', async () => {
   await waitFor(() => expect(create).toHaveFocus())
 })
 
+it('leads to the page when the control a dialog was opened from takes no focus any more', async () => {
+  function Bot() {
+    const [state, setState] = useState<'running' | 'asked' | 'stopped'>('running')
+    return (
+      <main id="main" tabIndex={-1}>
+        <Button disabled={state === 'stopped'} onClick={() => setState('asked')}>
+          Stop
+        </Button>
+        <ConfirmDialog open={state === 'asked'} onOpenChange={() => {}} title="Stop the bot?" confirmLabel="Yes" onConfirm={() => setState('stopped')} />
+      </main>
+    )
+  }
+  renderWithProviders(<Bot />)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Stop' }))
+  await user.click(await screen.findByRole('button', { name: 'Yes' }))
+  await waitFor(() => expect(screen.getByRole('main')).toHaveFocus())
+})
+
 it('gives the focus back to the button of the menu a dialog was opened from', async () => {
   renderWithProviders(<Page />)
   const user = userEvent.setup()

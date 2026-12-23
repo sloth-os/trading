@@ -41,8 +41,11 @@ function useReturnFocus(open: boolean): (event: Event) => void {
     // Whoever closed the overlay may have moved the focus on purpose.
     if (document.activeElement && document.activeElement !== document.body) return
     // After an overlay that led to another page: the content of that page.
-    const targets = [origin.current, pageOrigin, document.getElementById('main')]
-    targets.find((target) => target?.isConnected)?.focus()
+    for (const target of [origin.current, pageOrigin, document.getElementById('main')]) {
+      target?.focus()
+      // A control that is gone or disabled by now takes no focus.
+      if (target && document.activeElement === target) return
+    }
   }, [])
 }
 
