@@ -227,8 +227,9 @@ class MarketData(Protocol):
         """Quotes with the closing price of the last completed session of each instrument, by canonical symbol.
 
         The latest quote does not tell it: right after the close it is from before, and some sources go on with the
-        trades after hours. An instrument is left out as long as its closing price is not published, which takes the
-        sources about a minute, and when none of those that answer tells it. Then only the daily bar does.
+        trades after hours. An instrument is left out until its closing price has settled (twenty minutes after the
+        close at real prices, at once at generated ones), and when none of the sources that answer rests at it. Then
+        only the daily bar tells it. Coins never close.
         """
         ...
 

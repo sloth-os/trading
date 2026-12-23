@@ -380,7 +380,8 @@ A deployment binds one strategy version, a symbol list and parameter values to o
   | a 24×7 instrument is traded | every UTC day, weekends and holidays included | after 00:00 UTC |
   | exchange-traded, with a 24×7 instrument as reference | every session | after 00:00 UTC of the following day, when the reference's bar is complete |
 
-  The run waits for the final daily bar of every symbol the strategy trades or refers to (retrying for up to six hours, also
+  The run waits for the final daily bar of every symbol the strategy trades or refers to (at real prices it comes twenty minutes
+  after the close at the earliest, see `02-market-data.md`, *Closing prices*; retrying for up to six hours, also
   after a restart; a symbol without a bar for more than a week has stopped trading and is not
   waited for, unless its sources do not answer or have a later price, for which they are asked). It waits in the same way while the bars of a traded
   symbol carry a split that the account does not carry yet: between midnight of the ex-date and the first trading on the
