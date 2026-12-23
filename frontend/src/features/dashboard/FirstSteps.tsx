@@ -113,12 +113,13 @@ function useSteps(): Step[] | null {
   if (competitions.isPending) return null
 
   const open = competitions.data?.items.some((competition) => joinState(competition).offered) ?? false
-  const replayed = worlds.data.some((world) => world.kind === 'replay') || held.some((account) => account.world_kind === 'replay' || account.competition_id !== null)
+  const joined = held.some((account) => account.competition_id !== null)
+  const replayed = worlds.data.some((world) => world.kind === 'replay') || held.some((account) => account.world_kind === 'replay')
   return [
     { title: 'Create a paper account', text: 'It holds the simulated cash you trade with.', to: '/simulator/accounts', done: held.length > 0 },
     { title: 'Place a first order', text: 'The ticket shows the cost before you send it.', to: '/trade', done: ordered },
-    open
-      ? { title: 'Join a competition', text: 'One is open now: everybody trades the same market with the same cash.', to: '/simulator/competitions', done: replayed }
+    joined || (open && !replayed)
+      ? { title: 'Join a competition', text: `${joined ? '' : 'One is open now. '}Everybody trades the same market with the same cash.`, to: '/simulator/competitions', done: joined }
       : { title: 'Start a replay world', text: 'A market of the past with a clock of its own, which you move on day by day.', to: '/simulator/worlds', done: replayed },
     { title: 'Backtest a template', text: 'Take a finished strategy and see how it would have done.', to: '/strategies?tab=templates', done: backtests.data.items.length > 0 },
     { title: 'Ask the copilot', text: 'It answers with the tools of the platform, for example about a price or your account.', to: '/ai/copilot', done: threads.data.items.length > 0 || (archived.data?.items.length ?? 0) > 0 },

@@ -22,7 +22,7 @@ export function AdminLayout() {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="Administration" description="Users, access, shared model providers and the health of this server." />
-      <SectionNav aria-label="Administration sections" links={TABS} />
+      <SectionNav titled aria-label="Administration sections" links={TABS} />
       <Suspense
         fallback={
           <p className="flex items-center gap-2 py-8 text-sm text-muted" role="status">

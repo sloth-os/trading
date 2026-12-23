@@ -1,6 +1,6 @@
 // Layout: every page of the navigation and the main detail pages, filled with data, on a phone, a tablet and a
 // small desktop screen in both themes. Nothing is wider than the window, the controls of the header do not
-// cover each other, and no page reports an error.
+// cover each other, no page reports an error, and every page gives the browser tab a title of its own.
 
 import { checkEqual, until } from '../harness.mjs'
 
@@ -21,6 +21,7 @@ export async function run(h) {
   const user = await h.actor('lena')
   const page = user.page
   const ids = {}
+  const titles = new Map()
 
   const finished = (path) =>
     until(async () => {
@@ -40,6 +41,10 @@ export async function run(h) {
     for (const path of paths) {
       await user.goto(path)
       await settled(path)
+      const title = await page.title()
+      const address = path.replace(/&tab=.*/, '')
+      checkEqual(titles.get(title) ?? address, address, `the other page that is called "${title}"`)
+      titles.set(title, address)
       for (const viewport of SIZES) {
         await page.setViewportSize(viewport)
         for (const colorScheme of THEMES) {

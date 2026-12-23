@@ -14,7 +14,7 @@ export function SettingsLayout({ sections }: { sections: readonly SettingsSectio
         <EmptyState title="No settings available" />
       ) : (
         <>
-          <SectionNav aria-label="Settings sections" links={sections.map((section) => ({ to: section.path, label: section.label }))} />
+          <SectionNav titled aria-label="Settings sections" links={sections.map((section) => ({ to: section.path, label: section.label }))} />
           <Outlet />
         </>
       )}

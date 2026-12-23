@@ -87,6 +87,17 @@ describe('FirstSteps', () => {
     expect(within(await list()).getAllByRole('link')[2]).toHaveTextContent(step)
   })
 
+  it.each([
+    { name: 'a member of a competition', held: { world_kind: 'live', competition_id: 3 }, step: 'Join a competition' },
+    { name: 'the owner of a replay world while a competition is open', held: { world_kind: 'replay', competition_id: null }, step: 'Start a replay world' },
+  ] as const)('ticks what the user has really done ($name)', async ({ held, step }) => {
+    const base = makeCompetition()
+    const open = { ...base, is_member: false, state: 'running', visibility: 'public', members: 3, max_members: 10, rules: { ...base.rules, late_join: true } }
+    mockApi(answers({ '/accounts': page(makeAccount({ open_orders: 1, ...held })), '/competitions': page(open) }))
+    show()
+    expect(done(await list())).toEqual(['Create a paper account', 'Place a first order', step])
+  })
+
   it('draws nothing before the last answer is in', async () => {
     let answer: (reply: MockReply) => void = () => {}
     const late = new Promise<MockReply>((resolve) => (answer = resolve))

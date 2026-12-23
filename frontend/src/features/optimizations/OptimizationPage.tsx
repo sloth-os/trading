@@ -270,6 +270,7 @@ function OptimizationView({ id }: { id: number }) {
       <PageHeader
         eyebrow={<Link to="/backtests/optimizations">Optimizations</Link>}
         title={data.name || `Optimization ${data.id}`}
+        name={`${data.name ? `${data.name} · ` : ''}Optimization ${data.id}`}
         description={
           <span className="flex flex-wrap items-center gap-2">
             <RunStatusBadge status={data.status} progress={data.progress} />

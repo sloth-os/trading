@@ -1,10 +1,12 @@
 import { Link, useLocation } from 'react-router'
 
+import { usePageTitle } from '@/lib/hooks/usePageTitle'
 import { buttonClasses, EmptyState, SearchIcon } from '@/ui'
 
 /** Shown for an address no feature owns. `bare` adds page chrome when it is rendered outside the shell. */
 export function NotFoundPage({ bare = false }: { bare?: boolean }) {
   const location = useLocation()
+  usePageTitle('page', 'Page not found')
   const content = (
     <EmptyState
       icon={<SearchIcon size={28} />}

@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react'
 
 import { Footer } from '@/app/shell/Footer'
+import { usePageTitle } from '@/lib/hooks/usePageTitle'
 import { LogoMark } from '@/ui'
 
 /** The frame of the sign-in and registration pages. */
 export function AuthLayout({ title, description, children, aside }: { title: string; description?: ReactNode; children: ReactNode; aside?: ReactNode }) {
+  usePageTitle('page', title)
   return (
     <div className="flex min-h-dvh flex-col items-center bg-bg px-4 py-10">
       <main className="flex w-full max-w-sm flex-1 flex-col justify-center gap-6">

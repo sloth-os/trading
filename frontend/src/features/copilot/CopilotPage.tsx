@@ -4,11 +4,12 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { cn } from '@/lib/cn'
+import { usePageTitle } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
 import { Button, Dialog, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, MoreIcon, PlusIcon, SegmentedControl, SkeletonText, Time, useConfirm, useToast } from '@/ui'
 
 import { AiPage } from './AiNav'
-import { useThreadMutations, useThreads, type Thread } from './api'
+import { useThread, useThreadMutations, useThreads, type Thread } from './api'
 import { Conversation } from './Conversation'
 
 function threadTitle(thread: Pick<Thread, 'title'>): string {
@@ -121,6 +122,8 @@ export function CopilotPage() {
   const parsed = Number(params.threadId)
   const threadId = params.threadId !== undefined && Number.isInteger(parsed) && parsed > 0 ? parsed : null
   useProvidePageContext({ page: 'Copilot' })
+  usePageTitle('page', 'Copilot')
+  usePageTitle('detail', useThread(threadId).data?.title)
 
   return (
     <AiPage fill>

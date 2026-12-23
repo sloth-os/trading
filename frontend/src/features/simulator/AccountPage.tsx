@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
+import { usePageTitle } from '@/lib/hooks'
 import { Badge, Button, Callout, Card, EmptyState, ErrorState, Skeleton, Tabs } from '@/ui'
 
 import { AccountSummary } from '../trade/AccountSummary'
@@ -52,6 +53,7 @@ export function AccountPage() {
   const worlds = useWorlds()
   const account = query.data
   useProvidePageContext({ page: 'Account', accountId: account?.id, worldId: account?.world_id })
+  usePageTitle('detail', account?.name)
 
   if (accountId === null || (isApiError(query.error) && query.error.status === 404)) {
     return <EmptyState title="This account does not exist" description="It may have been deleted, with its world or its competition." action={<Button asChild><Link to="/simulator/accounts">Back to the accounts</Link></Button>} />

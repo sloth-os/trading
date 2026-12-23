@@ -54,6 +54,7 @@ export function OptimizationsPage() {
     <>
       <PageHeader
         title="Backtests"
+        name="Optimizations"
         description="Parameter searches with an in-sample / out-of-sample split and overfitting checks."
         actions={
           <Button asChild variant="primary" leftIcon={<PlusIcon size={14} />}>

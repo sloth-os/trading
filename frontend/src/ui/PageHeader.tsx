@@ -1,9 +1,12 @@
 import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/cn'
+import { usePageTitle } from '@/lib/hooks/usePageTitle'
 
 export interface PageHeaderProps {
   title: ReactNode
+  /** The title for the browser tab: where `title` is more than text, or does not say what kind of thing it names. */
+  name?: string
   description?: ReactNode
   /** Buttons on the right. */
   actions?: ReactNode
@@ -12,8 +15,9 @@ export interface PageHeaderProps {
   className?: string
 }
 
-/** The heading of a page: one `h1`, an optional description and the page's main actions. */
-export function PageHeader({ title, description, actions, eyebrow, className }: PageHeaderProps) {
+/** The heading of a page: one `h1`, which names the browser tab as well, an optional description and the page's main actions. */
+export function PageHeader({ title, name, description, actions, eyebrow, className }: PageHeaderProps) {
+  usePageTitle('page', name ?? (typeof title === 'string' ? title : undefined))
   return (
     <header className={cn('mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-3', className)}>
       <div className="min-w-0">

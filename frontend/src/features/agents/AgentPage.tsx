@@ -173,6 +173,7 @@ function AgentView({ id }: { id: number }) {
     <AiPage>
       <PageHeader
         eyebrow={<Link to="/ai/agents" className="text-accent-text hover:underline">Trading agents</Link>}
+        name={`${data.name} · Trading agent`}
         title={
           <span className="flex flex-wrap items-center gap-2">
             {data.name} <AgentStatusBadge status={data.status} />

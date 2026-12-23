@@ -20,7 +20,7 @@ export function SimulatorLayout() {
   return (
     <>
       <PageHeader title="Simulator" description="Paper accounts, the worlds they live in, competitions, performance and the leaderboard. All money is simulated." className="mb-3" />
-      <SectionNav aria-label="Simulator sections" links={SECTIONS} className="mb-4" />
+      <SectionNav titled aria-label="Simulator sections" links={SECTIONS} className="mb-4" />
       <Outlet />
     </>
   )

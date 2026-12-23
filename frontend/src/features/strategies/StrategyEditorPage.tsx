@@ -323,6 +323,7 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
         <PageHeader
           eyebrow={<Link to="/strategies">Strategies</Link>}
           title={isNew ? state.spec.name || 'New strategy' : strategy.name}
+          name={isNew ? 'New strategy' : `${strategy.name} · Strategy`}
           description={
             <span className="flex flex-wrap items-center gap-2">
               {isNew ? <Badge>Not saved yet</Badge> : <Badge>Version {base.version}</Badge>}

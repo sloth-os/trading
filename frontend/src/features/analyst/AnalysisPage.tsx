@@ -78,6 +78,7 @@ function AnalysisView({ id }: { id: number }) {
     <AiPage>
       <PageHeader
         eyebrow={<Link to="/ai/analyst" className="text-accent-text hover:underline">Analyst</Link>}
+        name={`${data.symbol} analysis`}
         title={
           <span className="flex flex-wrap items-center gap-2">
             {data.symbol} analysis <AnalysisStatusBadge status={data.status} />

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { isApiError } from '@/lib/api'
+import { usePageTitle } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, ConfirmDialog, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, RefreshFailed, Skeleton, Time, useToast, type MenuItem } from '@/ui'
 
@@ -41,6 +42,7 @@ function Phase({ competition }: { competition: Competition }) {
 type DialogState = { kind: 'edit' | 'leave' | 'delete' | 'renew' } | { kind: 'code'; code: string } | null
 
 function Detail({ competition, refreshFailed }: { competition: Competition; refreshFailed: ReactNode }) {
+  usePageTitle('detail', competition.name)
   const access = competition.is_member || competition.can_manage
   const replay = competition.market !== 'live'
   const world = useWorld(access && replay ? competition.world_id : null)

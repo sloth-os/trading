@@ -332,6 +332,7 @@ function TrialView({ trialId }: { trialId: number | null }) {
             Trials
           </Link>
         }
+        name={`${trialName(data)} · Trial`}
         title={
           <span className="flex flex-wrap items-center gap-2">
             {trialName(data)} <TrialStatusBadge status={data.status} />

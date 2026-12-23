@@ -1,8 +1,9 @@
 import { useRef, type ReactNode } from 'react'
-import { NavLink, useLocation } from 'react-router'
+import { NavLink, resolvePath, useLocation, useResolvedPath } from 'react-router'
 
 import { cn } from '@/lib/cn'
 import { useCurrentInView } from '@/lib/hooks/useCurrentInView'
+import { usePageTitle } from '@/lib/hooks/usePageTitle'
 
 export interface SectionLink {
   to: string
@@ -14,14 +15,22 @@ export interface SectionLink {
 export interface SectionNavProps {
   'aria-label': string
   links: readonly SectionLink[]
+  /** The heading above names the whole area: the open tab names the browser tab, too. */
+  titled?: boolean
   className?: string
 }
 
 /** The tab bar of an area of several pages. Where it is wider than the screen it scrolls, with the current page in view. */
-export function SectionNav({ links, className, ...rest }: SectionNavProps) {
+export function SectionNav({ links, titled = false, className, ...rest }: SectionNavProps) {
   const nav = useRef<HTMLElement>(null)
   const { pathname } = useLocation()
   useCurrentInView(nav, '[aria-current=page]', pathname)
+  const area = useResolvedPath('.').pathname
+  const open = links.find((link) => {
+    const path = resolvePath(link.to, area).pathname
+    return pathname === path || (!link.end && pathname.startsWith(`${path}/`))
+  })
+  usePageTitle('section', titled && typeof open?.label === 'string' ? open.label : undefined)
   return (
     <nav ref={nav} aria-label={rest['aria-label']} className={cn('-mb-px flex gap-1 overflow-x-auto border-b border-line', className)}>
       {links.map((link) => (

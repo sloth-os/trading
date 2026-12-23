@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
+import { usePageTitle } from '@/lib/hooks'
 import { Card, PageHeader, Tabs } from '@/ui'
 
 import { WorldClockControls } from '../simulator/WorldClockControls'
@@ -25,6 +26,7 @@ export function TradePage() {
   const currency = account?.currency ?? 'USD'
 
   useProvidePageContext({ page: 'Trade', symbol: symbol || undefined, accountId: accountId ?? undefined, worldId: worldId ?? undefined })
+  usePageTitle('detail', symbol)
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params)

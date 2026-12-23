@@ -190,6 +190,7 @@ export function AgentRunPage() {
             {agent.data?.name ?? 'Agent'}
           </Link>
         }
+        name={`Run ${data.id}${agent.data ? ` of ${agent.data.name}` : ''}`}
         title={
           <span className="flex flex-wrap items-center gap-2">
             Run #{data.id} <RunStatusBadge status={data.status} />

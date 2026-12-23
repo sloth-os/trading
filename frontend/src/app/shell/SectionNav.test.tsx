@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Tabs } from '@/ui'
@@ -27,6 +27,29 @@ describe('SectionNav', () => {
     )
     expect(screen.getByRole('link', { name: 'four' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('navigation', { name: 'Sections' }).scrollLeft).toBe(174)
+  })
+
+  it('names the browser tab after the open tab where the heading names the whole area', () => {
+    const links = [{ to: '/admin', label: 'Overview', end: true }, { to: 'users', label: 'Users' }]
+    const show = (path: string, titled: boolean) =>
+      render(
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/admin" element={<SectionNav titled={titled} aria-label="Sections" links={links} />}>
+              <Route index element={null} />
+              <Route path="users/:id" element={null} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      )
+    const users = show('/admin/users/7', true)
+    expect(document.title).toBe('Users · SlothQuant')
+    users.unmount()
+    const overview = show('/admin', true)
+    expect(document.title).toBe('Overview · SlothQuant')
+    overview.unmount()
+    show('/admin', false)
+    expect(document.title).toBe('SlothQuant')
   })
 
   it('does so again when the bar gets narrower, for tabs with panels too', () => {

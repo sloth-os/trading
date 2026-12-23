@@ -269,6 +269,7 @@ function BotView({ id }: { id: number }) {
       <PageHeader
         eyebrow={<Link to="/bots">Bots</Link>}
         title={data.name}
+        name={`${data.name} · Bot`}
         description={
           <span className="flex flex-wrap items-center gap-2">
             <BotStatusBadge status={data.status} />

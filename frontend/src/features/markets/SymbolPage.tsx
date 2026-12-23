@@ -397,6 +397,7 @@ export function SymbolPage() {
     <>
       <PageHeader
         eyebrow={<Link to="/markets">Markets</Link>}
+        name={name ? `${symbol} ${name}` : symbol}
         title={
           <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <span>{symbol}</span>

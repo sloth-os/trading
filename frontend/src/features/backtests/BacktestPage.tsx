@@ -135,6 +135,7 @@ function BacktestView({ id }: { id: number }) {
       <PageHeader
         eyebrow={<Link to="/backtests">Backtests</Link>}
         title={data.name || `Backtest ${data.id}`}
+        name={`${data.name ? `${data.name} · ` : ''}Backtest ${data.id}`}
         description={
           <span className="flex flex-wrap items-center gap-2">
             <RunStatusBadge status={data.status} progress={data.progress} />

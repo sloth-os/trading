@@ -53,6 +53,8 @@ account) and a form library. Internationalization is **deferred**: all interface
   and on those of its bot and agent. The order ticket is closed; the list of accounts still offers reset and close. The
   event `market_mode` makes all queries stale.
 * The copilot panel can be docked beside any page and receives the page's context (symbol, account, strategy).
+* The browser tab is named after what the page shows, the most specific part first (`Spring cup · Simulator · SlothQuant`), so
+  that tabs, history and bookmarks can be told apart. The headings do it themselves (`PageHeader`, `SectionNav`, `usePageTitle`).
 * On a narrow screen (below 768 px) the navigation opens as a drawer, the badges stand above the page and the copilot
   panel covers the page: it opens only on demand and closes when the page changes. On a phone the world and account
   selectors take a second line of the header.
@@ -156,7 +158,7 @@ Rules applied to every visualization:
 Keyboard-reachable controls with visible focus, semantic landmarks and labels, colour contrast checked in both
 themes, reduced-motion respected, responsive layouts down to a phone of 390 px: no page is wider than the window, wide
 tables scroll inside their own container (`e2e/journeys/layout.mjs` checks every page at 390, 820 and 1280 px in both
-themes). Figures that do not fit a tile are set in smaller type, never cut off. Dates are
+themes, and that no two pages have the same title). Figures that do not fit a tile are set in smaller type, never cut off. Dates are
 written in one way, `Jan 2, 2020`; the form `2020-01-02` stays with input fields, exports and the data pack of an analysis,
 which is shown as the model received it. Destructive or irreversible actions (account reset, world deletion, agent autonomy
 `execute`) require confirmation. An overlay gives the focus back to the control it was opened from (for a menu item: the
