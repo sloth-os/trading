@@ -4,7 +4,7 @@
  * with the first message.
  */
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
 
 import { useSelection } from '@/app/selection'
@@ -115,7 +115,10 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
   const [baseSeq, setBaseSeq] = useState<number | null>(null)
   const [dismissed, setDismissed] = useState<{ symbol?: string; strategyId?: number }>({})
   const scroller = useRef<HTMLDivElement | null>(null)
+  const content = useRef<HTMLDivElement | null>(null)
+  /** Whether the end stays in view, and where the reader was last: only a reader scrolls up. */
   const stick = useRef(true)
+  const lastTop = useRef(0)
 
   const active = isTurnActive(turn.state)
   const liveHere = turn.pending !== null && turn.pending.threadId === threadId
@@ -162,10 +165,17 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
     strategy_id: strategyId !== undefined && dismissed.strategyId !== strategyId ? strategyId : null,
   }
 
-  useLayoutEffect(() => {
-    const element = scroller.current
-    if (element && stick.current) element.scrollTop = element.scrollHeight
-  }, [entries, turn.state, showLive])
+  // Whatever changes the height: an answer, a trade proposal that is loaded after it, another size of the window.
+  useEffect(() => {
+    const [outer, inner] = [scroller.current, content.current]
+    if (!outer || !inner) return
+    const observer = new ResizeObserver(() => {
+      if (stick.current) outer.scrollTop = outer.scrollHeight
+    })
+    observer.observe(outer)
+    observer.observe(inner)
+    return () => observer.disconnect()
+  }, [])
 
   const archived = detail?.archived === true
   const tooLong = text.length > MAX_MESSAGE_CHARS
@@ -243,74 +253,78 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
         aria-label="Messages"
         aria-live="off"
         onScroll={(event) => {
-          const element = event.currentTarget
-          stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
+          if (scrollHeight - scrollTop - clientHeight < 48) stick.current = true
+          else if (scrollTop < lastTop.current) stick.current = false
+          lastTop.current = scrollTop
         }}
-        className={cn('flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto', compact ? 'p-3' : 'p-4')}
+        className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto', compact ? 'p-3' : 'p-4')}
       >
-        {threadId !== null && thread.isPending && !showLive ? (
-          <SkeletonText lines={4} />
-        ) : thread.error && (!detail || notFound) && !showLive ? (
-          notFound ? (
-            <Callout tone="warning" title="This conversation does not exist">
-              It may have been deleted. Start a new one.
-            </Callout>
-          ) : (
-            <ErrorState error={thread.error} onRetry={() => void thread.refetch()} compact />
-          )
-        ) : empty ? (
-          <div className="m-auto flex max-w-md flex-col items-center gap-3 text-center">
-            <SparklesIcon size={24} className="text-muted" />
-            <p className="text-sm font-medium">Ask about the market, your account or a strategy</p>
-            <p className="text-xs text-muted">The copilot looks things up with the platform’s tools, which you can inspect, and can prepare trades as proposals for you to approve. It is not investment advice.</p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {suggestions.map((suggestion) => (
-                <Button key={suggestion} size="sm" onClick={() => void send(suggestion)} disabled={busy}>
-                  {suggestion}
-                </Button>
-              ))}
+        <div ref={content} className="flex shrink-0 grow flex-col gap-4">
+          {threadId !== null && thread.isPending && !showLive ? (
+            <SkeletonText lines={4} />
+          ) : thread.error && (!detail || notFound) && !showLive ? (
+            notFound ? (
+              <Callout tone="warning" title="This conversation does not exist">
+                It may have been deleted. Start a new one.
+              </Callout>
+            ) : (
+              <ErrorState error={thread.error} onRetry={() => void thread.refetch()} compact />
+            )
+          ) : empty ? (
+            <div className="m-auto flex max-w-md flex-col items-center gap-3 text-center">
+              <SparklesIcon size={24} className="text-muted" />
+              <p className="text-sm font-medium">Ask about the market, your account or a strategy</p>
+              <p className="text-xs text-muted">The copilot looks things up with the platform’s tools, which you can inspect, and can prepare trades as proposals for you to approve. It is not investment advice.</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {suggestions.map((suggestion) => (
+                  <Button key={suggestion} size="sm" onClick={() => void send(suggestion)} disabled={busy}>
+                    {suggestion}
+                  </Button>
+                ))}
+              </div>
             </div>
-          </div>
-        ) : (
-          <>
-            <RefreshFailed queries={[thread]} />
-            {detail?.compacted ? <p className="text-center text-xs text-muted">Earlier messages were summarized for the model to stay within its context. They are still shown here.</p> : null}
-            {entries.map((entry) =>
-              entry.role === 'user' ? (
-                <div key={`user-${entry.id}`} className="flex justify-end">
-                  <p className="max-w-[85%] rounded-lg bg-accent-soft px-3 py-2 text-sm break-words whitespace-pre-wrap">
-                    <span className="sr-only">You: </span>
-                    {entry.text}
-                  </p>
-                </div>
-              ) : (
-                <div key={`assistant-${entry.id}`} className="flex min-w-0 flex-col gap-1">
-                  <span className="sr-only">Copilot: </span>
-                  <TurnView items={entry.items} proposals={proposalMap} stopReason={entry.stopReason} error={entry.error || null} />
-                </div>
-              ),
-            )}
-            {showLive && turn.pending ? (
-              <>
-                <div className="flex justify-end">
-                  <p className="max-w-[85%] rounded-lg bg-accent-soft px-3 py-2 text-sm break-words whitespace-pre-wrap">
-                    <span className="sr-only">You: </span>
-                    {turn.pending.text}
-                  </p>
-                </div>
-                <div className="flex min-w-0 flex-col gap-2" data-testid="live-turn">
-                  <span className="sr-only">Copilot: </span>
-                  <TurnView items={turn.state.items} proposals={proposalMap} stopReason={turn.state.stopReason} error={turn.state.error ? `${turn.state.error.message} (${turn.state.error.code})` : null} streaming={active && turn.state.items.at(-1)?.kind === 'text'} />
-                  {active && turn.state.items.at(-1)?.kind !== 'text' ? (
-                    <p className="flex items-center gap-2 text-xs text-muted">
-                      <Spinner size={14} /> {stageLabel(turn.state.stage)}…
+          ) : (
+            <>
+              <RefreshFailed queries={[thread]} />
+              {detail?.compacted ? <p className="text-center text-xs text-muted">Earlier messages were summarized for the model to stay within its context. They are still shown here.</p> : null}
+              {entries.map((entry) =>
+                entry.role === 'user' ? (
+                  <div key={`user-${entry.id}`} className="flex justify-end">
+                    <p className="max-w-[85%] rounded-lg bg-accent-soft px-3 py-2 text-sm break-words whitespace-pre-wrap">
+                      <span className="sr-only">You: </span>
+                      {entry.text}
                     </p>
-                  ) : null}
-                </div>
-              </>
-            ) : null}
-          </>
-        )}
+                  </div>
+                ) : (
+                  <div key={`assistant-${entry.id}`} className="flex min-w-0 flex-col gap-1">
+                    <span className="sr-only">Copilot: </span>
+                    <TurnView items={entry.items} proposals={proposalMap} stopReason={entry.stopReason} error={entry.error || null} />
+                  </div>
+                ),
+              )}
+              {showLive && turn.pending ? (
+                <>
+                  <div className="flex justify-end">
+                    <p className="max-w-[85%] rounded-lg bg-accent-soft px-3 py-2 text-sm break-words whitespace-pre-wrap">
+                      <span className="sr-only">You: </span>
+                      {turn.pending.text}
+                    </p>
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-2" data-testid="live-turn">
+                    <span className="sr-only">Copilot: </span>
+                    <TurnView items={turn.state.items} proposals={proposalMap} stopReason={turn.state.stopReason} error={turn.state.error ? `${turn.state.error.message} (${turn.state.error.code})` : null} streaming={active && turn.state.items.at(-1)?.kind === 'text'} />
+                    {active && turn.state.items.at(-1)?.kind !== 'text' ? (
+                      <p className="flex items-center gap-2 text-xs text-muted">
+                        <Spinner size={14} /> {stageLabel(turn.state.stage)}…
+                      </p>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+            </>
+          )}
+        </div>
       </div>
       <p className="sr-only" role="status">
         {active ? 'The copilot is answering.' : showLive && turn.state.status === 'done' ? 'The answer is complete.' : ''}

@@ -117,6 +117,8 @@ export async function run(h) {
     checkEqual(more.length, 0, 'further proposals')
     checkEqual(proposal.account_id, replayAccount.id, 'account of the proposal')
     await messages.getByRole('article', { name: `Trade proposal ${proposal.id}` }).getByText(`Buy 10 ${SYMBOL}`, { exact: true }).waitFor()
+    // The card is loaded after the answer and pushes its end down.
+    await until(() => messages.evaluate((log) => log.scrollHeight - log.scrollTop - log.clientHeight < 2), 'the end of the conversation in view')
     checkEqual((await orders(replayAccount)).length, 0, 'orders before the approval')
     await user.shot('proposal')
 

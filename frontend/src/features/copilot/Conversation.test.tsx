@@ -1,5 +1,5 @@
 /** The hand-over from the live turn to the stored history. */
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -167,4 +167,44 @@ it('keeps what is typed while the conversation of the first message is being cre
   await userEvent.setup().type(field, ' And MSFT?')
   await act(async () => create())
   await waitFor(() => expect(field).toHaveValue(' And MSFT?'))
+})
+
+it('keeps the end in view whatever is added to it, unless the reader has scrolled up', async () => {
+  const resized = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: () => void) {}
+    observe(): void {
+      resized.add(this.callback)
+    }
+    unobserve(): void {}
+    disconnect(): void {}
+  })
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.includes('/chat/threads/9')) return json({ ...thread, messages: [row(1, 'user', 'How is AAPL?'), row(2, 'assistant', 'It closed higher.')] })
+    return json(url.includes('/llm/') ? [] : { items: [], next_cursor: null })
+  })
+  renderRoutes([{ path: '/', element: <StaticSelectionProvider value={{}}><Conversation threadId={9} onThreadCreated={() => undefined} /></StaticSelectionProvider> }])
+  await screen.findByText('It closed higher.')
+  const log = screen.getByRole('log')
+  let height = 0
+  Object.defineProperties(log, { scrollHeight: { get: () => height }, clientHeight: { value: 300 } })
+  const grow = (to: number) => {
+    height = to
+    for (const callback of resized) callback()
+  }
+  grow(900)
+  expect(log.scrollTop).toBe(900)
+  // The event of that scrolling can arrive after more was added below: nobody has scrolled up.
+  height = 1200
+  fireEvent.scroll(log, { target: { scrollTop: 600 } })
+  grow(1200)
+  expect(log.scrollTop).toBe(1200)
+  fireEvent.scroll(log, { target: { scrollTop: 900 } })
+  fireEvent.scroll(log, { target: { scrollTop: 200 } })
+  grow(1500)
+  expect(log.scrollTop).toBe(200)
+  fireEvent.scroll(log, { target: { scrollTop: 1190 } })
+  grow(1800)
+  expect(log.scrollTop).toBe(1800)
 })
