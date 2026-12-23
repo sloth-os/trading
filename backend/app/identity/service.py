@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
@@ -307,7 +307,7 @@ class IdentityService:
                 row.last_login_at = utcnow()
                 if new_hash is not None:
                     row.password_hash = new_hash
-                await self._trim_sessions(session, row.id)
+                trimmed = await self._trim_sessions(session, row.id)
                 auth_session, tokens, ended = await self._begin_session(
                     session, row.id, ip, user_agent, browser_token=browser_token, session_token=session_token
                 )
@@ -324,7 +324,7 @@ class IdentityService:
                 browser_token=browser_token,
                 session_token=session_token,
             )
-        self._end_streams(ended)
+        self._end_streams([*trimmed, *ended])
         return SessionGrant(row, auth_session, *tokens, failed_sign_ins=failed_sign_ins)
 
     async def _refuse_login(self, user: User | None, browser: KnownBrowser | None, ip: str) -> AppError:
@@ -404,6 +404,7 @@ class IdentityService:
             )
 
     async def logout(self, user_id: int, session_id: int) -> None:
+        """End the session, also for the other tabs of the browser: their event streams end with it."""
         await self.revoke_session(user_id, session_id)
 
     async def _begin_session(
@@ -415,12 +416,12 @@ class IdentityService:
         *,
         browser_token: str | None,
         session_token: str | None,
-    ) -> tuple[AuthSession, tuple[str, str], int | None]:
+    ) -> tuple[AuthSession, tuple[str, str], list[int]]:
         """Start a session in place of the one the browser had. Returns its row, the values of the two cookies and
-        the id of the session that ended."""
+        the ids of the sessions that ended."""
         settings = self._settings()
         now = utcnow()
-        ended: int | None = None
+        ended: list[int] = []
         if session_token:
             former = await session.scalar(
                 select(AuthSession).where(
@@ -429,7 +430,7 @@ class IdentityService:
             )
             if former is not None:
                 former.revoked_at = now
-                ended = former.id
+                ended.append(former.id)
         browser, fresh_browser_token = await attempts.remember_browser(session, user_id, browser_token)
         absolute = now + timedelta(hours=settings.session_absolute_ttl_hours)
         token = new_token()
@@ -447,12 +448,13 @@ class IdentityService:
         session.add(auth_session)
         return auth_session, (token, fresh_browser_token), ended
 
-    def _end_streams(self, session_id: int | None) -> None:
-        if session_id is not None:
+    def _end_streams(self, session_ids: Iterable[int]) -> None:
+        """After the commit: an idle tab learns at once, and not from its next request, that its session is over."""
+        for session_id in session_ids:
             self._bus.end_session(session_id)
 
-    async def _trim_sessions(self, session: AsyncSession, user_id: int) -> None:
-        """Keep the number of live sessions per user bounded: the oldest ones are revoked."""
+    async def _trim_sessions(self, session: AsyncSession, user_id: int) -> list[int]:
+        """Keep the number of live sessions per user bounded: the oldest ones are revoked. Returns their ids."""
         now = utcnow()
         live = (
             await session.scalars(
@@ -464,6 +466,7 @@ class IdentityService:
         ).all()
         for stale in live:
             stale.revoked_at = now
+        return [stale.id for stale in live]
 
     async def _ensure_unique(self, session: AsyncSession, username: str, email: str | None) -> None:
         clauses = [User.username == username]
@@ -655,11 +658,13 @@ class IdentityService:
             row.must_change_password = False
             row.temporary_password_expires_at = None
             attempts.clear(row)
+            ended = await self._revoke_sessions(session, user_id, except_session_id=keep_session_id)
             changed = PasswordChanged(
-                revoked_sessions=await self._revoke_sessions(session, user_id, except_session_id=keep_session_id),
+                revoked_sessions=len(ended),
                 revoked_tokens=await self._revoke_tokens(session, user_id) if revoke_tokens else 0,
             )
             self._audit(session, "user.password_change", user_id, ip=ip, meta=asdict(changed))
+        self._end_streams(ended)
         return changed
 
     @staticmethod
@@ -741,12 +746,18 @@ class IdentityService:
                 raise NotFound("Session not found.")
             if row.revoked_at is None:
                 row.revoked_at = utcnow()
+        self._end_streams([session_id])
 
     async def revoke_all_sessions(self, user_id: int, *, except_session_id: int | None = None) -> int:
         async with self._db.write_session() as session:
-            return await self._revoke_sessions(session, user_id, except_session_id=except_session_id)
+            ended = await self._revoke_sessions(session, user_id, except_session_id=except_session_id)
+        self._end_streams(ended)
+        return len(ended)
 
-    async def _revoke_sessions(self, session: AsyncSession, user_id: int, *, except_session_id: int | None) -> int:
+    async def _revoke_sessions(
+        self, session: AsyncSession, user_id: int, *, except_session_id: int | None
+    ) -> list[int]:
+        """Returns the ids of the sessions; their streams are for the caller to end, after the commit."""
         statement = (
             update(AuthSession)
             .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
@@ -754,8 +765,7 @@ class IdentityService:
         )
         if except_session_id is not None:
             statement = statement.where(AuthSession.id != except_session_id)
-        result = await session.execute(statement)
-        return int(getattr(result, "rowcount", 0) or 0)
+        return list(await session.scalars(statement.returning(AuthSession.id)))
 
     async def purge_expired_sessions(self) -> int:
         """Delete sessions that expired or were revoked a while ago, and browsers nobody has signed in with for a
@@ -955,6 +965,7 @@ class IdentityService:
             ):
                 raise Conflict("Administrators cannot change their own role or status.", code="cannot_modify_self")
             meta: dict[str, Any] = {}
+            ended: list[int] = []
             if changes.role is not None and changes.role != user.role:
                 if changes.role == "admin":
                     self._check_proof(acting, proof, "somebody's role to administrator")
@@ -962,7 +973,7 @@ class IdentityService:
             if changes.status is not None and changes.status != user.status:
                 user.status = meta["status"] = changes.status
                 if changes.status == "disabled":
-                    await self._revoke_sessions(session, user_id, except_session_id=None)
+                    ended = await self._revoke_sessions(session, user_id, except_session_id=None)
                 else:
                     attempts.clear(user)
             if "llm_daily_token_limit" in provided and changes.llm_daily_token_limit is not None:
@@ -970,14 +981,16 @@ class IdentityService:
                 meta["llm_daily_token_limit"] = user.llm_daily_token_limit
             if meta:
                 self._audit(session, "admin.user_update", admin_id, "user", str(user_id), ip=ip, meta=meta)
+        self._end_streams(ended)
         return user
 
     async def admin_revoke_sessions(self, admin_id: int, user_id: int, *, except_session_id: int | None = None) -> int:
         async with self._db.write_session() as session:
             await self._require_user(session, user_id)
-            revoked = await self._revoke_sessions(session, user_id, except_session_id=except_session_id)
+            ended = await self._revoke_sessions(session, user_id, except_session_id=except_session_id)
             self._audit(session, "admin.revoke_sessions", admin_id, "user", str(user_id))
-        return revoked
+        self._end_streams(ended)
+        return len(ended)
 
     async def reset_password(self, user_id: int, *, by: PasswordProof | None = None, ip: str = "") -> PasswordReset:
         """Replace a forgotten password by a temporary one, which the user has to change after signing in.
@@ -1007,7 +1020,7 @@ class IdentityService:
             user.temporary_password_expires_at = expires_at
             attempts.clear(user)
             await session.execute(delete(KnownBrowser).where(KnownBrowser.user_id == user_id))
-            revoked_sessions = await self._revoke_sessions(session, user_id, except_session_id=None)
+            revoked_sessions = len(await self._revoke_sessions(session, user_id, except_session_id=None))
             revoked_tokens = await self._revoke_tokens(session, user_id)
             meta: dict[str, Any] = {"revoked_sessions": revoked_sessions, "revoked_tokens": revoked_tokens}
             if admin_id is None:

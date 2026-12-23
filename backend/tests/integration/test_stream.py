@@ -5,15 +5,20 @@ from __future__ import annotations
 import asyncio
 import json
 import signal
+from collections.abc import Awaitable, Callable
 from types import TracebackType
 from typing import Any, Self
 
+import pytest
 from fastapi import FastAPI
+from sqlalchemy import update
 
 from app.api.routers.stream import MAX_STREAMS_PER_USER
 from app.api.state import AppContext
+from app.core.clock import utcnow
 from app.core.config import Settings
 from app.core.events import Event
+from app.db.models import AuthSession
 from app.main import create_app
 from tests.conftest import API, ApiClient
 
@@ -142,7 +147,13 @@ async def test_broadcasts_pass_through_the_registered_filters(
     assert '"symbol":"AAPL"' in received
 
 
-async def test_stream_sends_heartbeats_and_closes_when_the_session_is_revoked(
+async def revoke_in_the_database(context: AppContext, user_id: int) -> None:
+    """What another process does, such as the operator's command line: this one is not told."""
+    async with context.db.write_session() as session:
+        await session.execute(update(AuthSession).where(AuthSession.user_id == user_id).values(revoked_at=utcnow()))
+
+
+async def test_stream_sends_heartbeats_and_closes_when_the_session_was_revoked_by_another_process(
     app: FastAPI, context: AppContext, user_client: ApiClient, monkeypatch: Any
 ) -> None:
     context.stream_heartbeat_seconds = 0.02
@@ -152,11 +163,54 @@ async def test_stream_sends_heartbeats_and_closes_when_the_session_is_revoked(
         assert await stream.chunk() == ": connected\n\n"
         assert await stream.chunk() == ": ping\n\n"
 
-        await context.identity.revoke_all_sessions(user_client.user["id"])
+        await revoke_in_the_database(context, user_client.user["id"])
 
         while (chunk := await stream.chunk()) != "":  # the final empty body ends the response
             assert chunk == ": ping\n\n"
     assert context.bus.subscriber_count() == 0
+
+
+@pytest.mark.parametrize("how", ["sign out", "end that session", "change the password", "disable", "end all"])
+async def test_the_streams_of_a_session_end_with_it(
+    app: FastAPI,
+    context: AppContext,
+    admin_client: ApiClient,
+    user_client: ApiClient,
+    client_factory: Callable[[], Awaitable[ApiClient]],
+    how: str,
+) -> None:
+    """The other tabs of the browser would otherwise go on showing the data of the one who has left."""
+    alice = user_client.user["id"]
+    other = await client_factory()
+    await other.login(user_client.user["username"], user_client.password)
+    ends, stays = (user_client, other) if how == "sign out" else (other, user_client)
+    async with (
+        Stream(app, _cookie(ends)) as tab,
+        Stream(app, _cookie(ends)) as second,
+        Stream(app, _cookie(stays)) as rest,
+    ):
+        for stream in (tab, second, rest):
+            assert await stream.chunk() == ": connected\n\n"
+        match how:
+            case "sign out":
+                answer = await user_client.post(f"{API}/auth/logout")
+            case "end that session":
+                sessions = (await user_client.get(f"{API}/auth/sessions")).json()
+                [session_id] = [row["id"] for row in sessions if not row["current"]]
+                answer = await user_client.delete(f"{API}/auth/sessions/{session_id}")
+            case "change the password":
+                new = {"current_password": user_client.password, "new_password": "another-good-password-1"}
+                answer = await user_client.post(f"{API}/auth/password", json=new)
+            case "disable":
+                answer = await admin_client.patch(f"{API}/admin/users/{alice}", json={"status": "disabled"})
+            case _:
+                answer = await admin_client.post(f"{API}/admin/users/{alice}/revoke-sessions")
+        assert answer.is_success, answer.text
+        context.bus.emit("order", alice, order_id=1)
+
+        assert await tab.chunk() == "" and await second.chunk() == ""  # the end of the response
+        everything = how in ("disable", "end all")
+        assert ('"order_id":1' in await rest.chunk()) is not everything
 
 
 async def test_a_password_reset_closes_the_users_streams_at_once(

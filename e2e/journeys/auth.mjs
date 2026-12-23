@@ -221,14 +221,15 @@ export async function run(h) {
     const row = table.locator('tbody tr').filter({ hasNotText: 'This session' })
     await row.getByRole('button', { name: /^Actions/ }).click()
     await page.getByRole('menuitem', { name: 'Sign out session' }).click()
-    await page.getByRole('button', { name: 'Sign out session' }).click()
-    await page.getByText('Session signed out').first().waitFor()
+    await other.expectingStatus(401, '/auth/me', async () => {
+      await page.getByRole('button', { name: 'Sign out session' }).click()
+      await page.getByText('Session signed out').first().waitFor()
+      // Its page goes to the sign-in form by itself, although nobody touches it.
+      await other.page.getByRole('form', { name: 'Sign in' }).waitFor()
+    })
     await until(async () => (await table.locator('tbody tr').count()) === 1, 'one session in the list')
     checkEqual((await other.api('GET', '/auth/me')).status, 401, 'GET /auth/me from the revoked session')
     checkEqual((await ben.get('/auth/sessions')).length, 1, 'sessions in the API after revoking')
-    // The revoked browser is sent to the sign-in form on its next request.
-    await other.goto('/settings/profile')
-    await other.page.getByRole('form', { name: 'Sign in' }).waitFor()
   })
 
   await h.step('password change signs out the other sessions and ends the API tokens', async () => {
@@ -255,21 +256,39 @@ export async function run(h) {
     await form.locator('input[name=new_password]').fill(NEW_PASSWORD)
     await form.getByLabel('Repeat new password').fill(NEW_PASSWORD)
     checkEqual(await form.getByRole('checkbox', { name: /End all API tokens/ }).isChecked(), true, 'ending the API tokens is on by default')
-    await form.getByRole('button', { name: 'Change password' }).click()
-    await page.getByText('Password changed').first().waitFor()
+    await other.expectingStatus(401, '/auth/me', async () => {
+      await form.getByRole('button', { name: 'Change password' }).click()
+      await page.getByText('Password changed').first().waitFor()
+      await other.page.getByRole('form', { name: 'Sign in' }).waitFor()
+    })
     await page.getByText('Ended: 1 other session and 1 API token.').first().waitFor()
     checkEqual((await ben.api('GET', '/accounts', undefined, { token: token.token })).status, 401, 'GET /accounts with a token from before the change')
     await ben.shot('password-changed')
     ben.csrf = null
     checkEqual((await ben.api('GET', '/auth/me')).status, 200, 'the session that changed the password')
     checkEqual((await other.api('GET', '/auth/me')).status, 401, 'the other session after the password change')
-    await other.goto('/settings/profile')
-    await other.page.getByRole('form', { name: 'Sign in' }).waitFor()
     const oldPassword = await visitor.api('POST', '/auth/login', { username: 'ben', password: PASSWORD })
     checkEqual(oldPassword.status, 401, 'sign-in with the old password')
     await ben.signOut()
     await ben.submitSignIn('ben', NEW_PASSWORD)
     await page.getByRole('navigation', { name: 'Main' }).waitFor()
+  })
+
+  await h.step('signing out in one tab takes the data off the screen of the others', async () => {
+    const { page } = ben
+    const tab = await page.context().newPage()
+    h.watch(tab, 'ben in a second tab')
+    await tab.goto(`${h.baseUrl}/settings/profile`)
+    await tab.getByRole('heading', { name: 'Settings' }).waitFor()
+    await h.expectingStatus(401, '/auth/me', async () => {
+      await ben.signOut()
+      await tab.getByRole('form', { name: 'Sign in' }).waitFor()
+    })
+    checkEqual(await tab.getByRole('heading', { name: 'Settings' }).count(), 0, 'pages of Ben in the second tab')
+    await tab.close()
+    await ben.submitSignIn('ben', NEW_PASSWORD)
+    await page.getByRole('navigation', { name: 'Main' }).waitFor()
+    ben.csrf = null
   })
 
   await h.step('a lock that others caused does not keep the owner out of a browser they used before', async () => {

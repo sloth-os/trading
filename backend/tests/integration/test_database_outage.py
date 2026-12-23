@@ -26,7 +26,7 @@ from tests.conftest import API, ApiClient
 from tests.integration.api_quant.quant_support import ALWAYS_LONG, create_strategy, spec
 from tests.integration.api_quant.test_api_quant_bots import deploy, runs_of
 from tests.integration.api_sim.support import replay_account, step
-from tests.integration.test_stream import Stream, _cookie
+from tests.integration.test_stream import Stream, _cookie, revoke_in_the_database
 
 LIMIT = 10.0
 
@@ -359,7 +359,7 @@ async def test_an_open_page_stays_connected(
         await outage.noticed(3)
         outage.away = False
         assert await stream.chunk() == ": ping\n\n"
-        await context.identity.revoke_all_sessions(user_client.user["id"])
+        await revoke_in_the_database(context, user_client.user["id"])
         async with asyncio.timeout(LIMIT):  # and still ends with its session
             while await stream.chunk() != "":
                 pass
