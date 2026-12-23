@@ -234,7 +234,7 @@ export interface DataTableProps<T> {
   rowLabel?: (row: T) => string
   pagination?: PaginationProps
   dense?: boolean
-  /** Dim the rows while a background refetch runs (keeps the frame, no skeleton flash). */
+  /** Dim the rows while a background refetch takes long: tables that follow the prices would blink with every answer. */
   refreshing?: boolean
   skeletonRows?: number
   className?: string
@@ -337,7 +337,7 @@ export function DataTable<T>({
               ) : null}
             </tr>
           </thead>
-          <tbody className={cn(refreshing && 'opacity-60 transition-opacity')}>
+          <tbody className={cn(refreshing && 'opacity-60 transition-opacity delay-400')}>
             {showSkeleton
               ? Array.from({ length: skeletonRows }, (_, rowIndex) => (
                   <tr key={`s${rowIndex}`} className="border-b border-line last:border-b-0" data-testid="skeleton-row">
