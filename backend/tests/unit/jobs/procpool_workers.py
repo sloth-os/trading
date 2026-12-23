@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import time
 
 from app.jobs.procpool import WorkerHandle
@@ -40,3 +41,8 @@ def failing(handle: WorkerHandle, message: str) -> None:
 
 def crashing(handle: WorkerHandle) -> None:
     os._exit(7)
+
+
+def interrupted_from_the_terminal(handle: WorkerHandle) -> str:
+    os.kill(os.getpid(), signal.SIGINT)
+    return "went on"

@@ -16,7 +16,7 @@ from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from typing import Any
 
 from app.engine.types import InstrumentInfo
-from app.jobs.procpool import WorkerCanceled, WorkerHandle
+from app.jobs.procpool import WorkerCanceled, WorkerHandle, leave_interrupts_to_the_server
 from app.marketdata.types import ActionData, BarData
 from app.quant import (
     BacktestCancelled,
@@ -74,6 +74,7 @@ def _install_shared(
     """Pool initializer: keep the run's market data in the worker for all its trial batches."""
     global _shared
     _shared = (bars, actions, instruments)
+    leave_interrupts_to_the_server()
     threading.Thread(target=_end_with_server, daemon=True, name="sq-parent-watch").start()
 
 

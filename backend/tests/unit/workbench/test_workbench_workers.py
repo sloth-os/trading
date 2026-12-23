@@ -1,4 +1,4 @@
-"""The worker processes of a search end with the server, however it ends."""
+"""The worker processes of a search end with the server, however it ends, and not before it."""
 
 from __future__ import annotations
 
@@ -8,6 +8,9 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+
+from app.workbench.data import RunData
+from app.workbench.workers import SharedDataExecutor
 
 _SERVER = """
 import os
@@ -38,3 +41,15 @@ def test_workers_end_when_the_server_is_killed(tmp_path: Path) -> None:
         with contextlib.suppress(ProcessLookupError):
             os.kill(worker, signal.SIGKILL)
         raise
+
+
+def test_ctrl_c_in_the_terminal_of_the_server_is_left_to_the_server() -> None:
+    """The terminal sends the signal to the workers as well. One that ended by itself would leave a canceled search
+    instead of one that is repeated after the next start."""
+    pool = SharedDataExecutor(1, RunData({}, (), {}, None, ()))
+    try:
+        worker = pool.submit(os.getpid).result(timeout=60)
+        assert pool.submit(os.kill, worker, signal.SIGINT).exception(timeout=60) is None
+        assert pool.submit(os.getpid).result(timeout=60) == worker
+    finally:
+        pool.terminate()

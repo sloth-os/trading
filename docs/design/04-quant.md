@@ -242,7 +242,8 @@ for each bar date t:
 
 Limits: 50 symbols, 30 years of daily bars, wall-time budget per run; two concurrent quant jobs per user.
 Backtests run in the worker process pool; bars are loaded by the API process and passed in as arrays. A run whose
-worker process is killed fails and says so; when the server itself is killed, the workers of a search end with it.
+worker process is killed fails and says so; when the server itself is killed, the workers of a search end with it. Ctrl-C in
+the terminal of the server is left to the server: it stops its workers, and the next start repeats the interrupted runs.
 
 ## 5. Metrics
 

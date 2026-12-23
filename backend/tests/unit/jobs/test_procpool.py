@@ -118,3 +118,9 @@ async def test_runner_bounds_concurrency_and_skips_cancelled_work() -> None:
     with pytest.raises(ProcessCanceled):
         await asyncio.wait_for(second, 20)
     assert runner.active == 0
+
+
+async def test_ctrl_c_in_the_terminal_of_the_server_is_left_to_the_server() -> None:
+    """The terminal sends the signal to all processes. The server stops the worker itself, and repeats the run after
+    the next start; a worker that ended by itself would leave a failed run."""
+    assert await run_in_process(workers.interrupted_from_the_terminal) == "went on"

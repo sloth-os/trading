@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import inspect
 import multiprocessing
+import signal
 import threading
 from collections.abc import Awaitable, Callable
 from multiprocessing.connection import Connection
@@ -33,6 +34,7 @@ __all__ = [
     "RemoteError",
     "WorkerCanceled",
     "WorkerHandle",
+    "leave_interrupts_to_the_server",
     "run_in_process",
 ]
 
@@ -94,6 +96,12 @@ class WorkerHandle:
             raise WorkerCanceled()
 
 
+def leave_interrupts_to_the_server() -> None:
+    """In a worker process: Ctrl-C in the terminal of the server reaches every process there. The server ends its
+    workers itself and repeats their runs after the next start, but a run whose worker fell out would count as failed."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
 def _child_main(
     conn: Connection,
     cancel_flag: ProcessEvent,
@@ -103,6 +111,7 @@ def _child_main(
     """Entry point of the spawned process."""
     import traceback
 
+    leave_interrupts_to_the_server()
     message: tuple[Any, ...]
     try:
         message = ("result", fn(WorkerHandle(conn, cancel_flag), *args))
