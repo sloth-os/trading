@@ -132,7 +132,7 @@ function PricesCard() {
           ) : null}
           {data.accounts_standing_still > 0 ? (
             <Callout tone="warning">
-              {accountCount(data.accounts_standing_still)} {data.accounts_standing_still === 1 ? 'stands' : 'stand'} still, because the prices are of another kind than when the account was opened. It goes on when the owner resets it, or when SQ_MARKET_DATA_MODE is set to that kind again.
+              {accountCount(data.accounts_standing_still)} {data.accounts_standing_still === 1 ? 'stands' : 'stand'} still, because the prices are of another kind than when {data.accounts_standing_still === 1 ? 'it was' : 'they were'} opened. An account goes on when its owner resets it, or when SQ_MARKET_DATA_MODE is set to that kind again.
             </Callout>
           ) : null}
           <KeyValueList

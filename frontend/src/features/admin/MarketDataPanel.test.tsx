@@ -117,7 +117,7 @@ describe('market data page', () => {
     expect(within(dialog).getByText(/^2 accounts opened on generated prices of real symbols will stand still/)).toBeInTheDocument()
     expect(calls.some((call) => call.method === 'POST')).toBe(false)
     await user.click(within(dialog).getByRole('button', { name: 'Change to real prices' }))
-    expect(await screen.findByText(/^2 accounts stand still/)).toBeInTheDocument()
+    expect(await screen.findByText(/^2 accounts stand still, because .* An account goes on when its owner resets it/)).toBeInTheDocument()
     expect(screen.queryByText('Real prices are available')).not.toBeInTheDocument()
     expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
   })
