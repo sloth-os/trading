@@ -1060,25 +1060,29 @@ async def play(scenario: Scenario, db: Database, config: Settings) -> None:
 
 #: Minutes of a day at which something happens: during the waits, around the change of basis, in the session.
 MINUTES = (15 * 60 + 30, 21 * 60 + 10, 23 * 60, 10, 3 * 60 + 5, MIDNIGHT_NY + 30, 7 * 60, PRE_MARKET + 20, 12 * 60)
-KINDS = [
-    "restart",
-    "run",
-    "crash",
-    "trade",
-    "off",
-    "on",
-    "silence",
-    "answers",
-    "stop",
-    "pause",
-    "start",
-    "edit",
-    "reset",
-    "withdraw",
-    "disable",
-    "enable",
-    "close",
-]
+#: Those at which the bars carry a split of the day and the account does not, or has just taken it.
+NIGHT = (MIDNIGHT_NY + 30, 7 * 60, PRE_MARKET + 20)
+KINDS = tuple(
+    [
+        "restart",
+        "run",
+        "crash",
+        "trade",
+        "off",
+        "on",
+        "silence",
+        "answers",
+        "stop",
+        "pause",
+        "start",
+        "edit",
+        "reset",
+        "withdraw",
+        "disable",
+        "enable",
+        "close",
+    ]
+)
 
 
 def series(horizon: int) -> st.SearchStrategy[Series]:
@@ -1110,8 +1114,9 @@ def scenarios(draw: st.DrawFn) -> Scenario:
                 Split,
                 symbol=st.sampled_from(stocks),
                 ratio=st.sampled_from((2.0, 3.0, 0.5, 0.1)),
-                day=st.integers(1, 3),
-                known=st.sampled_from((-4000, -300, 0, 200, 700, NEVER)),
+                day=st.integers(1, days),
+                # Some are reported at a moment at which something else happens as well.
+                known=st.sampled_from((-4000, -300, 0, *(minute - MIDNIGHT_NY - 1 for minute in NIGHT), 700, NEVER)),
             )
         )
         # The history of its sources is complete, or the split could not be told from a fall.
@@ -1127,6 +1132,12 @@ def scenarios(draw: st.DrawFn) -> Scenario:
         value=st.sampled_from((0, 1, 2, 10, 30, -50, -100)),
         symbol=st.sampled_from(symbols),
     )
+    events = draw(st.lists(event, max_size=5))
+    held = draw(st.dictionaries(st.sampled_from(symbols), st.sampled_from((10, 24, 30, 49)), max_size=2))
+    if split is not None and draw(st.booleans()):
+        held = {split.symbol: 30} | held
+        kinds = st.sampled_from(("run", "run", "restart"))
+        events.append(Event(split.day, draw(st.sampled_from(NIGHT)), draw(kinds), 30, split.symbol))
     return Scenario(
         rule=rule,
         symbols=symbols,
@@ -1134,10 +1145,10 @@ def scenarios(draw: st.DrawFn) -> Scenario:
         start=draw(st.integers(0, len(FIRST_DAYS) - 1)),
         days=days,
         series=markets,
-        held=draw(st.dictionaries(st.sampled_from(symbols), st.sampled_from((10, 24, 30, 49)), max_size=2)),
+        held=held,
         split=split,
         dividend=dividend,
-        events=tuple(sorted(draw(st.lists(event, max_size=5)), key=lambda e: (e.day, e.minute))),
+        events=tuple(sorted(events, key=lambda e: (e.day, e.minute))),
         bots_first=draw(st.booleans()),
     )
 
@@ -1270,6 +1281,17 @@ SEED = int(os.environ.get("BOT_INVARIANT_SEED", "1"))
 )
 # The dividend of the next session is in the cash already, and still in the close.
 @example(scenario=Scenario(days=1, held={"AAA": 30}, dividend=("AAA", 1, 5)))
+# Also on a Saturday, a day after that close.
+@example(
+    scenario=Scenario(
+        symbols=("AAA", "BTC-USD"),
+        start=3,
+        series={"AAA": Series(last=-40, quoted=True), "BTC-USD": Series(moves=(-3, 4))},
+        held={"AAA": 30, "BTC-USD": 24},
+        dividend=("AAA", 1, 5),
+        events=(Event(1, 15 * 60 + 30, "trade", 10, "BTC-USD"),),
+    )
+)
 # Started after the bar was complete, then a restart of the server.
 @example(
     scenario=Scenario(

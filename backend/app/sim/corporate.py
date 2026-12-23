@@ -66,6 +66,8 @@ class PriceUnknown(Exception):
     """A split leaves a fraction of a share, and the price that it is settled at is not known yet."""
 
 
+#: An exchange never closes for longer (after 11 September 2001: six days).
+_LONGEST_CLOSURE: Final = timedelta(days=7)
 #: US pre-market trading starts this long before the regular session.
 _PRE_MARKET: Final = timedelta(hours=5, minutes=30)
 
@@ -266,12 +268,13 @@ async def pay_dividends(
 
 async def dividends_paid_ahead(session: AsyncSession, account_id: int, day: date) -> Decimal:
     """What the live world has already paid (charged: negative) for ex-dates after ``day``: each session close books
-    the dividends of the next one, while the closing prices of ``day`` still contain them."""
+    the dividends of the next one, while the closing prices of ``day`` still contain them. On a day without a session
+    that close was days ago."""
     rows = await session.execute(
         select(CashTransaction.ref_id, CashTransaction.amount).where(
             CashTransaction.account_id == account_id,
             CashTransaction.ref_type == DIVIDEND_REF_TYPE,
-            CashTransaction.ts >= day_start(day),
+            CashTransaction.ts >= day_start(day - _LONGEST_CLOSURE),
         )
     )
     return sum(
