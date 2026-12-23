@@ -66,7 +66,10 @@ A scheduler loop (`live_tick`, default every 15 s, adaptive to provider pacing) 
 3. When a session has closed: expire `day` orders, pay the next session’s dividends (splits: §6), accrue financing,
    evaluate margin and write end-of-day snapshots. The close maintenance runs on the XNYS calendar for every account,
    including accounts that hold round-the-clock instruments; `day` orders follow their own instrument's session.
-   Sessions that ended while the server was off are closed first, in order (see below).
+   Sessions that ended while the server was off are closed first, in order (see below). An account is closed at the
+   closing prices of its holdings, which are settled twenty minutes after the bell (`02-market-data.md`, *Closing prices*;
+   at once in a generated market). Until then it goes on; a coin counts at its price at the time of the booking. An account
+   without shares does not wait.
 4. For each account with working orders on symbols whose quote changed: match (§3.1) inside the account guard. Market
    orders that waited for the open fill at the official open.
 5. Every 5 minutes: write intraday equity snapshots and check margin for accounts with positions in an open market.
@@ -84,11 +87,13 @@ moves `accounts.last_bar_ts`: an interrupted catch-up goes on where it stopped, 
   the split, and position × price is the same on either basis.
 * Each session is booked with the time of its close: `day` orders lapse, the dividends of the next session are paid and
   financing accrues up to the next session.
-* The end-of-day snapshot uses the stored daily bar of that date. That is also so for a round-the-clock instrument, whose
-  bar ends at 00:00 UTC. An instrument that did not trade keeps its last price.
-* When the bar of a holding is still missing, the account waits up to 15 minutes and is not matched meanwhile. After
-  that the close is booked without a snapshot: a gap in the curve, not an invented value. Stored bars that end more
-  than a week earlier mean that the instrument has stopped trading only when its sources answer and have no later price.
+* The end-of-day snapshot uses the stored daily bar of that date, or, as long as the market has not traded again, the quote
+  of a source that rests at the closing price. For a round-the-clock instrument the bar ends at 00:00 UTC. An instrument that
+  did not trade keeps its last price.
+* When the closing price of a holding is still missing 25 minutes after the bell, the account waits up to 15 more minutes
+  and is not matched meanwhile. After that the close is booked without a snapshot: a gap in the curve, not an invented
+  value. The time does not run while the sources are silent. Stored bars that end more than a week earlier mean that the
+  instrument has stopped trading only when its sources answer and have no later price.
 * Bars and dividends carry a split from midnight of its ex-date on, the books from the first trade on. An account that
   holds such an instrument is closed after that first trade.
 * A deposit or withdrawal made after the return, before the catch-up, belongs to the day on which it was made.
@@ -508,9 +513,10 @@ allowed: otherwise all members have the same start, and the order is that of the
 **The end.** In this order, each step one transaction: the closing prices are determined and stored; every account's working orders are canceled
 (`competition_ended`), its last value is recorded and it is closed; the final standings are stored together with the status `finished`.
 They never change again. In a replay the closing prices are the closes of the last session, and orders placed after it do not exist.
-In a live competition they are the latest prices when the end is handled at once, and the close of the session of the end when the server was off or the market
-has moved on, on the split basis the positions had then. While closing prices are missing or a session of an account has not been closed yet, the settlement waits and tries again
-with every tick, for at most 30 minutes; after that it goes on with the last known prices and says so in the log.
+In a live competition that ends within a session they are the latest prices, as long as the session goes on. If it ends at the bell or later, or the session was over before the
+server handled the end, they are the closes of the session of the end, on the split basis the positions had then. Real closing prices are settled twenty minutes after the
+bell; coins and a benchmark that trade on meanwhile count at the first price after the end. While closing prices are missing or a session of an account has not been closed yet, the
+settlement waits and tries again with every tick, for at most 45 minutes (without a limit while the sources are silent); after that it goes on with the last known prices and says so in the log.
 Nothing that happens in the market after the end touches the accounts. A split after it is not applied: sessions closed later use the closing prices
 and dividends as they were on the old shares. In particular a dividend counts only if its ex-date is a session that began
 before the end: the closing prices before it still contain the dividend. An interruption at any point, also a stop of

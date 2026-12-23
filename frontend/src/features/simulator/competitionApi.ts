@@ -8,6 +8,8 @@ import type { Competition, CompetitionCreate, CompetitionStandings, CompetitionU
 
 /** While a competition's clock plays, or its result is being made, the page asks again after this time. */
 const BUSY_INTERVAL = 3_000
+/** In the live market the result can wait for the closing prices, for about 20 minutes. */
+const LIVE_RESULT_INTERVAL = 10_000
 const LIVE_INTERVAL = 30_000
 
 export function useCompetitions(params: { mine: boolean; cursor: string | undefined; limit: number }) {
@@ -21,8 +23,10 @@ export function useCompetitions(params: { mine: boolean; cursor: string | undefi
 /** `playing`: the clock of its world is running, which moves it on without a notice to this page. */
 function pollEvery(competition: Pick<Competition, 'state' | 'market'> | undefined, playing: boolean): number | false {
   if (!competition || competition.state === 'finished') return false
-  if (competition.state === 'settling' || playing) return BUSY_INTERVAL
-  return competition.market === 'live' ? LIVE_INTERVAL : false
+  const live = competition.market === 'live'
+  if (competition.state === 'settling') return live ? LIVE_RESULT_INTERVAL : BUSY_INTERVAL
+  if (playing) return BUSY_INTERVAL
+  return live ? LIVE_INTERVAL : false
 }
 
 export function useCompetition(competitionId: number, playing = false) {

@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -332,6 +332,11 @@ class CompetitionClock:
 
     def _ending(self, competition_id: int) -> _Ending:
         return self._endings.setdefault(competition_id, _Ending())
+
+    def noted_at_end(self, competition_id: int) -> tuple[Mapping[str, Decimal], BenchmarkMark | None]:
+        """What a settlement that still waits has noted: prices of the end, and where the benchmark stood."""
+        ending = self._endings.get(competition_id)
+        return ({}, None) if ending is None else (ending.moving, ending.benchmark)
 
     async def _note_present(self, competition_id: int, view: WorldView, symbols: list[str], ends_at: datetime) -> None:
         """Note what the end needs of the present, whatever else is waited for: the prices of what trades on and,

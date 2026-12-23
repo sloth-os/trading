@@ -395,7 +395,7 @@ A bot runs one strategy version on one paper account.
   means once per session, also for crypto. In the **live world** it decides on the same daily bars as a backtest: a bot on stocks and funds once per session, after the close; a bot that trades crypto once per
   day, weekends and holidays included, after the day has ended at 00:00 UTC. A bot on stocks whose rules refer to a crypto symbol
   decides once per session as well, but only after 00:00 UTC. It waits until the final daily bar of every symbol has
-  arrived and retries every five minutes for up to six hours. In the night before a stock split takes effect it also waits until
+  arrived, at real prices twenty minutes after the close at the earliest, and retries every five minutes for up to six hours. In the night before a stock split takes effect it also waits until
   your account holds the new number of shares.
 - If a symbol has a price but no history, the bot skips the bar and says so in its runs, not in a notification. If that
   stays so, take the symbol out.

@@ -139,16 +139,20 @@ describe('one competition', () => {
     expect(screen.getByText(/trade at real prices, but the server has others now/)).toBeInTheDocument()
   })
 
-  it('asks again until the final standings are there', async () => {
+  it.each([
+    { market: 'history' as const, seconds: 3, waits: false },
+    { market: 'live' as const, seconds: 10, waits: true },
+  ])('asks again until the final standings are there ($market)', async ({ market, seconds, waits }) => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       let finished = false
-      const running = makeCompetition({ state: 'settling' })
+      const running = makeCompetition({ state: 'settling', market })
       server(running, (call) => (finished && call.path === '/competitions/5' ? { body: { ...running, state: 'finished' } } : undefined))
       openPage()
       expect(await screen.findByText(/final standings are being made/)).toBeInTheDocument()
+      expect(screen.queryByText(/about 20 minutes, until the closing prices are settled/) !== null).toBe(waits)
       finished = true
-      await vi.advanceTimersByTimeAsync(3_100)
+      await vi.advanceTimersByTimeAsync(seconds * 1_000 + 100)
       expect(await screen.findByText('The standings below are final.')).toBeInTheDocument()
     } finally {
       vi.useRealTimers()

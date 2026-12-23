@@ -835,6 +835,7 @@ class CompetitionService:
                 entries = [Standing.from_dict(raw) for raw in competition.final_standings]
             else:
                 marks: Mapping[str, Decimal]
+                at_end, stood_at = self.clock.noted_at_end(competition_id)
                 if competition.closing_prices is not None:
                     marks = {symbol: Decimal(price) for symbol, price in competition.closing_prices.items()}
                 elif still is not None:
@@ -847,10 +848,10 @@ class CompetitionService:
                     held = {
                         symbol for item in books if item.member.withdrawn_at is None for symbol in item.state.positions
                     }
-                    marks = await market.marks(held)
+                    marks = {**await market.marks(held), **at_end}
                 returns: dict[int, float] = {}
                 if still is None:
-                    end = noted(competition, "end") or await mark_at(market, as_of, otherwise="after")
+                    end = noted(competition, "end") or stood_at or await mark_at(market, as_of, otherwise="after")
                     returns = await benchmark_returns(market, competition, books, end)
                 entries = rank(competition, books, marks, returns)
             result = Standings(

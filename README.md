@@ -139,9 +139,10 @@ an answer from the sources prices keep their last value and orders wait. See [Ru
 
 ## Simulator rules in short
 
-- An order fills only on a price that was made after you submitted it. In a replay, a decision at one close fills at the next open.
+- An order fills only on a price that arrived after you submitted it. In a replay, a decision at one close fills at the next open.
 - Buys pay the ask plus slippage, sells receive the bid minus slippage, where the source has both.
 - When a stop and a target lie inside the same daily bar, the stop is assumed to come first.
+- Accounts are valued for the day, and a competition that ends at the bell is settled, at the official closing prices: for real prices about 20 minutes after the close.
 - Buying power is checked at submission and again at the fill. Cash accounts can never go negative.
 - Margin accounts pay interest and are liquidated below the maintenance requirement.
 
@@ -204,7 +205,9 @@ key). The full list is in the [design overview](docs/design/00-overview.md#7-def
 prices before March 2007.
 
 **Not verified:** no feature has been used with a real language model: the adapters were tested against mock servers that follow the documented
-protocols, and how far repeated runs of a real agent lie apart is unknown. The CI workflow has not run on GitHub; its commands have been run by hand. No competition has been settled at the prices of a real session yet.
+protocols, and how far repeated runs of a real agent lie apart is unknown. The CI workflow has not run on GitHub; its commands have been run by hand. At real
+prices the simulator has been followed over one trading day so far (23 December 2026: orders, margin, bots, agents, two competitions). Nasdaq did not answer on that day; its
+adapter is tested with recorded answers.
 
 What a single feature cannot do is said in its guide.
 

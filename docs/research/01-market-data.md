@@ -536,6 +536,11 @@ GET https://qt.gtimg.cn/q=usAAPL,usMSFT,usBRK.B,us.INX,hk00700,sh600519,sz000001
 * Pre-market behaviour: US quotes are **frozen at the previous close** before 09:30 ET (0 of 20 prices changed in 8
   polls at 15 s; timestamp `2026-12-09 16:00:01`). The kline endpoint exposes a separate pre-market last price in
   `data.<code>.qt.pandata`. Regular-session freshness: section 9.2.
+* After the close (observed on 2026-12-23 every 10 s, eight symbols) [V]: the price of the last seconds is replaced by that
+  of 16:00:00 or 16:00:01 within a minute and does not follow the trades after hours. **15:43 minutes after the close two of
+  the eight were corrected** by two cents: `KO` 93.57 to 93.59, now with the time 16:00:38, `SPY` 734.46 to 734.44. After that
+  only the volumes went on, and the daily bars showed the same closing prices. So the closing price can be taken from the
+  quote, but not before the delayed tape has caught up with the closing auction. Index quotes are calculated for some minutes more.
 
 **3.6.2 Daily / weekly / monthly bars with forward adjustment**
 
@@ -549,6 +554,11 @@ GET https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=hk00700,day,,,640,q
   | `hfq` (backward-adjusted); for US an empty adjust flag → `{"code":-1,"msg":"bad params"}`.
 * `count` <= **800** per request (`2000` → `{"code":-1,"msg":"limit error"}`). With a date window, the reply is the
   last `count` rows ending at `end` → page backwards by moving `end`. 20 years = 7 requests per symbol.
+* **The row of the latest session depends on `end`** (observed on 2026-12-23 between 16:22 and 16:35 in New York, `usKO.N`,
+  `usSPY.AM`, `us.INX`, `us.IXIC`; the raw series is `.../kline/kline`) [V]: with an empty `end` both series contain it. With
+  `end` = the day of the session it is missing, half an hour after the close and hours before the vendor files it; with
+  `end` = the next day, which is the present date in Beijing, only the raw series has it, and with an `end` weeks ahead
+  neither has. With an empty `end` the adjusted series ignores `start`. So ask without `end` for days up to the present one.
 * Response: `{"code":0,"msg":"","data":{"usAAPL.OQ":{"qfqday":[[date,open,close,high,low,volume,(optional dict)],...],
   "qt":{...},"pandata":{...},"version":"..."}}}` (A-shares: keys `qfqday, qt, mx_price, prec, version`; HK: `day, qt,
   prec, vcm, version`). **Column order is open, close, high, low** (not OHLC); values are strings.
@@ -1716,8 +1726,8 @@ Polygon.io → Massive rename and free-tier limits.
    windows; whether the long-range `chart` failure for `BRK.B`/`BF.B` is permanent; content of `realtime-trades`
    later in the session; behaviour on early-close days and holidays; the time at which today's daily bar appears in
    `chart`/`historical` after the close (the test ended in the first half hour of the session).
-4. **After-hours behaviour (16:00–20:00 ET)** of all three quote sources was not observed; only the pre-market and
-   the start of the regular session were.
+4. **After-hours behaviour (16:00–20:00 ET)** of Nasdaq and Sina quotes was not observed; only the pre-market and
+   the start of the regular session were. That of Tencent is described in section 3.6.1.
 5. **Sina/Tencent**: batch-size limits beyond 20 symbols; the Sina `hq` code for class shares (`gb_brk.b` is empty);
    `getMinK` types 15 and 30; Nasdaq-100 index codes; the volume basis of Tencent `qfq` bars; reachability and
    latency from non-US regions; long-term stability of the `Referer` rule.

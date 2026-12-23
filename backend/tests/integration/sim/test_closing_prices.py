@@ -199,9 +199,14 @@ async def test_coins_count_at_their_price_of_the_end(h: Harness, benchmark: str)
     await live_tick(h)
     assert (await seen(h, competition)).state == "settling"
     h.market.set_quote("CCC-USD", 90.0, open=50.0)
+    h.clock.set(CLOSE + timedelta(minutes=10))
+    await live_tick(h)
+    h.sim.competitions._cache.clear()
+    assert await results(h, competition) == {h.bob: (1, D("10200.00"))}, "nor of the standings until then"
     h.market.set_quote("AAA", 103.0, open=100.0, ts=CLOSE + timedelta(seconds=38))
     h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
     await live_tick(h)
+    h.sim.competitions._cache.clear()
     assert await results(h, competition) == {h.bob: (1, D("10230.00"))}
     moved = {"SPY": 0.0, "CCC-USD": 0.2}[benchmark]
     [row] = (await h.sim.competitions.standings(h.alice, competition)).entries

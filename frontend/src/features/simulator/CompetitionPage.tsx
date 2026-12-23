@@ -34,7 +34,14 @@ function Phase({ competition }: { competition: Competition }) {
       </Callout>
     )
   }
-  if (competition.state === 'settling') return <Callout tone="info" title="The competition is over">Orders are no longer accepted. The final standings are being made.</Callout>
+  if (competition.state === 'settling') {
+    return (
+      <Callout tone="info" title="The competition is over">
+        Orders are no longer accepted. The final standings are being made.
+        {live && ' After the closing bell this takes about 20 minutes, until the closing prices are settled. The standings below are preliminary.'}
+      </Callout>
+    )
+  }
   if (competition.state === 'finished') return <Callout tone="success" title="The competition is over">The standings below are final.</Callout>
   return null
 }

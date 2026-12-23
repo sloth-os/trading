@@ -165,7 +165,7 @@ ordinary failures.
 | Quotes of *hot* symbols (open orders or positions, visible charts) | memory, snapshot in SQL | every live tick (default 15 s) while the market is open |
 | Quotes of *warm* symbols (watchlists) | memory | about once a minute |
 | Intraday bars | memory only, 60 s for today and an hour for past days; there is no recorder that builds up an intraday history (deferred) | on request |
-| Daily bars | SQL, immutable once stored | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20); afterwards one incremental fetch after each session close, retried until the new bar is published |
+| Daily bars | SQL; only the last one is renewed, together with the next | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20); afterwards one incremental fetch from twenty minutes after each session close, repeated every 15 minutes until the new bar is published |
 | Corporate actions, profile, financials, news | SQL with `fetched_at` | TTLs from hours (news) to weeks (profile); 15 minutes for key figures from a quote line |
 | Risk-free rate | SQL | daily, forward-filled |
 
@@ -177,6 +177,22 @@ next request has to wait its turn at the source, seconds at times. A page, an or
 do not wait for it (`quotes(..., at_once=True)`): up to four times that age they get the quote in memory, and the next one
 is fetched behind their back. A fill, the close of a session, the settlement of a competition, the value of
 whoever withdraws from one, and a bot do wait.
+
+**Closing prices.** The latest quote at the bell is not the closing price. The closing auction comes after it, seconds or
+minutes later, and what delayed sources correct because of it arrives another quarter of an hour later. Real prices of a
+session therefore count as *settled* twenty minutes after its close (`SETTLED_AFTER`), by the exchange calendar, so also on
+half days. From then on two ways lead to the closing price:
+
+* the daily bar, which no real source is asked for earlier;
+* the quotes of a source that rests at the closing price until the market trades again (`closes_after`; Tencent does, Nasdaq
+  goes on with the trades after hours). `closing_quotes` returns them in one request for many symbols, and asks such a source also
+  when another one delivers the ordinary quotes.
+
+Generated prices are settled at once. Right after the bell every quote from before it is out of date, so the pages show the
+last trade of the session within seconds.
+
+Tencent files the bar of a session only hours later. Until then it is part of a window without an end date and missing from one that
+ends on that day, so the adapter leaves the end open whenever it asks for days up to the present one.
 
 **Loading ahead.** After start-up the quotes and the daily history of the overview's instruments, the default benchmark
 and the main crypto pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`) are loaded in the background. Start-up does not wait for
