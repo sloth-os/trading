@@ -43,7 +43,7 @@ from app.core.clock import day_start, ensure_utc, iso_z, utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, RateLimited, ValidationFailed
 from app.core.money import to_text
-from app.db.models import Agent, AgentRun, AgentTrial, AgentTrialRepetition, Job, LLMProvider, User
+from app.db.models import Agent, AgentRun, AgentTrial, AgentTrialRepetition, LLMProvider, User
 from app.db.models.sim import Account, CashTransaction, World
 from app.db.models.sim import Order as OrderRow
 from app.db.session import Database
@@ -60,7 +60,7 @@ from app.sim.hidden import HiddenPlace, inside
 from app.sim.mapping import AUTOMATION_KEY, account_settings
 from app.sim.service import Simulator
 from app.sim.worlds import EARLIEST_START, build_view
-from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec_in_thread, reconcile_with_job, spec_error
+from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec_in_thread, find_jobs, reconcile_with_job, spec_error
 from app.workbench.strategies import StrategyService
 
 __all__ = [
@@ -813,23 +813,8 @@ class TrialService:
     async def recover(self) -> int:
         """After a restart, before the jobs begin: remove the hidden worlds a previous process left behind. Their
         repetitions start again. Returns how many there were."""
-        await self._find_jobs()
+        await find_jobs(self._db, AgentTrial, JOB_KIND)
         return await self._clear()
-
-    async def _find_jobs(self) -> None:
-        """A process that ends while a trial is created may leave it without the number of its job, or without a
-        job: then it would wait for ever, and no other one could be started."""
-        async with self._db.write_session() as session:
-            rows = await session.scalars(
-                select(AgentTrial).where(AgentTrial.status.in_(ACTIVE_RUN_STATUSES), AgentTrial.job_id.is_(None))
-            )
-            for row in list(rows):
-                row.job_id = await session.scalar(
-                    select(func.max(Job.id)).where(Job.kind == JOB_KIND, Job.ref_id == row.id)
-                )
-                if row.job_id is None:
-                    row.status, row.finished_at = "failed", self._clock()
-                    row.error = "The server was restarted before the trial began. Start it again."
 
     async def _clear(self, trial_id: int | None = None) -> int:
         async with self._db.read_session() as session:

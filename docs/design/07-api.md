@@ -19,7 +19,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | Pagination | `?limit=` (default 50, max 200) and `?cursor=`; responses are `{"items": [...], "next_cursor": "…" \| null}`, newest first. |
 | Idempotency | `client_order_id` on orders. Other creations are not idempotent. |
 | Rate limits | Token buckets per IP (authentication routes; right passwords do not use up what is left for wrong ones, [09](09-security.md)) and per user (writes, expensive reads, model calls). `429` with `Retry-After`. |
-| Long work | Backtests, optimizations, analyses and agent trials are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. An agent run answers `202` with the run in status `running`; it has `agent_run` events and is not listed under `/jobs`. |
+| Long work | Backtests, optimizations, analyses and agent trials are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. When the server ends between storing such a resource and queueing its job, the next start marks it `failed`. An agent run answers `202` with the run in status `running`; it has `agent_run` events and is not listed under `/jobs`. |
 
 ### Operations that need `trade` as well
 

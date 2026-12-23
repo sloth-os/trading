@@ -32,11 +32,13 @@ from app.ai.usage import UsageMeter
 from app.api.registry import Registry
 from app.api.state import AppContext
 from app.core.config import Settings
+from app.db.models import Analysis
 from app.jobs.runner import JobContext
 from app.quant import BacktestConfig
 from app.sim.market_view import WorldMarket
 from app.sim.service import Simulator
 from app.workbench.backtests import run_budget
+from app.workbench.common import find_jobs
 from app.workbench.data import RunData
 from app.workbench.strategies import StrategyService
 from app.workbench.workers import backtest_worker
@@ -78,6 +80,7 @@ async def _start(ctx: AppContext) -> None:
     ctx.services["ai_llm"] = llm
     ctx.user_end_hooks.append(llm.cancel_user)
     ctx.services["strategy_builder"] = StrategyBuilder(llm, live_market)
+    await find_jobs(ctx.db, Analysis, analyst.JOB_KIND)
     ctx.services["analyst"] = AnalystService(ctx.db, ctx.jobs, llm, simulator.market_for)
     outcomes = OutcomeService(ctx.db, ctx.market_data, simulator.market_for)
     simulator.replay.after_step = outcomes.clock_moved

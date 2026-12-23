@@ -7,13 +7,15 @@ import math
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Final
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import utcnow
 from app.core.errors import AppError, ValidationFailed
 from app.db.models import Job
-from app.db.models.ai import AgentTrial
+from app.db.models.ai import AgentTrial, Analysis
 from app.db.models.quant import Backtest, Optimization
+from app.db.session import Database
 from app.marketdata.api import MarketData
 from app.quant import Issue, SpecError, StrategySpec, has_errors, validate_spec
 from app.quant.compiler import require_spec
@@ -23,6 +25,7 @@ __all__ = [
     "InvalidStrategy",
     "check_spec",
     "check_spec_in_thread",
+    "find_jobs",
     "issue_dicts",
     "json_safe",
     "known_symbols",
@@ -100,6 +103,25 @@ def json_safe(value: Any) -> Any:
     if isinstance(value, list | tuple):
         return [json_safe(item) for item in value]
     return value
+
+
+async def find_jobs[Run: (Backtest, Optimization, Analysis, AgentTrial)](
+    db: Database, model: type[Run], job_kind: str
+) -> None:
+    """Before the first request after a start: complete what an interrupted request left behind.
+
+    A run is stored first and its job queued afterwards. A process that ends in between leaves a run without the
+    number of its job, or without a job: that one would wait for ever.
+    """
+    async with db.write_session() as session:
+        rows = await session.scalars(select(model).where(model.status.in_(ACTIVE_RUN_STATUSES), model.job_id.is_(None)))
+        for row in list(rows):
+            row.job_id = await session.scalar(
+                select(func.max(Job.id)).where(Job.kind == job_kind, Job.ref_id == row.id)
+            )
+            if row.job_id is None:
+                row.status, row.finished_at = "failed", utcnow()
+                row.error = "The server was restarted before the work began. Start it again."
 
 
 async def reconcile_with_job(session: AsyncSession, row: Backtest | Optimization | AgentTrial) -> bool:
