@@ -29,12 +29,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
-from app.core.errors import AppError
+from app.core.errors import AppError, NotFound
 from app.db.models.sim import Account, Competition, CompetitionMember, Position, World
 from app.engine import book
 from app.engine.types import Effects
 from app.sim import snapshots
-from app.sim.access import announce, market_for
+from app.sim.access import announce, market_for, stored_marks
 from app.sim.automation import AutomationService
 from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
 from app.sim.closes import (
@@ -210,14 +210,21 @@ class CompetitionClock:
             log.info("competition %s waits for its settlement: %s", competition.id, exc)
             return
         for account in accounts:
-            await self._freeze(account.id, view, closing, ends_at)
+            with contextlib.suppress(NotFound):  # deleted since the settlement began
+                await self._freeze(account.id, view, closing, ends_at)
 
         async with deps.db.read_session() as session:
             row = await session.get(Competition, competition.id)
             if row is None:
                 return
             books = await member_books(session, row)
-        benchmark = await benchmark_returns(market_for(deps, view), row, books, noted(row, "end"))
+        market = market_for(deps, view)
+        benchmark = await benchmark_returns(market, row, books, noted(row, "end"))
+        # The start of a member may be a closing price that is not known yet, although the end is.
+        unknown = any(item.member.withdrawn_at is None and item.member.account_id not in benchmark for item in books)
+        if view.is_live and unknown and noted(row, "end") and self._patient(row.id, [market.benchmark_symbol]):
+            log.info("competition %s waits for its settlement: the start of a member is not known", row.id)
+            return
 
         async def store() -> tuple[Competition, World, list[Standing], set[int]] | None:
             async with deps.db.write_session() as session:
@@ -303,7 +310,7 @@ class CompetitionClock:
             )
             if behind and self._patient(competition.id, symbols):
                 raise _NotReady(f"{behind} accounts lack the close of a session")
-            prices = await self._live_prices(competition, view, symbols, ends_at)
+            prices = await self._live_prices(competition, accounts, view, symbols, ends_at)
             # Without any price of it, the benchmark is waited for only where it decides.
             expected = end is not None or CompetitionRules.of(competition).rank_by == "excess_return"
             if expected and (end is None or not end.certain):
@@ -372,7 +379,12 @@ class CompetitionClock:
         return now - self._waits_since.setdefault(competition_id, now) < _PATIENCE
 
     async def _live_prices(
-        self, competition: Competition, view: WorldView, symbols: list[str], ends_at: datetime
+        self,
+        competition: Competition,
+        accounts: Sequence[Account],
+        view: WorldView,
+        symbols: list[str],
+        ends_at: datetime,
     ) -> dict[str, Decimal]:
         """For an end within a session the latest prices while it goes on, else the closing prices of the session of
         the end, on the basis that the positions had then."""
@@ -426,4 +438,7 @@ class CompetitionClock:
             raise _NotReady(f"the closing prices of {', '.join(uncertain)} are missing")
         if uncertain:
             log.warning("competition %s ends without certain prices of %s", competition.id, uncertain)
-        return {symbol: price for symbol, (price, _) in zip(symbols, found, strict=True) if price is not None}
+        async with deps.db.read_session() as session:  # what no source tells any more counts as it was valued last
+            last = await stored_marks(session, [account.id for account in accounts])
+        prices = {symbol: price for symbol, (price, _) in zip(symbols, found, strict=True) if price is not None}
+        return {symbol: price for symbol, price in last.items() if symbol in symbols} | prices

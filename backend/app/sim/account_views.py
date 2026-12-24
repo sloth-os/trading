@@ -20,7 +20,7 @@ from sqlalchemy import ColumnElement, bindparam, func, select
 
 from app.core.errors import NotFound
 from app.core.money import money
-from app.db.models.sim import Account, Competition, EquitySnapshot, Position, World
+from app.db.models.sim import Account, Competition, CompetitionMember, EquitySnapshot, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.engine import book
 from app.engine.types import OPEN_STATUSES, AccountSettings, AccountState, Valuation
@@ -36,9 +36,10 @@ __all__ = ["AccountDetail", "PositionView", "account_details", "one_account", "p
 
 # Made once: to build a statement takes longer than to run it.
 _ACCOUNTS: Final = (
-    select(Account, World, Competition.rules, Competition.closing_prices)
+    select(Account, World, Competition.rules, Competition.closing_prices, CompetitionMember.withdrawn_at)
     .join(World, World.id == Account.world_id)
     .outerjoin(Competition, Competition.id == Account.competition_id)
+    .outerjoin(CompetitionMember, CompetitionMember.account_id == Account.id)
     .order_by(Account.id)
 )
 _POSITIONS: Final = (
@@ -107,7 +108,7 @@ class _Books:
     account: Account
     world: WorldView
     state: AccountState
-    #: Prices of the latest snapshot, for the time in which the account stands still.
+    #: Prices of the latest snapshot, for the time in which the account stands still and after its competition.
     stored_marks: dict[str, Decimal]
     #: The prices that count since the end of the account's competition.
     at_end: dict[str, Decimal]
@@ -163,9 +164,9 @@ async def _read(deps: SimDeps, conditions: Sequence[ColumnElement[bool]]) -> lis
             world=views[account.world_id],
             state=account_state(account, positions[account.id], orders[account.id]),
             stored_marks={row.symbol: row.last_price for row in positions[account.id] if row.last_price is not None},
-            at_end=prices_at_end(rules or {}, closing),
+            at_end={} if withdrawn_at is not None else prices_at_end(rules or {}, closing),
         )
-        for account, _world, rules, closing in rows
+        for account, _world, rules, closing, withdrawn_at in rows
     ]
 
 
@@ -191,15 +192,21 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
         bound = any(item.account.price_kind is not None for item in books)
         # Whoever is bound to a kind of prices has to know which one there is.
         mode = await deps.market_data.ready() if bound else deps.market_data.mode
+        # A competition has closed its books for good: nothing that happens in the market touches them any more.
+        settled = {
+            item.account.id
+            for item in books
+            if item.account.competition_id is not None and item.account.status == "closed"
+        }
         still = {
             item.account.id: reason
             for item in books
-            if (reason := standstill(item.account.price_kind, mode)) is not None
+            if item.account.id not in settled and (reason := standstill(item.account.price_kind, mode)) is not None
         }
         worlds: dict[int, WorldView] = {}
         wanted: defaultdict[int, set[str]] = defaultdict(set)
         for item in books:
-            if item.account.id not in still and item.state.positions:
+            if item.account.id not in still.keys() | settled and item.state.positions:
                 worlds[item.world.id] = item.world
                 wanted[item.world.id] |= item.state.positions.keys()
         marks = {
@@ -216,7 +223,8 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
         _detail(
             item,
             # The books of an ended competition are closed at its prices; the market goes on without them.
-            (item.stored_marks if item.account.id in still else marks.get(item.world.id, {})) | item.at_end,
+            (item.stored_marks if item.account.id in still.keys() | settled else marks.get(item.world.id, {}))
+            | item.at_end,
             still.get(item.account.id),
         )
         for item in books

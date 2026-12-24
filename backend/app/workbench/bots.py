@@ -561,7 +561,9 @@ class BotService:
                 )
                 .order_by(Deployment.id)
             )
-            rows = list(active)
+            # Nothing runs for a competition that ended while the server was off.
+            called = (await self._sim.automation.claims_in(session, LIVE_WORLD_ID)).get(AUTOMATION_KIND, [])
+            rows = [row for row in active if row.account_id in called]
         for row in rows:
             latest = (await self._timetable(row, view)).latest(view.now)
             if latest is not None and (row.last_run_ts is None or row.last_run_ts < day_start(latest.day)):

@@ -23,6 +23,7 @@ import numpy as np
 from app.core.clock import ensure_utc
 from app.core.errors import NotFound
 from app.db.models.sim import Competition
+from app.marketdata.api import TradingCalendar
 from app.marketdata.types import date_to_epoch, epoch_to_date
 from app.sim.closes import CLOSE_HISTORY, TIMELY, quote_is_of_session, trades_on
 from app.sim.market_view import WorldMarket
@@ -42,13 +43,15 @@ class BenchmarkMark:
     factor: float = 1.0
     #: False when the price of the moment was not to be had and an earlier one stands in.
     certain: bool = True
+    #: The mode of the market data it was read in: where generated prices stood says nothing about real ones.
+    mode: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"session": self.session.isoformat(), "factor": self.factor}
+        return {"session": self.session.isoformat(), "factor": self.factor, "mode": self.mode}
 
     @staticmethod
     def from_dict(raw: Mapping[str, Any]) -> BenchmarkMark:
-        return BenchmarkMark(date.fromisoformat(raw["session"]), float(raw["factor"]))
+        return BenchmarkMark(date.fromisoformat(raw["session"]), float(raw["factor"]), mode=raw.get("mode"))
 
 
 def noted(competition: Competition, name: Literal["start", "end"]) -> BenchmarkMark | None:
@@ -106,30 +109,38 @@ async def mark_at(
         return BenchmarkMark(known, certain=False)
     # Either the session is in progress, or the bar of the last one has not arrived yet.
     price = None if present else (await market.closing_marks([symbol])).get(symbol)
-    certain = market.answering(symbol) if present else price is not None
+    certain = price is not None
     if price is None:
         price = (await market.marks([symbol])).get(symbol)
+    if session is not None and present:
+        certain = market.answering(symbol)
+        if not after and not certain:
+            # A start has no second chance: a price of the session that is a little old is nearer to it than the last close.
+            quote = await market.quote(symbol)
+            certain = quote is not None and ensure_utc(quote.ts) >= session.open
     if price is None or close <= 0:
         return BenchmarkMark(known, certain=False)
     day = session.day if session is not None and present else target
     paid = await market.actions(symbol, start=known + timedelta(days=1), end=day, kinds=("dividend",))
-    return BenchmarkMark(known, (float(price) + sum(item.value for item in paid)) / close, certain)
+    return BenchmarkMark(known, (float(price) + sum(item.value for item in paid)) / close, certain, market.mode)
 
 
-def _start_of(competition: Competition, member: MemberBooks, market: WorldMarket) -> BenchmarkMark | None:
+def _start_of(
+    competition: Competition, member: MemberBooks, market: WorldMarket, calendar: TradingCalendar
+) -> BenchmarkMark | None:
     if market.view.is_replay:
         opened = member.opened_ts
         return None if opened is None else BenchmarkMark(ensure_utc(opened).astimezone(UTC).date())
     own = _joined(competition, member.member.account_id)
-    if own is not None:
+    if own is not None and own.mode in (None, market.mode):
         return own
     if competition.start_at is None:
         return None
     start_at, joined_at = ensure_utc(competition.start_at), ensure_utc(member.member.joined_at)
     start = noted(competition, "start") if joined_at <= start_at else None
-    if start is not None:
+    if start is not None and start.mode in (None, market.mode):
         return start
-    last = market.calendar.last_completed_session(max(start_at, joined_at))
+    last = calendar.last_completed_session(max(start_at, joined_at))
     return None if last is None else BenchmarkMark(last, certain=False)
 
 
@@ -140,14 +151,25 @@ async def benchmark_returns(
     Members for whom it cannot be told are missing."""
     if end is None:
         return {}
+    try:
+        calendar = market.calendar_for(await market.resolve(market.benchmark_symbol))
+    except NotFound:
+        return {}
     starts: dict[int, BenchmarkMark] = {}
     for item in members:
-        start = _start_of(competition, item, market) if item.member.withdrawn_at is None else None
+        start = _start_of(competition, item, market, calendar) if item.member.withdrawn_at is None else None
         if start is not None:
             starts[item.member.account_id] = start
     if not starts:
         return {}
-    bars = await market.benchmark_total_return(min(mark.session for mark in starts.values()), end.session)
+    for day in {mark.session for mark in starts.values() if not mark.certain}:
+        info = calendar.session(day)
+        if info is not None and calendar.session_at(info.close) is None:  # its closing price is known before its bar
+            close = await mark_at(market, info.close)
+            if close is not None and close.certain:
+                starts = {key: mark if mark.certain or mark.session != day else close for key, mark in starts.items()}
+    sessions = [mark.session for mark in starts.values()]  # one can be later than the bar the end is measured from
+    bars = await market.benchmark_total_return(min(sessions), max(end.session, *sessions))
 
     def level(mark: BenchmarkMark) -> float | None:
         index = int(np.searchsorted(bars.ts, date_to_epoch(mark.session), side="right")) - 1

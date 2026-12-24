@@ -27,6 +27,7 @@ from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.marketdata.api import TradingCalendar
 from app.sim.automation import AutomationContext
+from app.sim.competition_rules import ended_live_accounts
 from app.sim.price_kind import trades_at
 
 if TYPE_CHECKING:
@@ -206,6 +207,9 @@ class AgentAutomation:
                     .order_by(Agent.next_run_at, Agent.id)
                 )
             )
+            # The model would be asked for orders that nobody takes; the settlement stops these agents.
+            ended = await ended_live_accounts(session, moment)
+        rows = [row for row in rows if row.account_id not in ended]
         started: list[int] = []
         for row in rows:
             try:

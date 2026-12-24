@@ -26,12 +26,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict, NotFound
 from app.db.models.identity import User
-from app.db.models.sim import Account, Competition, World
+from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, World
 from app.db.postgres import DatabaseUnavailable
 from app.engine import book
 from app.engine.types import Effects
 from app.sim.access import account_row, announce, mutation
-from app.sim.competition_rules import automation_allowed, automation_refused, has_ended
+from app.sim.competition_rules import automation_allowed, automation_refused, ended_live_accounts, has_ended
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.hidden import is_hidden_account
@@ -233,10 +233,11 @@ class AutomationService:
             )
             .order_by(Account.id)
         )
+        ended = await ended_live_accounts(session, self._deps.clock()) if world_id == LIVE_WORLD_ID else {}
         claims: dict[str, list[int]] = {}
         for account_id, settings in rows:
             claim = automation_claim(settings)
-            if claim is not None:
+            if claim is not None and account_id not in ended:
                 claims.setdefault(claim.kind, []).append(account_id)
         return claims
 

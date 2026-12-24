@@ -721,10 +721,10 @@ class LiveCycle:
             for day in sessions:
                 info = calendar.session(day)
                 closes = prices[day]
-                if end is not None:  # what trades on counts at the end of the competition
+                if end is not None:  # what trades on counts at the end of the competition, whenever the day is booked
                     closes = {
-                        symbol: replace(item, price=end.prices[symbol], certain=True)
-                        if item.latest and symbol in end.prices
+                        symbol: replace(item, price=end.prices[symbol], certain=True, stored=False)
+                        if symbol in end.prices and not has_closed(self._calendar(hot, symbol), day, end.at)
                         else item
                         for symbol, item in closes.items()
                     }

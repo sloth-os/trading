@@ -318,6 +318,10 @@ class WorldMarket:
         bases = self.view.split_bases
         return {symbol: price for symbol, quote in quotes.items() if (price := book_price(quote, bases)) is not None}
 
+    @property
+    def mode(self) -> str:
+        return self._md.mode
+
     def answering(self, symbol: str) -> bool:
         """Whether the latest price of ``symbol`` is one of the present: see
         :meth:`app.marketdata.api.MarketData.answering`."""

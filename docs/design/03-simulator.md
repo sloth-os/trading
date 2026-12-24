@@ -511,13 +511,15 @@ allowed: otherwise all members have the same start, and the order is that of the
 * In a replay the starts are session closes and follow from the first snapshots. In a live competition the start, later joiners and the end are
   noted as a session and the movement since its close (`app.sim.benchmark_since`, stored in the `rules` document under `benchmark`), so that a
   later split or restated history does not falsify them.
-* If the server was off at a start inside a session, the last close before it stands in for the price of the moment.
-* Who starts after the bell starts at the closing price of the benchmark, and has no figure until it is known.
-* While the benchmark has no price for one of the ranked members, the standings rank by return and say so; the final standings wait for it as they do for
-  other closing prices.
+* If the server was off at a start inside a session, the last close before it stands in for the price of the moment. If only the source of
+  the benchmark was silent, its latest price of that session does.
+* Who starts after the bell starts at the closing price of the benchmark, and has no figure until it is settled, twenty minutes after the bell.
+* A start that was noted at generated prices is never compared with real ones, nor the other way round. The last close before it stands in as well.
+* While the benchmark has no price for a member who has a rank, the standings rank by return and say so; the final standings wait for it as they do for
+  other closing prices. Who has no rank (withdrawn, or too few trades) does not count here.
 * Competitions created before these rules existed have none of them.
 
-**The end.** From the end on no order is accepted, and bots and agents of the accounts are stopped. In this order, each step one transaction: the closing prices are determined and stored; every account's working orders are canceled
+**The end.** From the end on no order is accepted, and bots and agents of the accounts are no longer called, and stopped by the settlement. In this order, each step one transaction: the closing prices are determined and stored; every account's working orders are canceled
 (`competition_ended`), its last value is recorded and it is closed; the final standings are stored together with the status `finished`.
 They never change again. In a replay the closing prices are the closes of the last session, and orders placed after it do not exist.
 In a live competition that ends within a session they are the latest prices, as long as the session goes on. If it ends at the bell or later, or the session was over before the
@@ -525,6 +527,9 @@ server handled the end, they are the closes of the session of the end, on the sp
 bell, that of the benchmark too, which is waited for in every competition that has a price of it. What trades on meanwhile, coins for example, counts at the first price after the end: it is stored with the
 competition at once (`at_end` in the `rules` document), and from then on the standings, the pages of the accounts and the books use it. While closing prices are missing or a session of an account has not been closed yet, the
 settlement waits and tries again with every tick, for at most 45 minutes (without a limit while the sources are silent); after that it goes on with the last known prices and says so in the log.
+What no source can tell any more counts at the price of its last valuation.
+The value of an account is the same on its page, in the list of accounts and in the standings, whether it goes on, has been left, stands still (§1) or is settled: a settled account
+keeps its final prices for good, whatever kind of prices the server offers later.
 Nothing that happens in the market after the end touches the accounts. A split after it is not applied: sessions closed later use the closing prices
 and dividends as they were on the old shares. In particular a dividend counts only if its ex-date is a session that began
 before the end: the closing prices before it still contain the dividend. An interruption at any point, also a stop of

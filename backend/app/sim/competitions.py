@@ -35,7 +35,7 @@ from app.engine.types import Effects
 from app.marketdata.api import TradingCalendar
 from app.marketdata.private import EARLIEST_SECRET_SESSION, new_market_seed
 from app.marketdata.symbols import is_synthetic_symbol
-from app.sim.access import announce, last_valued, market_for, mutation, stored_marks
+from app.sim.access import announce, last_valued, market_for, mutation
 from app.sim.accounts import checked_cash, open_books, validate_settings
 from app.sim.automation import AutomationService
 from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
@@ -749,6 +749,7 @@ class CompetitionService:
                     member.withdrawn_at = deps.clock()
                     member.withdrawn_equity = book.valuation(loaded.state, context.marks).equity
                     persisted = await persist(session, loaded, effects)
+                    loaded.remember_prices(context.marks)
                     others = await self._member_ids(session, competition_id)
         self.clock.changed(competition_id)
         if persisted is None:
@@ -841,7 +842,7 @@ class CompetitionService:
                 elif still is not None:
                     async with deps.db.read_session() as session:
                         accounts = [item.member.account_id for item in books]
-                        marks = await stored_marks(session, accounts)
+                        marks = at_end
                         as_of = await last_valued(session, accounts) or as_of
                     still = dataclasses.replace(still, as_of=as_of)
                 else:
@@ -853,7 +854,7 @@ class CompetitionService:
                 if still is None:
                     end = noted(competition, "end") or await mark_at(market, as_of, otherwise="after")
                     returns = await benchmark_returns(market, competition, books, end)
-                entries = rank(competition, books, marks, returns)
+                entries = rank(competition, books, marks, returns, still=still is not None)
             result = Standings(
                 competition_id=competition_id,
                 state=view.state,

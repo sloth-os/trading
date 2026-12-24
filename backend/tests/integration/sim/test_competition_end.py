@@ -1,0 +1,475 @@
+"""The end of a live competition in unusual situations: whoever joins or leaves shortly before it, silent sources, a
+server that is off or changes the kind of its prices. The same value has to stand on the page of an account, in the list
+of accounts and in the standings, and nobody's own situation may change how everybody is ranked."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from app.db.models.identity import User
+from app.sim.competition_clock import CompetitionClock
+from tests.integration.sim.test_closing_prices import SETTLED, closes, coin
+from tests.integration.sim.test_competitions import (
+    MONDAY,
+    START,
+    buy,
+    compete,
+    enter,
+    live_tick,
+    restart,
+    results,
+    seen,
+)
+from tests.integration.sim.test_live_cycle import CLOSE, listed, market_buy
+from tests.unit.sim.fakes import Harness, make_user
+
+D = Decimal
+FRIDAY = date(2024, 11, 29)
+
+
+@pytest.fixture(autouse=True)
+async def market(h: Harness) -> None:
+    await listed(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    h.market.closes_after = SETTLED
+    await h.sim.live.tick()
+
+
+@dataclass(frozen=True)
+class Row:
+    rank: int | None
+    difference: float | None
+
+
+async def table(h: Harness, competition: int) -> tuple[str, dict[int, Row]]:
+    """What the members are ranked by, and the rank and the difference to the benchmark of each."""
+    h.sim.competitions.invalidate()
+    standings = await h.sim.competitions.standings(h.alice, competition)
+    return standings.ranked_by, {
+        row.user_id: Row(row.rank, None if row.excess_return is None else round(row.excess_return, 6))
+        for row in standings.entries
+    }
+
+
+async def at(h: Harness, moment: datetime) -> None:
+    h.clock.set(moment)
+    await live_tick(h)
+
+
+async def after(h: Harness, seconds: float) -> None:
+    h.clock.advance(seconds)
+    await live_tick(h)
+
+
+async def finished(h: Harness, competition: int) -> bool:
+    return (await seen(h, competition)).state == "finished"
+
+
+def only_bars(h: Harness, symbol: str, closing: dict[date, float]) -> None:
+    """These daily bars of ``symbol``, and no others."""
+    h.market._bars[symbol].clear()
+    for day, price in closing.items():
+        h.market.set_bar(symbol, day, price)
+
+
+async def benchmark(h: Harness, price: float) -> None:
+    """SPY closed at 400 on Friday and stands at ``price``."""
+    await listed(h, "SPY", 400.0)
+    h.market.set_quote("SPY", price, open=400.0)
+
+
+async def with_coins(h: Harness, end_at: datetime = CLOSE, **fields: Any) -> tuple[int, int]:
+    """A competition in which bob holds 10 shares bought at 100 and 20 coins bought at 50."""
+    await coin(h)
+    competition = await compete(h, end_at=end_at, **fields)
+    account = await enter(h, competition, h.bob)
+    await at(h, START)
+    await h.sim.orders.submit(h.bob, account, buy(10))
+    await h.sim.orders.submit(h.bob, account, market_buy(20, "CCC-USD"))
+    await after(h, 20)
+    return competition, account
+
+
+async def equity(h: Harness, competition: int, account: int) -> Decimal:
+    """What bob's account is worth: the same in the standings, on its page and in the list of accounts."""
+    h.sim.competitions.invalidate()
+    page = await h.sim.accounts.detail(h.bob, account)
+    [entry] = [item for item in await h.sim.accounts.list(h.bob, include_closed=True) if item.account.id == account]
+    values = {(await results(h, competition))[h.bob][1], page.valuation.equity, entry.valuation.equity}
+    assert len(values) == 1, values
+    return values.pop()
+
+
+# ---------------------------------------------------------------------- the same value everywhere
+
+
+async def test_the_prices_of_the_end_count_while_the_server_offers_another_kind(h: Harness) -> None:
+    """The coin stood at 60 at the end. Then an administrator switches to generated prices."""
+    competition, account = await with_coins(h)
+    h.market.set_quote("CCC-USD", 60.0, open=50.0)
+    await at(h, CLOSE + timedelta(seconds=5))
+    assert await equity(h, competition, account) == D("10200.00")
+    h.market.mode = "synthetic"
+    h.clock.advance(60)
+    assert await equity(h, competition, account) == D("10200.00")
+
+
+async def test_an_account_that_stands_still_keeps_its_own_prices(h: Harness) -> None:
+    """Bob's coins were last valued at 60. Alice buys some at 62, and then the server changes the kind of its prices."""
+    await coin(h)
+    competition = await compete(h)
+    alice, bob = await enter(h, competition, h.alice), await enter(h, competition, h.bob)
+    await at(h, START)
+    await h.sim.orders.submit(h.bob, bob, market_buy(20, "CCC-USD"))
+    await after(h, 20)
+    h.market.set_quote("CCC-USD", 60.0, open=50.0)
+    await after(h, 3600)
+    h.market.set_quote("CCC-USD", 62.0, open=50.0)
+    h.clock.advance(60)
+    await h.sim.orders.submit(h.alice, alice, market_buy(10, "CCC-USD"))
+    await after(h, 20)
+    assert await equity(h, competition, bob) == D("10240.00")
+    h.market.mode = "synthetic"
+    assert await equity(h, competition, bob) == D("10200.00")
+
+
+async def test_who_has_left_keeps_the_value_of_that_moment(h: Harness) -> None:
+    competition, account = await with_coins(h)
+    h.market.set_quote("AAA", 110.0, open=100.0)
+    await after(h, 20)
+    await h.sim.competitions.leave(h.bob, competition)
+    assert await equity(h, competition, account) == D("10100.00")
+    h.market.set_quote("AAA", 150.0, open=100.0)
+    await after(h, 3600)
+    assert await equity(h, competition, account) == D("10100.00")
+
+
+async def test_the_books_of_a_finished_competition_are_closed_for_good(h: Harness) -> None:
+    """Later the server runs on generated prices: nothing goes on for this account, so it does not stand still either."""
+    competition, account = await with_coins(h)
+    await at(h, CLOSE + timedelta(seconds=5))
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    assert await finished(h, competition)
+    h.market.set_quote("AAA", 150.0, open=100.0)
+    assert await equity(h, competition, account) == D("10000.00")
+    h.market.mode = "synthetic"
+    detail = await h.sim.accounts.detail(h.bob, account)
+    assert detail.still is None
+    assert await equity(h, competition, account) == D("10000.00")
+
+
+async def test_a_day_booked_after_midnight_takes_the_price_of_the_end(h: Harness) -> None:
+    """The end is ten minutes after the bell, with the coin at 50. The sources of the share are silent until half past
+    midnight, when the coin's own day has closed at 90."""
+    competition, account = await with_coins(h, CLOSE + timedelta(minutes=10))
+    await at(h, CLOSE + timedelta(seconds=5))
+    await at(h, CLOSE + timedelta(minutes=10, seconds=5))
+    h.market.closes_after = timedelta(hours=3, minutes=20)
+    h.market.set_quote("CCC-USD", 90.0, open=50.0)
+    h.market.set_bar("CCC-USD", MONDAY, 90.0)
+    await at(h, datetime(2024, 12, 3, 0, 30, tzinfo=UTC))
+    assert await finished(h, competition)
+    assert {value for _, value in await closes(h, account)} == {10_000.0}
+    [row] = (await h.sim.competitions.standings(h.alice, competition)).entries
+    assert (row.equity, row.max_drawdown) == (D("10000.00"), 0.0)
+
+
+async def test_without_a_closing_price_the_last_valuation_counts(h: Harness) -> None:
+    """NEW came to the market on the day of the end, was bought at 10 and stood at 14 an hour later. Then the server is
+    off until Friday, and the bars that the sources know begin on Tuesday."""
+    await h.market.add_instrument("NEW")
+    h.market.set_quote("NEW", 10.0, open=10.0)
+    competition = await compete(h, settings={"liquidity_guard": False})
+    account = await enter(h, competition, h.bob)
+    await at(h, START)
+    await h.sim.orders.submit(h.bob, account, market_buy(100, "NEW"))
+    await after(h, 20)
+    h.market.set_quote("NEW", 14.0, open=10.0)
+    await after(h, 3600)
+    valued = await equity(h, competition, account)
+    for day, price in ((date(2024, 12, 3), 20.0), (date(2024, 12, 4), 30.0), (date(2024, 12, 5), 40.0)):
+        h.market.set_bar("NEW", day, price)
+        h.market.set_bar("AAA", day, 100.0)
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    h.market.set_quote("NEW", 50.0, open=45.0)
+    back = datetime(2024, 12, 6, 16, 0, tzinfo=UTC)
+    await restart(h, back)
+    for minutes in (0, 20, 46):
+        await at(h, back + timedelta(minutes=minutes))
+    assert await finished(h, competition)
+    assert await equity(h, competition, account) == valued
+    h.market.set_quote("NEW", 90.0, open=45.0)
+    await after(h, 3600)
+    assert await equity(h, competition, account) == valued
+
+
+# ---------------------------------------------------------------------- the comparison with the benchmark
+
+
+async def two_that_disagree(h: Harness, **fields: Any) -> int:
+    """SPY rises from 400 to 440 in the first hour, alice gains 10 percent with it. Bob joins then and gains 2 percent
+    until the bell while SPY stands still: ranked by the difference to the benchmark bob is first, by return alice."""
+    await benchmark(h, 400.0)
+    competition = await compete(h, late_join=True, rank_by="excess_return", **fields)
+    alice = await enter(h, competition, h.alice)
+    await at(h, START)
+    await h.sim.orders.submit(h.alice, alice, buy(50))
+    await after(h, 20)
+    h.market.set_quote("AAA", 110.0, open=100.0)
+    h.market.set_quote("SPY", 440.0, open=400.0)
+    await after(h, 3600)
+    bob = await enter(h, competition, h.bob)
+    await h.sim.orders.submit(h.bob, bob, buy(20))
+    await after(h, 20)
+    h.market.set_quote("AAA", 120.0, open=100.0)
+    await at(h, CLOSE + timedelta(seconds=5))
+    await at(h, CLOSE + timedelta(minutes=5))
+    return competition
+
+
+@pytest.mark.parametrize("late", [False, True])
+async def test_joining_on_the_last_evening_does_not_change_how_all_are_ranked(h: Harness, late: bool) -> None:
+    """Carol joins five minutes after the bell, when the closing price of the benchmark is not known yet."""
+    competition = await two_that_disagree(h, end_at=CLOSE + timedelta(minutes=10))
+    if late:
+        await enter(h, competition, await make_user(h.db, "carol"))
+    await at(h, CLOSE + timedelta(minutes=10, seconds=5))
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    assert await finished(h, competition)
+    ranked_by, rows = await table(h, competition)
+    assert (ranked_by, rows[h.bob].rank) == ("excess_return", 1)
+
+
+async def test_a_member_without_a_rank_does_not_change_how_the_others_are_ranked(h: Harness) -> None:
+    """A rank takes one trade, and Carol cannot make any after the bell of the last day."""
+    competition = await two_that_disagree(h, end_at=CLOSE + timedelta(hours=1), min_trades=1)
+    carol = await make_user(h.db, "carol")
+    await enter(h, competition, carol)
+    ranked_by, rows = await table(h, competition)
+    assert (ranked_by, rows[h.bob].rank, rows[carol].rank) == ("excess_return", 1, None)
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    await at(h, CLOSE + timedelta(hours=1, seconds=5))
+    assert await finished(h, competition)
+    ranked_by, rows = await table(h, competition)
+    assert (ranked_by, rows[h.bob].rank, rows[carol].rank) == ("excess_return", 1, None)
+
+
+async def test_the_result_waits_for_the_start_of_every_member(h: Harness) -> None:
+    """Bob joins five minutes after Monday's bell. The competition ends on Tuesday within the session, and the daily bar
+    of Monday, the start of bob's comparison, arrives half an hour after that. The final values are those of the end."""
+    await benchmark(h, 400.0)
+    end = datetime(2024, 12, 3, 16, 0, tzinfo=UTC)
+    competition = await compete(h, end_at=end, late_join=True, rank_by="excess_return")
+    alice = await enter(h, competition, h.alice)
+    await at(h, START)
+    await h.sim.orders.submit(h.alice, alice, buy(10))
+    await after(h, 20)
+    h.market.set_quote("SPY", 388.0, open=400.0)
+    await at(h, CLOSE + timedelta(minutes=5))
+    await enter(h, competition, h.bob)
+    await at(h, CLOSE + timedelta(minutes=21))
+    h.market.set_quote("AAA", 110.0, open=100.0)
+    await at(h, end + timedelta(seconds=5))
+    assert not await finished(h, competition)
+    assert (await results(h, competition))[h.alice][1] == D("10100.00")
+    h.market.set_quote("AAA", 130.0, open=100.0)
+    h.market.set_bar("SPY", MONDAY, 388.0)
+    await at(h, end + timedelta(minutes=30))
+    assert await finished(h, competition)
+    assert (await results(h, competition))[h.alice][1] == D("10100.00")
+    ranked_by, rows = await table(h, competition)
+    assert (ranked_by, rows[h.bob].difference) == ("excess_return", 0.0)
+
+
+async def test_the_start_after_the_bell_is_known_with_the_closing_price(h: Harness) -> None:
+    """The closing price of the benchmark is settled twenty minutes after the bell, its daily bar comes in the morning."""
+    await benchmark(h, 440.0)
+    competition = await compete(h, end_at=CLOSE + timedelta(days=2), late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.bob)
+    await at(h, START)
+    await at(h, CLOSE + timedelta(minutes=5))
+    carol, dave = await make_user(h.db, "carol"), await make_user(h.db, "dave")
+    await enter(h, competition, carol)
+    await at(h, CLOSE + timedelta(minutes=30))
+    await enter(h, competition, dave)
+    ranked_by, rows = await table(h, competition)
+    assert ranked_by == "excess_return"
+    assert (rows[carol].difference, rows[dave].difference) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("back", [False, True])
+async def test_joining_while_the_source_of_the_benchmark_is_silent(h: Harness, back: bool) -> None:
+    """SPY has fallen from 400 to 360 since Friday. Its last price is a minute old when carol joins, because the source
+    did not answer the last request. That price is the start, and not the close of Friday. With ``back`` the source
+    answers again while carol joins."""
+    await benchmark(h, 360.0)
+    only_bars(h, "SPY", {FRIDAY: 400.0})
+    competition = await compete(h, end_at=CLOSE + timedelta(minutes=10), late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.bob)
+    await at(h, START)
+    await after(h, 3600)
+    h.clock.advance(60)
+    h.market.frozen, h.market.sources_answer = not back, False
+    quotes = h.market.quotes
+
+    async def asked(*args: Any, **kwargs: Any) -> Any:
+        found = await quotes(*args, **kwargs)
+        h.market.sources_answer = back  # it tells how the latest request went
+        return found
+
+    h.market.quotes = asked  # type: ignore[method-assign]
+    carol = await make_user(h.db, "carol")
+    await enter(h, competition, carol)
+    h.market.quotes = quotes  # type: ignore[method-assign]
+    h.market.frozen, h.market.sources_answer = False, True
+    await after(h, 60)
+    await at(h, CLOSE + timedelta(seconds=5))
+    await at(h, CLOSE + timedelta(minutes=10, seconds=5))
+    only_bars(h, "SPY", {FRIDAY: 400.0, MONDAY: 360.0})
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    assert await finished(h, competition)
+    ranked_by, rows = await table(h, competition)
+    assert (ranked_by, rows[carol].difference) == ("excess_return", 0.0)
+
+
+async def test_starting_while_the_source_of_the_benchmark_is_silent(h: Harness) -> None:
+    """The same at the start of the competition, for a member who was there before."""
+    await benchmark(h, 360.0)
+    only_bars(h, "SPY", {FRIDAY: 400.0})
+    competition = await compete(h, late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.bob)
+    await at(h, START - timedelta(minutes=1))
+    await h.market.quotes(["SPY"])
+    h.market.frozen, h.market.sources_answer = True, False
+    await at(h, START)
+    h.market.frozen, h.market.sources_answer = False, True
+    await after(h, 60)
+    await at(h, START + timedelta(hours=2, seconds=5))
+    assert await finished(h, competition)
+    assert (await table(h, competition))[1][h.bob].difference == 0.0
+
+
+async def test_the_start_of_a_benchmark_that_trades_on_weekends(h: Harness) -> None:
+    """The benchmark is a coin at 50 on Friday and at 100 since Sunday. The server is off at the start on Monday, so the
+    last close before it counts: that of Sunday."""
+    await coin(h)
+    h.settings.benchmark_symbol = "CCC-USD"
+    only_bars(h, "CCC-USD", {FRIDAY: 50.0, date(2024, 11, 30): 100.0, date(2024, 12, 1): 100.0})
+    h.market.set_quote("CCC-USD", 100.0, open=100.0)
+    competition = await compete(h, end_at=CLOSE - timedelta(hours=1), late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.bob)
+    await restart(h, START + timedelta(minutes=40))
+    h.market.set_quote("CCC-USD", 100.0, open=100.0)
+    await live_tick(h)
+    await at(h, CLOSE - timedelta(minutes=59))
+    assert await finished(h, competition)
+    assert (await table(h, competition))[1][h.bob].difference == 0.0
+
+
+@pytest.mark.parametrize("off", [False, True])
+async def test_a_start_at_generated_prices_is_not_compared_with_real_ones(h: Harness, off: bool) -> None:
+    """The competition starts while the server still offers generated prices, SPY 5 percent above its generated close.
+    Ten minutes later the real ones are there, and bob trades at them: SPY closed at 400 and stands there all day. With
+    ``off`` the server does not notice the start before that."""
+    await listed(h, "SPY", 400.0)
+    h.market.mode = "synthetic"
+    only_bars(h, "SPY", {FRIDAY: 200.0})
+    h.market.set_quote("SPY", 210.0, open=200.0)
+    competition = await compete(h, late_join=True, rank_by="excess_return")
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    if not off:
+        await live_tick(h)
+    h.market.mode = "live"
+    h.market._quotes.clear()
+    only_bars(h, "SPY", {FRIDAY: 400.0})
+    h.market.set_quote("SPY", 400.0, open=400.0)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    h.sim.live.prices_changed()
+    await after(h, 600)
+    await h.sim.orders.submit(h.bob, account, buy(10))
+    await at(h, START + timedelta(hours=2, seconds=5))
+    assert await finished(h, competition)
+    assert (await table(h, competition))[1][h.bob].difference == 0.0
+
+
+# ---------------------------------------------------------------------- who is still called, who is still there
+
+
+async def test_no_automation_is_called_once_the_competition_has_ended(h: Harness) -> None:
+    called: list[tuple[int, ...]] = []
+    stopped: list[str] = []
+
+    class Runner:
+        mode = "sync"
+
+        async def on_bar(self, ctx: Any) -> None:
+            called.append(ctx.account_ids)
+
+    async def stop(_user_id: int, ref_id: str) -> None:
+        stopped.append(ref_id)
+
+    h.sim.automation.register("bot", Runner(), stop=stop)  # type: ignore[arg-type]
+    _, account = await with_coins(h)
+    await h.sim.automation.claim(account, "bot", 7)
+    h.clock.set(CLOSE + timedelta(seconds=5))
+    await h.sim.live.tick()
+    await h.sim.live.wait_background()
+    await h.sim.competitions.clock.sweep()
+    assert (called, stopped) == ([], ["7"])
+
+
+async def test_an_account_deleted_during_the_settlement_is_no_error(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    end = datetime(2024, 12, 2, 18, 0, tzinfo=UTC)
+    competition, _ = await with_coins(h, end)
+    prices: Callable[..., Awaitable[dict[str, Decimal]]] = CompetitionClock._live_prices
+
+    async def meanwhile(self: CompetitionClock, *args: Any, **kwargs: Any) -> dict[str, Decimal]:
+        found = await prices(self, *args, **kwargs)
+        async with h.db.write_session() as session:
+            await session.delete(await session.get_one(User, h.bob))
+        return found
+
+    monkeypatch.setattr(CompetitionClock, "_live_prices", meanwhile)
+    with caplog.at_level("ERROR"):
+        await at(h, end + timedelta(seconds=5))
+    assert caplog.records == []
+    assert await finished(h, competition)
+
+
+@pytest.mark.parametrize("left", ["nobody", "withdrawn", "deleted"])
+@pytest.mark.parametrize("symbol", ["SPY", "NONE"])
+async def test_a_competition_without_anybody_ends(h: Harness, left: str, symbol: str) -> None:
+    """Also when the benchmark does not exist: nothing is left that it could be waited for."""
+    await benchmark(h, 400.0)
+    h.settings.benchmark_symbol = symbol
+    told: list[tuple[int, str]] = []
+
+    async def notify(user_id: int, kind: str, _title: str, _body: str, _ref: int | None) -> None:
+        told.append((user_id, kind))
+
+    h.sim.competitions.clock.notify = notify
+    competition = await compete(h, end_at=CLOSE, late_join=True, rank_by="excess_return")
+    if left != "nobody":
+        account = await enter(h, competition, h.bob)
+    await at(h, START)
+    if left == "withdrawn":
+        await h.sim.orders.submit(h.bob, account, buy(10))
+        await after(h, 20)
+        await h.sim.competitions.leave(h.bob, competition)
+    if left == "deleted":
+        async with h.db.write_session() as session:
+            await session.delete(await session.get_one(User, h.bob))
+        h.sim.competitions.invalidate()
+    for minutes in (0, 21, 60):
+        await at(h, CLOSE + timedelta(minutes=minutes, seconds=5))
+    assert await finished(h, competition)
+    assert told.count((h.alice, "competition_finished")) == 1

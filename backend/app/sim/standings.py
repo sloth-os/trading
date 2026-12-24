@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal
@@ -107,6 +107,8 @@ class MemberBooks:
     member: CompetitionMember
     name: str
     state: AccountState
+    #: The prices of the account's own last valuation.
+    last_prices: dict[str, Decimal] = field(default_factory=dict)
     trades: int = 0
     #: The deepest fall from a peak and the highest value among the valuations of the equity line.
     low: float = 0.0
@@ -187,6 +189,8 @@ async def member_books(session: AsyncSession, competition: Competition) -> list[
         books[row.account_id].state.positions[row.symbol] = EnginePosition(
             row.symbol, row.qty, row.cost_basis, row.realized_pnl, row.opened_ts
         )
+        if row.last_price is not None:
+            books[row.account_id].last_prices[row.symbol] = row.last_price
     trades = await session.execute(
         select(Fill.account_id, func.count(Fill.order_id.distinct()))
         .join(Order, Order.id == Fill.order_id)
@@ -225,9 +229,9 @@ async def member_books(session: AsyncSession, competition: Competition) -> list[
 
 
 def ranked_by(rules: CompetitionRules, standings: Sequence[Standing]) -> RankBy:
-    """What the standings are ordered by. The difference to the benchmark needs the figure of every member who is
-    still in; as long as one is missing, the return decides."""
-    known = all(item.withdrawn or item.benchmark_return is not None for item in standings)
+    """What the standings are ordered by. The difference to the benchmark needs the figure of every member who has a
+    rank; as long as one is missing, the return decides."""
+    known = all(item.unranked is not None or item.benchmark_return is not None for item in standings)
     return "excess_return" if rules.rank_by == "excess_return" and known else "return"
 
 
@@ -236,15 +240,19 @@ def rank(
     books: Sequence[MemberBooks],
     marks: Mapping[str, Decimal],
     benchmark: Mapping[int, float],
+    *,
+    still: bool = False,
 ) -> list[Standing]:
     """The standings at ``marks``: the best first, then the members with too few executed orders, then those who
-    withdrew. ``benchmark`` is the return of the benchmark since the own start by account."""
+    withdrew. ``benchmark`` is the return of the benchmark since the own start by account. While the accounts stand
+    ``still``, what is not in ``marks`` counts at the price of the account's own last valuation, as on its page."""
     rules = CompetitionRules.of(competition)
     starting_cash = float(competition.starting_cash)
     rows: list[Standing] = []
     for item in books:
         left_with = item.member.withdrawn_equity
-        equity = book.valuation(item.state, marks).equity if left_with is None else left_with
+        prices = {**item.last_prices, **marks} if still else marks
+        equity = book.valuation(item.state, prices).equity if left_with is None else left_with
         value, withdrawn = float(equity), item.member.withdrawn_at is not None
         rows.append(
             Standing(

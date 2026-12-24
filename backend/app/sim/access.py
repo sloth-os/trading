@@ -28,7 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFound
-from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, EquitySnapshot, Position, World
+from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, CompetitionMember, EquitySnapshot, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.engine.types import OPEN_STATUSES
 from app.sim.competition_rules import prices_at_end
@@ -149,17 +149,24 @@ async def open_account(
         account = await account_row(session, user_id, account_id)
         view = await world_view(deps, session, account.world_id)
         symbols = await account_symbols(session, account_id)
-        competition = None if account.competition_id is None else await session.get(Competition, account.competition_id)
+        competition, left = None, False
+        if account.competition_id is not None:
+            competition = await session.get(Competition, account.competition_id)
+            withdrawn = select(CompetitionMember.withdrawn_at).where(CompetitionMember.account_id == account_id)
+            left = await session.scalar(withdrawn) is not None
     # Whoever is bound to a kind of prices has to know which one there is.
     mode = deps.market_data.mode if account.price_kind is None else await deps.market_data.ready()
-    still = standstill(account.price_kind, mode)
+    # A competition has closed its books for good: nothing that happens in the market touches them any more.
+    settled = competition is not None and account.status == "closed"
+    still = None if settled else standstill(account.price_kind, mode)
     market = market_for(deps, view, at_once=at_once)
     marks: dict[str, Decimal] = {}
     wanted = symbols | set(extra_symbols)
-    if still is not None:
+    if still is not None or settled:
         async with deps.db.read_session() as session:
             marks = await stored_marks(session, [account_id])
-            still = dataclasses.replace(still, as_of=await last_valued(session, [account_id]))
+            if still is not None:
+                still = dataclasses.replace(still, as_of=await last_valued(session, [account_id]))
     elif with_marks and wanted:
         marks = await market.marks(wanted)
         if account.price_kind is not None and deps.market_data.mode != mode:
@@ -167,7 +174,7 @@ async def open_account(
             return await open_account(
                 deps, user_id, account_id, extra_symbols=extra_symbols, with_marks=with_marks, at_once=at_once
             )
-    if with_marks and competition is not None:
+    if with_marks and competition is not None and not left:
         # The books of an ended competition are closed at these prices; the market goes on without them.
         at_end = prices_at_end(competition.rules, competition.closing_prices)
         marks |= {symbol: price for symbol, price in at_end.items() if symbol in wanted}
