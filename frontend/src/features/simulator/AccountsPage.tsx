@@ -165,7 +165,7 @@ function ResetDialog({ account, onClose }: { account: Account; onClose: () => vo
       onError: whenGone((error) => toast.error('Could not reset the account', error)),
     })
   return (
-    <FormDialog title={`Reset ${account.name}?`} description="All positions are removed, working orders are canceled and cash returns to the starting amount. The history stays, and the reset is counted and shown on leaderboards. This cannot be undone." formId="account-reset" submitLabel="Reset account" pending={reset.isPending} onClose={onClose} onSubmit={submit} tone="danger">
+    <FormDialog title={`Reset ${account.name}?`} description="The account starts again with its starting cash. Its positions, orders, executions, cash movements and performance history are deleted. The reset is counted and shown on the leaderboard. This cannot be undone. To keep the record, close the account and open a new one." formId="account-reset" submitLabel="Reset account" pending={reset.isPending} onClose={onClose} onSubmit={submit} tone="danger">
       <Field label="Starting cash" labelAside="optional" hint={`Leave empty to start again with ${formatMoney(account.starting_cash, { currency: account.currency })}.`}>
         <NumberInput value={startingCash} onValueChange={setStartingCash} maxDecimals={2} min="0" numeric suffix={account.currency} />
       </Field>

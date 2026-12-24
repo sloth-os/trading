@@ -60,9 +60,10 @@ Its rules can be edited later:
 | Share of a bar's volume an order may take | unlimited |
 | Liquidity guard | off; always on for public accounts |
 
-You can deposit and withdraw simulated cash, reset an account to a fresh start, or close it. Closing cancels its open orders and
-freezes the books; it does not sell the positions. At most one automation, a bot or an agent, runs on an account at a
-time. You can always trade by hand beside it.
+You can deposit and withdraw simulated cash, reset an account to a fresh start, or close it. A reset deletes its orders,
+executions and performance history. Closing keeps them: it cancels the open orders and freezes the books, but does not
+sell the positions. At most one automation, a bot or an agent, runs on an account at a time. You can always trade by
+hand beside it.
 
 ## Orders
 
