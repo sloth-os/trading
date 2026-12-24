@@ -280,6 +280,11 @@ class MarketData(Protocol):
         splits, so that amount x split-adjusted position is the cash that was paid."""
         ...
 
+    async def confirm_split(self, split: ActionData, *, since: datetime) -> ActionData | None:
+        """The split of this ex-date as it is known now, ``None`` when it has been put off or given up. One that was
+        only announced is asked for again unless its calendar has answered after ``since``."""
+        ...
+
     async def news(
         self, symbol: str | None = None, *, limit: int = 20, before: datetime | None = None
     ) -> list[NewsData]:

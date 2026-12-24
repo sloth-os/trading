@@ -533,6 +533,18 @@ class MarketStore:
         async with self._db.write_session() as session:
             return await self._write_actions(session, instrument_id, items)
 
+    async def delete_actions(self, instrument_id: int, actions: Iterable[ActionData]) -> None:
+        """Removes actions that will not happen."""
+        async with self._db.write_session() as session:
+            for action in actions:
+                await session.execute(
+                    delete(CorporateAction).where(
+                        CorporateAction.instrument_id == instrument_id,
+                        CorporateAction.ex_date == action.ex_date,
+                        CorporateAction.kind == action.kind,
+                    )
+                )
+
     async def read_actions(
         self,
         instrument_id: int,

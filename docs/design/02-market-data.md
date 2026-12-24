@@ -250,6 +250,12 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   shares, within 0.1 % or the rounding of the prices) is recorded as one with the source of the quote, and any other
   change (a spin-off) is taken for what it is. Without this check a stop order would fire, a purchase limit would fill and a
   margin account would be liquidated at a price on another basis than the books.
+* **An announced split may still change.** Companies put reverse splits off or change their ratio until the last evening. A split
+  that only the calendar of announced ones has told of counts as long as this calendar lists it: one that was still ahead when
+  the calendar was last asked and is missing in its new answer is forgotten. Before the books follow an announced split, on the
+  morning of its ex-date, `confirm_split()` asks the calendar once more; a calendar that does not answer changes nothing. What has
+  taken effect stays, also when the calendar drops it or corrects its date by a few days later on. A second split of the same ratio
+  months after the first is a split of its own.
 * **The basis changes at midnight of the ex-date**, New York time, whenever the bars were downloaded: `bars()` serves prices that carry
   exactly the splits with an ex-date up to today, like the dividends of `actions()`. A stored series is on the basis of the day of its last
   refresh; splits that became effective since then are applied when it is read, until the next refresh rewrites it. A history that
@@ -265,7 +271,7 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   vendor does not annotate (all splits before about 2020, all spin-offs). Ratios within 0.5% of a simple split
   ratio are snapped to it.
 * A source that delivered the whole split or dividend history of an instrument is asked for the last thirty days
-  afterwards (`Instrument.meta`: `split_history`, `dividend_history`).
+  afterwards (`Instrument.meta`: `split_history`, `split_calendar`, `dividend_history`).
 * A quote replaces the cached one only when it is newer; `prev_close` comes from our own bar of the previous session
   when a source does not give it. For instruments that trade around the clock it is the close of the previous UTC day,
   downloaded as a single bar when it is not stored; for the others it stays empty then.

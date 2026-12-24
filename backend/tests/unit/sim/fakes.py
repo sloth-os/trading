@@ -350,6 +350,9 @@ class FakeMarketData:
             key=lambda action: action.ex_date,
         )
 
+    async def confirm_split(self, split: ActionData, *, since: datetime) -> ActionData | None:
+        return split
+
     async def news(
         self, symbol: str | None = None, *, limit: int = 20, before: datetime | None = None
     ) -> list[NewsData]:

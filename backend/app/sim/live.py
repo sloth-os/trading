@@ -1079,8 +1079,8 @@ class LiveCycle:
         """Apply one split to every live account with a position or open order in the instrument.
 
         A split whose ex-date is still ahead is remembered and applied when trading on the new basis
-        starts. Idempotent: each account carries a ledger marker for the split, and the world remembers the
-        splits it has completed. Returns the number of accounts adjusted.
+        starts, unless it has been put off by then. Idempotent: each account carries a ledger marker for the
+        split, and the world remembers the splits it has completed. Returns the number of accounts adjusted.
         """
         deps = self._deps
         key = corporate.action_key(action.symbol, action.ex_date)
@@ -1096,6 +1096,14 @@ class LiveCycle:
             for item in world.get(_SPLITS_DUE_KEY, [])
             if corporate.action_key(item["symbol"], date.fromisoformat(item["ex_date"])) != key
         ]
+        if now >= new_basis:
+            confirmed = await deps.market_data.confirm_split(action, since=new_basis)
+            if confirmed is None:
+                log.warning("the split of %s on %s does not take place that day", action.symbol, action.ex_date)
+                self._overdue.pop(action.symbol, None)
+                await self._update_world_settings(**{_SPLITS_DUE_KEY: waiting})
+                return 0
+            action = confirmed
         due = {
             "symbol": action.symbol,
             "ex_date": action.ex_date.isoformat(),
