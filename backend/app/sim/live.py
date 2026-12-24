@@ -843,11 +843,12 @@ class LiveCycle:
         ``closes`` are the prices of that session, for what is ``trading_on`` the latest ones. ``marks``, given for the
         last completed session only, are the present prices: a margin call is about the present, not about a price the
         account has left behind.
-        A close that is made up after the market has traded again is booked as of its own time, and what the owner
-        has paid in or out since then is not part of it; until then such payments are part of the day. Interest is due
-        on the balance at the close in any case. Dividends and financing are booked up to the next session, but not
-        beyond the end of the competition the account takes part in. No snapshot is written without ``certain`` prices,
-        or when the account has traded since a close that is made up: its positions of that time are gone.
+        The value of the day is that at the close, without what the owner has paid in or out since then. Only an
+        account that has traded since, or holds what is trading on, is valued as it is now, payments included. When the
+        close is made up after the market has traded again, there is no value then: the positions of that time are gone.
+        Interest is due on the balance at the close in any case. Dividends and financing are booked up to the next
+        session, but not beyond the end of the competition the account takes part in. No snapshot is written without
+        ``certain`` prices.
         """
         key = day_start(day)
         loaded = await load_state(session, account_id)
@@ -870,6 +871,7 @@ class LiveCycle:
         has_traded = select(exists().where(Fill.account_id == account_id, Fill.ts > close_ts))
         traded = (made_up or moved is not None) and bool(await session.scalar(has_traded))
         certain = certain and not (made_up and traded)
+        at_rest = not traded and trading_on.isdisjoint(loaded.state.positions)
         # Financing up to ``settled`` was booked by earlier closes (or precedes the account).
         settled = day
         if account.last_bar_ts is not None:
@@ -898,11 +900,11 @@ class LiveCycle:
         persisted = await persist(session, loaded, effects)
         account.last_bar_ts = key
         if moved is not None:
-            at_rest = certain and not made_up and not traded and trading_on.isdisjoint(state.positions)
-            await snapshots.restate_flows(session, account_id, close_ts, booked, at_rest=valuation if at_rest else None)
+            resting = valuation if certain and at_rest and not made_up else None
+            await snapshots.restate_flows(session, account_id, close_ts, booked, at_rest=resting)
         if certain:
             loaded.remember_prices(closes)
-            later = moved or Decimal(0) if made_up else None
+            later = moved or Decimal(0) if made_up or at_rest else None
             await snapshots.write_snapshot(session, account, valuation, close_ts, later_flows=later)
         return persisted
 

@@ -100,6 +100,22 @@ async def test_the_closing_auction_counts_on_the_money_of_the_session(h: Harness
     assert await total_return(h, account) == pytest.approx(0.005)
 
 
+async def test_the_value_of_a_day_is_that_at_the_bell_however_late_it_is_booked(h: Harness) -> None:
+    """The sources are silent all evening. The owner pays money in at one o'clock UTC on the next day."""
+    account = (await open_account(h, h.alice, LIVE)).account.id
+    await traded(h, account, market_buy(10))
+    h.market.frozen, h.market.sources_answer = True, False
+    await tick(h, CLOSE + timedelta(hours=4))
+    await h.sim.accounts.deposit(h.alice, account, D(5_000))
+    h.market.frozen, h.market.sources_answer = False, True
+    h.market.set_quote("AAA", 101.0, open=100.0)
+    await tick(h, CLOSE + timedelta(hours=5))
+    values = await h.sim.accounts.equity(h.alice, account)
+    assert [(point.ts, point.equity) for point in values[1:]] == [(CLOSE, 10_010.0)]
+    assert (await h.sim.accounts.detail(h.alice, account)).valuation.equity == D(15_010)
+    assert await total_return(h, account) == pytest.approx(0.001)
+
+
 async def test_a_withdrawal_after_the_bell_scales_a_former_equity(h: Harness) -> None:
     """What the drawdown stop of an agent asks for, before and after the booking."""
     account = (await open_account(h, h.alice, LIVE)).account.id

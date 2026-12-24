@@ -289,8 +289,9 @@ snapshots `r_t = (E_t − F_t) / E_{t−1} − 1`, where `F_t` is the net extern
 formula is exact only for a flow at the end of the interval, so the account is also valued right after every
 deposit and withdrawal (snapshot kind `flow`), and the return of a day is the product over its intervals. A
 deposit just before a gain therefore cannot multiply the return. In the live world the closing prices are settled some time after the bell
-([live cycle](#live-cycle)), and money moved until then still belongs to the day: its end-of-day value is dated right after the last movement,
-holdings whose market rests count at their closing prices at the movements as well, and interest is due on the balance at the bell. Return, CAGR,
+([live cycle](#live-cycle)). An account whose holdings all rest is then valued as of the bell, without the money moved since, and the points of these
+movements are restated at the closing prices. An account that holds or has traded coins since is valued as it is at the booking, and that value is dated right after
+the last movement. Interest is due on the balance at the bell. Return, CAGR,
 volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison (indexed to the same start) are
 computed from these daily returns. The benchmark counts with its dividends reinvested, because the account's equity
 contains the dividends it received. A history of less than a year is not annualized: CAGR is then undefined.

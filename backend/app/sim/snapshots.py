@@ -120,9 +120,9 @@ async def write_snapshot(
     An end-of-day snapshot records the external cash flow since the previous one, derived from the
     account's cumulative net deposits, so it stays correct however often a day is re-processed.
 
-    ``later_flows``, the deposits and withdrawals since ``ts``, are given for a day that is closed after the market has
-    traded again: the money is part of ``valuation`` but not of the day. Without them they are flows of the day, whose
-    snapshot then gets a time right after the last of them, because the money has earned nothing before it came.
+    ``later_flows``, the deposits and withdrawals since ``ts``, are given for a ``valuation`` of that time: the money is
+    part of it but not of the day. Without them it is a valuation of now. Payments since ``ts`` are flows of the day
+    then, and its snapshot gets a time right after the last of them, because the money has earned nothing before it came.
     """
     net_flow = 0.0
     later = later_flows or _ZERO
