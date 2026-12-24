@@ -192,6 +192,33 @@ async def test_the_bar_of_a_session_is_asked_for_when_it_can_be_final(
     assert source.count("daily_bars") == asked + 1
 
 
+async def test_a_missing_bar_is_awaited_until_the_sources_have_told_what_there_is(desk: Desk, clock: FakeClock) -> None:
+    source = desk.source("one", closes_after=None)
+    market = desk(source)
+    source.published_until = THURSDAY
+    assert (await market.bars("AAPL")).last_date == THURSDAY
+    assert await market.awaited_bars(["AAPL"], THURSDAY) == set()
+    evening = CLOSE + SETTLED_AFTER + timedelta(minutes=5)
+
+    async def awaited(now: datetime, day: date) -> bool:
+        clock.set(now)
+        await market.bars("AAPL")
+        return await market.awaited_bars(["AAPL"], day) == {"AAPL"}
+
+    source.errors["daily_bars"] = UnavailableError("no answer", provider="one")
+    assert await awaited(evening, FRIDAY), "nobody has answered"
+    assert await awaited(evening + timedelta(days=3), FRIDAY)
+    source.errors.clear()
+    assert await awaited(evening + timedelta(days=3, hours=1), date(2026, 12, 21)), "published late"
+    assert not await market.awaited_bars(["AAPL"], FRIDAY), "the source has told that there is none"
+    # Four sessions without a bar: it has stopped trading.
+    assert await awaited(evening + timedelta(days=4), date(2026, 12, 22))
+    assert not await awaited(evening + timedelta(days=5), date(2026, 12, 23))
+    source.published_until = None
+    assert not await awaited(evening + timedelta(days=5, hours=7), date(2026, 12, 23))
+    assert (await market.bars("AAPL")).last_date == date(2026, 12, 23)
+
+
 async def test_the_last_bar_is_renewed_with_the_next_one(desk: Desk, clock: FakeClock) -> None:
     """Late trades and corrections come after the evening on which a bar is stored."""
     source = desk.source("one", closes_after=None)
@@ -208,3 +235,34 @@ async def test_the_last_bar_is_renewed_with_the_next_one(desk: Desk, clock: Fake
         price_on(FRIDAY, 100.0),
         price_on(date(2026, 12, 21), 100.0),
     ]
+
+
+async def test_the_last_bar_is_renewed_by_its_own_source_only(desk: Desk, clock: FakeClock) -> None:
+    """The bars of another source can be poorer: Nasdaq gives an index the closing price in all four columns."""
+    first, second = desk.source("one", closes_after=None), desk.source("two", closes_after=None)
+    second.base_price = 100.05
+    market = desk(first, second)
+    clock.set(CLOSE + SETTLED_AFTER)
+    await market.bars("AAPL")
+    first.errors["daily_bars"] = [UnavailableError("no answer", provider="one")]
+    clock.advance(3 * 24 * 3600)
+    monday = await market.bars("AAPL", limit=2)
+    assert first.count("daily_bars") == 2 and second.count("daily_bars") == 1
+    assert [float(price) for price in monday.close] == [price_on(FRIDAY), price_on(date(2026, 12, 21), 100.05)]
+
+
+async def test_a_price_from_before_the_correction_does_not_become_the_close(desk: Desk, clock: FakeClock) -> None:
+    """The first source does not answer at the bell. Later it confirms the time of a price that the other one has
+    corrected since: seeing it once more does not settle the price."""
+    first, second = desk.source("nasdaq", closes_after=None), desk.source("tencent", closes_after=SETTLED_AFTER)
+    first.errors["quotes"] = UnavailableError("no answer", provider="nasdaq")
+    market = desk(first, second)
+    clock.set(CLOSE + timedelta(minutes=5))
+    shows(second, 93.57, CLOSE + timedelta(seconds=1), "KO")
+    assert prices(await market.quotes(["KO"])) == {"KO": 93.57}
+    clock.set(CLOSE + timedelta(minutes=25))
+    first.errors.clear()
+    shows(first, 93.59, CLOSE, "KO")  # it gives times to the minute
+    shows(second, 93.59, CLOSE + timedelta(seconds=38), "KO")
+    await market.quotes(["KO"])
+    assert prices(await market.closing_quotes(["KO"])) == {"KO": 93.59}

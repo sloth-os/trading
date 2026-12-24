@@ -197,6 +197,12 @@ class MarketData(Protocol):
         """Bars for several symbols keyed by canonical symbol. Unknown symbols are omitted."""
         ...
 
+    async def awaited_bars(self, symbols: Iterable[str], day: date) -> set[str]:
+        """The symbols whose daily bar of the session ``day`` is missing and may still come: no source has answered since
+        its prices settled, or it is the latest session. Without it one cannot tell whether they have traded then.
+        Performs no download: ask for the bars first."""
+        ...
+
     async def intraday(self, symbol: str, *, day: date | None = None) -> BarData:
         """Best-effort intraday bars (1- or 5-minute) of one session for charts; may be empty."""
         ...

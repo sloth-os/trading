@@ -1,6 +1,6 @@
 /** Market data as of the selected world, and the user's watchlists. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 
 import { api, unwrap } from '@/lib/api/client'
 import { useEventStream } from '@/lib/hooks'
@@ -25,6 +25,11 @@ async function fetchQuotes(symbols: readonly string[], world: number): Promise<Q
   return { world_id: world, quotes: answers.flatMap((answer) => answer.quotes), missing: answers.flatMap((answer) => answer.missing) }
 }
 
+/** The change in dollars that goes with one in percent. A new day has another previous close than the cached answer. */
+function changeOf(price: number, changePct: number | null): number | null {
+  return changePct === null ? null : price - price / (1 + changePct)
+}
+
 /**
  * Latest quotes of some symbols, asked for in as many requests as the server's limit requires. In the live world the request also registers the caller's interest, so
  * `quote` events arrive for these symbols; they are patched into the cached answer as they come.
@@ -45,7 +50,7 @@ export function useQuotes(symbols: readonly string[], worldId: number | null) {
           ...current,
           quotes: current.quotes.map((quote) =>
             quote.symbol === event.symbol && !(Date.parse(event.ts) < Date.parse(quote.ts))
-              ? { ...quote, price: event.price, change_pct: event.change_pct, change: quote.prev_close === null ? quote.change : event.price - quote.prev_close, ts: event.ts }
+              ? { ...quote, price: event.price, change_pct: event.change_pct, change: changeOf(event.price, event.change_pct), ts: event.ts }
               : quote,
           ),
         }
@@ -156,9 +161,9 @@ export function useFundamentals(symbol: string | null, worldId: number | null) {
 }
 
 /**
- * How long to wait before the overview is asked for again, after so many `answers`. First prices arrive within seconds of
- * each other. When they do not come for a minute, the sources are silent: then it asks less often. With all prices there,
- * the server's poller sets the pace.
+ * How long to wait before the overview is asked for again, after so many `answers` with prices still to come. They arrive
+ * within seconds of each other. When they do not come for a minute, the sources are silent: then it asks less often. With
+ * all prices there, the server's poller sets the pace.
  */
 export function overviewPause(loading: number, answers: number, live: boolean): number | false {
   if (loading > 0) return answers < 20 ? 3_000 : 15_000
@@ -167,11 +172,17 @@ export function overviewPause(loading: number, answers: number, live: boolean): 
 
 export function useOverview(worldId: number | null) {
   const world = worldId ?? LIVE_WORLD_ID
+  /** The number of answers when no price was on its way, or when the page was opened. */
+  const complete = useRef<number | null>(null)
   return useQuery({
     queryKey: worldScope(world, 'overview'),
     queryFn: (): Promise<Overview> => unwrap(api.GET('/api/v1/market/overview', { params: { query: { world_id: world } } })),
     enabled: worldId !== null,
-    refetchInterval: (query) => overviewPause(query.state.data?.loading ?? 0, query.state.dataUpdateCount, world === LIVE_WORLD_ID),
+    refetchInterval: ({ state }) => {
+      const loading = state.data?.loading ?? 0
+      if (loading === 0 || complete.current === null) complete.current = state.dataUpdateCount
+      return overviewPause(loading, state.dataUpdateCount - complete.current, world === LIVE_WORLD_ID)
+    },
   })
 }
 

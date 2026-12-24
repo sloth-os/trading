@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -29,6 +29,47 @@ async def test_an_instrument_that_stopped_trading_keeps_its_last_close(h: Harnes
     report = await h.sim.accounts.performance(h.alice, account_id)
     assert report.end_equity == 1090.0
     assert (await h.sim.accounts.detail(h.alice, account_id)).valuation.equity == D("1090.00")
+
+
+async def test_a_session_is_not_played_before_its_prices_are_known(h: Harness) -> None:
+    """A world that has caught up with the market waits for settled closes, and for a bar that may still come."""
+    wednesday, monday = date(2024, 11, 27), date(2024, 12, 2)
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", wednesday, [100.0, 100.0])  # and Friday
+    world = await replay_world(h, h.alice, start=wednesday)
+    account_id = (await open_account(h, h.alice, world.id)).account.id
+    await h.sim.replay.step(h.alice, world.id)
+    order = (await h.sim.orders.submit(h.alice, account_id, market_buy(1))).order
+
+    async def step() -> tuple[int, bool, str]:
+        result = await h.sim.replay.step(h.alice, world.id)
+        assert result.world.phase == "idle"
+        return result.steps, result.at_present, (await h.sim.orders.detail(h.alice, account_id, order.id)).order.status
+
+    bell = datetime(2024, 12, 2, 21, 0, tzinfo=UTC)
+    for minutes in (-60, 1, 19):
+        h.clock.set(bell + timedelta(minutes=minutes))
+        assert await step() == (0, True, "new")
+    h.clock.set(bell + timedelta(minutes=21))
+    h.market.late_bars = {"AAA"}  # the source is late or silent
+    assert await step() == (0, True, "new")
+    h.market.set_bar("AAA", monday, 101.0)
+    assert await step() == (1, False, "filled")
+
+    # No bar, and none to come: it did not trade on that day.
+    h.market.late_bars = set()
+    h.clock.set(bell + timedelta(days=1, minutes=21))
+    assert await step() == (1, False, "filled")
+
+
+async def test_generated_prices_are_known_at_the_bell(h: Harness) -> None:
+    h.market.mode = "synthetic"
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", date(2024, 11, 27), [100.0, 101.0, 102.0])
+    world = await replay_world(h, h.alice, start=date(2024, 11, 27))
+    h.clock.set(datetime(2024, 12, 2, 21, 0, 1, tzinfo=UTC))
+    result = await h.sim.replay.step(h.alice, world.id, 2)
+    assert (result.steps, result.at_present) == (2, False)
 
 
 async def test_a_day_order_waits_for_the_session_of_its_exchange(h: Harness) -> None:

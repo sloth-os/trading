@@ -52,7 +52,9 @@ after the world clock.
    `settling` until they finish or time out). Their orders queue for *d+2*.
 
 A step is therefore “the next day happens”: yesterday’s decisions execute at today’s open, and today’s close
-becomes the new present. Auto-play repeats steps at the world’s speed and waits for settling. If the server stops
+becomes the new present. A world can catch up with the market: at real prices the last session can be played twenty minutes after
+its close, when the closing prices are settled (02 §4), and not before the bars of everything held or ordered are there or their
+sources have told that there is none; until then a step answers `at_present`. Auto-play repeats steps at the world’s speed and waits for settling. If the server stops
 while the automations run, the next step first completes them on the bar they were working on. After a restart
 playing worlds go on once all automations are registered.
 

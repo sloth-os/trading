@@ -483,6 +483,18 @@ class MarketStore:
             await session.flush()
             return _coverage(row)
 
+    async def outdate_series(
+        self, instrument_id: int, *, seen: datetime, refreshed_at: datetime
+    ) -> SeriesCoverage | None:
+        """Sets the time of the last refresh back, unless the daily bars have been refreshed again since ``seen``."""
+        async with self._db.write_session() as session:
+            row = await session.get(BarSeries, (instrument_id, TIMEFRAME_DAILY))
+            if row is None or row.refreshed_at != seen:
+                return None
+            row.refreshed_at = refreshed_at
+            await session.flush()
+            return _coverage(row)
+
     async def _write_coverage(self, session: AsyncSession, coverage: SeriesCoverage) -> None:
         statement = self._upsert(
             BarSeries,

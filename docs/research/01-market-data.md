@@ -536,6 +536,12 @@ GET https://qt.gtimg.cn/q=usAAPL,usMSFT,usBRK.B,us.INX,hk00700,sh600519,sz000001
 * Pre-market behaviour: US quotes are **frozen at the previous close** before 09:30 ET (0 of 20 prices changed in 8
   polls at 15 s; timestamp `2026-12-09 16:00:01`). The kline endpoint exposes a separate pre-market last price in
   `data.<code>.qt.pandata`. Regular-session freshness: section 9.2.
+* On an ex-date (observed on 2026-12-24, half an hour after the open, at the four US stocks of the day with a dividend that were
+  looked at) [V]: field 4 is the previous close **less the dividend**, for example `PM` 182.27 (close 183.87, dividend 1.60) and
+  `HUM` 433.88 (434.76, 0.885), and the daily row of the running session already carries the annotation. So a quote tells that
+  something went ex before any calendar does. No US split took effect that day; that field 4 is restated for one in the
+  same way is an inference [I]. The splits of the days before were annotated on the following morning at the latest, with the
+  right ratio and date (`XXII` 1:10 and `FLD` 1:25 of 2026-12-23, `AATD` 1:30 of 2026-12-22, `TRNR` 1:22 of 2026-12-21) [V].
 * After the close (observed on 2026-12-23 every 10 s, eight symbols) [V]: the price of the last seconds is replaced by that
   of 16:00:00 or 16:00:01 within a minute and does not follow the trades after hours. **15:43 minutes after the close two of
   the eight were corrected** by two cents: `KO` 93.57 to 93.59, now with the time 16:00:38, `SPY` 734.46 to 734.44. After that

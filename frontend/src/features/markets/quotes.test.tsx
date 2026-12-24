@@ -79,6 +79,15 @@ describe('quotes', () => {
     act(() => eventStream.dispatch('quote', { symbol: 'AAPL', price: 201, change_pct: 0, ts: '2026-03-02T15:00:40Z', world_id: 1 }))
     await waitFor(() => expect(result.current.quote?.price).toBe(201))
   })
+
+  it('takes both changes from the event: the first price of a new day has another previous close', async () => {
+    mockApi((call) => (call.path === '/market/quotes' ? { body: { world_id: 1, quotes: [makeQuote({ price: 100, prev_close: 80, change: 20, change_pct: 0.25, ts: '2026-03-02T21:00:00Z' })], missing: [] } } : undefined))
+    const { result } = renderHook(() => useQuote('AAPL', 1), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.quote?.price).toBe(100))
+    act(() => eventStream.dispatch('quote', { symbol: 'AAPL', price: 105, change_pct: 0.05, ts: '2026-03-03T14:31:00Z', world_id: 1 }))
+    await waitFor(() => expect(result.current.quote?.price).toBe(105))
+    expect(result.current.quote?.change).toBeCloseTo(5, 10)
+  })
 })
 
 it("does not draw one symbol's bars under the name of another", async () => {

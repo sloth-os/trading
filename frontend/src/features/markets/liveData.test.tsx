@@ -1,12 +1,12 @@
-import { screen, waitFor } from '@testing-library/react'
+import { act, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SelectionProvider } from '@/app/selection'
-import { makeUser, renderRoutes } from '@/test/render'
+import { TestProviders, createTestQueryClient, makeUser, renderRoutes } from '@/test/render'
 
 import { makeQuote, makeWorld, mockApi, type MockCall, type MockReply } from '../trade/testing'
 import type { Fundamentals } from '../trade/types'
-import { overviewPause } from './api'
+import { overviewPause, useOverview } from './api'
 import { MarketsPage } from './MarketsPage'
 import { SymbolPage } from './SymbolPage'
 
@@ -53,6 +53,21 @@ describe('market overview', () => {
     expect([1, 19, 20, 500].map((answers) => overviewPause(10, answers, true))).toEqual([3_000, 3_000, 15_000, 15_000])
     expect([overviewPause(0, 500, true), overviewPause(0, 1, false)]).toEqual([60_000, false])
   })
+
+  it('counts from the moment the prices went missing, however long the page has been open', async () => {
+    let loading = 0
+    let asked = 0
+    const queryClient = createTestQueryClient()
+    mockApi((call) => (call.path === '/market/overview' ? ((asked += 1), { body: overview({ loading }) }) : undefined))
+    const { result } = renderHook(() => useOverview(1), { wrapper: ({ children }) => <TestProviders queryClient={queryClient}>{children}</TestProviders> })
+    await waitFor(() => expect(result.current.data?.loading).toBe(0))
+    for (let round = 0; round < 30; round++) await act(() => result.current.refetch())
+    loading = 10
+    await act(() => result.current.refetch())
+    await waitFor(() => expect(result.current.data?.loading).toBe(10))
+    const before = asked
+    await waitFor(() => expect(asked).toBe(before + 1), { timeout: 5000 })
+  }, 10_000)
 })
 
 describe('symbol page without the first source', () => {

@@ -21,16 +21,14 @@ from app.db.session import Database
 from app.marketdata.calendar import get_calendar
 from app.marketdata.providers import nasdaq, tencent
 from app.marketdata.providers.base import (
-    BASIS_RAW,
-    PRIORITY_INTERACTIVE,
     Capability,
     UnavailableError,
 )
 from app.marketdata.service import MarketDataService, compare_overlap, restate_dividends, without_known_splits
 from app.marketdata.store import MarketStore
-from app.marketdata.types import ActionData, BarData, InstrumentRef, date_to_epoch
+from app.marketdata.types import ActionData, BarData, date_to_epoch
 
-from .fakes import FakeClock, FakeProvider, synthetic_history, wait_until
+from .fakes import FakeClock, FakeProvider, TradedProvider, synthetic_history, wait_until
 
 #: Friday 2026-12-18: 10:00 and 17:00 in New York.
 MORNING = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
@@ -66,24 +64,6 @@ async def build(db: Database, clock: FakeClock) -> AsyncIterator[Callable[..., M
     yield make
     for service in created:
         await service.stop()
-
-
-class TradedProvider(FakeProvider):
-    """Bars as traded: prices drop on the ex-date of a split, history is never rewritten."""
-
-    def __init__(self, name: str, capabilities: Sequence[Capability], *, clock: FakeClock) -> None:
-        super().__init__(name, capabilities, clock=clock, bar_basis=BASIS_RAW)
-        self.traded_splits: list[tuple[date, float]] = []
-
-    async def daily_bars(
-        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
-    ) -> BarData:
-        bars = await super().daily_bars(instrument, start, end, priority=priority)
-        for ex_date, ratio in self.traded_splits:
-            after = bars.ts >= date_to_epoch(ex_date)
-            for column in (bars.open, bars.high, bars.low, bars.close):
-                column[after] /= ratio
-        return bars
 
 
 def split(day: date, ratio: float, source: str = "actions") -> ActionData:

@@ -82,6 +82,8 @@ class FakeMarketData:
         self.sources_answer = True
         #: How long after a session its closing price can be asked for; ``None``: only the daily bar tells it.
         self.closes_after: timedelta | None = timedelta(0)
+        #: Symbols whose missing bars may still come.
+        self.late_bars: set[str] = set()
         self.quote_calls: list[tuple[tuple[str, ...], float | None]] = []
 
     # ------------------------------------------------------------------ scripting
@@ -240,6 +242,9 @@ class FakeMarketData:
     ) -> dict[str, BarData]:
         found = await self.resolve_many(symbols)
         return {ref.symbol: await self.bars(ref.symbol, start=start, end=end) for ref in found.values()}
+
+    async def awaited_bars(self, symbols: Iterable[str], day: date) -> set[str]:
+        return self.late_bars.intersection(symbols)
 
     async def intraday(self, symbol: str, *, day: date | None = None) -> BarData:
         return BarData(symbol=(await self.resolve(symbol)).symbol, timeframe="5m")

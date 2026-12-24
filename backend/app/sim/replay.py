@@ -34,8 +34,10 @@ from app.engine import book
 from app.engine.costs import to_price
 from app.engine.types import OPEN_STATUSES, Bar, Effects
 from app.marketdata.api import TradingCalendar
+from app.marketdata.mode import MODE_SYNTHETIC
 from app.marketdata.private import PriceSource
-from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_datetime
+from app.marketdata.providers.common import SETTLED_AFTER
+from app.marketdata.types import CALENDAR_24X7, ActionData, BarData, date_to_epoch, epoch_to_datetime
 from app.sim import snapshots
 from app.sim.access import deliver_notices, publish_change
 from app.sim.automation import AutomationService
@@ -92,6 +94,8 @@ class _Plan:
     #: Calendar days of financing booked at this close (up to the following session).
     carry_days: int
     prices: PriceSource
+    #: Its prices come from the market, not from the generator.
+    real: bool = False
     #: The world exists for a competition or, hidden, for a trial (it has no owner): once its last session is over
     #: there is nothing left to decide.
     competition: bool = False
@@ -162,7 +166,7 @@ class ReplayService:
         """Advance a paused replay world by up to ``n`` sessions (owner only; ``None`` = the system).
 
         Returns after the automations of the last step have settled. Stops early at the world's end
-        date or at the last completed session of the real market.
+        date or at the last session of the real market whose prices are known.
         """
         if not 1 <= n <= MAX_STEPS_PER_CALL:
             raise ValidationFailed(f"n must be between 1 and {MAX_STEPS_PER_CALL}.", code="invalid_steps")
@@ -398,6 +402,9 @@ class ReplayService:
                 if plan is None:
                     return outcome
                 market = await self._load_market(plan)
+                missing = plan.symbols - market.bars.keys() - market.closed
+                if missing and plan.real and await deps.market_data.awaited_bars(missing, plan.next_day):
+                    return _Outcome(advanced=False, at_present=True)
                 changed: list[Persisted] = []
                 try:
                     await self._set_phase(world_id, "stepping")
@@ -478,13 +485,18 @@ class ReplayService:
             cursor_day = ensure_utc(world.cursor_ts).date()
             next_day = calendar.next_session(cursor_day)
             end_day = None if world.end_ts is None else ensure_utc(world.end_ts).date()
-            last = calendar.last_completed_session(deps.clock())
             if end_day is None or next_day <= end_day:
+                now = deps.clock()
+                view = build_view(world, deps.market_data, now)
+                real = not view.synthetic_only and deps.market_data.mode != MODE_SYNTHETIC
+                # Real closing prices are known some time after the bell, generated ones and those of a UTC day at once.
+                delay = SETTLED_AFTER if real and world.calendar != CALENDAR_24X7 else timedelta(0)
+                last = calendar.last_completed_session(now - delay)
                 if last is None or next_day > last:
                     return None, _Outcome(advanced=False, at_present=True)
-                view = build_view(world, deps.market_data, deps.clock())
                 prices = price_source(deps.market_data, view)
                 plan = await self._build_plan(session, world_id, calendar, cursor_day, next_day, end_day, prices)
+                plan.real = real
                 plan.hidden = world.trial_id is not None
                 plan.competition = world.owner_user_id is None and not plan.hidden
                 return plan, _Outcome(advanced=True)

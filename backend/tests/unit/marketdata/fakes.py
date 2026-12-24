@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from app.marketdata.calendar import get_calendar
 from app.marketdata.providers.base import (
+    BASIS_RAW,
     BASIS_SPLIT,
     PRIORITY_BACKFILL,
     PRIORITY_INTERACTIVE,
@@ -197,12 +199,14 @@ class FakeProvider(BaseProvider):
         for instrument in instruments:
             if not self._knows(instrument.symbol):
                 continue
+            calendar = get_calendar(instrument.calendar)
+            previous = calendar.previous_session(now.astimezone(calendar.tz).date())
             fields: dict[str, Any] = {
                 "symbol": instrument.symbol,
                 "ts": now,
                 "observed_at": now,
                 "price": self.base_price + len(self.calls["quotes"]),
-                "prev_close": self.base_price,
+                "prev_close": price_on(previous, self.base_price) / self.divisor,
                 "market_state": "regular",
                 "source": self.name,
                 "delayed": self.delayed,
@@ -278,3 +282,35 @@ class FakeProvider(BaseProvider):
     async def rates(self, start: date, end: date) -> list[tuple[date, float]]:
         await self._enter("rates", (start, end))
         return [(day, rate) for day, rate in self.rate_list if start <= day <= end]
+
+
+class TradedProvider(FakeProvider):
+    """Bars as traded: prices drop on the ex-date of a split, history is never rewritten. From the opening of the
+    ex-date on its quotes come at the new price, with the previous close restated for the split."""
+
+    def __init__(self, name: str, capabilities: Sequence[Capability], *, clock: Callable[[], datetime]) -> None:
+        super().__init__(name, capabilities, clock=clock, bar_basis=BASIS_RAW)
+        self.traded_splits: list[tuple[date, float]] = []
+
+    async def daily_bars(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
+    ) -> BarData:
+        bars = await super().daily_bars(instrument, start, end, priority=priority)
+        for ex_date, ratio in self.traded_splits:
+            after = bars.ts >= date_to_epoch(ex_date)
+            for column in (bars.open, bars.high, bars.low, bars.close):
+                column[after] /= ratio
+        return bars
+
+    async def quotes(
+        self, instruments: Sequence[InstrumentRef], *, priority: str = PRIORITY_POLLING
+    ) -> dict[str, QuoteData]:
+        found = await super().quotes(instruments, priority=priority)
+        for ex_date, ratio in self.traded_splits:
+            session = get_calendar("XNYS").session(ex_date)
+            assert session is not None
+            if self.clock() >= session.open:
+                for symbol, quote in found.items():
+                    assert quote.prev_close is not None
+                    found[symbol] = replace(quote, price=quote.price / ratio, prev_close=quote.prev_close / ratio)
+        return found

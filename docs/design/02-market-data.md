@@ -189,7 +189,7 @@ half days. From then on two ways lead to the closing price:
   when another one delivers the ordinary quotes.
 
 Generated prices are settled at once. Right after the bell every quote from before it is out of date, so the pages show the
-last trade of the session within seconds.
+last trade of the session within about a minute and a half.
 
 Tencent files the bar of a session only hours later. Until then it is part of a window without an end date and missing from one that
 ends on that day, so the adapter leaves the end open whenever it asks for days up to the present one.
@@ -199,7 +199,7 @@ and the main crypto pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`) are loaded in the ba
 it; a user's request waits for at most the one request that is already out. `synthetic` mode and a server without the
 poller load nothing ahead. While prices are on their way (the first ones, or new ones for symbols nobody has looked at for
 five minutes, so that yesterday's close does not stand beside today's prices), `GET /market/overview` counts them in
-`loading`, and the page says so and asks again every three seconds. The first use of any other symbol takes as long as its paced downloads:
+`loading`, and the page says so and asks again every three seconds, after a minute without all of them every fifteen. The first use of any other symbol takes as long as its paced downloads:
 about 17 seconds for a stock listed since 2007 that comes from Tencent (six requests, three seconds apart).
 
 **The first chart.** A chart needs the last few hundred bars only, so it does not wait for all of that. A source whose
@@ -241,6 +241,15 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   stored series, and the same split reported later under its true date is not recorded a second time.
   History that a source rewrites for a split of the running session, or up to seven days ahead of an announced one,
   is recorded under the reported ex-date.
+* **A split that nobody announced** shows at the opening of its ex-date: the sources restate the previous close that comes
+  with their quotes. Every quote of the running day is therefore compared with the stored close of the day before (without
+  one, with the last price seen then), after the known splits and dividends of the day. When its previous close does not follow
+  from that and the price has moved along with it, the quote is held back: pages, orders and accounts stay at the close of the
+  day before while the split history is asked, every five and a half minutes. Tencent notes the actions of the running
+  session on its row, so this takes seconds. When no source tells of a split within 15 minutes, a simple ratio (whole or half
+  shares, within 0.1 % or the rounding of the prices) is recorded as one with the source of the quote, and any other
+  change (a spin-off) is taken for what it is. Without this check a stop order would fire, a purchase limit would fill and a
+  margin account would be liquidated at a price on another basis than the books.
 * **The basis changes at midnight of the ex-date**, New York time, whenever the bars were downloaded: `bars()` serves prices that carry
   exactly the splits with an ex-date up to today, like the dividends of `actions()`. A stored series is on the basis of the day of its last
   refresh; splits that became effective since then are applied when it is read, until the next refresh rewrites it. A history that

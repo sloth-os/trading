@@ -155,7 +155,7 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
           This world reached its end{world.end ? ` (${formatDate(world.end)})` : ''}. {world.competition_id === null ? 'Create a new world to keep practising.' : 'The competition is over.'}
         </p>
       ) : null}
-      {lastStep && !failure && lastStep.at_present ? <p className="mt-2 text-xs text-muted">The world caught up with the present: there is no later market data yet.</p> : null}
+      {lastStep && !failure && lastStep.at_present ? <p className="mt-2 text-xs text-muted">The world caught up with the present: the prices of a later session are not there yet.</p> : null}
       {failure ? (
         <Callout tone="danger" title="The clock did not move" className="mt-3">
           {errorMessage(failure)}
