@@ -15,6 +15,7 @@ from typing import Final
 
 import numpy as np
 
+from app.core.clock import day_start
 from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.types import BarData, date_to_epoch, epoch_to_date
@@ -25,6 +26,7 @@ __all__ = [
     "TIMELY",
     "SessionClose",
     "has_closed",
+    "last_close",
     "quote_is_of_session",
     "session_of",
     "stored_close",
@@ -49,8 +51,6 @@ class SessionClose:
     certain: bool
     #: From the daily bars, which carry a split from midnight of its ex-date on. Quotes are on the basis of the books.
     stored: bool = False
-    #: The latest price of what has traded on since the session.
-    latest: bool = False
 
 
 def session_of(calendar: TradingCalendar, at: datetime) -> date:
@@ -88,6 +88,16 @@ def traded_until(market_data: MarketData, symbol: str, calendar: TradingCalendar
         return None
     quote = market_data.cached_quote(symbol)
     return date.min if quote is None else quote.ts.astimezone(calendar.tz).date()
+
+
+def last_close(bars: BarData, calendar: TradingCalendar) -> tuple[Decimal, datetime] | None:
+    """The latest closing price in ``bars`` and when it was made."""
+    price = None if bars.is_empty else to_price(float(bars.close[-1]))
+    if price is None:
+        return None
+    day = epoch_to_date(int(bars.ts[-1]))
+    session = calendar.session(day)
+    return price, day_start(day) if session is None else session.close
 
 
 def stored_close(bars: BarData, calendar: TradingCalendar, day: date, *, last_traded: date | None) -> SessionClose:

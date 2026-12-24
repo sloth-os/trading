@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -28,7 +28,15 @@ from app.sim.access import market_for
 from app.sim.competition_rules import prices_at_end
 from app.sim.deps import SimDeps
 from app.sim.hidden import is_hidden_account, known_accounts, world_visible
-from app.sim.mapping import AutomationClaim, account_state, automation_claim
+from app.sim.mapping import (
+    AutomationClaim,
+    PaidAhead,
+    account_state,
+    automation_claim,
+    ex_dividend,
+    paid_ahead,
+    still_contained,
+)
 from app.sim.price_kind import Standstill, standstill
 from app.sim.worlds import WorldView, build_view
 
@@ -70,6 +78,9 @@ class PositionView:
     unrealized_pnl: Decimal
     realized_pnl: Decimal
     opened_ts: datetime
+    #: The dividend of the next session, on the balance since the last close (negative for a short position). Quotes
+    #: contain it until the share goes ex; ``mark`` does not. ``None`` when there is none.
+    dividend_ahead: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,10 +125,14 @@ class _Books:
     at_end: dict[str, Decimal]
 
 
-def position_views(state: AccountState, marks: dict[str, Decimal]) -> list[PositionView]:
+def position_views(
+    state: AccountState, marks: dict[str, Decimal], ahead: Mapping[str, PaidAhead] | None = None
+) -> list[PositionView]:
+    """The positions at ``marks``, which are without the dividends that were booked ``ahead`` of their session."""
     views: list[PositionView] = []
     for position in sorted(state.positions.values(), key=lambda item: item.symbol):
         mark = marks.get(position.symbol)
+        dividend = (ahead or {}).get(position.symbol)
         price = mark if mark is not None and mark > 0 else position.avg_cost
         value = money(abs(position.qty) * price)
         signed_value = value if position.qty > 0 else -value
@@ -133,6 +148,7 @@ def position_views(state: AccountState, marks: dict[str, Decimal]) -> list[Posit
                 unrealized_pnl=unrealized,
                 realized_pnl=position.realized_pnl,
                 opened_ts=position.opened_ts,
+                dividend_ahead=None if dividend is None else dividend.amount,
             )
         )
     return views
@@ -210,7 +226,7 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
                 worlds[item.world.id] = item.world
                 wanted[item.world.id] |= item.state.positions.keys()
         marks = {
-            world_id: await market_for(deps, view, at_once=True).marks(wanted[world_id])
+            world_id: await market_for(deps, view, at_once=True).marks_and_times(wanted[world_id])
             for world_id, view in worlds.items()
         }
         if not (marks and bound and deps.market_data.mode != mode):
@@ -219,25 +235,30 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
     if still:
         valued = await _last_valued(deps, still)
         still = {key: dataclasses.replace(reason, as_of=valued.get(key)) for key, reason in still.items()}
-    return [
-        _detail(
-            item,
+
+    def detail(item: _Books) -> AccountDetail:
+        prices, ahead = item.stored_marks, dict[str, PaidAhead]()
+        if item.account.id not in still.keys() | settled:
+            latest, made = marks.get(item.world.id, ({}, {}))
+            ahead = still_contained(paid_ahead(item.account.settings), made)
+            prices = ex_dividend(latest, item.state.positions, ahead, made)
+        if item.at_end:
             # The books of an ended competition are closed at its prices; the market goes on without them.
-            (item.stored_marks if item.account.id in still.keys() | settled else marks.get(item.world.id, {}))
-            | item.at_end,
-            still.get(item.account.id),
-        )
-        for item in books
-    ]
+            prices, ahead = prices | item.at_end, {}
+        return _detail(item, prices, ahead, still.get(item.account.id))
+
+    return [detail(item) for item in books]
 
 
-def _detail(item: _Books, marks: dict[str, Decimal], still: Standstill | None) -> AccountDetail:
+def _detail(
+    item: _Books, marks: dict[str, Decimal], ahead: Mapping[str, PaidAhead], still: Standstill | None
+) -> AccountDetail:
     state = item.state
     return AccountDetail(
         account=item.account,
         world=item.world,
         valuation=book.valuation(state, marks),
-        positions=position_views(state, marks),
+        positions=position_views(state, marks, ahead),
         settings=state.settings,
         automation=automation_claim(item.account.settings),
         open_orders=len(state.orders),

@@ -10686,6 +10686,21 @@
             "title": "Cost Basis",
             "type": "string"
           },
+          "dividend_ahead": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1250.00"
+                ],
+                "pattern": "^-?\\d+(\\.\\d+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dividend Ahead"
+          },
           "mark": {
             "anyOf": [
               {
@@ -10752,7 +10767,8 @@
           "market_value",
           "unrealized_pnl",
           "realized_pnl",
-          "opened_ts"
+          "opened_ts",
+          "dividend_ahead"
         ],
         "title": "PositionOut",
         "type": "object"
@@ -17154,7 +17170,7 @@
     },
     "/api/v1/accounts/{account_id}/cash": {
       "post": {
-        "description": "Deposit or withdraw virtual cash. Time-weighted performance is not affected by either.",
+        "description": "Deposit or withdraw virtual cash. Time-weighted performance is not affected by either.\n\nA public account that holds shares is paid only while the exchanges are open and its shares have prices of the\nsession (409 `market_closed`).",
         "operationId": "move_account_cash",
         "parameters": [
           {
@@ -24156,7 +24172,7 @@
     },
     "/api/v1/leaderboard": {
       "get": {
-        "description": "Public live-world accounts ranked by time-weighted return over `period`.\n\nOnly accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions since\nthey were opened or last reset. The caller's own entries are always included, even below `limit`.",
+        "description": "Public live-world accounts ranked by time-weighted return over `period`.\n\nOnly accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions of their record. It\nbegins when they are opened or reset, or with the first close after they were made public. The caller's own\nentries are always included, even below `limit`.",
         "operationId": "get_leaderboard_standings",
         "parameters": [
           {

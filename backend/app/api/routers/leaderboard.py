@@ -64,8 +64,9 @@ async def get_leaderboard_standings(
 ) -> LeaderboardOut:
     """Public live-world accounts ranked by time-weighted return over `period`.
 
-    Only accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions since
-    they were opened or last reset. The caller's own entries are always included, even below `limit`.
+    Only accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions of their record. It
+    begins when they are opened or reset, or with the first close after they were made public. The caller's own
+    entries are always included, even below `limit`.
     """
     standings = await board.standings(period)
     entries = [entry for entry in standings.entries if entry.rank <= limit or entry.user_id == user.id]

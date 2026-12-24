@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -13,16 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start
 from app.core.config import Settings
-from app.core.errors import Conflict, Forbidden, ValidationFailed
+from app.core.errors import AppError, Conflict, Forbidden, ValidationFailed
 from app.core.money import ZERO, D, money
 from app.db.models.sim import LIVE_WORLD_ID, Account, CashTransaction, Competition, EquitySnapshot, Fill, Position
 from app.db.models.sim import Order as OrderRow
 from app.engine import book
 from app.engine.types import AccountSettings, AccountState, Effects, Valuation
-from app.marketdata.types import CALENDAR_24X7
+from app.marketdata.types import CALENDAR_24X7, SessionInfo
 from app.sim import corporate, snapshots
-from app.sim.access import account_row, announce, mutation, open_account, world_view
+from app.sim.access import AccountContext, account_row, announce, market_for, mutation, open_account, world_view
 from app.sim.account_views import AccountDetail, PositionView, one_account, user_accounts
+from app.sim.benchmark_since import account_start, mark_at
 from app.sim.competition_rules import automation_allowed, automation_refused
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
@@ -30,6 +32,10 @@ from app.sim.habits import Habits, habits, load_executions
 from app.sim.hidden import hidden_accounts
 from app.sim.mapping import (
     AUTOMATION_KEY,
+    BENCHMARK_START_KEY,
+    PUBLIC_SINCE_KEY,
+    SERVICE_KEYS,
+    LoadedAccount,
     Persisted,
     account_settings,
     automation_claim,
@@ -61,6 +67,8 @@ _MAX_REPORT_SNAPSHOTS = 6000
 _MAX_REPORT_FILLS = 50_000
 _MAX_HABIT_FILLS = 5_000
 _MAX_CURVE_POINTS = 6000
+#: Seconds that opening an account waits to learn where the benchmark stands.
+_BENCHMARK_PATIENCE: Final = 3.0
 
 #: Ranges accepted by :meth:`AccountService.equity`, with the look-back in days (``None`` = computed).
 EQUITY_RANGES: Final[dict[str, int | None]] = {
@@ -197,6 +205,18 @@ def withdrawable(state: AccountState, valuation: Valuation) -> Decimal:
     return max(ZERO, min(state.cash, excess))
 
 
+def _check_public_payment(loaded: LoadedAccount, context: AccountContext, session: SessionInfo | None) -> None:
+    """A public account is paid only while its shares have prices of the ``session`` in progress. What has moved them
+    since the close is known to everybody before it counts here, and a payment made in between would shrink or spread
+    the result that is ranked."""
+    if any(session is None or context.made.get(symbol, session.open) <= session.open for symbol in loaded.shares):
+        raise Conflict(
+            "This account is on the public leaderboard and holds shares, so money can be paid in or out only while"
+            " the exchanges are open.",
+            code="market_closed",
+        )
+
+
 async def open_books(session: AsyncSession, account: Account, view: WorldView) -> None:
     """Store a new account at the present of its world, holding nothing but its starting cash."""
     account.world_id = view.id
@@ -308,14 +328,17 @@ class AccountService:
             ).all()
             splits = await corporate.split_marks(session, account_id)
         market = context.market
-        benchmark_bars = None
+        start = benchmark_bars = None
         if len(rows) >= 2 and context.still is None:  # there is no benchmark at the prices of the account then
-            benchmark_bars = await market.benchmark_total_return(rows[0].ts.date(), rows[-1].ts.date())
+            start = await account_start(market, context.account, rows[0].ts)
+        if start is not None:
+            benchmark_bars = await market.benchmark_total_return(start.session, rows[-1].ts.date())
         return snapshots.build_report(
             rows,
             list(reversed(fills)),
             splits=splits,
             benchmark_symbol=market.benchmark_symbol,
+            benchmark_start=start,
             benchmark_bars=benchmark_bars,
             risk_free_rate=await market.risk_free_rate(),
             periods_per_year=365 if context.world.calendar == CALENDAR_24X7 else 252,
@@ -354,6 +377,7 @@ class AccountService:
             raise _invalid("kind", "The account kind must be 'cash' or 'margin'.", "invalid_kind")
         starting_cash = checked_cash(data.starting_cash, limits.default_starting_cash)
         settings = validate_settings(data.settings, kind=data.kind, limits=limits)
+        benchmark = await self._benchmark_now(data.world_id)
 
         async with contextlib.AsyncExitStack() as stack:
             if data.world_id != LIVE_WORLD_ID:
@@ -391,12 +415,26 @@ class AccountService:
                 name=name,
                 kind=data.kind,
                 starting_cash=starting_cash,
-                settings=rules,
+                settings={**rules, **benchmark},
                 is_public=data.is_public,
             )
             await open_books(session, account, view)
         deps.bus.publish(account_event(user_id, account.id))
         return await self.detail(user_id, account.id)
+
+    async def _benchmark_now(self, world_id: int) -> dict[str, Any]:
+        """Where the benchmark stands while an account begins, for its settings. The snapshots of a replay account tell
+        the same. Without a price at hand the comparison begins with the last close (:func:`account_start`)."""
+        if world_id != LIVE_WORLD_ID:
+            return {}
+        async with self._deps.db.read_session() as session:
+            view = await world_view(self._deps, session, world_id)
+        try:
+            async with asyncio.timeout(_BENCHMARK_PATIENCE):
+                mark = await mark_at(market_for(self._deps, view, at_once=True), view.now)
+        except (TimeoutError, AppError):
+            return {}
+        return {BENCHMARK_START_KEY: mark.to_dict()} if mark is not None and mark.certain else {}
 
     async def update(self, user_id: int, account_id: int, data: AccountUpdate) -> AccountDetail:
         deps = self._deps
@@ -410,7 +448,6 @@ class AccountService:
                     raise _invalid("is_public", "Only accounts in the live world can be public.", "invalid_visibility")
                 if account.competition_id is not None:
                     raise Forbidden("A competition account cannot change its visibility.", code="competition_account")
-                account.is_public = public
             if data.settings is not None or data.is_public is not None:
                 if data.settings is not None and account.competition_id is not None:
                     raise Forbidden("The rules of a competition account are fixed.", code="competition_account")
@@ -419,8 +456,10 @@ class AccountService:
                 rules = validate_settings(merged, kind=account.kind, limits=deps.settings()).to_dict()
                 if public:
                     rules["liquidity_guard"] = True
-                if AUTOMATION_KEY in account.settings:
-                    rules[AUTOMATION_KEY] = account.settings[AUTOMATION_KEY]
+                rules |= {key: value for key, value in account.settings.items() if key in SERVICE_KEYS}
+                if public and not account.is_public:  # or only the best of many accounts would be shown, afterwards
+                    rules[PUBLIC_SINCE_KEY] = context.world.now.isoformat()
+                account.is_public = public
                 account.settings = rules
             account.version += 1
         deps.bus.publish(account_event(user_id, account_id))
@@ -437,6 +476,9 @@ class AccountService:
                 raise Conflict("The account is closed.", code="account_closed")
             if loaded.account.competition_id is not None:
                 raise Forbidden("A competition account cannot be funded.", code="competition_account")
+            if loaded.account.is_public:
+                session_now = deps.market_data.calendar().session_at(context.world.now)
+                _check_public_payment(loaded, context, session_now)
             state = loaded.state
             if kind == "withdrawal":
                 available = withdrawable(state, book.valuation(state, context.marks))
@@ -456,8 +498,15 @@ class AccountService:
                     state, loaded.instruments, context.marks, context.world.now, effects, liquidate=False
                 )
             persisted = await persist(session, loaded, effects)
-            valuation = book.valuation(state, context.marks)
-            await snapshots.record_flow(session, loaded.account, valuation, signed, context.world.now)
+            valuation = book.valuation(state, context.marks, exact=True)
+            await snapshots.record_flow(
+                session,
+                loaded.account,
+                valuation,
+                signed,
+                context.world.now,
+                shares=loaded.value_of_shares(context.marks),
+            )
         await announce(deps, persisted)
         return persisted
 
@@ -477,6 +526,8 @@ class AccountService:
         """Start over: orders, fills, positions, ledger and snapshots are erased and the reset is counted. The next
         order binds the account to the kind of prices of its time."""
         deps = self._deps
+        world_id = (await self.get(user_id, account_id)).world_id
+        benchmark = await self._benchmark_now(world_id)
         async with (
             mutation(deps, user_id, account_id, while_still=True) as context,
             deps.db.write_session() as session,
@@ -493,6 +544,8 @@ class AccountService:
             await session.execute(delete(CashTransaction).where(CashTransaction.account_id == account_id))
             await snapshots.delete_snapshots(session, account_id)
             account.price_kind = None
+            kept = {key: value for key, value in account.settings.items() if key not in SERVICE_KEYS - {AUTOMATION_KEY}}
+            account.settings = {**kept, **benchmark}
             account.cash = account.starting_cash
             account.net_deposits = account.starting_cash
             account.realized_pnl = account.fees_paid = account.dividends = account.financing = Decimal("0.00")

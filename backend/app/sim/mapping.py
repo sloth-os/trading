@@ -8,9 +8,10 @@ writes everything the engine changed in that same transaction. Exact columns sta
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,26 +39,46 @@ from app.sim.hidden import account_visible
 
 __all__ = [
     "AUTOMATION_KEY",
+    "BENCHMARK_START_KEY",
+    "LOWEST_PRICE",
+    "PUBLIC_SINCE_KEY",
+    "SERVICE_KEYS",
     "AutomationClaim",
+    "Held",
     "LoadedAccount",
+    "PaidAhead",
     "Persisted",
     "account_settings",
     "account_state",
     "automation_claim",
     "effects_empty",
+    "ex_dividend",
     "instrument_info",
     "load_state",
     "order_from_row",
+    "paid_ahead",
     "persist",
+    "still_contained",
+    "with_paid_ahead",
 ]
 
 #: First placeholder id handed to orders the engine creates; real ids are positive.
 _PLACEHOLDER_START = -1_000_000_000
 _OPEN_STATUS_VALUES = tuple(status.value for status in OPEN_STATUSES)
 _MEMO_MAX = 200
+#: A price of zero would count as none.
+LOWEST_PRICE = Decimal("0.0001")
 
 #: Key inside ``accounts.settings`` that holds the automation claim (not a trading rule).
 AUTOMATION_KEY = "automation"
+#: Dividends of the next session that the last close has booked (:class:`PaidAhead` by symbol).
+_PAID_AHEAD_KEY = "paid_ahead"
+#: When the owner put the account on the leaderboard: its record there begins with the next close.
+PUBLIC_SINCE_KEY = "public_since"
+#: Where the benchmark stood when the account was opened (:class:`app.sim.benchmark_since.BenchmarkMark`).
+BENCHMARK_START_KEY = "benchmark_start"
+#: Entries of ``accounts.settings`` that are none of the engine's trading rules.
+SERVICE_KEYS = frozenset({AUTOMATION_KEY, _PAID_AHEAD_KEY, PUBLIC_SINCE_KEY, BENCHMARK_START_KEY})
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,8 +99,61 @@ def automation_claim(raw: dict[str, Any] | None) -> AutomationClaim | None:
 
 def account_settings(raw: dict[str, Any] | None) -> AccountSettings:
     """The engine's trading rules from ``accounts.settings`` (service-level keys are ignored)."""
-    rules = {key: value for key, value in (raw or {}).items() if key != AUTOMATION_KEY}
+    rules = {key: value for key, value in (raw or {}).items() if key not in SERVICE_KEYS}
     return AccountSettings.from_dict(rules)
+
+
+@dataclass(frozen=True, slots=True)
+class PaidAhead:
+    """A dividend that is on the balance since the last close although the share goes ex only with the next session:
+    prices made before ``ex_from`` contain it as well."""
+
+    ex_from: datetime
+    amount: Decimal
+
+
+def paid_ahead(raw: Mapping[str, Any]) -> dict[str, PaidAhead]:
+    """What ``accounts.settings`` notes about dividends booked ahead, by symbol."""
+    return {
+        symbol: PaidAhead(datetime.fromisoformat(ex_from), Decimal(amount))
+        for symbol, (ex_from, amount) in raw.get(_PAID_AHEAD_KEY, {}).items()
+    }
+
+
+def with_paid_ahead(raw: Mapping[str, Any], paid: Mapping[str, PaidAhead]) -> dict[str, Any]:
+    """The document ``raw`` with a note about ``paid`` instead of the one of the close before."""
+    others = {key: value for key, value in raw.items() if key != _PAID_AHEAD_KEY}
+    if not paid:
+        return others
+    note = {symbol: [item.ex_from.isoformat(), str(item.amount)] for symbol, item in paid.items()}
+    return {**others, _PAID_AHEAD_KEY: note}
+
+
+def still_contained(paid: Mapping[str, PaidAhead], made: Mapping[str, datetime]) -> dict[str, PaidAhead]:
+    """Those of ``paid`` that prices ``made`` at these times contain as well. One without a time is a close before the
+    ex-date."""
+    return {symbol: item for symbol, item in paid.items() if symbol not in made or made[symbol] < item.ex_from}
+
+
+class Held(Protocol):
+    @property
+    def qty(self) -> Decimal: ...
+
+
+def ex_dividend(
+    marks: dict[str, Decimal],
+    positions: Mapping[str, Held],
+    paid: Mapping[str, PaidAhead],
+    made: Mapping[str, datetime],
+) -> dict[str, Decimal]:
+    """The prices that ``positions`` are valued at: ``marks``, ``made`` at these times, without the dividends that the
+    account has got already."""
+    without = {
+        symbol: max(marks[symbol] - item.amount / positions[symbol].qty, LOWEST_PRICE)
+        for symbol, item in still_contained(paid, made).items()
+        if symbol in marks and symbol in positions
+    }
+    return {**marks, **without} if without else marks
 
 
 def instrument_info(instrument: InstrumentRef | Instrument, avg_daily_volume: float | None = None) -> InstrumentInfo:
@@ -197,6 +271,22 @@ class LoadedAccount:
             price = marks.get(symbol)
             if price is not None and price != row.last_price:
                 row.last_price = price
+
+    @property
+    def holds_coins(self) -> bool:
+        """Whether something goes on trading after the close of the exchanges."""
+        return len(self.shares) < len(self.state.positions)
+
+    @property
+    def shares(self) -> dict[str, EnginePosition]:
+        """The positions that rest after the close of the exchanges: all but coins."""
+        coins = {symbol for symbol, info in self.instruments.items() if info.is_crypto}
+        return {symbol: item for symbol, item in self.state.positions.items() if symbol not in coins}
+
+    def value_of_shares(self, marks: Mapping[str, Decimal]) -> tuple[Decimal, Decimal]:
+        """The long and the short value of :attr:`shares` at ``marks``."""
+        valued = book.valuation(replace(self.state, positions=self.shares, orders={}), marks, exact=True)
+        return valued.long_value, valued.short_value
 
     def symbols(self) -> set[str]:
         """Symbols of the positions and open orders."""

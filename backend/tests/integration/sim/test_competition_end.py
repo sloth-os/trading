@@ -30,7 +30,7 @@ from tests.integration.sim.test_live_cycle import CLOSE, listed, market_buy
 from tests.unit.sim.fakes import Harness, make_user
 
 D = Decimal
-FRIDAY = date(2024, 11, 29)
+FRIDAY, TUESDAY = date(2024, 11, 29), date(2024, 12, 3)
 
 
 @pytest.fixture(autouse=True)
@@ -118,6 +118,36 @@ async def test_the_prices_of_the_end_count_while_the_server_offers_another_kind(
     h.market.mode = "synthetic"
     h.clock.advance(60)
     assert await equity(h, competition, account) == D("10200.00")
+
+
+async def test_a_dividend_of_the_next_session_is_no_gain_for_the_time_until_then(h: Harness) -> None:
+    """Ten shares get a dollar each at the close before their ex-date, and the prices contain it until the opening."""
+    competition, account = await with_coins(h, end_at=datetime(2024, 12, 6, 21, 0, tzinfo=UTC))
+    h.market.add_action("AAA", TUESDAY, "dividend", 1.0)
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    evening, night, morning = datetime(2024, 12, 2, 21, 20, 5), datetime(2024, 12, 3, 6), datetime(2024, 12, 3, 14, 29)
+    for moment in (evening, night, morning):
+        await at(h, moment.replace(tzinfo=UTC))
+        assert await equity(h, competition, account) == D("10000.00"), moment
+    h.market.set_quote("AAA", 99.0, open=99.0)
+    await at(h, datetime(2024, 12, 3, 14, 31, tzinfo=UTC))
+    assert await equity(h, competition, account) == D("10000.00")
+    assert (await h.sim.accounts.detail(h.bob, account)).valuation.cash == D(10_000 - 1_000 - 1_000 + 10)
+
+
+@pytest.mark.parametrize("off", [False, True])
+async def test_an_end_at_the_opening_of_an_ex_date_counts_the_dividend_once(h: Harness, off: bool) -> None:
+    """Nobody has traded the share yet when the competition ends: its last price is that of the evening before."""
+    opening = datetime(2024, 12, 3, 14, 30, tzinfo=UTC)
+    competition, account = await with_coins(h, end_at=opening)
+    h.market.add_action("AAA", TUESDAY, "dividend", 1.0)
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    if off:
+        await restart(h, opening + timedelta(seconds=5))
+    await at(h, opening + timedelta(seconds=5))
+    assert await finished(h, competition)
+    assert await equity(h, competition, account) == D("10000.00")
 
 
 async def test_an_account_that_stands_still_keeps_its_own_prices(h: Harness) -> None:

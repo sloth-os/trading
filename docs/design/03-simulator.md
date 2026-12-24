@@ -290,13 +290,17 @@ Account performance is time-weighted so that deposits and withdrawals do not dis
 snapshots `r_t = (E_t − F_t) / E_{t−1} − 1`, where `F_t` is the net external flow since the previous one. The
 formula is exact only for a flow at the end of the interval, so the account is also valued right after every
 deposit and withdrawal (snapshot kind `flow`), and the return of a day is the product over its intervals. A
-deposit just before a gain therefore cannot multiply the return. In the live world the closing prices are settled some time after the bell
-([live cycle](#live-cycle)). An account whose holdings all rest is then valued as of the bell, without the money moved since, and the points of these
-movements are restated at the closing prices. An account that holds or has traded coins since is valued as it is at the booking, and that value is dated right after
-the last movement. Interest is due on the balance at the bell. Return, CAGR,
-volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison (indexed to the same start) are
+deposit just before a gain therefore cannot multiply the return. These values are not rounded to cents, or an account of a cent
+would double by it. In the live world the closing prices are settled some time after the bell
+([live cycle](#live-cycle)). An account whose holdings all rest is then valued as of the bell, without the money moved since. An account that
+holds or has traded coins since is valued as it is at the booking, and that value is dated right after
+the last movement. In either case the points of the movements are restated: shares had their closing prices all that time, coins
+the price of the moment. Interest is due on the balance at the bell, the fee for borrowed coins on the position at the booking. Return, CAGR,
+volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison are
 computed from these daily returns. The benchmark counts with its dividends reinvested, because the account's equity
-contains the dividends it received. A history of less than a year is not annualized: CAGR is then undefined.
+contains the dividends it received, and from the moment in which the account was opened or reset: where it stood then is noted in
+`accounts.settings` (`benchmark_start`, a session and the movement since its close, as in competitions, §8). Without a note, or with one at
+another kind of prices, it counts from the last close before that moment. A history of less than a year is not annualized: CAGR is then undefined.
 Volatility, Sharpe, Sortino, beta and correlation need 20 daily returns, the rule of
 [04 section 5](04-quant.md#5-metrics) for every place that shows them.
 Trade statistics (win rate, profit factor, average holding time) come from
@@ -374,9 +378,13 @@ Stored bars are **split-adjusted and not dividend-adjusted** (`02-market-data.md
 continuous across splits and dividends appear as explicit cash events.
 
 * **Cash dividend, ex-date *x***: before the open of *x*, each account receives `q × dividend` for a long
-  position (a `dividend` ledger row) or pays it for a short. Companies pay weeks later; here the money moves on the
+  position (a `dividend` ledger row) or pays it for a short. Companies pay weeks later; here the money moves with the
   ex-date, so equity does not dip in between. Total-return analytics therefore include dividends
-  without distorting the price chart. In the live world some sources publish a dividend only on or after its
+  without distorting the price chart. In the live world it is the close before *x* that books the money, and prices contain the
+  dividend until the share trades without it, from 4:00 in New York on *x* at the earliest. Until there is such a price, the account is
+  valued without the dividend everywhere: in the value of the day, on the pages, in standings, at payments, for margin and buying power, and at the
+  end of a competition. The close notes for it what it has booked ahead and from when on (`paid_ahead` in `accounts.settings`,
+  `mapping.ex_dividend`), and a position tells its amount (`dividend_ahead`). In the live world some sources publish a dividend only on or after its
   ex-date: each session close looks back at least 10 days and pays every dividend once (ledger reference
   `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex. The amount is per share of the ex-date: when
   a split takes effect on the same day, the shares held before count after the split, a fraction of a share included.
@@ -419,12 +427,19 @@ its working orders on request.
 ### Leaderboard
 
 * **Global leaderboard**: live-world accounts whose owner opted in (`public = true`). Ranked by time-weighted
-  return over 1 month, 3 months, year-to-date and since inception; a minimum age of 5 sessions and the
-  liquidity guard apply; resets are shown. Accounts that stand still (§1) are left out. Maximum drawdown and Sharpe are displayed next to the return;
+  return over 1 month, 3 months, year-to-date and since the record began; a record of at least 5 sessions and the
+  liquidity guard are required; resets are shown. Accounts that stand still (§1) are left out. Maximum drawdown and Sharpe are displayed next to the return;
   Sharpe from 20 sessions inside the period on, over the same risk-free rate as the account's own report
   ([04 section 5](04-quant.md#5-metrics)).
+* **The record** of an account that was opened in public begins with its opening. That of an account that is made public later begins with the
+  first close after that (`public_since` in `accounts.settings`), and starts over when the account is made private and public again: whoever
+  opens many accounts could otherwise show the best of them afterwards. Accounts that were public before this rule was introduced count in full.
 * A reset erases the track record: the account must complete five sessions again before it is ranked, and its
-  number of resets is shown. Deposits and withdrawals are neutralized by the time-weighted return.
+  number of resets is shown.
+* **Payments.** Deposits and withdrawals are neutralized by the time-weighted return, which judges by the prices known here. What moves a share
+  while the exchanges are closed is known to everybody before it counts here: money paid in for that time would thin out a loss, and money
+  taken out would concentrate a gain. An account that is public and holds shares can therefore be paid only while the exchanges are open and its shares have
+  prices of the session (`409 market_closed`). Coins have their price of the moment at any time.
 
 ### Competitions
 

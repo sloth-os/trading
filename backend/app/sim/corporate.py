@@ -294,8 +294,9 @@ async def pay_dividends(
     upto: date,
     ts: datetime,
     effects: Effects,
-) -> Decimal:
-    """Pay or charge, once each, the dividends of the live world with an ex-date up to ``upto``.
+) -> list[tuple[str, date, Decimal]]:
+    """Pay or charge, once each, the dividends of the live world with an ex-date up to ``upto``. Returns the symbol,
+    the ex-date and the signed amount of each.
 
     Sources publish a dividend weeks ahead or only on its ex-date, so the entitled quantity is worked out
     from the books: what was held when the shares went ex (``ex_from``, by :func:`action_key`). The amounts are per
@@ -307,18 +308,19 @@ async def pay_dividends(
         for action in actions[symbol]
         if action.kind == "dividend" and action.ex_date <= upto and action.value > 0
     }
-    total = _ZERO_CASH
+    paid: list[tuple[str, date, Decimal]] = []
     if not due:
-        return total
-    paid = await already_applied(session, loaded.account.id, DIVIDEND_REF_TYPE, due)
+        return paid
+    booked = await already_applied(session, loaded.account.id, DIVIDEND_REF_TYPE, due)
     for key, (symbol, action) in due.items():
-        if key in paid:
+        if key in booked:
             continue
         entitled = await held_before(session, loaded, symbol, ex_from[key], in_effect)
-        total += book.apply_dividend(
+        amount = book.apply_dividend(
             loaded.state, symbol, D(action.value), ts, effects, qty=entitled, ref=(DIVIDEND_REF_TYPE, key)
         )
-    return total
+        paid.append((symbol, action.ex_date, amount))
+    return paid
 
 
 async def dividends_paid_ahead(session: AsyncSession, account_id: int, day: date) -> Decimal:

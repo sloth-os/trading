@@ -3,9 +3,12 @@
 Accounts whose owner made them public are ranked by their time-weighted return over a period: one month,
 three months, the year to date or since inception. The figures come from the end-of-day equity snapshots
 and those taken at deposits and withdrawals (which neutralize them), so ranking never values an account or
-reads a price; only the Sharpe ratio needs the present risk-free rate, the one of the account's own report. An account must have completed :data:`MIN_SESSIONS` sessions since it was
-opened or last reset before it is ranked, and one that stands still (:mod:`app.sim.price_kind`) is left out; a reset erases the snapshots, so "since inception" starts over
-and the number of resets is shown next to the result.
+reads a price; only the Sharpe ratio needs the present risk-free rate, the one of the account's own report.
+
+The record of an account that was made public later begins with the first close after that: whoever opens many accounts
+could otherwise show the best of them afterwards. An account must have completed :data:`MIN_SESSIONS` sessions of its
+record before it is ranked, and one that stands still (:mod:`app.sim.price_kind`) is left out. A reset erases the
+snapshots, so "since inception" starts over and the number of resets is shown next to the result.
 
 Standings are cached per period for a short time; :meth:`Leaderboard.invalidate` drops the cache when an
 account joins or leaves the ranking.
@@ -18,6 +21,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import dropwhile
 from typing import Final
 
 from sqlalchemy import select, true
@@ -27,6 +31,7 @@ from app.core.errors import ValidationFailed
 from app.db.models import User
 from app.db.models.sim import LIVE_WORLD_ID, Account, EquitySnapshot
 from app.db.session import Database
+from app.sim.mapping import PUBLIC_SINCE_KEY
 from app.sim.price_kind import trades_at
 from app.sim.snapshots import KIND_EOD, PERFORMANCE_KINDS, compute_metrics, session_returns
 
@@ -42,7 +47,7 @@ __all__ = [
     "standing",
 ]
 
-#: Completed sessions an account needs since inception (or its last reset) to be ranked.
+#: Completed sessions the record of an account needs to be ranked.
 MIN_SESSIONS: Final = 5
 #: Ranking periods: one month, three months, year to date, since inception.
 PERIODS: Final = ("1m", "3m", "ytd", "all")
@@ -71,7 +76,7 @@ class AccountStanding:
     sharpe: float | None
     #: Completed sessions inside the period.
     sessions: int
-    #: Completed sessions since inception or the last reset.
+    #: Completed sessions of the whole record.
     age_sessions: int
     since_ts: datetime
 
@@ -143,6 +148,14 @@ def standing(
     )
 
 
+def _record(points: list[SnapshotPoint], public_since: str | None) -> list[SnapshotPoint]:
+    """What counts of the snapshots of an account that was made public at ``public_since`` (``None``: always was)."""
+    if public_since is None:
+        return points
+    since = datetime.fromisoformat(public_since)
+    return list(dropwhile(lambda point: point.kind != KIND_EOD or point.ts < since, points))
+
+
 class Leaderboard:
     """Computes and caches the standings of the live world's public accounts."""
 
@@ -204,7 +217,13 @@ class Leaderboard:
             accounts = (
                 await session.execute(
                     select(
-                        Account.id, Account.user_id, Account.name, Account.reset_count, User.display_name, User.username
+                        Account.id,
+                        Account.user_id,
+                        Account.name,
+                        Account.reset_count,
+                        Account.settings,
+                        User.display_name,
+                        User.username,
                     )
                     .join(User, User.id == Account.user_id)
                     .where(
@@ -242,7 +261,8 @@ class Leaderboard:
         ranked: list[tuple[AccountStanding, int, int, str, str, int]] = []
         pending: list[tuple[int, int]] = []
         for row in accounts:
-            result = standing(points[row.id], start, risk_free_rate=risk_free_rate)
+            record = _record(points[row.id], row.settings.get(PUBLIC_SINCE_KEY))
+            result = standing(record, start, risk_free_rate=risk_free_rate)
             if result is None:
                 pending.append((row.id, row.user_id))
             else:

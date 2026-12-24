@@ -24,7 +24,6 @@ import functools
 import logging
 import math
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -42,7 +41,6 @@ from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, Fill, Positio
 from app.db.models.sim import Order as OrderRow
 from app.db.postgres import DatabaseUnavailable
 from app.engine import book
-from app.engine.costs import to_price
 from app.engine.types import WORKING_STATUSES, Effects, Quote
 from app.marketdata.api import TradingCalendar
 from app.marketdata.mode import GENERATED, MIXED, REAL
@@ -54,6 +52,7 @@ from app.sim.closes import (
     CLOSE_HISTORY,
     SessionClose,
     has_closed,
+    last_close,
     quote_is_of_session,
     session_of,
     stored_close,
@@ -62,7 +61,16 @@ from app.sim.closes import (
 from app.sim.competition_rules import LiveEnd, ended_live_accounts
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
-from app.sim.mapping import Persisted, effects_empty, load_state, persist
+from app.sim.mapping import (
+    PaidAhead,
+    Persisted,
+    effects_empty,
+    ex_dividend,
+    load_state,
+    paid_ahead,
+    persist,
+    with_paid_ahead,
+)
 from app.sim.price_kind import held_kinds, standstill, trades_at
 from app.sim.snapshots import SplitMark
 from app.sim.worlds import SplitBasis, WorldView, book_price, build_view, split_bases, split_bases_change, with_basis
@@ -324,9 +332,9 @@ class LiveCycle:
         changed = self._publish_quotes(quotes)
         closed, more_splits = await self._maintain_sessions(hot, quotes, now)
         await self._end_utc_day(now)
-        marks = await self._marks(hot, quotes)
+        marks, made = await self._marks(hot, quotes)
         matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, now)
-        taken = await self._intraday(hot, marks, now)
+        taken = await self._intraday(hot, marks, made, now)
         return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
 
     def _new_order_symbols(self, hot: _Hot) -> set[str]:
@@ -416,21 +424,27 @@ class LiveCycle:
                 log.warning("live quotes unavailable for %d symbols: %s", len(batch), exc.code)
         return quotes
 
-    async def _marks(self, hot: _Hot, quotes: Mapping[str, QuoteData]) -> dict[str, Decimal]:
-        """Valuation prices of the quoted symbols and of every holding. A holding without a new quote keeps
-        its latest known price: at cost, a position that has gained or lost would falsify the margin test."""
+    async def _marks(
+        self, hot: _Hot, quotes: Mapping[str, QuoteData]
+    ) -> tuple[dict[str, Decimal], dict[str, datetime]]:
+        """Valuation prices of the quoted symbols and of every holding, and when they were made. A holding without a
+        new quote keeps its latest known price: at cost, a position that has gained or lost would falsify the margin
+        test."""
         md = self._deps.market_data
-        bases = self._split_bases
-        marks = {symbol: price for symbol, quote in quotes.items() if (price := book_price(quote, bases)) is not None}
-        for symbol in sorted(hot.position_symbols() - marks.keys()):
-            cached = md.cached_quote(symbol)
-            price = None if cached is None else book_price(cached, bases)
-            if price is None:
+        held = hot.position_symbols()
+        marks: dict[str, Decimal] = {}
+        made: dict[str, datetime] = {}
+        for symbol in sorted(quotes.keys() | held):
+            quote = quotes.get(symbol) or md.cached_quote(symbol)
+            price = None if quote is None else book_price(quote, self._split_bases)
+            if quote is not None and price is not None:
+                marks[symbol], made[symbol] = price, quote.ts
+            elif symbol in held:
                 bars = await md.bars(symbol, limit=1, allow_fetch=False)
-                price = None if bars.is_empty else to_price(float(bars.close[-1]))
-            if price is not None:
-                marks[symbol] = price
-        return marks
+                close = last_close(bars, self._calendar(hot, symbol))
+                if close is not None:
+                    marks[symbol], made[symbol] = close
+        return marks, made
 
     def _publish_quotes(self, quotes: Mapping[str, QuoteData]) -> set[str]:
         changed = {symbol for symbol, quote in quotes.items() if self._seen.get(symbol) != quote.observed_at}
@@ -669,10 +683,13 @@ class LiveCycle:
             and ex_from[corporate.action_key(symbol, action.ex_date)] > now
         }
 
-        marks = await self._marks(hot, quotes)
+        marks, made = await self._marks(hot, quotes)
         unquoted = held - marks.keys()
         if unquoted:
-            marks.update(await market_for(deps, build_view(world, deps.market_data, now)).marks(unquoted))
+            market = market_for(deps, build_view(world, deps.market_data, now))
+            others, times = await market.marks_and_times(unquoted)
+            marks |= others
+            made |= times
         silent = {symbol for symbol in held if not deps.market_data.answering(symbol)}
         last_traded = {symbol: traded_until(deps.market_data, symbol, self._calendar(hot, symbol)) for symbol in held}
         closing = {symbol: book_price(quote, self._split_bases) for symbol, quote in quoted.items()}
@@ -682,7 +699,7 @@ class LiveCycle:
             rests = quote_is_of_session(own, day, now)
             if rests and not has_closed(own, day, now):
                 # Its market trades on: the latest price, unless the sources are silent. It may be hours old then.
-                return SessionClose(marks.get(symbol), certain=symbol not in silent, latest=True)
+                return SessionClose(marks.get(symbol), certain=symbol not in silent)
             if rests and (price := closing.get(symbol)) is not None:
                 return SessionClose(price, certain=True)
             stored = stored_close(bars[symbol], own, day, last_traded=last_traded[symbol])
@@ -756,8 +773,8 @@ class LiveCycle:
                         for symbol, item in closes.items()
                         if item.price is not None
                     },
-                    trading_on={symbol for symbol, item in closes.items() if item.latest},
                     marks=marks if day == last and account_id not in self._ended else None,
+                    made=made,
                     now=now,
                     certain=not uncertain,
                 )
@@ -832,23 +849,24 @@ class LiveCycle:
         actions: Mapping[str, Sequence[ActionData]],
         ex_from: Mapping[str, datetime],
         in_effect: Sequence[SplitMark],
-        closes: Mapping[str, Decimal],
-        trading_on: AbstractSet[str],
-        marks: Mapping[str, Decimal] | None,
+        closes: dict[str, Decimal],
+        marks: dict[str, Decimal] | None,
+        made: Mapping[str, datetime],
         now: datetime,
         certain: bool,
     ) -> Persisted | None:
         """Close the session of ``day`` on one account.
 
-        ``closes`` are the prices of that session, for what is ``trading_on`` the latest ones. ``marks``, given for the
-        last completed session only, are the present prices: a margin call is about the present, not about a price the
-        account has left behind.
+        ``closes`` are the prices of that session, for what trades on the latest ones. ``marks``, given for the last
+        completed session only, are the present prices, ``made`` at these times: a margin call is about the present, not
+        about a price the account has left behind.
         The value of the day is that at the close, without what the owner has paid in or out since then. Only an
-        account that has traded since, or holds what is trading on, is valued as it is now, payments included. When the
+        account that has traded since, or holds coins, is valued as it is now, payments included. When the
         close is made up after the market has traded again, there is no value then: the positions of that time are gone.
         Interest is due on the balance at the close in any case. Dividends and financing are booked up to the next
-        session, but not beyond the end of the competition the account takes part in. No snapshot is written without
-        ``certain`` prices.
+        session, but not beyond the end of the competition the account takes part in. The dividends of the next session
+        are on the balance from then on, and the prices still contain them: until they no longer do, the account is
+        valued without (:func:`ex_dividend`). No snapshot is written without ``certain`` prices.
         """
         key = day_start(day)
         loaded = await load_state(session, account_id)
@@ -871,7 +889,7 @@ class LiveCycle:
         has_traded = select(exists().where(Fill.account_id == account_id, Fill.ts > close_ts))
         traded = (made_up or moved is not None) and bool(await session.scalar(has_traded))
         certain = certain and not (made_up and traded)
-        at_rest = not traded and trading_on.isdisjoint(loaded.state.positions)
+        moved_on = traded or loaded.holds_coins
         # Financing up to ``settled`` was booked by earlier closes (or precedes the account).
         settled = day
         if account.last_bar_ts is not None:
@@ -879,9 +897,15 @@ class LiveCycle:
         state = loaded.state
         effects = Effects()
         book.expire_orders(state, ts, effects)
-        await corporate.pay_dividends(
+        dividends = await corporate.pay_dividends(
             session, loaded, actions, ex_from=ex_from, in_effect=in_effect, upto=upto, ts=ts, effects=effects
         )
+        ahead = {
+            symbol: PaidAhead(ex_from[corporate.action_key(symbol, ex_date)], amount)
+            for symbol, ex_date, amount in dividends
+            if ex_date > day
+        }
+        account.settings = with_paid_ahead(account.settings, ahead)
         # Fractions of a share that a later split has turned into cash were still shares at this close.
         cashed: list[SplitMark] = []
         if made_up:
@@ -891,26 +915,35 @@ class LiveCycle:
         with corporate.with_fractions(state, cashed):
             days = (upto - settled).days
             book.accrue_financing(state, closes, days, ts, effects, later_flows=since)
-            valuation = book.valuation(state, closes)
+            valuation = book.valuation(state, ex_dividend(closes, state.positions, ahead, {}), exact=True)
+            shares = loaded.value_of_shares(closes)
         valuation = replace(valuation, cash=valuation.cash - in_lieu, equity=valuation.equity - in_lieu)
         booked = sum((entry.amount for entry in effects.cash), Decimal(0))
         if marks is not None:
             due = self._liquidation_due(state.margin_call_since_ts, now, calendar)
-            book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
+            present = ex_dividend(marks, state.positions, ahead, made)
+            book.evaluate_margin(state, loaded.instruments, present, now, effects, liquidate=due)
         persisted = await persist(session, loaded, effects)
         account.last_bar_ts = key
         if moved is not None:
-            resting = valuation if certain and at_rest and not made_up else None
-            await snapshots.restate_flows(session, account_id, close_ts, booked, at_rest=resting)
+            await snapshots.restate_flows(
+                session,
+                account_id,
+                close_ts,
+                booked,
+                ahead=sum((item.amount for item in ahead.values()), Decimal(0)),
+                until=corporate.new_basis_from(calendar, calendar.next_session(day)),
+                shares=shares if certain else None,
+            )
         if certain:
-            loaded.remember_prices(closes)
-            later = moved or Decimal(0) if made_up or at_rest else None
+            loaded.remember_prices(ex_dividend(closes, state.positions, ahead, {}))
+            later = moved or Decimal(0) if made_up or not moved_on else None
             await snapshots.write_snapshot(session, account, valuation, close_ts, later_flows=later)
         return persisted
 
     # ------------------------------------------------------------------ intraday snapshots and margin
 
-    async def _intraday(self, hot: _Hot, marks: Mapping[str, Decimal], now: datetime) -> int:
+    async def _intraday(self, hot: _Hot, marks: dict[str, Decimal], made: Mapping[str, datetime], now: datetime) -> int:
         """Every five minutes: value the accounts with positions in an open market, check margin and
         record an intraday snapshot. An account with a holding whose sources are silent waits for its price."""
         if self._last_snapshot is not None and now - self._last_snapshot < self._snapshot_interval:
@@ -928,13 +961,14 @@ class LiveCycle:
             if not loaded.active or not loaded.state.positions or loaded.symbols() & self._unsplit(account_id):
                 return None
             state = loaded.state
+            prices = ex_dividend(marks, state.positions, paid_ahead(loaded.account.settings), made)
             effects = Effects()
             due = self._liquidation_due(state.margin_call_since_ts, now, world_calendar)
-            book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
+            book.evaluate_margin(state, loaded.instruments, prices, now, effects, liquidate=due)
             persisted = None if effects_empty(effects) else await persist(session, loaded, effects)
-            loaded.remember_prices(marks)
+            loaded.remember_prices(prices)
             await snapshots.write_snapshot(
-                session, loaded.account, book.valuation(state, marks), stamp, snapshots.KIND_INTRADAY
+                session, loaded.account, book.valuation(state, prices), stamp, snapshots.KIND_INTRADAY
             )
             taken += 1
             return persisted

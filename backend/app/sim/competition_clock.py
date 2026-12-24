@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import AppError, NotFound
+from app.core.money import D
 from app.db.models.sim import Account, Competition, CompetitionMember, Position, World
 from app.engine import book
 from app.engine.types import Effects
@@ -56,7 +57,8 @@ from app.sim.corporate import new_basis_from
 from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
 from app.sim.guard import KeyedLocks
-from app.sim.mapping import automation_claim, load_state, persist
+from app.sim.mapping import LOWEST_PRICE, automation_claim, load_state, persist
+from app.sim.market_view import WorldMarket
 from app.sim.price_kind import Standstill, competition_kind, standstill
 from app.sim.standings import Standing, member_books, rank
 from app.sim.worlds import WorldView, build_view
@@ -72,6 +74,19 @@ _PATIENCE: Final = timedelta(minutes=45)
 
 class _NotReady(Exception):
     """Something the settlement needs is missing for the moment."""
+
+
+async def _latest(market: WorldMarket, symbols: Sequence[str], ends_at: datetime) -> dict[str, Decimal]:
+    """The latest prices for an end at ``ends_at``. What has not traded in the session of the end has one that still
+    contains the dividends of that day, although whoever holds it has got them already."""
+    marks, made = await market.marks_and_times(symbols)
+    for symbol, at in made.items():
+        calendar = market.calendar_for(await market.resolve(symbol))
+        day = session_of(calendar, ends_at)
+        if at < new_basis_from(calendar, day):
+            for item in await market.actions(symbol, start=day, end=day, kinds=("dividend",)):
+                marks[symbol] = max(marks[symbol] - D(item.value), LOWEST_PRICE)
+    return marks
 
 
 class CompetitionClock:
@@ -358,7 +373,7 @@ class CompetitionClock:
             and trades_on(market.calendar_for(ref), ends_at, view.now)
             and market.answering(symbol)
         ]
-        prices = await market.marks(moving) if moving else {}
+        prices = await _latest(market, moving, ends_at)
         fresh = mark if noted_mark is None and mark is not None and mark.certain else None
         if prices or fresh is not None:
             async with self._deps.db.write_session() as session:
@@ -408,14 +423,14 @@ class CompetitionClock:
                 if symbol in known:
                     return known[symbol], True
                 if trades_on(calendar, ends_at, view.now):
-                    return (await market.marks([symbol])).get(symbol), False
+                    return (await _latest(market, [symbol], ends_at)).get(symbol), False
                 day = session_of(calendar, ends_at)
                 bars = await market.bars(symbol, start=day - CLOSE_HISTORY)
                 traded = traded_until(deps.market_data, symbol, calendar)
                 close = stored_close(bars, calendar, day, last_traded=traded)
                 if symbol in resting and not close.certain:
                     # Until the closing price is published the latest one stands in.
-                    return (await market.marks([symbol])).get(symbol), False
+                    return (await _latest(market, [symbol], ends_at)).get(symbol), False
                 if close.price is None:
                     return None, False
                 price = close.price

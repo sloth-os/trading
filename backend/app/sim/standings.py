@@ -26,7 +26,7 @@ from app.engine import book
 from app.engine.types import AccountState
 from app.engine.types import Position as EnginePosition
 from app.sim.competition_rules import CompetitionRules, RankBy
-from app.sim.mapping import account_settings
+from app.sim.mapping import PaidAhead, account_settings, ex_dividend, paid_ahead
 from app.sim.snapshots import KIND_EOD, KIND_INTRADAY
 
 __all__ = [
@@ -109,6 +109,7 @@ class MemberBooks:
     state: AccountState
     #: The prices of the account's own last valuation.
     last_prices: dict[str, Decimal] = field(default_factory=dict)
+    paid_ahead: dict[str, PaidAhead] = field(default_factory=dict)
     trades: int = 0
     #: The deepest fall from a peak and the highest value among the valuations of the equity line.
     low: float = 0.0
@@ -181,6 +182,7 @@ async def member_books(session: AsyncSession, competition: Competition) -> list[
             member=member,
             name=display_name.strip() or username,
             state=AccountState(kind=account.kind, cash=account.cash, settings=account_settings(account.settings)),
+            paid_ahead=paid_ahead(account.settings),
         )
         for member, account, display_name, username in rows
     }
@@ -238,20 +240,24 @@ def ranked_by(rules: CompetitionRules, standings: Sequence[Standing]) -> RankBy:
 def rank(
     competition: Competition,
     books: Sequence[MemberBooks],
-    marks: Mapping[str, Decimal],
+    marks: dict[str, Decimal],
     benchmark: Mapping[int, float],
     *,
+    made: Mapping[str, datetime] | None = None,
     still: bool = False,
 ) -> list[Standing]:
     """The standings at ``marks``: the best first, then the members with too few executed orders, then those who
-    withdrew. ``benchmark`` is the return of the benchmark since the own start by account. While the accounts stand
-    ``still``, what is not in ``marks`` counts at the price of the account's own last valuation, as on its page."""
+    withdrew. ``benchmark`` is the return of the benchmark since the own start by account. ``made`` tells when prices of
+    the present were made; those of the end need no time. While the accounts stand ``still``, what is not in ``marks``
+    counts at the price of the account's own last valuation, as on its page."""
     rules = CompetitionRules.of(competition)
     starting_cash = float(competition.starting_cash)
     rows: list[Standing] = []
     for item in books:
         left_with = item.member.withdrawn_equity
         prices = {**item.last_prices, **marks} if still else marks
+        if made is not None:
+            prices = ex_dividend(marks, item.state.positions, item.paid_ahead, made)
         equity = book.valuation(item.state, prices).equity if left_with is None else left_with
         value, withdrawn = float(equity), item.member.withdrawn_at is not None
         rows.append(

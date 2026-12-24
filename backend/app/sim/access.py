@@ -19,7 +19,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -35,7 +35,7 @@ from app.sim.competition_rules import prices_at_end
 from app.sim.deps import SimDeps
 from app.sim.events import publish_persisted
 from app.sim.hidden import account_visible, is_hidden_account
-from app.sim.mapping import Persisted
+from app.sim.mapping import Held, PaidAhead, Persisted, ex_dividend, paid_ahead
 from app.sim.market_view import WorldMarket
 from app.sim.price_kind import Standstill, standstill
 from app.sim.worlds import WorldView, build_view
@@ -75,12 +75,22 @@ class AccountContext:
     symbols: set[str] = field(default_factory=set)
     #: Valuation prices of those symbols (and of any extra symbols asked for).
     marks: dict[str, Decimal] = field(default_factory=dict)
+    #: When those of ``marks`` that come from a quote were made.
+    made: dict[str, datetime] = field(default_factory=dict)
     #: The competition the account takes part in; its rules decide which orders are accepted.
     competition: Competition | None = None
     #: Set while the account stands still; ``marks`` are then the prices of its latest snapshot.
     still: Standstill | None = None
     #: The market data mode in which the prices of this context were read.
     mode: str = ""
+    #: Dividends on the balance that prices may still contain, and the positions they were paid on.
+    paid: dict[str, PaidAhead] = field(default_factory=dict)
+    paid_on: Mapping[str, Held] = field(default_factory=dict)
+
+    def price(self, marks: dict[str, Decimal], made: Mapping[str, datetime]) -> None:
+        """Value the account at the latest prices ``marks``, ``made`` at these times."""
+        self.marks |= ex_dividend(marks, self.paid_on, self.paid, made)
+        self.made |= made
 
 
 def market_for(deps: SimDeps, view: WorldView, *, at_once: bool = False) -> WorldMarket:
@@ -149,6 +159,10 @@ async def open_account(
         account = await account_row(session, user_id, account_id)
         view = await world_view(deps, session, account.world_id)
         symbols = await account_symbols(session, account_id)
+        paid, paid_on = paid_ahead(account.settings), dict[str, Position]()
+        if paid:
+            held = select(Position).where(Position.account_id == account_id, Position.symbol.in_(paid))
+            paid_on = {row.symbol: row for row in await session.scalars(held)}
         competition, left = None, False
         if account.competition_id is not None:
             competition = await session.get(Competition, account.competition_id)
@@ -160,15 +174,25 @@ async def open_account(
     settled = competition is not None and account.status == "closed"
     still = None if settled else standstill(account.price_kind, mode)
     market = market_for(deps, view, at_once=at_once)
-    marks: dict[str, Decimal] = {}
+    context = AccountContext(
+        account=account,
+        world=view,
+        market=market,
+        symbols=symbols,
+        competition=competition,
+        still=still,
+        mode=mode,
+        paid=paid,
+        paid_on=paid_on,
+    )
     wanted = symbols | set(extra_symbols)
     if still is not None or settled:
         async with deps.db.read_session() as session:
-            marks = await stored_marks(session, [account_id])
+            context.marks = await stored_marks(session, [account_id])
             if still is not None:
-                still = dataclasses.replace(still, as_of=await last_valued(session, [account_id]))
+                context.still = dataclasses.replace(still, as_of=await last_valued(session, [account_id]))
     elif with_marks and wanted:
-        marks = await market.marks(wanted)
+        context.price(*await market.marks_and_times(wanted))
         if account.price_kind is not None and deps.market_data.mode != mode:
             # The prices changed their kind while they were read.
             return await open_account(
@@ -177,17 +201,8 @@ async def open_account(
     if with_marks and competition is not None and not left:
         # The books of an ended competition are closed at these prices; the market goes on without them.
         at_end = prices_at_end(competition.rules, competition.closing_prices)
-        marks |= {symbol: price for symbol, price in at_end.items() if symbol in wanted}
-    return AccountContext(
-        account=account,
-        world=view,
-        market=market,
-        symbols=symbols,
-        marks=marks,
-        competition=competition,
-        still=still,
-        mode=mode,
-    )
+        context.marks |= {symbol: price for symbol, price in at_end.items() if symbol in wanted}
+    return context
 
 
 @contextlib.asynccontextmanager

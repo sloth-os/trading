@@ -186,7 +186,11 @@ async def reset_account(
 async def move_account_cash(
     account_id: int, body: CashIn, user: Annotated[User, require_scope("trade")], sim: Sim
 ) -> AccountDetailOut:
-    """Deposit or withdraw virtual cash. Time-weighted performance is not affected by either."""
+    """Deposit or withdraw virtual cash. Time-weighted performance is not affected by either.
+
+    A public account that holds shares is paid only while the exchanges are open and its shares have prices of the
+    session (409 `market_closed`).
+    """
     if body.action == "deposit":
         detail = await sim.accounts.deposit(user.id, account_id, body.amount, body.memo)
     else:

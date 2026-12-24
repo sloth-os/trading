@@ -99,8 +99,13 @@ def reserved_notional(state: AccountState, exclude_order_id: int | None = None) 
     return total
 
 
-def valuation(state: AccountState, marks: Mapping[str, Decimal], exclude_order_id: int | None = None) -> Valuation:
-    """Value the account at ``marks`` (symbol → price). Positions without a mark are valued at cost."""
+def valuation(
+    state: AccountState, marks: Mapping[str, Decimal], exclude_order_id: int | None = None, *, exact: bool = False
+) -> Valuation:
+    """Value the account at ``marks`` (symbol → price). Positions without a mark are valued at cost.
+
+    With ``exact`` they are not rounded to cents: returns are measured on what they are worth, or half a cent would
+    be a large gain of a tiny account."""
     long_value = _CENT0
     short_value = _CENT0
     unrealized = _CENT0
@@ -109,7 +114,9 @@ def valuation(state: AccountState, marks: Mapping[str, Decimal], exclude_order_i
         mark, is_stale = _mark(pos, marks)
         if is_stale:
             stale.append(pos.symbol)
-        value = money(mul(abs(pos.qty), mark))
+        value = mul(abs(pos.qty), mark)
+        if not exact:
+            value = money(value)
         if pos.qty > 0:
             long_value += value
             unrealized += value - pos.cost_basis

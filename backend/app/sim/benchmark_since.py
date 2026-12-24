@@ -8,7 +8,7 @@ restated for a split. Levels are read from the daily bars whenever the standings
 A replay needs no notes, its members start at the session of their first snapshot. In a live competition the start,
 later joiners and the end are noted in the document ``competitions.rules`` under ``benchmark``. A start that is not noted,
 because its price was not to be had, is the last close before it; until the benchmark has a bar of that session, there is
-no figure.
+no figure. The start of an account outside competitions is noted in ``accounts.settings`` (:func:`account_start`).
 """
 
 from __future__ import annotations
@@ -22,16 +22,17 @@ import numpy as np
 
 from app.core.clock import ensure_utc
 from app.core.errors import NotFound
-from app.db.models.sim import Competition
+from app.db.models.sim import Account, Competition
 from app.marketdata.api import TradingCalendar
 from app.marketdata.types import date_to_epoch, epoch_to_date
 from app.sim.closes import CLOSE_HISTORY, TIMELY, quote_is_of_session, trades_on
+from app.sim.mapping import BENCHMARK_START_KEY
 from app.sim.market_view import WorldMarket
 
 if TYPE_CHECKING:
     from app.sim.standings import MemberBooks
 
-__all__ = ["BenchmarkMark", "benchmark_returns", "mark_at", "noted", "with_note"]
+__all__ = ["BenchmarkMark", "account_start", "benchmark_returns", "mark_at", "noted", "with_note"]
 
 #: Entry of ``competitions.rules``: ``{"start": mark, "end": mark, "joined": {account id: mark}}``.
 _KEY: Final = "benchmark"
@@ -125,12 +126,32 @@ async def mark_at(
     return BenchmarkMark(known, (float(price) + sum(item.value for item in paid)) / close, certain, market.mode)
 
 
+def _opened_in_replay(opened: datetime) -> BenchmarkMark:
+    return BenchmarkMark(ensure_utc(opened).astimezone(UTC).date())
+
+
+async def account_start(market: WorldMarket, account: Account, opened: datetime) -> BenchmarkMark | None:
+    """Where the benchmark stood when ``account`` was opened or reset, at ``opened``: as noted then, else the last
+    close before it. ``None`` without a benchmark."""
+    if market.view.is_replay:
+        return _opened_in_replay(opened)
+    raw = account.settings.get(BENCHMARK_START_KEY)
+    start = None if raw is None else BenchmarkMark.from_dict(raw)
+    if start is not None and start.mode in (None, market.mode):
+        return start
+    try:
+        calendar = market.calendar_for(await market.resolve(market.benchmark_symbol))
+    except NotFound:
+        return None
+    last = calendar.last_completed_session(ensure_utc(opened))
+    return None if last is None else BenchmarkMark(last)
+
+
 def _start_of(
     competition: Competition, member: MemberBooks, market: WorldMarket, calendar: TradingCalendar
 ) -> BenchmarkMark | None:
     if market.view.is_replay:
-        opened = member.opened_ts
-        return None if opened is None else BenchmarkMark(ensure_utc(opened).astimezone(UTC).date())
+        return None if member.opened_ts is None else _opened_in_replay(member.opened_ts)
     own = _joined(competition, member.member.account_id)
     if own is not None and own.mode in (None, market.mode):
         return own

@@ -29,8 +29,8 @@ async def test_simulator_is_registered_and_trades_generated_instruments(
     )
     market = simulator.market(world)
     assert (await market.bars("SYN-ALFA")).last_date == date(2023, 3, 1)
-    reference = await market.reference_price("SYN-ALFA")
-    assert reference is not None and reference > 0
+    reference = (await market.marks(["SYN-ALFA"]))["SYN-ALFA"]
+    assert reference > 0
 
     account = await simulator.accounts.create(
         user_id, AccountCreate(name="Synthetic", world_id=world.id, starting_cash=D("1000000"))

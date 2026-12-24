@@ -260,6 +260,7 @@ def expected(
         upto = session(day, 1)
         if ends:
             upto = min(upto, session_begun("", until))
+        ahead = Fraction(0)  # is on the balance, but belongs to the next day: the close contains it as well
         for dividend in situation.dividends:
             if dividend.symbol in shares and day < dividend.ex_date <= upto:
                 entitled = shares[dividend.symbol]
@@ -267,13 +268,14 @@ def expected(
                     if split.symbol == dividend.symbol and split.ex_date == dividend.ex_date:
                         entitled *= split.ratio
                 paid[f"{dividend.symbol}:{dividend.ex_date}"] = cents(entitled * dividend.amount)
-                cash += cents(entitled * dividend.amount)
+                ahead += cents(entitled * dividend.amount)
+        cash += ahead
         if books.margin:
             days = (upto - day).days
             borrowed = -sum((value(symbol, day, close_of(day)) for symbol in shares if shares[symbol] < 0), Fraction(0))
             cash -= cents(max(Fraction(0), -cash) * MARGIN_RATE * days / 360)
             cash -= cents(borrowed * BORROW_RATE * days / 360)
-        closes[day] = cash + sum(value(symbol, day, close_of(day)) for symbol in shares)
+        closes[day] = cash - ahead + sum(value(symbol, day, close_of(day)) for symbol in shares)
     cash += take_splits(until)
     final = cash
     for symbol in shares:

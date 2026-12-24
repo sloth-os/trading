@@ -12,8 +12,10 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import delete
 
+from app.api.routers.leaderboard import get_leaderboard
 from app.api.state import AppContext
-from app.db.models.sim import EquitySnapshot
+from app.db.models.sim import Account, EquitySnapshot
+from app.sim.mapping import PUBLIC_SINCE_KEY
 from tests.conftest import API, ApiClient
 from tests.integration.api_sim.support import SYMBOL, create_account, replay_account, submit
 
@@ -176,6 +178,13 @@ async def seed_history(context: AppContext, account_id: int, equities: list[floa
         )
 
 
+async def published_long_ago(context: AppContext, account_id: int) -> None:
+    async with context.db.write_session() as session:
+        account = await session.get_one(Account, account_id)
+        account.settings = {**account.settings, PUBLIC_SINCE_KEY: "2020-01-01T00:00:00+00:00"}
+    get_leaderboard(context).invalidate()
+
+
 async def test_leaderboard_ranks_only_opted_in_accounts_of_sufficient_age(
     user_client: ApiClient, other_client: ApiClient, context: AppContext
 ) -> None:
@@ -193,7 +202,12 @@ async def test_leaderboard_ranks_only_opted_in_accounts_of_sufficient_age(
     for client, account in ((user_client, steady), (user_client, young), (other_client, winner)):
         opted_in = await client.patch(f"{API}/accounts/{account['id']}", json={"is_public": True})
         assert opted_in.status_code == 200 and opted_in.json()["is_public"] is True
+    # What the accounts did before nobody could follow, so none of it counts.
+    fresh = (await user_client.get(board)).json()
+    assert fresh["entries"] == [] and fresh["pending_account_ids"] == [steady["id"], young["id"]]
 
+    for account in (steady, young, winner):
+        await published_long_ago(context, account["id"])
     mine = (await user_client.get(board)).json()
     assert [(row["rank"], row["account_name"], row["is_mine"]) for row in mine["entries"]] == [
         (1, "Winner", False),

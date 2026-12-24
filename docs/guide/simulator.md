@@ -194,7 +194,9 @@ It is something else when no source answers for a while. One sentence at the top
 ## Dividends and splits
 
 Prices are adjusted for splits and **not for dividends**. A dividend arrives as cash before the open of its ex-date (a company pays it
-weeks later) and is charged to short positions. In the live world a split changes quantities and the prices of open orders, and an account
+weeks later) and is charged to short positions. In the live world it is in your cash from the evening before, while quotes contain it
+until the share trades without it. Your position is then shown and valued without the dividend, so its price can be below the quote; your equity
+does not change by it. In the live world a split changes quantities and the prices of open orders, and an account
 that holds whole shares only is paid a remaining fraction at the closing price before the split; replay worlds and backtests
 use history that is adjusted already. Mergers, symbol changes and delistings are not automated: a position in an instrument without
 new data keeps its last price.
@@ -203,8 +205,8 @@ new data keeps its last price.
 
 Returns are time-weighted, so a deposit is not a gain and a withdrawal is not a loss. They judge the decisions, not the timing of your
 deposits; a money-weighted return is not shown. The report shows return, volatility,
-Sharpe, Sortino, drawdown, trade statistics and a comparison with the benchmark (`SPY`, or its stand-in in a generated market), whose
-dividends count as reinvested. The annualized return appears once the history covers a year;
+Sharpe, Sortino, drawdown, trade statistics and a comparison with the benchmark (`SPY`, or its stand-in in a generated market) from the
+moment on in which you opened or reset the account. Its dividends count as reinvested. The annualized return appears once the history covers a year;
 volatility, Sharpe, Sortino, beta and correlation after 20 sessions, because over fewer days they are chance. Formulas are in the
 [strategy guide](strategies.md#metrics). Sharpe and Sortino measure the return above the present 3-month Treasury bill rate, here and on
 the leaderboard. A backtest uses the rate you enter for it, 0 by default, so enter the bill rate before you compare the two.
@@ -215,10 +217,14 @@ Until 20 round trips are closed only counts and sums are given, because figures 
 
 ## Leaderboard
 
-Opt in per account with *Show on the public leaderboard*. Only accounts of the live world qualify, after five
-completed sessions, ranked by time-weighted return over one month, three months, the year to date or since the start. Drawdown, Sharpe
+Opt in per account with *Show on the public leaderboard*. Only accounts of the live world qualify. The record begins with the first close after
+you have opted in: what the account did before does not count, and to opt out and in again starts a new record. After five more sessions the account
+is ranked by its time-weighted return over one month, three months, the year to date or since the record began. Drawdown, Sharpe
 ratio (from 20 sessions in the period on) and the number of resets are shown next to the return. Resetting an account starts its record again. Other users see your
 display name, the account name and these figures, never your positions or orders.
+
+A public account that holds shares takes deposits and withdrawals only while the exchanges are open, and once its shares have been traded in that
+session. At other times everybody knows more about the next price than the ranking does.
 
 ## Competitions
 

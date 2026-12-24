@@ -172,9 +172,8 @@ async def test_the_name_of_a_deleted_user_leaves_every_ranking_at_once(
     created = await create_competition(user_client, visibility="public")
     for client in (user_client, other_client):
         await join(client, created["id"])
-    public = await create_account(other_client, 1, name="Winner")
+    public = await create_account(other_client, 1, name="Winner", is_public=True)
     await seed_history(context, public["id"], [100_000, 101_000, 102_000, 103_000, 104_000, 105_000, 106_000])
-    await other_client.patch(f"{API}/accounts/{public['id']}", json={"is_public": True})
     path = f"{API}/leaderboard"
     assert len((await _standings(user_client, created["id"]))["entries"]) == 2
     assert [row["trader"] for row in (await user_client.get(path)).json()["entries"]] == ["bob"]

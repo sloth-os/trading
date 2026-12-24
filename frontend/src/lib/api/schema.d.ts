@@ -68,6 +68,9 @@ export interface paths {
         /**
          * Move Account Cash
          * @description Deposit or withdraw virtual cash. Time-weighted performance is not affected by either.
+         *
+         *     A public account that holds shares is paid only while the exchanges are open and its shares have prices of the
+         *     session (409 `market_closed`).
          */
         post: operations["move_account_cash"];
         delete?: never;
@@ -1913,8 +1916,9 @@ export interface paths {
          * Get Leaderboard Standings
          * @description Public live-world accounts ranked by time-weighted return over `period`.
          *
-         *     Only accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions since
-         *     they were opened or last reset. The caller's own entries are always included, even below `limit`.
+         *     Only accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions of their record. It
+         *     begins when they are opened or reset, or with the first close after they were made public. The caller's own
+         *     entries are always included, even below `limit`.
          */
         get: operations["get_leaderboard_standings"];
         put?: never;
@@ -6733,6 +6737,8 @@ export interface components {
              * @example 1250.00
              */
             cost_basis: string;
+            /** Dividend Ahead */
+            dividend_ahead: string | null;
             /** Mark */
             mark: string | null;
             /**

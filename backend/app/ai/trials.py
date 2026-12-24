@@ -58,7 +58,7 @@ from app.quant import SpecError, StrategyRunner
 from app.sim.accounts import checked_cash, open_books, validate_settings
 from app.sim.habits import load_executions, trading_costs
 from app.sim.hidden import HiddenPlace, inside
-from app.sim.mapping import AUTOMATION_KEY, account_settings
+from app.sim.mapping import account_settings
 from app.sim.service import Simulator
 from app.sim.worlds import EARLIEST_START, build_view
 from app.workbench.common import ACTIVE_RUN_STATUSES, check_spec_in_thread, find_jobs, reconcile_with_job, spec_error
@@ -399,7 +399,7 @@ class TrialService:
             account = await session.get(Account, agent.account_id)
         if account is None:
             raise NotFound("Account not found.", code="account_not_found")
-        rules = {key: value for key, value in account.settings.items() if key != AUTOMATION_KEY}
+        rules = account_settings(account.settings).to_dict()
         return _Prepared(
             agent=agent,
             provider=await self._provider(user_id, agent),

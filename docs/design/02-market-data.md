@@ -250,7 +250,7 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   or quarters of a share at most, within 0.1 % or the rounding of the prices) is recorded as one with the source of the quote, and any other
   change (a spin-off) is taken for what it is. Without this check a stop order would fire, a purchase limit would fill and a
   margin account would be liquidated at a price on another basis than the books.
-* **An announced split may still change.** Companies put reverse splits off or change their ratio until the last evening. A split
+* **An announced split may still change.** Companies sometimes put an announced reverse split off or change its ratio. A split
   that only the calendar of announced ones has told of counts as long as this calendar lists it: one that was still ahead when
   the calendar was last asked and is missing in its new answer is forgotten. Before the books follow an announced split, on the
   morning of its ex-date, `confirm_split()` asks the calendar once more; a calendar that does not answer changes nothing. What has

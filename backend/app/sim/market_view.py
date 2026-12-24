@@ -18,7 +18,6 @@ from typing import Any, Final
 from zoneinfo import ZoneInfo
 
 from app.core.errors import NotFound
-from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.private import PriceSource, PrivateMarket
 from app.marketdata.returns import total_return_closes
@@ -34,6 +33,7 @@ from app.marketdata.types import (
     SearchHit,
     epoch_to_date,
 )
+from app.sim.closes import last_close
 from app.sim.worlds import WorldView, book_price, session_close
 
 __all__ = ["SYNTHETIC_BENCHMARK", "WorldClock", "WorldMarket", "price_source"]
@@ -283,33 +283,41 @@ class WorldMarket:
         instrument = await self.resolve(symbol)
         return (await self.quotes([instrument.symbol])).get(instrument.symbol)
 
-    async def _last_closes(self, symbols: Iterable[str]) -> dict[str, Decimal]:
-        ordered = sorted(set(symbols))
-        series = await asyncio.gather(*(self._prices.bars(symbol, end=self._clip(None), limit=1) for symbol in ordered))
+    async def _last_closes(
+        self, instruments: Sequence[InstrumentRef]
+    ) -> tuple[dict[str, Decimal], dict[str, datetime]]:
+        """The latest closing prices and when they were made."""
+        upto = self._clip(None)
+        series = await asyncio.gather(*(self._prices.bars(ref.symbol, end=upto, limit=1) for ref in instruments))
         closes: dict[str, Decimal] = {}
-        for symbol, bars in zip(ordered, series, strict=True):
-            price = None if bars.is_empty else to_price(float(bars.close[-1]))
-            if price is not None:
-                closes[symbol] = price
-        return closes
+        made: dict[str, datetime] = {}
+        for ref, bars in zip(instruments, series, strict=True):
+            close = last_close(bars, self._md.calendar_for(ref))
+            if close is not None:
+                closes[ref.symbol], made[ref.symbol] = close
+        return closes, made
 
     async def marks(self, symbols: Iterable[str]) -> dict[str, Decimal]:
         """Valuation prices by canonical symbol: the latest quote (live, falling back to the last close)
         or the cursor bar's close (replay). Symbols without any price are omitted."""
-        wanted = sorted({ref.symbol for ref in (await self.resolve_many(sorted(set(symbols)))).values()})
-        if not wanted:
-            return {}
-        if self.view.is_replay:
-            return await self._last_closes(wanted)
+        return (await self.marks_and_times(symbols))[0]
+
+    async def marks_and_times(self, symbols: Iterable[str]) -> tuple[dict[str, Decimal], dict[str, datetime]]:
+        """:meth:`marks` and when they were made."""
+        wanted = {ref.symbol: ref for ref in (await self.resolve_many(sorted(set(symbols)))).values()}
         marks: dict[str, Decimal] = {}
-        for symbol, quote in (await self._md.quotes(wanted, at_once=self._at_once)).items():
-            price = book_price(quote, self.view.split_bases)
-            if price is not None:
-                marks[symbol] = price
-        missing = [symbol for symbol in wanted if symbol not in marks]
+        made: dict[str, datetime] = {}
+        if wanted and self.view.is_live:
+            for symbol, quote in (await self._md.quotes(sorted(wanted), at_once=self._at_once)).items():
+                price = book_price(quote, self.view.split_bases)
+                if price is not None:
+                    marks[symbol], made[symbol] = price, quote.ts
+        missing = [ref for symbol, ref in sorted(wanted.items()) if symbol not in marks]
         if missing:
-            marks.update(await self._last_closes(missing))
-        return marks
+            closes, closed = await self._last_closes(missing)
+            marks |= closes
+            made |= closed
+        return marks, made
 
     async def closing_marks(self, symbols: Iterable[str]) -> dict[str, Decimal]:
         """Closing prices of the last session (live world), as far as the sources tell them already: see
@@ -326,11 +334,6 @@ class WorldMarket:
         """Whether the latest price of ``symbol`` is one of the present: see
         :meth:`app.marketdata.api.MarketData.answering`."""
         return self.view.is_replay or self._md.answering(symbol)
-
-    async def reference_price(self, symbol: str) -> Decimal | None:
-        """The latest price visible in the world, as stored on a new order (``ref_price``)."""
-        instrument = await self.resolve(symbol)
-        return (await self.marks([instrument.symbol])).get(instrument.symbol)
 
     # ------------------------------------------------------------------ reference data
 

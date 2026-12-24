@@ -87,7 +87,8 @@ async def monday(h: Harness) -> None:
 
 async def test_three_missed_sessions_are_closed_in_order(h: Harness) -> None:
     """Dividend (ex Wednesday) and split (ex Thursday) fall into the gap. Stored bars and dividends are on the
-    basis after the split; so are the books when the closes are made up."""
+    basis after the split; so are the books when the closes are made up. The dividend is booked at Tuesday's close,
+    whose value does not contain it a second time."""
     cash = await held_since_monday(h, name="cash")
     loan = await held_since_monday(h, kind="margin", shares=150, name="margin")
     h.clock.set(MONDAY_EVENING)
@@ -110,14 +111,14 @@ async def test_three_missed_sessions_are_closed_in_order(h: Harness) -> None:
 
     assert await closing_values(h, cash) == {
         MONDAY: 10_000.0,
-        TUESDAY: 10_015.0,
+        TUESDAY: 10_010.0,
         WEDNESDAY: 10_035.0,
         THURSDAY: 10_045.0,
     }
     assert await ledger(h, cash, "dividend") == [("dividend", close_of(TUESDAY), D("5.00"))]
     assert await closing_values(h, loan) == {
         MONDAY: 9_998.89,
-        TUESDAY: 10_222.80,
+        TUESDAY: 10_147.80,
         WEDNESDAY: 10_521.71,
         THURSDAY: 10_670.61,
     }

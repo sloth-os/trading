@@ -41,7 +41,6 @@ async def test_world_market_never_shows_anything_after_the_world_clock(h: Harnes
     quote = (await market.quotes(["aaa"]))["AAA"]
     assert quote.price == 102.0 and quote.ts == world.now and quote.observed_at == world.now
     assert quote.prev_close == 101.0 and quote.market_state == "closed"
-    assert await market.reference_price("AAA") == D("102")
     assert await market.marks(["AAA", "NOPE"]) == {"AAA": D("102")}
     assert await market.avg_daily_volume("AAA") == 1_000_000.0
 

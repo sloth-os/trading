@@ -14,7 +14,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -835,7 +835,7 @@ class CompetitionService:
             if competition.final_standings is not None:
                 entries = [Standing.from_dict(raw) for raw in competition.final_standings]
             else:
-                marks: Mapping[str, Decimal]
+                made: dict[str, datetime] | None = None
                 at_end = prices_at_end(competition.rules, competition.closing_prices)
                 if competition.closing_prices is not None:
                     marks = at_end
@@ -849,12 +849,14 @@ class CompetitionService:
                     held = {
                         symbol for item in books if item.member.withdrawn_at is None for symbol in item.state.positions
                     }
-                    marks = {**await market.marks(held), **at_end}
+                    latest, made = await market.marks_and_times(held)
+                    marks = latest | at_end
+                    made |= dict.fromkeys(at_end, as_of)
                 returns: dict[int, float] = {}
                 if still is None:
                     end = noted(competition, "end") or await mark_at(market, as_of, otherwise="after")
                     returns = await benchmark_returns(market, competition, books, end)
-                entries = rank(competition, books, marks, returns, still=still is not None)
+                entries = rank(competition, books, marks, returns, made=made, still=still is not None)
             result = Standings(
                 competition_id=competition_id,
                 state=view.state,

@@ -276,12 +276,12 @@ class OrderService:
         market = context.market
         context.mode = await self._deps.market_data.ready()
         instrument = await market.resolve(request.symbol)
-        ref_price = await market.reference_price(instrument.symbol)
+        marks, made = await market.marks_and_times([instrument.symbol])
+        ref_price = marks.get(instrument.symbol)
         if (still := standstill(context.account.price_kind, self._deps.market_data.mode)) is not None:
             # The account traded when its holdings were priced: the order is not judged by prices of two kinds.
             raise still.refusal()
-        if ref_price is not None:
-            context.marks[instrument.symbol] = ref_price
+        context.price(marks, made)
         settings = context.account.settings or {}
         volume = await market.avg_daily_volume(instrument.symbol) if settings.get("liquidity_guard") else None
         normalized = dataclasses.replace(

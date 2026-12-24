@@ -163,6 +163,9 @@ class PositionOut(ApiModel):
     unrealized_pnl: DecimalStr
     realized_pnl: DecimalStr
     opened_ts: UtcDateTime
+    #: A dividend that is on the balance already although the share goes ex only with the next session (negative for a
+    #: short position). Quotes contain it until then; `mark` and the values are without it. `null` when there is none.
+    dividend_ahead: DecimalStr | None
 
 
 PriceKind = Literal["real", "generated", "mixed"]
@@ -669,5 +672,5 @@ class LeaderboardOut(ApiModel):
     min_sessions: int
     generated_at: UtcDateTime
     entries: list[LeaderboardEntryOut]
-    #: The caller's public accounts that are still too young to be ranked.
+    #: The caller's public accounts whose record is still too short to be ranked.
     pending_account_ids: list[int]

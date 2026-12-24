@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import dropwhile, pairwise
-from typing import Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -27,6 +27,9 @@ from app.db.models.sim import Account, CashTransaction, EquitySnapshot
 from app.engine.types import Valuation
 from app.marketdata.types import BarData, date_to_epoch
 from app.quant.metrics import MIN_RATIO_TRADES, benchmark_statistics, sharpe_ratio, sortino_ratio, volatility
+
+if TYPE_CHECKING:
+    from app.sim.benchmark_since import BenchmarkMark
 
 __all__ = [
     "BenchmarkComparison",
@@ -87,23 +90,36 @@ async def booked_after(session: AsyncSession, account_id: int, ts: datetime) -> 
 
 
 async def restate_flows(
-    session: AsyncSession, account_id: int, ts: datetime, booked: Decimal, *, at_rest: Valuation | None = None
+    session: AsyncSession,
+    account_id: int,
+    ts: datetime,
+    booked: Decimal,
+    *,
+    ahead: Decimal,
+    until: datetime,
+    shares: tuple[Decimal, Decimal] | None,
 ) -> None:
     """Add ``booked``, which belongs to the session that closed at ``ts``, to the valuations taken at later cash flows.
-    ``at_rest`` is given for holdings that have not been traded since: they had their closing prices at once, although
-    these became known later."""
+
+    Shares rest from the close to ``until``, when trading begins again. They had their closing prices all that time,
+    although these became known later: ``shares`` is their long and short value (``None`` when it is not known). Coins
+    keep the price of the moment. ``ahead`` is the part of ``booked`` that is a dividend of the next session: until
+    then the prices contain it as well.
+    """
     points = await session.scalars(
         select(EquitySnapshot).where(
             EquitySnapshot.account_id == account_id, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts > ts
         )
     )
     for point in points:
-        point.cash += float(booked)
-        point.equity += float(booked)
-        if at_rest is not None:
-            point.equity += float(at_rest.long_value) - point.long_value
-            point.equity -= float(at_rest.short_value) - point.short_value
-            point.long_value, point.short_value = float(at_rest.long_value), float(at_rest.short_value)
+        rests = point.ts < until
+        due = float(booked - ahead if rests else booked)
+        point.cash += due
+        point.equity += due
+        if rests and shares is not None:
+            long_value, short_value = float(shares[0]), float(shares[1])
+            point.equity += (long_value - point.long_value) - (short_value - point.short_value)
+            point.long_value, point.short_value = long_value, short_value
 
 
 async def write_snapshot(
@@ -157,9 +173,16 @@ async def write_snapshot(
 
 
 async def record_flow(
-    session: AsyncSession, account: Account, valuation: Valuation, amount: Decimal, ts: datetime
+    session: AsyncSession,
+    account: Account,
+    valuation: Valuation,
+    amount: Decimal,
+    ts: datetime,
+    *,
+    shares: tuple[Decimal, Decimal],
 ) -> None:
-    """Value the account right after a deposit (``amount`` > 0) or withdrawal at ``ts``.
+    """Value the account right after a deposit (``amount`` > 0) or withdrawal at ``ts``. The row notes the long and the
+    short value of the ``shares`` alone, without coins (see :func:`restate_flows`).
 
     In a replay world the clock stands at the close of the session whose snapshot exists already; the
     movement comes after it, by the smallest step of a timestamp.
@@ -174,8 +197,8 @@ async def record_flow(
             kind=KIND_FLOW,
             equity=float(valuation.equity),
             cash=float(valuation.cash),
-            long_value=float(valuation.long_value),
-            short_value=float(valuation.short_value),
+            long_value=float(shares[0]),
+            short_value=float(shares[1]),
             net_flow=float(amount),
         )
     )
@@ -563,6 +586,7 @@ def levels_on(bars: BarData, days: Sequence[date]) -> FloatArray | None:
 def _compare(
     symbol: str,
     bars: BarData,
+    start: BenchmarkMark,
     days: Sequence[date],
     returns: FloatArray,
     account: PerformanceMetrics,
@@ -571,9 +595,10 @@ def _compare(
     risk_free_rate: float,
     periods_per_year: int,
 ) -> BenchmarkComparison | None:
-    levels = levels_on(bars, days)
+    levels = levels_on(bars, [start.session, *days])
     if levels is None or len(levels) < 2:
         return None
+    levels = np.concatenate((levels[:1] * start.factor, levels[1:]))
     bench_returns: FloatArray = levels[1:] / levels[:-1] - 1.0
     metrics = compute_metrics(
         bench_returns, years=years, risk_free_rate=risk_free_rate, periods_per_year=periods_per_year
@@ -595,13 +620,15 @@ def build_report(
     *,
     splits: Sequence[SplitMark] = (),
     benchmark_symbol: str = "",
+    benchmark_start: BenchmarkMark | None = None,
     benchmark_bars: BarData | None = None,
     risk_free_rate: float = 0.0,
     periods_per_year: int = 252,
 ) -> PerformanceReport:
     """The performance report of an account from its end-of-day and flow snapshots (ascending) and its fills.
 
-    ``benchmark_bars`` are closes with dividends reinvested, because the account's equity contains its dividends.
+    ``benchmark_start`` tells where the benchmark stood at the first snapshot. ``benchmark_bars`` are closes with
+    dividends reinvested, because the account's equity contains its dividends.
     """
     trades = trade_stats(round_trips(fills, splits))
     points = list(dropwhile(lambda row: row.kind != KIND_EOD, snapshots))
@@ -617,11 +644,12 @@ def build_report(
     years = (timestamps[-1] - timestamps[0]).total_seconds() / 86_400 / _DAYS_PER_YEAR
     metrics = compute_metrics(returns, years=years, risk_free_rate=risk_free_rate, periods_per_year=periods_per_year)
     benchmark = None
-    if benchmark_bars is not None and benchmark_symbol:
+    if benchmark_bars is not None and benchmark_start is not None:
         benchmark = _compare(
             benchmark_symbol,
             benchmark_bars,
-            [_session_day(ts) for ts in timestamps],
+            benchmark_start,
+            [_session_day(ts) for ts in timestamps[1:]],
             returns,
             metrics,
             years=years,
