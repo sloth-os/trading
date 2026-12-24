@@ -246,8 +246,8 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   one, with the last price seen then), after the known splits and dividends of the day. When its previous close does not follow
   from that and the price has moved along with it, the quote is held back: pages, orders and accounts stay at the close of the
   day before while the split history is asked, every five and a half minutes. Tencent notes the actions of the running
-  session on its row, so this takes seconds. When no source tells of a split within 15 minutes, a simple ratio (whole or half
-  shares, within 0.1 % or the rounding of the prices) is recorded as one with the source of the quote, and any other
+  session on its row, so this takes seconds. When no source tells of a split within 15 minutes, a simple ratio (halves, thirds
+  or quarters of a share at most, within 0.1 % or the rounding of the prices) is recorded as one with the source of the quote, and any other
   change (a spin-off) is taken for what it is. Without this check a stop order would fire, a purchase limit would fill and a
   margin account would be liquidated at a price on another basis than the books.
 * **An announced split may still change.** Companies put reverse splits off or change their ratio until the last evening. A split

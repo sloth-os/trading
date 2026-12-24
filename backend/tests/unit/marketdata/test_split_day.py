@@ -91,6 +91,10 @@ def test_a_split_has_a_simple_ratio() -> None:
     ]
     assert simple_split(1.23, 24.6) == 1 / 20
     assert simple_split(0.0512, 5.12) == 1 / 100
+    assert simple_split(4.0, 25.0) == 4 / 25
+    assert simple_split(100.0, 60.0) == 5 / 3
+    # What rounding leaves open is taken for the simpler ratio.
+    assert simple_split(0.0123, 1.235) == 1 / 100
     for before, after in ((100.0, 81.3), (100.0, 95.24), (100.0, 57.0), (100.0, 100.0), (0.0, 1.0), (-1.0, 1.0)):
         assert simple_split(before, after) is None, (before, after)
 

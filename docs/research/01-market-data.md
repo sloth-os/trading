@@ -942,6 +942,10 @@ in-house. Tencent's ex-date annotation (`cqr 2026-11-12`, "0.27 USD per share") 
   sessions; if stored closes differ from fresh ones by a common ratio, mark the symbol dirty, re-download its full
   history, and let the simulator apply the split to positions (`qty × ratio`, `avg_cost / ratio`), open orders
   (limit/stop prices ÷ ratio, qty × ratio) and alerts.
+* An announced split is not certain before its ex-date [V]: Cenntro Electric (`CENN`) put its 1-for-10 reverse split of 2023-12-01 off
+  on the day before, without a new date, because the central depository had not confirmed it yet
+  ([press release](https://www.sec.gov/Archives/edgar/data/1707919/000114036123055287/ef20015695_ex99-1.htm)). So the entry of a
+  calendar has to be asked for again on the morning of its ex-date, before positions follow it.
 * Paper-trading dividends: on the ex-date credit `shares_held_at_previous_close × D` to cash (debit for shorts);
   record as a ledger entry with the source. If dividend data for a symbol is unavailable, say so in the UI instead of
   silently ignoring it.

@@ -35,7 +35,6 @@ import random
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from fractions import Fraction
 from typing import Any, Final, Protocol, cast
 
 import numpy as np
@@ -260,16 +259,18 @@ def _rounding_error(prices: Any) -> Any:
 
 
 def simple_split(before: float, after: float) -> float | None:
-    """The split that restates a price of ``before`` as ``after``, when its ratio is a simple one (10, 3/2, 1/25) but
+    """The split that restates a price of ``before`` as ``after``, when its ratio is a simple one (10, 3/2, 4/25) but
     for the rounding of both prices."""
     if before <= 0:
         return None
     ratio = before / after
     size = max(ratio, 1 / ratio)
-    simple = float(Fraction(size).limit_denominator(2))
-    if simple < 1.5 or abs(simple / size - 1) > max(0.001, float(_rounding_error(np.array([before, after])).sum())):
-        return None
-    return simple if ratio > 1 else 1 / simple
+    tolerance = max(0.001, float(_rounding_error(np.array([before, after])).sum()))
+    for denominator in (1, 2, 3, 4):  # the simplest one that explains the prices
+        simple = round(size * denominator) / denominator
+        if simple >= 1.5 and abs(simple / size - 1) <= tolerance:
+            return simple if ratio > 1 else 1 / simple
+    return None
 
 
 def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
