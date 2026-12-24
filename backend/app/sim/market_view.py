@@ -318,6 +318,11 @@ class WorldMarket:
         bases = self.view.split_bases
         return {symbol: price for symbol, quote in quotes.items() if (price := book_price(quote, bases)) is not None}
 
+    def answering(self, symbol: str) -> bool:
+        """Whether the latest price of ``symbol`` is one of the present: see
+        :meth:`app.marketdata.api.MarketData.answering`."""
+        return self.view.is_replay or self._md.answering(symbol)
+
     async def reference_price(self, symbol: str) -> Decimal | None:
         """The latest price visible in the world, as stored on a new order (``ref_price``)."""
         instrument = await self.resolve(symbol)

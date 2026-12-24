@@ -19,7 +19,8 @@ from app.db.session import Database
 from app.engine.types import OrderRequest, Side
 from app.llm.demo import ScriptStep
 from app.marketdata.calendar import get_calendar
-from tests.unit.ai.agents_support import WALL_NOW, make_env, order_args
+from app.sim.competitions import CompetitionCreate
+from tests.unit.ai.agents_support import NO_COSTS, WALL_NOW, make_env, order_args
 
 FINISH = ("finish_run", {"summary": "Done.", "market_view": "Calm.", "actions": [], "confidence": None})
 XNYS = get_calendar("XNYS")
@@ -263,3 +264,48 @@ async def test_a_start_after_an_update_leaves_one_run_after_a_close(db: Database
     finally:
         await env.agents.shutdown()
         await env.h.sim.stop()
+
+
+async def test_no_agent_runs_for_a_competition_that_has_ended(db: Database, settings: Settings) -> None:
+    """Its settlement waits twenty minutes for the closing prices. The model would be asked for orders nobody takes."""
+    env = await make_env(db, settings)
+    h, alice = env.h, env.h.alice
+    await env.stack.add_provider(alice)
+    h.market.closes_after = timedelta(minutes=20)
+
+    async def stop_agent(user_id: int, ref_id: str) -> None:  # as in app.ai.plugin
+        await env.agents.stop(user_id, int(ref_id))
+
+    runners = h.sim.automation._runners
+    runners[AUTOMATION_KIND] = dataclasses.replace(runners[AUTOMATION_KIND], stop=stop_agent)
+
+    async def tick() -> None:
+        await h.sim.live.tick()
+        await h.sim.competitions.clock.sweep()
+        await env.automation.tick()
+        await env.agents.wait_idle()
+
+    start = CLOSE - timedelta(hours=5)
+    game = CompetitionCreate(
+        name="Cup", market="live", start_at=start, end_at=CLOSE, starting_cash=Decimal(10_000), settings=NO_COSTS
+    )
+    competition = (await h.sim.competitions.create(alice, game))[0].competition.id
+    account = (await h.sim.competitions.join(alice, competition)).account_id
+    assert account is not None
+    h.clock.set(start)
+    await tick()
+    await h.sim.orders.submit(alice, account, OrderRequest("AAA", Side.BUY, qty=Decimal(10)))
+    h.clock.advance(20)
+    await tick()
+    agent = await env.agent(alice, account, schedule={"kind": "interval", "minutes": 5, "session_only": False})
+    h.clock.set(CLOSE - timedelta(minutes=2))
+    await env.agents.start(alice, agent.id)
+    env.script(ScriptStep(tool_calls=[FINISH]))
+    for minutes in (0, 3, 8, 13, 18):
+        h.clock.set(CLOSE + timedelta(minutes=minutes, seconds=5))
+        await tick()
+        assert (await h.sim.competitions.get(alice, competition)).state == "settling"
+    assert (await env.agents.get(alice, agent.id)).status == "stopped"
+    assert (await env.agents.runs(alice, agent.id))[0] == []
+    await env.agents.shutdown()
+    await h.sim.stop()

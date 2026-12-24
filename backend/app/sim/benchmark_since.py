@@ -7,7 +7,8 @@ restated for a split. Levels are read from the daily bars whenever the standings
 
 A replay needs no notes, its members start at the session of their first snapshot. In a live competition the start,
 later joiners and the end are noted in the document ``competitions.rules`` under ``benchmark``. A start that is not noted,
-because its price was not to be had, is the last close before it.
+because its price was not to be had, is the last close before it; until the benchmark has a bar of that session, there is
+no figure.
 """
 
 from __future__ import annotations
@@ -105,7 +106,7 @@ async def mark_at(
         return BenchmarkMark(known, certain=False)
     # Either the session is in progress, or the bar of the last one has not arrived yet.
     price = None if present else (await market.closing_marks([symbol])).get(symbol)
-    certain = present or price is not None
+    certain = market.answering(symbol) if present else price is not None
     if price is None:
         price = (await market.marks([symbol])).get(symbol)
     if price is None or close <= 0:
@@ -150,7 +151,11 @@ async def benchmark_returns(
 
     def level(mark: BenchmarkMark) -> float | None:
         index = int(np.searchsorted(bars.ts, date_to_epoch(mark.session), side="right")) - 1
-        return None if index < 0 else float(bars.close[index]) * mark.factor
+        if index < 0 or (
+            not mark.certain and index == len(bars) - 1 and epoch_to_date(int(bars.ts[index])) < mark.session
+        ):
+            return None
+        return float(bars.close[index]) * mark.factor
 
     reached = level(end)
     returns: dict[int, float] = {}

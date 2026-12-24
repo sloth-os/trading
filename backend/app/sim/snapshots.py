@@ -36,10 +36,10 @@ __all__ = [
     "RoundTrip",
     "SplitMark",
     "TradeStats",
+    "booked_after",
     "build_report",
     "compute_metrics",
     "delete_snapshots",
-    "flows_after",
     "flows_since",
     "levels_on",
     "load_snapshots",
@@ -73,30 +73,37 @@ _CENT: Final = 0.005
 # --------------------------------------------------------------------------------------------------
 
 
-async def flows_after(session: AsyncSession, account_id: int, ts: datetime) -> Decimal:
-    """What the owner paid in, less what was paid out, after ``ts``."""
-    amounts = await session.scalars(
-        select(CashTransaction.amount).where(
-            CashTransaction.account_id == account_id,
-            CashTransaction.kind.in_(("deposit", "withdrawal")),
-            CashTransaction.ts > ts,
+async def booked_after(session: AsyncSession, account_id: int, ts: datetime) -> tuple[Decimal, Decimal | None]:
+    """The sum of what was booked on the cash balance after ``ts``, and of the deposits and withdrawals among it
+    (``None`` when no money was paid in or out)."""
+    rows = await session.execute(
+        select(CashTransaction.kind, CashTransaction.amount).where(
+            CashTransaction.account_id == account_id, CashTransaction.ts > ts
         )
     )
-    return sum(amounts, _ZERO)
+    entries = [(kind, amount) for kind, amount in rows]
+    flows = [amount for kind, amount in entries if kind in ("deposit", "withdrawal")]
+    return sum((amount for _, amount in entries), _ZERO), sum(flows, _ZERO) if flows else None
 
 
-async def restate_flows(session: AsyncSession, account_id: int, ts: datetime, booked: Decimal) -> None:
-    """Add ``booked``, posted with the date ``ts``, to the valuations taken at later cash flows."""
-    if not booked:
-        return
+async def restate_flows(
+    session: AsyncSession, account_id: int, ts: datetime, booked: Decimal, *, at_rest: Valuation | None = None
+) -> None:
+    """Add ``booked``, which belongs to the session that closed at ``ts``, to the valuations taken at later cash flows.
+    ``at_rest`` is given for holdings that have not been traded since: they had their closing prices at once, although
+    these became known later."""
     points = await session.scalars(
         select(EquitySnapshot).where(
             EquitySnapshot.account_id == account_id, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts > ts
         )
     )
     for point in points:
-        point.equity += float(booked)
         point.cash += float(booked)
+        point.equity += float(booked)
+        if at_rest is not None:
+            point.equity += float(at_rest.long_value) - point.long_value
+            point.equity -= float(at_rest.short_value) - point.short_value
+            point.long_value, point.short_value = float(at_rest.long_value), float(at_rest.short_value)
 
 
 async def write_snapshot(
@@ -113,8 +120,9 @@ async def write_snapshot(
     An end-of-day snapshot records the external cash flow since the previous one, derived from the
     account's cumulative net deposits, so it stays correct however often a day is re-processed.
 
-    ``later_flows`` (see :func:`flows_after`) is given for a day that is closed long after its end: the money is
-    part of ``valuation`` but not of the day. Otherwise the flows since ``ts`` count as flows of the day.
+    ``later_flows``, the deposits and withdrawals since ``ts``, are given for a day that is closed after the market has
+    traded again: the money is part of ``valuation`` but not of the day. Without them they are flows of the day, whose
+    snapshot then gets a time right after the last of them, because the money has earned nothing before it came.
     """
     net_flow = 0.0
     later = later_flows or _ZERO
@@ -126,12 +134,13 @@ async def write_snapshot(
         )
         net_flow = float(account.net_deposits - account.starting_cash - later) - float(booked or 0.0)
         if later_flows is None:
-            # Flows between the close and the maintenance that writes its snapshot are part of this day.
-            await session.execute(
-                delete(EquitySnapshot).where(
+            last_flow = await session.scalar(
+                select(func.max(EquitySnapshot.ts)).where(
                     EquitySnapshot.account_id == account.id, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts > ts
                 )
             )
+            if last_flow is not None:
+                ts = last_flow + timedelta(microseconds=1)
     row = await session.get(EquitySnapshot, (account.id, ts))
     if row is None:
         row = EquitySnapshot(account_id=account.id, ts=ts)

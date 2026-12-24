@@ -40,7 +40,7 @@ from app.sim.accounts import checked_cash, open_books, validate_settings
 from app.sim.automation import AutomationService
 from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
 from app.sim.competition_clock import CompetitionClock
-from app.sim.competition_rules import CompetitionRules, RankBy, has_ended, has_started
+from app.sim.competition_rules import CompetitionRules, RankBy, has_ended, has_started, prices_at_end
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.mapping import load_state, persist
@@ -835,9 +835,9 @@ class CompetitionService:
                 entries = [Standing.from_dict(raw) for raw in competition.final_standings]
             else:
                 marks: Mapping[str, Decimal]
-                at_end, stood_at = self.clock.noted_at_end(competition_id)
+                at_end = prices_at_end(competition.rules, competition.closing_prices)
                 if competition.closing_prices is not None:
-                    marks = {symbol: Decimal(price) for symbol, price in competition.closing_prices.items()}
+                    marks = at_end
                 elif still is not None:
                     async with deps.db.read_session() as session:
                         accounts = [item.member.account_id for item in books]
@@ -851,7 +851,7 @@ class CompetitionService:
                     marks = {**await market.marks(held), **at_end}
                 returns: dict[int, float] = {}
                 if still is None:
-                    end = noted(competition, "end") or stood_at or await mark_at(market, as_of, otherwise="after")
+                    end = noted(competition, "end") or await mark_at(market, as_of, otherwise="after")
                     returns = await benchmark_returns(market, competition, books, end)
                 entries = rank(competition, books, marks, returns)
             result = Standings(

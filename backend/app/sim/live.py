@@ -24,6 +24,7 @@ import functools
 import logging
 import math
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -58,7 +59,7 @@ from app.sim.closes import (
     stored_close,
     traded_until,
 )
-from app.sim.competition_rules import ended_live_accounts
+from app.sim.competition_rules import LiveEnd, ended_live_accounts
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
 from app.sim.mapping import Persisted, effects_empty, load_state, persist
@@ -189,7 +190,7 @@ class LiveCycle:
         self._subscribers: dict[str, dict[int | None, datetime]] = {}
         self._listening = False
         #: Accounts of competitions that have ended, with the end, as of the current tick.
-        self._ended: dict[int, datetime] = {}
+        self._ended: dict[int, LiveEnd] = {}
         #: Called by the loop after every tick: competitions start and end by the wall clock.
         self.after_tick: Callable[[], Awaitable[None]] | None = None
 
@@ -620,7 +621,7 @@ class LiveCycle:
                 closed = None if last_bar_ts is None else ensure_utc(last_bar_ts).date()
                 sessions = [last] if closed is None else calendar.sessions_between(closed + timedelta(days=1), last)
                 if account_id in self._ended:
-                    final = calendar.last_completed_session(self._ended[account_id])
+                    final = calendar.last_completed_session(self._ended[account_id].at)
                     sessions = [day for day in sessions if final is not None and day <= final]
                 if not sessions:
                     continue
@@ -681,7 +682,7 @@ class LiveCycle:
             rests = quote_is_of_session(own, day, now)
             if rests and not has_closed(own, day, now):
                 # Its market trades on: the latest price, unless the sources are silent. It may be hours old then.
-                return SessionClose(marks.get(symbol), certain=symbol not in silent)
+                return SessionClose(marks.get(symbol), certain=symbol not in silent, latest=True)
             if rests and (price := closing.get(symbol)) is not None:
                 return SessionClose(price, certain=True)
             stored = stored_close(bars[symbol], own, day, last_traded=last_traded[symbol])
@@ -703,10 +704,10 @@ class LiveCycle:
             symbols |= cashed.get(account_id, {}).keys()
             # The books of an ended competition never follow a split after the end: bars and dividends go back for them.
             # Those of everybody else follow it when trading on the new basis begins.
-            end_at = self._ended.get(account_id)
-            unbooked = {key for key, start in ex_from.items() if (start > now if end_at is None else start >= end_at)}
+            end = self._ended.get(account_id)
+            unbooked = {key for key, start in ex_from.items() if (start > now if end is None else start >= end.at)}
             left_out: dict[str, Decimal] = {}
-            if end_at is not None:
+            if end is not None:
                 ratios = {
                     symbol: corporate.ratio_of(symbol, items, unbooked, local_day[symbol])
                     for symbol, items in actions.items()
@@ -719,12 +720,18 @@ class LiveCycle:
             in_effect = corporate.splits_in_effect(actions, ex_from, unbooked)
             for day in sessions:
                 info = calendar.session(day)
+                closes = prices[day]
+                if end is not None:  # what trades on counts at the end of the competition
+                    closes = {
+                        symbol: replace(item, price=end.prices[symbol], certain=True)
+                        if item.latest and symbol in end.prices
+                        else item
+                        for symbol, item in closes.items()
+                    }
                 valued = set(hot.holdings.get(account_id, ())) | {
                     symbol for symbol, ts in cashed.get(account_id, {}).items() if info is not None and ts > info.close
                 }
-                uncertain = [
-                    symbol for symbol in sorted(valued) if symbol in prices[day] and not prices[day][symbol].certain
-                ]
+                uncertain = [symbol for symbol in sorted(valued) if symbol in closes and not closes[symbol].certain]
                 if uncertain and day == last and unsettled:
                     expecting = True
                     break
@@ -746,9 +753,10 @@ class LiveCycle:
                     in_effect=in_effect,
                     closes={
                         symbol: item.price * left_out.get(symbol, 1) if item.stored else item.price
-                        for symbol, item in prices[day].items()
+                        for symbol, item in closes.items()
                         if item.price is not None
                     },
+                    trading_on={symbol for symbol, item in closes.items() if item.latest},
                     marks=marks if day == last and account_id not in self._ended else None,
                     now=now,
                     certain=not uncertain,
@@ -825,18 +833,21 @@ class LiveCycle:
         ex_from: Mapping[str, datetime],
         in_effect: Sequence[SplitMark],
         closes: Mapping[str, Decimal],
+        trading_on: AbstractSet[str],
         marks: Mapping[str, Decimal] | None,
         now: datetime,
         certain: bool,
     ) -> Persisted | None:
         """Close the session of ``day`` on one account.
 
-        ``closes`` are the prices of that session. ``marks``, given for the last completed session only, are the
-        present prices: a margin call is about the present, not about a price the account has left behind.
+        ``closes`` are the prices of that session, for what is ``trading_on`` the latest ones. ``marks``, given for the
+        last completed session only, are the present prices: a margin call is about the present, not about a price the
+        account has left behind.
         A close that is made up after the market has traded again is booked as of its own time, and what the owner
-        has paid in or out since then is not part of it. Dividends and financing are booked up to the next session,
-        but not beyond the end of the competition the account takes part in. No snapshot is written without
-        ``certain`` prices, or when the account has traded since: its positions of that time are gone.
+        has paid in or out since then is not part of it; until then such payments are part of the day. Interest is due
+        on the balance at the close in any case. Dividends and financing are booked up to the next session, but not
+        beyond the end of the competition the account takes part in. No snapshot is written without ``certain`` prices,
+        or when the account has traded since a close that is made up: its positions of that time are gone.
         """
         key = day_start(day)
         loaded = await load_state(session, account_id)
@@ -855,9 +866,10 @@ class LiveCycle:
         close_ts = now if info is None else info.close
         made_up = not quote_is_of_session(calendar, day, now)
         ts = close_ts if made_up else now
-        later = await snapshots.flows_after(session, account_id, close_ts) if made_up else None
-        if made_up and await session.scalar(select(exists().where(Fill.account_id == account_id, Fill.ts > close_ts))):
-            certain = False
+        since, moved = await snapshots.booked_after(session, account_id, close_ts)
+        has_traded = select(exists().where(Fill.account_id == account_id, Fill.ts > close_ts))
+        traded = (made_up or moved is not None) and bool(await session.scalar(has_traded))
+        certain = certain and not (made_up and traded)
         # Financing up to ``settled`` was booked by earlier closes (or precedes the account).
         settled = day
         if account.last_bar_ts is not None:
@@ -876,7 +888,7 @@ class LiveCycle:
         in_lieu = sum((mark.cash for mark in cashed), Decimal(0))
         with corporate.with_fractions(state, cashed):
             days = (upto - settled).days
-            book.accrue_financing(state, closes, days, ts, effects, later_flows=in_lieu + (later or Decimal(0)))
+            book.accrue_financing(state, closes, days, ts, effects, later_flows=since)
             valuation = book.valuation(state, closes)
         valuation = replace(valuation, cash=valuation.cash - in_lieu, equity=valuation.equity - in_lieu)
         booked = sum((entry.amount for entry in effects.cash), Decimal(0))
@@ -885,10 +897,12 @@ class LiveCycle:
             book.evaluate_margin(state, loaded.instruments, marks, now, effects, liquidate=due)
         persisted = await persist(session, loaded, effects)
         account.last_bar_ts = key
-        if later is not None:
-            await snapshots.restate_flows(session, account_id, close_ts, booked)
+        if moved is not None:
+            at_rest = certain and not made_up and not traded and trading_on.isdisjoint(state.positions)
+            await snapshots.restate_flows(session, account_id, close_ts, booked, at_rest=valuation if at_rest else None)
         if certain:
             loaded.remember_prices(closes)
+            later = moved or Decimal(0) if made_up else None
             await snapshots.write_snapshot(session, account, valuation, close_ts, later_flows=later)
         return persisted
 
@@ -1098,11 +1112,8 @@ class LiveCycle:
                 Account.status == "active",
                 self._takes_split(action.symbol, world),
             )
-            frozen = {
-                account_id
-                for account_id, end_at in (await ended_live_accounts(session, now)).items()
-                if end_at <= new_basis
-            }
+            ended = await ended_live_accounts(session, now)
+            frozen = {account_id for account_id, end in ended.items() if end.at <= new_basis}
             holders = await session.scalars(
                 select(Position.account_id)
                 .join(Account, Account.id == Position.account_id)

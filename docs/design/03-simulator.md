@@ -288,7 +288,9 @@ Account performance is time-weighted so that deposits and withdrawals do not dis
 snapshots `r_t = (E_t − F_t) / E_{t−1} − 1`, where `F_t` is the net external flow since the previous one. The
 formula is exact only for a flow at the end of the interval, so the account is also valued right after every
 deposit and withdrawal (snapshot kind `flow`), and the return of a day is the product over its intervals. A
-deposit just before a gain therefore cannot multiply the return. Return, CAGR,
+deposit just before a gain therefore cannot multiply the return. In the live world the closing prices are settled some time after the bell
+([live cycle](#live-cycle)), and money moved until then still belongs to the day: its end-of-day value is dated right after the last movement,
+holdings whose market rests count at their closing prices at the movements as well, and interest is due on the balance at the bell. Return, CAGR,
 volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison (indexed to the same start) are
 computed from these daily returns. The benchmark counts with its dividends reinvested, because the account's equity
 contains the dividends it received. A history of less than a year is not annualized: CAGR is then undefined.
@@ -506,16 +508,18 @@ allowed: otherwise all members have the same start, and the order is that of the
   noted as a session and the movement since its close (`app.sim.benchmark_since`, stored in the `rules` document under `benchmark`), so that a
   later split or restated history does not falsify them.
 * If the server was off at a start inside a session, the last close before it stands in for the price of the moment.
+* Who starts after the bell starts at the closing price of the benchmark, and has no figure until it is known.
 * While the benchmark has no price for one of the ranked members, the standings rank by return and say so; the final standings wait for it as they do for
   other closing prices.
 * Competitions created before these rules existed have none of them.
 
-**The end.** In this order, each step one transaction: the closing prices are determined and stored; every account's working orders are canceled
+**The end.** From the end on no order is accepted, and bots and agents of the accounts are stopped. In this order, each step one transaction: the closing prices are determined and stored; every account's working orders are canceled
 (`competition_ended`), its last value is recorded and it is closed; the final standings are stored together with the status `finished`.
 They never change again. In a replay the closing prices are the closes of the last session, and orders placed after it do not exist.
 In a live competition that ends within a session they are the latest prices, as long as the session goes on. If it ends at the bell or later, or the session was over before the
 server handled the end, they are the closes of the session of the end, on the split basis the positions had then. Real closing prices are settled twenty minutes after the
-bell; coins and a benchmark that trade on meanwhile count at the first price after the end. While closing prices are missing or a session of an account has not been closed yet, the
+bell, that of the benchmark too, which is waited for in every competition that has a price of it. What trades on meanwhile, coins for example, counts at the first price after the end: it is stored with the
+competition at once (`at_end` in the `rules` document), and from then on the standings, the pages of the accounts and the books use it. While closing prices are missing or a session of an account has not been closed yet, the
 settlement waits and tries again with every tick, for at most 45 minutes (without a limit while the sources are silent); after that it goes on with the last known prices and says so in the log.
 Nothing that happens in the market after the end touches the accounts. A split after it is not applied: sessions closed later use the closing prices
 and dividends as they were on the old shares. In particular a dividend counts only if its ex-date is a session that began

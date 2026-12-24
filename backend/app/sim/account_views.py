@@ -25,6 +25,7 @@ from app.db.models.sim import Order as OrderRow
 from app.engine import book
 from app.engine.types import OPEN_STATUSES, AccountSettings, AccountState, Valuation
 from app.sim.access import market_for
+from app.sim.competition_rules import prices_at_end
 from app.sim.deps import SimDeps
 from app.sim.hidden import is_hidden_account, known_accounts, world_visible
 from app.sim.mapping import AutomationClaim, account_state, automation_claim
@@ -35,7 +36,7 @@ __all__ = ["AccountDetail", "PositionView", "account_details", "one_account", "p
 
 # Made once: to build a statement takes longer than to run it.
 _ACCOUNTS: Final = (
-    select(Account, World, Competition.closing_prices)
+    select(Account, World, Competition.rules, Competition.closing_prices)
     .join(World, World.id == Account.world_id)
     .outerjoin(Competition, Competition.id == Account.competition_id)
     .order_by(Account.id)
@@ -108,8 +109,8 @@ class _Books:
     state: AccountState
     #: Prices of the latest snapshot, for the time in which the account stands still.
     stored_marks: dict[str, Decimal]
-    #: The prices at which the competition of the account has closed its books.
-    closing_prices: dict[str, Decimal]
+    #: The prices that count since the end of the account's competition.
+    at_end: dict[str, Decimal]
 
 
 def position_views(state: AccountState, marks: dict[str, Decimal]) -> list[PositionView]:
@@ -162,9 +163,9 @@ async def _read(deps: SimDeps, conditions: Sequence[ColumnElement[bool]]) -> lis
             world=views[account.world_id],
             state=account_state(account, positions[account.id], orders[account.id]),
             stored_marks={row.symbol: row.last_price for row in positions[account.id] if row.last_price is not None},
-            closing_prices={symbol: Decimal(price) for symbol, price in (closing or {}).items()},
+            at_end=prices_at_end(rules or {}, closing),
         )
-        for account, _world, closing in rows
+        for account, _world, rules, closing in rows
     ]
 
 
@@ -215,7 +216,7 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
         _detail(
             item,
             # The books of an ended competition are closed at its prices; the market goes on without them.
-            (item.stored_marks if item.account.id in still else marks.get(item.world.id, {})) | item.closing_prices,
+            (item.stored_marks if item.account.id in still else marks.get(item.world.id, {})) | item.at_end,
             still.get(item.account.id),
         )
         for item in books

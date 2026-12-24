@@ -294,6 +294,25 @@ async def test_the_end_stops_the_automation_of_an_account(h: Harness) -> None:
     assert await h.sim.automation.holder(account) is None
 
 
+async def test_automation_ends_with_the_competition_and_not_with_its_settlement(h: Harness) -> None:
+    stopped: list[str] = []
+
+    async def stop(_user_id: int, ref_id: str) -> None:
+        stopped.append(ref_id)
+
+    h.sim.automation.register("bot", Idle(), stop=stop)
+    competition, held_by_bot, other = await held(h)
+    await h.sim.automation.claim(held_by_bot, "bot", 7)
+    h.market.frozen, h.market.sources_answer = True, False
+    h.clock.set(END)
+    with pytest.raises(Conflict) as failure:
+        await h.sim.automation.claim(other, "bot", 8)
+    assert failure.value.code == "competition_ended"
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "settling" and stopped == ["7"]
+    assert await h.sim.automation.holder(held_by_bot) is None
+
+
 # --- the end: late and interrupted ------------------------------------------------------------------
 
 

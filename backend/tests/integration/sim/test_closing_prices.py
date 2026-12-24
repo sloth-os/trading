@@ -180,8 +180,9 @@ async def test_an_end_within_the_session_is_settled_at_once(h: Harness) -> None:
     assert await results(h, competition) == {h.bob: (1, D("10050.00"))}
 
 
+@pytest.mark.parametrize("restarted", [False, True])
 @pytest.mark.parametrize("benchmark", ["SPY", "CCC-USD"])
-async def test_coins_count_at_their_price_of_the_end(h: Harness, benchmark: str) -> None:
+async def test_coins_count_at_their_price_of_the_end(h: Harness, benchmark: str, restarted: bool) -> None:
     """The settlement waits for the closing price of the shares. What the coin does meanwhile is not part of it."""
     await listed(h, "SPY", 400.0)
     await coin(h)
@@ -199,10 +200,14 @@ async def test_coins_count_at_their_price_of_the_end(h: Harness, benchmark: str)
     await live_tick(h)
     assert (await seen(h, competition)).state == "settling"
     h.market.set_quote("CCC-USD", 90.0, open=50.0)
+    if restarted:
+        await restart(h, CLOSE + timedelta(minutes=9))
     h.clock.set(CLOSE + timedelta(minutes=10))
     await live_tick(h)
     h.sim.competitions._cache.clear()
     assert await results(h, competition) == {h.bob: (1, D("10200.00"))}, "nor of the standings until then"
+    page, [listed_account] = await h.sim.accounts.detail(h.bob, account), await h.sim.accounts.list(h.bob)
+    assert (page.valuation.equity, listed_account.valuation.equity) == (D("10200.00"), D("10200.00"))
     h.market.set_quote("AAA", 103.0, open=100.0, ts=CLOSE + timedelta(seconds=38))
     h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
     await live_tick(h)
@@ -211,6 +216,96 @@ async def test_coins_count_at_their_price_of_the_end(h: Harness, benchmark: str)
     moved = {"SPY": 0.0, "CCC-USD": 0.2}[benchmark]
     [row] = (await h.sim.competitions.standings(h.alice, competition)).entries
     assert row.excess_return == pytest.approx(0.023 - moved)
+
+
+@pytest.mark.parametrize("later", [20.0, 90.0])
+async def test_the_market_after_the_end_is_in_no_figure_of_a_competition(h: Harness, later: float) -> None:
+    """It ends ten minutes after the bell; the day is booked and settled ten minutes later."""
+    await coin(h)
+    competition = await compete(h, end_at=CLOSE + timedelta(minutes=10))
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(10))
+    await h.sim.orders.submit(h.bob, account, market_buy(20, "CCC-USD"))
+    h.clock.advance(20)
+    for minutes in (0.1, 10.1):
+        await live_tick(h)
+        h.clock.set(CLOSE + timedelta(minutes=minutes))
+    await live_tick(h)
+    h.market.set_quote("CCC-USD", later, open=50.0)
+    h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "finished"
+    [row] = (await h.sim.competitions.standings(h.alice, competition)).entries
+    assert (row.equity, row.max_drawdown) == (D("10000.00"), 0.0)
+    assert {equity for _, equity in await closes(h, account)} == {10_000.0}
+
+
+async def test_shares_and_benchmark_are_measured_at_the_same_prices_after_a_silence(h: Harness) -> None:
+    """The sources fall silent before the end. When they answer again everything costs a tenth more."""
+    await listed(h, "SPY", 400.0)
+    h.market.set_quote("SPY", 400.0, open=400.0)
+    competition = await compete(h, late_join=True, rank_by="excess_return")
+    account = await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    await h.sim.orders.submit(h.bob, account, buy(50))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.frozen, h.market.sources_answer = True, False
+    h.clock.set(datetime(2024, 12, 2, 18, 0, 5, tzinfo=UTC))
+    await live_tick(h)
+    for symbol, price in (("AAA", 110.0), ("SPY", 440.0)):
+        h.market.set_quote(symbol, price, open=100.0)
+    h.market.frozen, h.market.sources_answer = False, True
+    h.clock.advance(3600)
+    await live_tick(h)
+    assert await results(h, competition) == {h.bob: (1, D("10500.00"))}
+    assert await differences(h, competition) == {h.bob: (1, pytest.approx(-0.05))}
+
+
+@pytest.mark.parametrize("rank_by", ["return", "excess_return"])
+async def test_members_in_cash_are_compared_with_the_closing_price_of_the_benchmark(h: Harness, rank_by: str) -> None:
+    """404 was its last trade before the bell, 408 its closing auction. There is nothing else to wait for."""
+    await listed(h, "SPY", 400.0)
+    h.market.set_quote("SPY", 400.0, open=400.0)
+    competition = await compete(h, end_at=CLOSE, late_join=True, rank_by=rank_by)
+    await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    h.market.set_quote("SPY", 404.0, open=400.0)
+    h.clock.set(CLOSE + timedelta(seconds=5))
+    await live_tick(h)
+    assert (await seen(h, competition)).state == "settling"
+    h.market.set_quote("SPY", 408.0, open=400.0, ts=CLOSE)
+    h.clock.set(CLOSE + SETTLED + timedelta(seconds=5))
+    await live_tick(h)
+    h.sim.competitions._cache.clear()
+    assert (await seen(h, competition)).state == "finished"
+    assert await differences(h, competition) == {h.bob: (1, pytest.approx(-0.02))}
+
+
+async def test_who_joins_after_the_bell_has_no_part_in_the_day_of_the_benchmark(h: Harness) -> None:
+    """It loses 3 percent. Until its close is known there is no difference for somebody who started after it."""
+    await listed(h, "SPY", 400.0)
+    h.market.set_quote("SPY", 400.0, open=400.0)
+    competition = await compete(h, end_at=CLOSE + timedelta(days=4), late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.bob)
+    h.clock.set(START)
+    await live_tick(h)
+    h.market.set_quote("SPY", 388.0, open=400.0)
+    h.clock.set(CLOSE + timedelta(minutes=5))
+    await live_tick(h)
+    await enter(h, competition, h.alice)
+    h.clock.advance(15)
+    await live_tick(h)
+    h.sim.competitions._cache.clear()
+    assert (await differences(h, competition))[h.alice][1] is None
+    h.market.set_bar("SPY", MONDAY, 388.0)
+    h.clock.set(CLOSE + timedelta(minutes=30))
+    h.sim.competitions._cache.clear()
+    assert await differences(h, competition) == {h.bob: (1, pytest.approx(0.03)), h.alice: (2, pytest.approx(0.0))}
 
 
 async def test_who_starts_after_the_bell_starts_at_the_close_of_the_benchmark(h: Harness) -> None:

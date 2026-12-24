@@ -26,18 +26,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict, NotFound
 from app.db.models.identity import User
-from app.db.models.sim import Account, Competition
+from app.db.models.sim import Account, Competition, World
 from app.db.postgres import DatabaseUnavailable
 from app.engine import book
 from app.engine.types import Effects
 from app.sim.access import account_row, announce, mutation
-from app.sim.competition_rules import automation_allowed, automation_refused
+from app.sim.competition_rules import automation_allowed, automation_refused, has_ended
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.hidden import is_hidden_account
 from app.sim.mapping import AUTOMATION_KEY, AutomationClaim, automation_claim, load_state, persist
 from app.sim.price_kind import standstill, trades_at
-from app.sim.worlds import WorldView
+from app.sim.worlds import WorldView, build_view
 
 __all__ = ["AUTOMATION_SOURCES", "AutomationContext", "AutomationRunner", "AutomationService"]
 
@@ -138,9 +138,16 @@ class AutomationService:
             if still is not None:
                 raise still.refusal()
             if account.competition_id is not None:
-                competition = await session.get(Competition, account.competition_id)
-                if competition is not None and not automation_allowed(competition, kind):
-                    raise automation_refused()
+                games = await session.execute(
+                    select(Competition, World)
+                    .join(World, World.id == Competition.world_id)
+                    .where(Competition.id == account.competition_id)
+                )
+                for competition, world in games:
+                    if not automation_allowed(competition, kind):
+                        raise automation_refused()
+                    if has_ended(competition, build_view(world, deps.market_data, deps.clock())):
+                        raise Conflict("The competition has ended.", code="competition_ended")
             if current is not None:
                 raise Conflict(
                     "Another automation is active on this account.",

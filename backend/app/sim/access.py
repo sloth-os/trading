@@ -31,6 +31,7 @@ from app.core.errors import NotFound
 from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, EquitySnapshot, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.engine.types import OPEN_STATUSES
+from app.sim.competition_rules import prices_at_end
 from app.sim.deps import SimDeps
 from app.sim.events import publish_persisted
 from app.sim.hidden import account_visible, is_hidden_account
@@ -166,9 +167,10 @@ async def open_account(
             return await open_account(
                 deps, user_id, account_id, extra_symbols=extra_symbols, with_marks=with_marks, at_once=at_once
             )
-    if with_marks and competition is not None and competition.closing_prices is not None:
-        # The books of the competition are closed at these prices; the market goes on without them.
-        marks |= {symbol: Decimal(price) for symbol, price in competition.closing_prices.items() if symbol in wanted}
+    if with_marks and competition is not None:
+        # The books of an ended competition are closed at these prices; the market goes on without them.
+        at_end = prices_at_end(competition.rules, competition.closing_prices)
+        marks |= {symbol: price for symbol, price in at_end.items() if symbol in wanted}
     return AccountContext(
         account=account,
         world=view,

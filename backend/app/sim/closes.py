@@ -49,6 +49,8 @@ class SessionClose:
     certain: bool
     #: From the daily bars, which carry a split from midnight of its ex-date on. Quotes are on the basis of the books.
     stored: bool = False
+    #: The latest price of what has traded on since the session.
+    latest: bool = False
 
 
 def session_of(calendar: TradingCalendar, at: datetime) -> date:

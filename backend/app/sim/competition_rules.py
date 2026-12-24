@@ -29,6 +29,7 @@ from app.sim.worlds import WorldView
 
 __all__ = [
     "CompetitionRules",
+    "LiveEnd",
     "OrderLimit",
     "RankBy",
     "automation_allowed",
@@ -37,7 +38,9 @@ __all__ = [
     "has_ended",
     "has_started",
     "order_limit",
+    "prices_at_end",
     "refusal",
+    "with_prices_at_end",
 ]
 
 #: Sources of orders that count as bots: strategy bots and scripts that trade through an API token.
@@ -47,6 +50,9 @@ _AGENT_SOURCE: Final = "agent"
 #: ``return``: the return on the starting cash; ``excess_return``: that return less the one of the benchmark since
 #: the member's own start.
 RankBy = Literal["return", "excess_return"]
+
+#: Entry of ``competitions.rules`` from the end of a live competition on: ``{symbol: price}``.
+_AT_END: Final = "at_end"
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +122,19 @@ def has_ended(competition: Competition, view: WorldView) -> bool:
     if view.is_live:
         return competition.end_at is not None and view.now >= competition.end_at
     return view.finished
+
+
+def prices_at_end(rules: Mapping[str, Any], closing: Mapping[str, str] | None) -> dict[str, Decimal]:
+    """The prices that count for a competition that has ended: those its books are closed at (``closing``), and until
+    they are known the ones noted at the end of what trades on, coins for example."""
+    found: Mapping[str, str] = rules.get(_AT_END, {}) if closing is None else closing
+    return {symbol: Decimal(price) for symbol, price in found.items()}
+
+
+def with_prices_at_end(rules: Mapping[str, Any], prices: Mapping[str, Decimal]) -> dict[str, Any]:
+    """The document ``rules`` with ``prices`` noted, the first ones after the end. The later ones are none of the
+    competition's."""
+    return {**rules, _AT_END: {**{symbol: str(price) for symbol, price in prices.items()}, **rules.get(_AT_END, {})}}
 
 
 def automation_allowed(competition: Competition, source: str) -> bool:
@@ -295,12 +314,33 @@ def order_limit(
     return OrderLimit(None if allowed else reason, details, max_qty, most, reduce_only)
 
 
-async def ended_live_accounts(session: AsyncSession, now: datetime) -> dict[int, datetime]:
+@dataclass(frozen=True, slots=True)
+class LiveEnd:
+    """The end of a live competition that is not settled yet."""
+
+    at: datetime
+    #: See :func:`prices_at_end`.
+    prices: Mapping[str, Decimal]
+
+
+async def ended_live_accounts(session: AsyncSession, now: datetime) -> dict[int, LiveEnd]:
     """Accounts of live competitions that have ended but are not settled yet, with the end. Their books stand
     still: nothing that happens in the market after the end may touch them."""
-    rows = await session.execute(
-        select(Account.id, Competition.end_at)
-        .join(Competition, Competition.id == Account.competition_id)
-        .where(Account.world_id == LIVE_WORLD_ID, Account.status == "active", Competition.end_at <= now)
+    accounts = (
+        await session.execute(
+            select(Account.id, Account.competition_id)
+            .join(Competition, Competition.id == Account.competition_id)
+            .where(Account.world_id == LIVE_WORLD_ID, Account.status == "active", Competition.end_at <= now)
+        )
+    ).all()
+    if not accounts:
+        return {}
+    ended = select(Competition.id, Competition.end_at, Competition.rules, Competition.closing_prices).where(
+        Competition.id.in_({competition_id for _, competition_id in accounts})
     )
-    return {account_id: ensure_utc(end_at) for account_id, end_at in rows if end_at is not None}
+    ends = {
+        competition_id: LiveEnd(ensure_utc(end_at), prices_at_end(rules, closing))
+        for competition_id, end_at, rules, closing in await session.execute(ended)
+        if end_at is not None
+    }
+    return {account_id: ends[competition_id] for account_id, competition_id in accounts if competition_id in ends}

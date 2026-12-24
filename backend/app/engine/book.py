@@ -1100,7 +1100,7 @@ def accrue_financing(
 ) -> None:
     """Post margin interest on a negative cash balance and borrow fees on short market value.
 
-    ``later_flows`` is the part of the cash balance that was paid in (or, negative, out) after ``ts``.
+    ``later_flows`` is the part of the cash balance that was booked after the close.
     """
     if state.kind != "margin" or days <= 0:
         return

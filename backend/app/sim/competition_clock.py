@@ -6,8 +6,9 @@ live cycle asks after every tick (:meth:`CompetitionClock.sweep`), the stepper a
 competition's world, so an end that passed while the server was off is settled soon after the next start.
 
 A competition whose accounts stand still (:mod:`app.sim.price_kind`) is neither started nor settled. A live one that
-ends at the close of a session, or after it, waits for the closing prices (:mod:`app.sim.closes`); the prices of what
-trades on, coins for example, are taken at the end. As long as sources do not answer, it waits for them.
+ends at the close of a session, or after it, waits for the closing prices (:mod:`app.sim.closes`), that of the benchmark
+included; the prices of what trades on, coins for example, are noted at the end. As long as sources do not answer, it
+waits for them.
 
 A settlement can be interrupted at any point. It proceeds in steps that are each one transaction: first the
 closing prices of the competition are stored, then every account is frozen and valued at them, last come the
@@ -19,8 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Final
@@ -45,12 +45,18 @@ from app.sim.closes import (
     traded_until,
     trades_on,
 )
-from app.sim.competition_rules import CompetitionRules, has_ended, has_started
+from app.sim.competition_rules import (
+    CompetitionRules,
+    has_ended,
+    has_started,
+    prices_at_end,
+    with_prices_at_end,
+)
 from app.sim.corporate import new_basis_from
 from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
 from app.sim.guard import KeyedLocks
-from app.sim.mapping import load_state, persist
+from app.sim.mapping import automation_claim, load_state, persist
 from app.sim.price_kind import Standstill, competition_kind, standstill
 from app.sim.standings import Standing, member_books, rank
 from app.sim.worlds import WorldView, build_view
@@ -68,17 +74,6 @@ class _NotReady(Exception):
     """Something the settlement needs is missing for the moment."""
 
 
-@dataclass(slots=True)
-class _Ending:
-    """What is known of a competition that has ended and waits for its settlement."""
-
-    #: Since when prices are missing although their sources answer.
-    waits_since: datetime | None = None
-    #: The first prices after the end of what trades on. The later ones are none of the competition's.
-    moving: dict[str, Decimal] = field(default_factory=dict)
-    benchmark: BenchmarkMark | None = None
-
-
 class CompetitionClock:
     def __init__(self, deps: SimDeps, automation: AutomationService) -> None:
         self._deps = deps
@@ -88,7 +83,8 @@ class CompetitionClock:
         self.locks = KeyedLocks()
         #: ``await notify(user_id, kind, title, body, competition_id)``.
         self.notify: Notifier | None = None
-        self._endings: dict[int, _Ending] = {}
+        #: Since when the settlement of a competition waits for prices although their sources answer.
+        self._waits_since: dict[int, datetime] = {}
         #: Counts the changes of standings that no clock shows (see :class:`CompetitionService`).
         self.changes: dict[int, int] = {}
 
@@ -196,23 +192,25 @@ class CompetitionClock:
         # The rules refuse orders from the end on, and the live cycle leaves these accounts alone: from here on
         # nothing but this settlement changes them.
         ends_at = view.now if competition.end_at is None else competition.end_at
-        try:
-            closing = await self._closing_prices(competition, view, ends_at)
-        except _NotReady as exc:
-            log.info("competition %s waits for its settlement: %s", competition.id, exc)
-            return
         async with deps.db.read_session() as session:
-            account_ids = list(
+            accounts = list(
                 await session.scalars(
-                    select(Account.id)
+                    select(Account)
                     .join(CompetitionMember, CompetitionMember.account_id == Account.id)
                     .where(CompetitionMember.competition_id == competition.id, Account.status == "active")
                     .order_by(Account.id)
                 )
             )
-        for account_id in account_ids:
-            await self._automation.stop_on(account_id)
-            await self._freeze(account_id, view, closing, ends_at)
+        for account in accounts:  # an agent would go on asking its model while closing prices are awaited
+            if automation_claim(account.settings) is not None:
+                await self._automation.stop_on(account.id)
+        try:
+            closing = await self._closing_prices(competition, accounts, view, ends_at)
+        except _NotReady as exc:
+            log.info("competition %s waits for its settlement: %s", competition.id, exc)
+            return
+        for account in accounts:
+            await self._freeze(account.id, view, closing, ends_at)
 
         async with deps.db.read_session() as session:
             row = await session.get(Competition, competition.id)
@@ -244,7 +242,7 @@ class CompetitionClock:
         if stored is None:
             return
         row, world, standings, users = stored
-        self._endings.pop(competition.id, None)
+        self._waits_since.pop(competition.id, None)
         self.changed(competition.id)
         if view.is_replay:
             publish_world(deps, world, users)
@@ -280,105 +278,107 @@ class CompetitionClock:
                 await snapshots.write_snapshot(session, loaded.account, book.valuation(loaded.state, closing), ends_at)
         await announce(deps, persisted)
 
-    async def _closing_prices(self, competition: Competition, view: WorldView, ends_at: datetime) -> dict[str, Decimal]:
+    async def _closing_prices(
+        self, competition: Competition, accounts: Sequence[Account], view: WorldView, ends_at: datetime
+    ) -> dict[str, Decimal]:
         """The prices every account is valued at. They are determined once and stored."""
+        if competition.closing_prices is not None:
+            return prices_at_end(competition.rules, competition.closing_prices)
         deps = self._deps
-        if competition.closing_prices is None:
-            async with deps.db.read_session() as session:
-                of_competition = (
-                    select(Account.id, Account.last_bar_ts)
-                    .join(CompetitionMember, CompetitionMember.account_id == Account.id)
-                    .where(CompetitionMember.competition_id == competition.id, Account.status == "active")
+        async with deps.db.read_session() as session:
+            symbols = sorted(
+                await session.scalars(
+                    select(Position.symbol)
+                    .where(Position.account_id.in_([account.id for account in accounts]))
+                    .distinct()
                 )
-                accounts = (await session.execute(of_competition)).all()
-                symbols = sorted(
-                    await session.scalars(
-                        select(Position.symbol)
-                        .where(Position.account_id.in_([account_id for account_id, _ in accounts]))
-                        .distinct()
-                    )
-                )
-            await self._note_present(competition.id, view, symbols, ends_at)
-            if view.is_live:
-                calendar = deps.market_data.calendar(view.calendar)
-                last = calendar.last_completed_session(ends_at)
-                behind = [
-                    account_id
-                    for account_id, bar_ts in accounts
-                    if last is not None and bar_ts is not None and ensure_utc(bar_ts) < day_start(last)
-                ]
-                if behind and self._patient(competition.id, symbols):
-                    raise _NotReady(f"{len(behind)} accounts lack the close of a session")
-                prices = await self._live_prices(competition.id, view, symbols, ends_at)
-            else:
-                prices = await market_for(deps, view).marks(symbols)
-            end = self._ending(competition.id).benchmark
-            needed = CompetitionRules.of(competition).rank_by == "excess_return"
-            if needed and end is None and self._patient(competition.id, [deps.settings().benchmark_symbol]):
-                raise _NotReady("the closing price of the benchmark is missing")
-            end = end or await mark_at(market_for(deps, view), ends_at, otherwise="after")
-            async with deps.db.write_session() as session:
-                row = await session.get(Competition, competition.id)
-                if row is None:
-                    raise _NotReady("it was deleted")
-                kind = await competition_kind(session, row.id)
-                if kind is not None and standstill(kind, deps.market_data.mode) is not None:
-                    raise _NotReady("the server changed the kind of its prices while they were read")
-                if end is not None:
-                    row.rules = with_note(row.rules, end, "end")
-                row.closing_prices = {symbol: str(price) for symbol, price in prices.items()}
-            return prices
-        return {symbol: Decimal(price) for symbol, price in competition.closing_prices.items()}
+            )
+        market = market_for(deps, view)
+        if view.is_live:
+            competition, end = await self._note_present(competition, view, symbols, ends_at)
+            last = deps.market_data.calendar(view.calendar).last_completed_session(ends_at)
+            behind = sum(
+                last is not None and account.last_bar_ts is not None and account.last_bar_ts < day_start(last)
+                for account in accounts
+            )
+            if behind and self._patient(competition.id, symbols):
+                raise _NotReady(f"{behind} accounts lack the close of a session")
+            prices = await self._live_prices(competition, view, symbols, ends_at)
+            # Without any price of it, the benchmark is waited for only where it decides.
+            expected = end is not None or CompetitionRules.of(competition).rank_by == "excess_return"
+            if expected and (end is None or not end.certain):
+                if self._patient(competition.id, [market.benchmark_symbol]):
+                    raise _NotReady("the closing price of the benchmark is missing")
+                log.warning("competition %s ends without a certain price of the benchmark", competition.id)
+        else:
+            prices = await market.marks(symbols)
+            end = await mark_at(market, ends_at, otherwise="after")
+        async with deps.db.write_session() as session:
+            row = await self._unsettled(session, competition.id)
+            if end is not None:
+                row.rules = with_note(row.rules, end, "end")
+            row.closing_prices = {symbol: str(price) for symbol, price in prices.items()}
+        return prices
+
+    async def _unsettled(self, session: AsyncSession, competition_id: int) -> Competition:
+        """The row of a competition, to store prices in that have just been read."""
+        row = await session.get(Competition, competition_id)
+        if row is None:
+            raise _NotReady("it was deleted")
+        kind = await competition_kind(session, row.id)
+        if kind is not None and standstill(kind, self._deps.market_data.mode) is not None:
+            raise _NotReady("the server changed the kind of its prices while they were read")
+        return row
 
     def forget(self, competition_id: int) -> None:
         """Drop what is in memory about a deleted competition."""
         self.changes.pop(competition_id, None)
-        self._endings.pop(competition_id, None)
+        self._waits_since.pop(competition_id, None)
 
-    def _ending(self, competition_id: int) -> _Ending:
-        return self._endings.setdefault(competition_id, _Ending())
-
-    def noted_at_end(self, competition_id: int) -> tuple[Mapping[str, Decimal], BenchmarkMark | None]:
-        """What a settlement that still waits has noted: prices of the end, and where the benchmark stood."""
-        ending = self._endings.get(competition_id)
-        return ({}, None) if ending is None else (ending.moving, ending.benchmark)
-
-    async def _note_present(self, competition_id: int, view: WorldView, symbols: list[str], ends_at: datetime) -> None:
-        """Note what the end needs of the present, whatever else is waited for: the prices of what trades on and,
-        as soon as it is certain, where the benchmark stood."""
-        market, ending = market_for(self._deps, view), self._ending(competition_id)
-        mark = ending.benchmark or await mark_at(market, ends_at, otherwise="after")
+    async def _note_present(
+        self, competition: Competition, view: WorldView, symbols: list[str], ends_at: datetime
+    ) -> tuple[Competition, BenchmarkMark | None]:
+        """Store what the end needs of the present, whatever else is waited for: the prices of what trades on and, as
+        soon as it is certain, where the benchmark stood. Returns the row, and the benchmark as it is known."""
+        market = market_for(self._deps, view)
+        known = prices_at_end(competition.rules, None)
+        noted_mark = noted(competition, "end")
+        mark = noted_mark or await mark_at(market, ends_at, otherwise="after")
         moving = [
             symbol
-            for symbol, ref in (await market.resolve_many(symbols) if view.is_live else {}).items()
-            if symbol not in ending.moving
+            for symbol, ref in (await market.resolve_many(symbols)).items()
+            if symbol not in known
             and trades_on(market.calendar_for(ref), ends_at, view.now)
-            and self._deps.market_data.answering(symbol)
+            and market.answering(symbol)
         ]
         prices = await market.marks(moving) if moving else {}
-        if (await self.standstill(competition_id)) is not None:
-            raise _NotReady("the server changed the kind of its prices while they were read")
-        ending.benchmark = mark if mark is not None and mark.certain else None
-        ending.moving.update(prices)
+        fresh = mark if noted_mark is None and mark is not None and mark.certain else None
+        if prices or fresh is not None:
+            async with self._deps.db.write_session() as session:
+                competition = await self._unsettled(session, competition.id)
+                competition.rules = with_prices_at_end(competition.rules, prices)
+                if fresh is not None:
+                    competition.rules = with_note(competition.rules, fresh, "end")
+            self.changed(competition.id)
+        return competition, mark
 
     def _patient(self, competition_id: int, symbols: Iterable[str]) -> bool:
         """Whether to go on waiting for prices of ``symbols``. The time that this may take runs while their sources
         answer; as long as one is silent, the wait has no limit."""
-        ending = self._ending(competition_id)
         if not all(self._deps.market_data.answering(symbol) for symbol in symbols):
-            ending.waits_since = None
+            self._waits_since.pop(competition_id, None)
             return True
-        ending.waits_since = ending.waits_since or self._deps.clock()
-        return self._deps.clock() - ending.waits_since < _PATIENCE
+        now = self._deps.clock()
+        return now - self._waits_since.setdefault(competition_id, now) < _PATIENCE
 
     async def _live_prices(
-        self, competition_id: int, view: WorldView, symbols: list[str], ends_at: datetime
+        self, competition: Competition, view: WorldView, symbols: list[str], ends_at: datetime
     ) -> dict[str, Decimal]:
         """For an end within a session the latest prices while it goes on, else the closing prices of the session of
         the end, on the basis that the positions had then."""
         deps = self._deps
         market = market_for(deps, view)
-        known = self._ending(competition_id).moving
+        known = prices_at_end(competition.rules, None)
         calendars = {symbol: market.calendar_for(ref) for symbol, ref in (await market.resolve_many(symbols)).items()}
         #: Their markets have not traded since the session of the end.
         resting = [
@@ -388,7 +388,7 @@ class CompetitionClock:
             and not trades_on(calendar, ends_at, view.now)
             and quote_is_of_session(calendar, session_of(calendar, ends_at), view.now)
         ]
-        known = {**known, **(await market.closing_marks(resting) if resting else {})}
+        known |= await market.closing_marks(resting) if resting else {}
 
         async def price_of(symbol: str) -> tuple[Decimal | None, bool]:
             try:
@@ -415,15 +415,15 @@ class CompetitionClock:
                         price *= Decimal(str(split.value))
                 return price, close.certain
             except AppError as exc:
-                log.warning("no closing price of %s for competition %s: %s", symbol, competition_id, exc.code)
+                log.warning("no closing price of %s for competition %s: %s", symbol, competition.id, exc.code)
                 return None, False
 
         found = await asyncio.gather(*(price_of(symbol) for symbol in symbols))
         uncertain = [
             symbol for symbol, (price, certain) in zip(symbols, found, strict=True) if price is None or not certain
         ]
-        if uncertain and self._patient(competition_id, uncertain):
+        if uncertain and self._patient(competition.id, uncertain):
             raise _NotReady(f"the closing prices of {', '.join(uncertain)} are missing")
         if uncertain:
-            log.warning("competition %s ends without certain prices of %s", competition_id, uncertain)
+            log.warning("competition %s ends without certain prices of %s", competition.id, uncertain)
         return {symbol: price for symbol, (price, _) in zip(symbols, found, strict=True) if price is not None}
