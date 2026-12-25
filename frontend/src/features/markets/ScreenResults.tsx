@@ -93,6 +93,7 @@ export function ScreenResults({ result, refreshing }: { result: ScreenResult; re
           columns={rowColumns(result)}
           rows={result.rows}
           rowKey={(row) => row.symbol}
+          rowLabel={(row) => row.symbol}
           rowActions={(row) => [{ label: 'Add to a watchlist', icon: <PlusIcon size={14} />, onSelect: () => setSaving([row.symbol]) }]}
           refreshing={refreshing}
           dense

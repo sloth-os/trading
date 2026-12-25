@@ -1,4 +1,4 @@
-import { ApiError } from '@/lib/api/errors'
+import { ApiError, NO_ANSWER, UNREACHABLE } from '@/lib/api/errors'
 
 export interface FormFailure {
   /** About the form as a whole. */
@@ -17,11 +17,17 @@ export function newPasswordHint(minLength: number): string {
   return `At least ${minLength} characters. Common passwords and variants of your name are refused.`
 }
 
-/** Turn a failed sign-in or registration into what the form shows. */
-export function describeAuthError(error: unknown): FormFailure {
+export const PASSWORD_MAY_BE_CHANGED = `${NO_ANSWER.title}. The new password may count already: if the old one is refused, use the new one.`
+
+/**
+ * Turn a failed sign-in or registration into what the form shows. `unsure` is for a request without an answer that may
+ * have been carried out all the same; without it, trying again does no harm.
+ */
+export function describeAuthError(error: unknown, unsure = UNREACHABLE): FormFailure {
   if (!(error instanceof ApiError)) {
     return { message: 'Something went wrong. Try again.', tone: 'danger', fields: {}, retryAfter: null }
   }
+  if (error.maybeDone) return { message: unsure, tone: 'danger', fields: {}, retryAfter: null }
   if (error.code === 'account_locked') {
     // No countdown: the pause concerns this account only, another user can sign in here meanwhile.
     return { title: 'Signing in is paused', message: error.message, tone: 'warning', fields: {}, retryAfter: null }

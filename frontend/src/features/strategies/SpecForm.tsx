@@ -1,7 +1,7 @@
 /** The form view of the strategy editor: every block of the spec as labelled controls. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { Badge, Button, Card, Checkbox, EmptyState, IconButton, Input, PlusIcon, SegmentedControl, Select, SymbolInput, Textarea, TrashIcon, CloseIcon } from '@/ui'
+import { Badge, Button, Card, Checkbox, EmptyState, IconButton, Input, PlusIcon, SegmentedControl, Select, SymbolInput, Textarea, TrashIcon, CloseIcon, keepPlace } from '@/ui'
 
 import { ExpressionInput } from './ExpressionInput'
 import { NumberField, SpecField, useIssues, WarningText } from './fields'
@@ -130,6 +130,7 @@ function UniverseSection({ spec, onChange, disabled }: SectionProps) {
                 <Badge className="gap-1 py-0.5 pr-0.5 font-mono">
                   {symbol}
                   <button
+                    ref={keepPlace}
                     type="button"
                     disabled={disabled}
                     aria-label={`Remove ${symbol}`}
@@ -169,7 +170,7 @@ function UniverseSection({ spec, onChange, disabled }: SectionProps) {
             <p className="text-xs text-danger">
               <span className="font-mono">{symbol}</span> has a fixed weight, but is not in the universe.
             </p>
-            <Button size="sm" disabled={disabled} aria-label={`Remove the weight of ${symbol}`} onClick={() => onChange((current) => removeWeight(current, symbol))}>
+            <Button ref={keepPlace} size="sm" disabled={disabled} aria-label={`Remove the weight of ${symbol}`} onClick={() => onChange((current) => removeWeight(current, symbol))}>
               Remove the weight
             </Button>
           </div>
@@ -180,6 +181,9 @@ function UniverseSection({ spec, onChange, disabled }: SectionProps) {
 }
 
 /* ---- Parameters ---- */
+
+/** Where the button that removes a row stands: at the end of the first line, in a narrow row in its upper corner. */
+const REMOVE_PLACE = 'absolute top-0 right-1 @min-[40rem]:static @min-[40rem]:flex @min-[40rem]:items-start @min-[40rem]:justify-end @min-[40rem]:pt-5'
 
 function ParamsSection({ spec, onChange, disabled }: SectionProps) {
   const params = spec.params && typeof spec.params === 'object' ? spec.params : {}
@@ -199,13 +203,13 @@ function ParamsSection({ spec, onChange, disabled }: SectionProps) {
       {names.length === 0 ? (
         <EmptyState compact title="No parameters" description="Add one to name a number such as a moving-average length, then use the name in expressions." />
       ) : (
-        <ul className="flex flex-col gap-3">
+        <ul className="@container flex flex-col gap-3">
           {names.map((name, index) => {
             const param = params[name] ?? { value: 0 }
             const base = joinPath('params', name)
             const integer = param.type === 'int'
             return (
-              <li key={index} className="grid grid-cols-2 gap-2 rounded-md border border-line p-3 md:grid-cols-[minmax(7rem,1.2fr)_7rem_repeat(4,minmax(4.5rem,1fr))_auto]" aria-label={`Parameter ${name}`}>
+              <li key={index} className="relative grid grid-cols-2 gap-2 rounded-md border border-line p-3 @min-[40rem]:grid-cols-[minmax(7rem,1.2fr)_7rem_repeat(4,minmax(4.5rem,1fr))_auto]" aria-label={`Parameter ${name}`}>
                 <SpecField path={base} exact label="Name">
                   <KeyNameInput name={name} label={`Name of parameter ${name}`} taken={names} disabled={disabled} onRename={(next) => onChange((current) => ({ ...current, params: renameKey(current.params ?? {}, name, next) }))} />
                 </SpecField>
@@ -232,10 +236,10 @@ function ParamsSection({ spec, onChange, disabled }: SectionProps) {
                 <SpecField path={`${base}.step`} label="Step">
                   <NumberField value={param.step} integer={integer} disabled={disabled} onChange={(step) => patch(name, { step })} />
                 </SpecField>
-                <div className="flex items-start justify-end pt-5">
-                  <IconButton label={`Remove parameter ${name}`} icon={<TrashIcon size={14} />} variant="ghost" disabled={disabled} onClick={() => onChange((current) => ({ ...current, params: removeKey(current.params ?? {}, name) }))} />
+                <div className={REMOVE_PLACE}>
+                  <IconButton ref={keepPlace} label={`Remove parameter ${name}`} icon={<TrashIcon size={14} />} variant="ghost" disabled={disabled} onClick={() => onChange((current) => ({ ...current, params: removeKey(current.params ?? {}, name) }))} />
                 </div>
-                <SpecField path={`${base}.description`} label="Description" className="col-span-2 md:col-span-7">
+                <SpecField path={`${base}.description`} label="Description" className="col-span-2 @min-[40rem]:col-span-7">
                   <Input value={param.description ?? ''} disabled={disabled} maxLength={300} onChange={(event) => patch(name, { description: event.target.value })} />
                 </SpecField>
               </li>
@@ -269,12 +273,12 @@ function IndicatorsSection({ spec, onChange, disabled }: SectionProps) {
       {names.length === 0 ? (
         <EmptyState compact title="No indicators" description="Indicators are optional: rules may call catalogue functions directly. Naming a series makes rules easier to read and lets you plot it." />
       ) : (
-        <ul className="flex flex-col gap-3">
+        <ul className="@container flex flex-col gap-3">
           {names.map((name, index) => {
             const value = indicators[name]
             const base = joinPath('indicators', name)
             return (
-              <li key={index} className="grid grid-cols-2 gap-2 rounded-md border border-line p-3 md:grid-cols-[minmax(7rem,1fr)_minmax(0,3fr)_8rem_auto_auto]" aria-label={`Indicator ${name}`}>
+              <li key={index} className="relative grid grid-cols-2 gap-2 rounded-md border border-line p-3 @min-[40rem]:grid-cols-[minmax(7rem,1fr)_minmax(0,3fr)_8rem_auto_auto]" aria-label={`Indicator ${name}`}>
                 <SpecField path={`${base}.__name`} label="Name">
                   <KeyNameInput
                     name={name}
@@ -284,7 +288,7 @@ function IndicatorsSection({ spec, onChange, disabled }: SectionProps) {
                     onRename={(next) => onChange((current) => ({ ...current, indicators: renameKey(current.indicators ?? {}, name, next), plots: (current.plots ?? []).map((plot) => (plot === name ? next : plot)) }))}
                   />
                 </SpecField>
-                <SpecField path={base} label="Expression" className="col-span-2 md:col-span-1">
+                <SpecField path={base} label="Expression" className="col-span-2 @min-[40rem]:col-span-1">
                   <ExpressionInput value={indicatorExpr(value)} disabled={disabled} onValueChange={(expr) => setIndicator(name, makeIndicator(expr, indicatorSymbol(value)))} />
                 </SpecField>
                 <div>
@@ -308,8 +312,9 @@ function IndicatorsSection({ spec, onChange, disabled }: SectionProps) {
                     onCheckedChange={(checked) => onChange((current) => ({ ...current, plots: checked ? [...(current.plots ?? []).filter((plot) => plot !== name), name] : (current.plots ?? []).filter((plot) => plot !== name) }))}
                   />
                 </div>
-                <div className="flex items-start justify-end pt-5">
+                <div className={REMOVE_PLACE}>
                   <IconButton
+                    ref={keepPlace}
                     label={`Remove indicator ${name}`}
                     icon={<TrashIcon size={14} />}
                     variant="ghost"

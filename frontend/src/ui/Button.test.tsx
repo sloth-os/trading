@@ -47,4 +47,19 @@ describe('Button', () => {
     expect(submit).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
   })
+
+  it('sends a form once when it is double-clicked, and takes every click elsewhere', async () => {
+    const [step, submit] = [vi.fn(), vi.fn((event: FormEvent) => event.preventDefault())]
+    render(
+      <form onSubmit={submit}>
+        <Button onClick={step}>Step 1 day</Button>
+        <Button type="submit">Order</Button>
+      </form>,
+    )
+    const user = userEvent.setup()
+    await user.dblClick(screen.getByRole('button', { name: 'Order' }))
+    await user.dblClick(screen.getByRole('button', { name: 'Step 1 day' }))
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(step).toHaveBeenCalledTimes(2)
+  })
 })

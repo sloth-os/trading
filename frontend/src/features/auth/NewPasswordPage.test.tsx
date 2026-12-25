@@ -56,10 +56,10 @@ describe('new password page', () => {
     expect(screen.getByLabelText(/^New password/)).toHaveAttribute('aria-invalid', 'true')
   })
 
-  it('says at the button, not above the fields, that the server cannot be reached', async () => {
-    const user = setup({ changePassword: vi.fn().mockRejectedValue(networkError()) })
+  it('says at the button, not above the fields, that there was no answer, and what may have happened', async () => {
+    const user = setup({ changePassword: vi.fn().mockRejectedValue(networkError(undefined, true)) })
     await fill(user, TEMPORARY, 'my-own-password')
-    await waitFor(() => expect(screen.getByRole('form')).toHaveTextContent(/Repeat new password.*Could not reach the server.*Save new password$/))
+    await waitFor(() => expect(screen.getByRole('form')).toHaveTextContent(/Repeat new password.*No answer from the server\. The new password may count already.*Save new password$/))
   })
 
   it('explains a wrong and an expired temporary password', async () => {

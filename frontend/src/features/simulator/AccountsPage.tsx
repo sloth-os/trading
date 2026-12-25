@@ -124,8 +124,8 @@ function SettingsDialog({ account, live, onClose }: { account: Account; live: bo
   )
 }
 
-/** `readable`: whether the balance of `account` could be asked for at the last attempt. */
-function CashDialog({ account, readable, onClose }: { account: Account; readable: boolean; onClose: () => void }) {
+/** `readAt`: when the balance of `account` was read, 0 if the last attempt failed. */
+function CashDialog({ account, readAt, onClose }: { account: Account; readAt: number; onClose: () => void }) {
   const { cash } = useAccountMutations()
   const toast = useToast()
   const whenGone = useWhenGone()
@@ -135,7 +135,7 @@ function CashDialog({ account, readable, onClose }: { account: Account; readable
   const [before, setBefore] = useState(account.cash)
   const barred = account.is_public
   const money = (value: string) => formatMoney(value, { currency: account.currency })
-  const unsure = readable
+  const unsure = readAt >= cash.submittedAt
     ? `The cash may have been moved: it was ${money(before)} before and is ${money(account.cash)} now. Check this before you try again.`
     : 'The cash may have been moved, and the balance cannot be read at the moment. Check it before you try again.'
   const submit = () => {
@@ -334,7 +334,7 @@ export function AccountsPage() {
         />
       ) : null}
       {dialog?.kind === 'settings' ? <SettingsDialog account={dialog.account} live={dialog.account.world_kind === 'live'} onClose={() => setDialog(null)} /> : null}
-      {dialog?.kind === 'cash' ? <CashDialog account={accounts.data?.find((row) => row.id === dialog.account.id) ?? dialog.account} readable={!accounts.isError} onClose={() => setDialog(null)} /> : null}
+      {dialog?.kind === 'cash' ? <CashDialog account={accounts.data?.find((row) => row.id === dialog.account.id) ?? dialog.account} readAt={accounts.isError ? 0 : accounts.dataUpdatedAt} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === 'reset' ? <ResetDialog account={dialog.account} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === 'close' ? (
         <ConfirmDialog

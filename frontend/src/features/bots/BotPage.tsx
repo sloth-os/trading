@@ -273,7 +273,7 @@ function BotView({ id }: { id: number }) {
           <span className="flex flex-wrap items-center gap-2">
             <BotStatusBadge status={data.status} />
             <span>{botStatusHint(data.status)}</span>
-            <span>{accountName}</span>
+            <span className="min-w-0">{accountName}</span>
           </span>
         }
         actions={

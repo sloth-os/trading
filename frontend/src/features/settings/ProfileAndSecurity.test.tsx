@@ -114,16 +114,16 @@ it('takes the user to the field of the password form that has to be corrected', 
 })
 
 it('says at the button, not above the fields, why a whole form failed', async () => {
-  const session = { changePassword: vi.fn().mockRejectedValue(networkError()), updateProfile: vi.fn().mockRejectedValue(networkError()) }
+  const session = { changePassword: vi.fn().mockRejectedValue(networkError(undefined, true)), updateProfile: vi.fn().mockRejectedValue(networkError(undefined, true)) }
   const user = setup(<><SecuritySection /><ProfileSection /></>, session)
   await user.type(screen.getByLabelText(/Current password/), 'my-old-password')
   await user.type(screen.getByLabelText(/^New password/), 'my-new-password')
   await user.type(screen.getByLabelText(/Repeat new password/), 'my-new-password')
   await user.click(screen.getByRole('button', { name: 'Change password' }))
-  await waitFor(() => expect(screen.getByRole('form', { name: 'Change password' })).toHaveTextContent(/Repeat new password.*End all API tokens.*Could not reach the server.*Change password$/))
+  await waitFor(() => expect(screen.getByRole('form', { name: 'Change password' })).toHaveTextContent(/Repeat new password.*End all API tokens.*The new password may count already: if the old one is refused, use the new one.*Change password$/))
   await user.type(screen.getByLabelText(/Display name/), ' B.')
   await user.click(screen.getByRole('button', { name: 'Save profile' }))
-  await waitFor(() => expect(screen.getByRole('form', { name: 'Profile' })).toHaveTextContent(/E-mail.*Could not reach the server.*Save profile$/))
+  await waitFor(() => expect(screen.getByRole('form', { name: 'Profile' })).toHaveTextContent(/E-mail.*No answer from the server.*may have been carried out all the same.*Save profile$/))
 })
 
 it.each([

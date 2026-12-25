@@ -6,7 +6,7 @@ import { api, unwrap } from '@/lib/api/client'
 import { accountKeys, competitionKeys, keepPreviousWithin, worldKeys } from '@/lib/query'
 
 import type { Competition, CompetitionCreate, CompetitionStandings, CompetitionUpdate, Page } from '../trade/types'
-import { useWorld, whenUnanswered } from './api'
+import { useWorld } from './api'
 
 /** While a competition's clock plays, or its result is being made, the page asks again after this time. */
 const BUSY_INTERVAL = 3_000
@@ -71,12 +71,10 @@ function membershipChanged(queryClient: QueryClient): void {
 export function useCompetitionMutations() {
   const queryClient = useQueryClient()
   const onSuccess = () => membershipChanged(queryClient)
-  const onError = whenUnanswered(onSuccess)
   const path = (competitionId: number) => ({ params: { path: { competition_id: competitionId } } })
   const create = useMutation({
     mutationFn: (body: CompetitionCreate) => unwrap(api.POST('/api/v1/competitions', { body })),
     onSuccess,
-    onError,
     // The answer holds the join code: it is shown once and must not stay in memory.
     gcTime: 0,
   })
@@ -87,7 +85,6 @@ export function useCompetitionMutations() {
   const join = useMutation({
     mutationFn: (competitionId: number): Promise<Competition> => unwrap(api.POST('/api/v1/competitions/{competition_id}/join', path(competitionId))),
     onSuccess,
-    onError,
   })
   const findWithCode = useMutation({
     mutationFn: (code: string): Promise<Competition> => unwrap(api.POST('/api/v1/competitions/find', { body: { code } })),
@@ -101,13 +98,11 @@ export function useCompetitionMutations() {
         throw error
       }),
     onSuccess,
-    onError,
     gcTime: 0,
   })
   const leave = useMutation({
     mutationFn: (competitionId: number) => unwrap(api.POST('/api/v1/competitions/{competition_id}/leave', path(competitionId))),
     onSuccess,
-    onError,
   })
   const remove = useMutation({
     mutationFn: (competitionId: number) => unwrap(api.DELETE('/api/v1/competitions/{competition_id}', path(competitionId))),

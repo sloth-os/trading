@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { useState, type ReactNode } from 'react'
 import { expect, it } from 'vitest'
 
-import { ApiError } from '@/lib/api'
+import { ApiError, networkError } from '@/lib/api'
 
 import { ErrorState } from './Display'
+import { ToastProvider, useToast } from './Toast'
 
 const refused = (fields: { field: string; message: string }[], message = 'The request is not valid.') => new ApiError({ status: 422, code: 'validation_failed', message, details: { fields } })
 const reasons = () => screen.queryAllByRole('listitem').map((item) => item.textContent)
@@ -34,6 +35,23 @@ it('does not repeat what the message says already, and keeps a long list short',
   expect(reasons()).toEqual([])
   rerender(<ErrorState error={refused(Array.from({ length: 40 }, (_, index) => ({ field: `body.config.symbols.${index}`, message: 'unknown' })))} />)
   expect(reasons()).toEqual(['Symbols 1: unknown', 'Symbols 2: unknown', 'Symbols 3: unknown', 'Symbols 4: unknown', 'Symbols 5: unknown', 'Symbols 6: unknown', 'and 34 more'])
+})
+
+it('does not claim that an action failed when it got no answer', async () => {
+  function Page() {
+    const toast = useToast()
+    return <button onClick={() => toast.error('Could not pause the bot', networkError(undefined, true))}>Pause</button>
+  }
+  const { rerender } = render(<ErrorState title="The bot could not be paused" error={networkError(undefined, true)} />)
+  expect(screen.getByRole('alert')).toHaveTextContent('No answer from the serverThe action may have been carried out all the same. Look at the page before you repeat it.')
+  expect(screen.queryByText(/could not/i)).not.toBeInTheDocument()
+  rerender(<ErrorState title="Could not load the bots" error={networkError()} />)
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not load the botsCould not reach the server.')
+  rerender(<ToastProvider><Page /></ToastProvider>)
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Pause' }))
+  expect(await screen.findByText('No answer from the server')).toBeInTheDocument()
+  expect(screen.getByText('The action may have been carried out all the same. Look at the page before you repeat it.')).toBeInTheDocument()
+  expect(screen.queryByText(/could not/i)).not.toBeInTheDocument()
 })
 
 it.each([

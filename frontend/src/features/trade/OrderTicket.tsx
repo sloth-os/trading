@@ -6,7 +6,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref } from 'react'
 
-import { isApiError, type ApiError } from '@/lib/api'
+import { isApiError, isUnanswered, type ApiError } from '@/lib/api'
 import { dec, formatMoney, formatPrice, formatQty, tryDecimal } from '@/lib/format'
 import { useDebounce } from '@/lib/hooks'
 import { announce, useWhenGone } from '@/lib/mutations'
@@ -34,7 +34,8 @@ import {
   type TicketState,
 } from './ticket'
 import { humanizeCode, LIVE_WORLD_ID, ORDER_TYPE_LABELS, TIF_LABELS, type OrderPreview, type OrderType, type Position, type TimeInForce } from './types'
-import { isUnanswered } from './unanswered'
+
+const MAYBE_PLACED = 'The order may have been placed: check the order list. Submitting the same ticket again does not place it twice.'
 
 export interface OrderTicketHandle {
   /** Put this symbol into the ticket and bring the ticket into view, ready for the size of the order. */
@@ -230,6 +231,8 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
     retry: false,
     staleTime: 5_000,
     gcTime: 30_000,
+    // Without a new price the time goes on all the same: the market closes, the last trade gets older.
+    refetchInterval: worldId === LIVE_WORLD_ID ? 60_000 : false,
   })
   // A new live price renews the estimate. The one at hand is good enough to submit meanwhile: the simulator checks the
   // order again when it is submitted and when it is filled.
@@ -270,7 +273,10 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
         else toast.success('Order submitted', what)
       },
       onError: (error) => {
-        const notice = () => toast.error(!isApiError(error) ? 'Could not submit the order' : isUnanswered(error) ? 'No answer from the simulator: the order may have been placed' : 'Order rejected', error)
+        const notice = () =>
+          isApiError(error) && isUnanswered(error)
+            ? toast.toast({ tone: 'danger', title: 'No answer from the simulator', description: MAYBE_PLACED })
+            : toast.error(isApiError(error) ? 'Order rejected' : 'Could not submit the order', error)
         if (!isApiError(error) || left()) notice()
         else whenGone(notice)(error)
       },
@@ -479,7 +485,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
             {!valid && !showAll ? <p className="text-xs text-muted">Fill in the ticket to see the estimated cost, fees and buying-power effect.</p> : null}
             {rejection && isUnanswered(rejection) ? (
               <Callout tone="danger" title="No answer from the simulator">
-                {rejection.message} The order may have been placed: check the order list. Submitting the same ticket again does not place it twice.
+                {rejection.message} {MAYBE_PLACED}
               </Callout>
             ) : rejection ? (
               <Rejection code={rejection.code} message={rejection.message} details={rejection.details} currency={currency} />

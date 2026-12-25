@@ -9,9 +9,9 @@
  *   useQuery({ queryKey: orderKeys.list({ accountId, status }), queryFn: ... })
  *   useQuery({ queryKey: orderKeys.detail(orderId), queryFn: ... })
  */
-import { QueryClient, type QueryKey } from '@tanstack/react-query'
+import { MutationCache, QueryClient, type DefaultOptions, type QueryKey } from '@tanstack/react-query'
 
-import { ApiError } from './api/errors'
+import { ApiError, isUnanswered } from './api/errors'
 
 export interface ResourceKeys<Name extends string> {
   /** Prefix of every key of the resource. */
@@ -66,19 +66,32 @@ function shouldRetry(failureCount: number, error: unknown): boolean {
   return failureCount < 1
 }
 
-export function createQueryClient(): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 15_000,
-        gcTime: 5 * 60_000,
-        retry: shouldRetry,
-        refetchOnWindowFocus: true,
-        refetchOnReconnect: true,
+/** The failure of an action without an answer waits so long for what is read again, at most. */
+const REREAD_MS = 3_000
+
+const DEFAULTS: DefaultOptions = {
+  queries: {
+    staleTime: 15_000,
+    gcTime: 5 * 60_000,
+    retry: shouldRetry,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  },
+  mutations: { retry: false },
+}
+
+export function createQueryClient(defaultOptions = DEFAULTS): QueryClient {
+  const client: QueryClient = new QueryClient({
+    defaultOptions,
+    mutationCache: new MutationCache({
+      // Nobody knows whether it was carried out. What is on the screen is read again first, so that the failure appears
+      // together with the state of now and nothing is repeated before that.
+      onError: async (error) => {
+        if (isUnanswered(error)) await Promise.race([client.invalidateQueries(), new Promise((resolve) => setTimeout(resolve, REREAD_MS))])
       },
-      mutations: { retry: false },
-    },
+    }),
   })
+  return client
 }
 
 export type { QueryKey }

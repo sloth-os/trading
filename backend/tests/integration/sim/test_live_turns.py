@@ -115,6 +115,7 @@ async def test_a_new_order_comes_before_the_others_of_its_owner(h: Harness) -> N
     assert first.isdisjoint(second)
     account = (await open_account(h, h.bob, LIVE)).account.id
     [latest] = sorted((await rounds(h, 1))[0])[:1]
+    h.clock.advance(1)  # the price of that round is older than the order
     await h.sim.orders.submit(h.bob, account, market_buy(1, latest))
     h.clock.advance(20)
     assert (await h.sim.live.tick()).fills == 1

@@ -87,6 +87,7 @@ export function TrialsTable({ trials, objective, onApply }: { trials: readonly T
         setPage(0)
       }}
       empty={<EmptyState compact title="No trials" />}
+      rowLabel={(row) => `rank ${row.rank}`}
       rowActions={(row) => [{ label: 'Apply to the strategy', onSelect: () => onApply(row), disabled: Boolean(row.trial.error) }]}
       pagination={sorted.length > TRIALS_PER_PAGE ? { hasPrevious: current > 0, hasNext: current < pages - 1, onPrevious: () => setPage(current - 1), onNext: () => setPage(current + 1), page: current + 1, count: visible.length } : undefined}
     />

@@ -532,7 +532,7 @@ export async function run(h) {
     await page.getByRole('button', { name: 'Delete', exact: true }).click()
     await page.getByRole('button', { name: 'Delete trial' }).click()
     await page.waitForURL(/\/ai\/agents\/trials$/)
-    await page.getByRole('row', { name: `Open trial ${first.id}` }).waitFor()
+    await page.getByRole('row', { name: `trial ${first.id}` }).waitFor()
     checkEqual((await user.list('/agent-trials')).map((item) => item.id).join(), String(first.id), 'trials after deleting one')
     await user.shot('trials')
   })

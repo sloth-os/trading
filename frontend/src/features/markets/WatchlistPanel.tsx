@@ -6,7 +6,7 @@ import { errorMessage } from '@/lib/api'
 import { formatPrice } from '@/lib/format'
 import { useLocalSetting, useSession } from '@/lib/hooks'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Button, Callout, Card, Change, CloseIcon, DataTable, Dialog, DropdownMenu, EmptyState, Field, IconButton, Input, MoreIcon, PlusIcon, Select, SymbolInput, useConfirm, useToast, type Column } from '@/ui'
+import { Button, Callout, Card, Change, CloseIcon, DataTable, Dialog, DropdownMenu, EmptyState, Field, IconButton, Input, MoreIcon, PlusIcon, Select, SymbolInput, keepPlace, useConfirm, useToast, type Column } from '@/ui'
 
 import type { Watchlist } from '../trade/types'
 import { useQuotes, useWatchlistMutations, useWatchlists } from './api'
@@ -122,6 +122,7 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
       align: 'right',
       cell: (row) => (
         <IconButton
+          ref={keepPlace}
           size="sm"
           label={`Remove ${row.symbol} from ${current?.name ?? 'the list'}`}
           icon={<CloseIcon size={14} />}

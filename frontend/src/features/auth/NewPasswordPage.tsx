@@ -6,7 +6,7 @@ import { useSession } from '@/lib/session'
 import { Button, Callout, Field, Input, useToast } from '@/ui'
 
 import { AuthLayout } from './AuthLayout'
-import { describeAuthError, newPasswordHint, type FormFailure } from './errors'
+import { PASSWORD_MAY_BE_CHANGED, describeAuthError, newPasswordHint, type FormFailure } from './errors'
 import { showMessage, useRefusedFocus } from './focus'
 import { useCountdown } from './SignInPage'
 
@@ -57,7 +57,7 @@ export function NewPasswordPage() {
       if (error instanceof ApiError && error.code === 'invalid_credentials') {
         setFields({ current_password: 'That is not the temporary password.' })
       } else {
-        const described = describeAuthError(error)
+        const described = describeAuthError(error, PASSWORD_MAY_BE_CHANGED)
         setFailure(described)
         setFields(described.fields)
         setBlockedUntil(described.retryAfter ? Date.now() + described.retryAfter * 1000 : null)

@@ -79,3 +79,22 @@ it('leads to the version of the strategy that the bot runs', async () => {
   openList([makeBot(1)])
   expect(await screen.findByRole('link', { name: 'Dip buyer v2' })).toHaveAttribute('href', '/strategies/3?version=2')
 })
+
+it('shows what became of a bot when the answer to "Pause" is lost', async () => {
+  const bot = makeBot(1)
+  mockApi((call) => {
+    if (call.method === 'PATCH') {
+      bot.status = 'paused'
+      return Promise.reject(new TypeError('Failed to fetch'))
+    }
+    return { body: { items: call.path === '/deployments' ? [bot] : [], next_cursor: null } }
+  })
+  renderRoutes([{ path: '/bots', element: <BotsPage /> }], { path: '/bots' })
+  const user = userEvent.setup()
+  const menu = await screen.findByRole('button', { name: 'Actions: Bot 1' })
+  await user.click(menu)
+  await user.click(await screen.findByRole('menuitem', { name: 'Pause' }))
+  expect(await screen.findByText('No answer from the server')).toBeInTheDocument()
+  expect(screen.queryByText(/could not/i)).not.toBeInTheDocument()
+  expect(screen.getByRole('row', { name: /Bot 1/ })).toHaveTextContent('Paused')
+})

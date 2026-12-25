@@ -17,7 +17,10 @@ import { JoinCodeDialog } from './JoinCode'
 import { TradeButton } from './TradeButton'
 import { WorldClockControls } from './WorldClockControls'
 
-/** `standings`: what the reader sees below. The final ones arrive a moment after the word that the competition is over. */
+/**
+ * `standings`: what the reader sees below, nothing while they are still loading. The final ones arrive a moment after the
+ * word that the competition is over.
+ */
 function Phase({ competition, standings }: { competition: Competition; standings: 'none' | 'preliminary' | 'final' }) {
   const live = competition.market === 'live'
   if (competition.state === 'scheduled') {
@@ -119,7 +122,7 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
         </div>
       </div>
       {refreshFailed}
-      <Phase competition={competition} standings={!access ? 'none' : competition.state === 'finished' && standings.data?.final !== false ? 'final' : 'preliminary'} />
+      <Phase competition={competition} standings={!access || !standings.data ? 'none' : standings.data.final ? 'final' : 'preliminary'} />
       {competition.withdrawn ? <Callout tone="info" title="You have withdrawn">Your account is closed. You can still follow the competition, but not join it again.</Callout> : null}
       {replay && access ? <WorldClockControls worldId={competition.world_id} /> : null}
       {access ? <CompetitionStandingsView competition={competition} query={standings} /> : <Callout tone="info">The standings are visible to those who take part.</Callout>}
@@ -134,7 +137,7 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
               { label: 'Window', value: <CompetitionWindow competition={competition} /> },
               { label: 'Clock', value: replay ? 'Moved by the organizer only' : 'The real clock' },
               { label: 'Members', value: `${competition.members} of ${competition.max_members}` },
-              { label: 'Organizer', value: competition.organizer ?? 'A deleted user' },
+              { label: 'Organizer', value: <span className="wrap-anywhere">{competition.organizer ?? 'A deleted user'}</span> },
             ]}
           />
           <h3 className="mt-4 text-xs font-medium text-muted">Fairness</h3>

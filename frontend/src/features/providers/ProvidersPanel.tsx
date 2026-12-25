@@ -218,6 +218,7 @@ export function ProvidersPanel({ scope = 'user' }: { scope?: ProviderScope }) {
           error={providers.error}
           onRetry={() => void providers.refetch()}
           empty={<EmptyState title="No providers yet" description="Add an endpoint and a key to use a real model." action={<Button variant="primary" onClick={() => setEditing('new')}>Add provider</Button>} />}
+          rowLabel={(row) => row.name}
           rowActions={(row) =>
             row.editable && !row.demo
               ? [

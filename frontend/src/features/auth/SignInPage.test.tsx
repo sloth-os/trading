@@ -126,7 +126,7 @@ describe('sign-in form', () => {
   })
 
   it.each([
-    ['Could not reach the server. Check your connection and try again.', networkError()],
+    ['Could not reach the server. Check your connection and try again.', networkError(undefined, true)],
     ['Too many attempts', new ApiError({ status: 429, code: 'rate_limited', message: 'Too many requests.', retryAfter: 42 })],
     ['The server ran into a problem.', new ApiError({ status: 500, code: 'server_error', message: 'The server ran into a problem.' })],
   ])('keeps a password that nobody has looked at: %s', async (text, error) => {
@@ -162,14 +162,14 @@ describe('sign-in form', () => {
     expect(await screen.findByLabelText(/Invitation code/)).toHaveValue('code-of-the-class')
   })
 
-  it('says at the button of the registration, not above its fields, that the server cannot be reached', async () => {
+  it('says at the button of the registration, not above its fields, that there was no answer, and what may have happened', async () => {
     const user = userEvent.setup()
-    setup(vi.fn(), META, '/register', { register: vi.fn().mockRejectedValue(networkError()) })
+    setup(vi.fn(), META, '/register', { register: vi.fn().mockRejectedValue(networkError(undefined, true)) })
     await user.type(screen.getByLabelText(/User name/), 'alice')
     await user.type(screen.getByLabelText(/^Password/), 'my-new-password')
     await user.type(screen.getByLabelText(/Repeat password/), 'my-new-password')
     await user.click(screen.getByRole('button', { name: 'Create account' }))
-    await waitFor(() => expect(screen.getByRole('form')).toHaveTextContent(/Repeat password.*Could not reach the server.*Create account$/))
+    await waitFor(() => expect(screen.getByRole('form')).toHaveTextContent(/Repeat password.*No answer from the server\. Your account may have been created: try to sign in with it.*Create account$/))
   })
 
   it.each(['/sign-in', '/register'])('promises no account from the administrator while registration is closed: %s', (path) => {

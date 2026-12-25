@@ -7,6 +7,8 @@ export interface ApiErrorInit {
   details?: Record<string, unknown>
   /** Seconds to wait before retrying (from `Retry-After`). */
   retryAfter?: number | null
+  /** See `ApiError.maybeDone`. */
+  maybeDone?: boolean
 }
 
 /**
@@ -18,6 +20,8 @@ export class ApiError extends Error {
   readonly code: string
   readonly details: Record<string, unknown>
   readonly retryAfter: number | null
+  /** The request was to change something and got no answer: nobody knows whether it was carried out. */
+  readonly maybeDone: boolean
 
   constructor(init: ApiErrorInit) {
     super(init.message)
@@ -26,6 +30,7 @@ export class ApiError extends Error {
     this.code = init.code
     this.details = init.details ?? {}
     this.retryAfter = init.retryAfter ?? null
+    this.maybeDone = init.maybeDone ?? false
   }
 
   /** Field-level validation messages from `details.fields`, keyed by field name (dotted for nested fields). */
@@ -61,6 +66,20 @@ export function isApiError(value: unknown): value is ApiError {
   return value instanceof ApiError
 }
 
+/** The server has not decided on the request: no answer at all, or a failure on its way. A change may have been made all the same. */
+export function isUnanswered(error: unknown): boolean {
+  return !isApiError(error) || error.isNetwork || error.status >= 500
+}
+
+/** What to say instead of "could not", when nobody knows whether it was carried out. */
+export const NO_ANSWER = {
+  title: 'No answer from the server',
+  message: 'The action may have been carried out all the same. Look at the page before you repeat it.',
+} as const
+const unsure = `${NO_ANSWER.title}. ${NO_ANSWER.message}`
+
+export const UNREACHABLE = 'Could not reach the server. Check your connection and try again.'
+
 const STATUS_FALLBACK: Record<number, [code: string, message: string]> = {
   400: ['bad_request', 'The request could not be understood.'],
   401: ['not_authenticated', 'You are not signed in.'],
@@ -89,8 +108,8 @@ export function parseRetryAfter(value: string | null | undefined, now: number = 
   return Math.max(0, Math.ceil((date - now) / 1000))
 }
 
-/** Build an ApiError from a parsed response body, whatever shape it has. */
-export function errorFromBody(status: number, body: unknown, retryAfterHeader?: string | null): ApiError {
+/** Build an ApiError from a parsed response body, whatever shape it has. `changes`: the request was to change something. */
+export function errorFromBody(status: number, body: unknown, retryAfterHeader?: string | null, changes = false): ApiError {
   const retryAfter = parseRetryAfter(retryAfterHeader)
   const fallback = STATUS_FALLBACK[status] ?? [
     status >= 500 ? 'server_error' : 'request_failed',
@@ -110,11 +129,13 @@ export function errorFromBody(status: number, body: unknown, retryAfterHeader?: 
   if (isRecord(body) && typeof body.detail === 'string') {
     return new ApiError({ status, code: fallback[0], message: body.detail, retryAfter })
   }
-  return new ApiError({ status, code: fallback[0], message: fallback[1], retryAfter })
+  // Not the platform's own words: a proxy in front of the server that waited in vain, for example.
+  const maybeDone = changes && status >= 500
+  return new ApiError({ status, code: fallback[0], message: maybeDone ? unsure : fallback[1], retryAfter, maybeDone })
 }
 
 /** Read a failed `Response` into an ApiError. Never throws. */
-export async function errorFromResponse(response: Response): Promise<ApiError> {
+export async function errorFromResponse(response: Response, changes = false): Promise<ApiError> {
   let body: unknown = null
   try {
     const text = await response.text()
@@ -122,14 +143,15 @@ export async function errorFromResponse(response: Response): Promise<ApiError> {
   } catch {
     body = null
   }
-  return errorFromBody(response.status, body, response.headers.get('Retry-After'))
+  return errorFromBody(response.status, body, response.headers.get('Retry-After'), changes)
 }
 
-export function networkError(cause?: unknown): ApiError {
+export function networkError(cause?: unknown, changes = false): ApiError {
   const error = new ApiError({
     status: 0,
     code: 'network_error',
-    message: 'Could not reach the server. Check your connection and try again.',
+    message: changes ? unsure : UNREACHABLE,
+    maybeDone: changes,
   })
   if (cause !== undefined) (error as { cause?: unknown }).cause = cause
   return error

@@ -7,7 +7,6 @@ import { announce } from '@/lib/mutations'
 import { Badge, Card, Change, DataTable, EmptyState, PageHeader, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
 import { AiPage } from '../../copilot/AiNav'
-import { usePageWithRows } from '../../copilot/usePageWithRows'
 import { isAtWork, useTrialMutations, useTrials, type Trial, type TrialStatus } from './api'
 import { modelName, percent, rangeText } from './text'
 
@@ -45,7 +44,6 @@ export function TrialsTable({ agentId }: { agentId?: number }) {
   const navigate = useNavigate()
   const pager = useCursorPagination(20)
   const trials = useTrials({ agentId, cursor: pager.cursor, limit: pager.limit })
-  usePageWithRows(pager, trials)
   const deleteTrial = useDeleteTrial()
   const columns: Column<Trial>[] = [
     {
@@ -90,7 +88,7 @@ export function TrialsTable({ agentId }: { agentId?: number }) {
       onRetry={() => void trials.refetch()}
       empty={<EmptyState compact title="No trials yet" description="A model decides differently each time it is asked. “Repeat and compare” on the page of an agent shows how far its results lie apart over the same market." />}
       onRowClick={(row) => void navigate(`/ai/agents/trials/${row.id}`)}
-      rowLabel={(row) => `Open trial ${row.id}`}
+      rowLabel={(row) => `trial ${row.id}`}
       rowActions={(row) => [{ label: 'Delete', tone: 'danger', onSelect: () => void deleteTrial(row) }]}
       pagination={pager.bind(trials.data, trials.isFetching)}
     />

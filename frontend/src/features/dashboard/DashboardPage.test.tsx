@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StaticSelectionProvider, type SelectionValue } from '@/app/selection'
 import { createTestQueryClient, renderRoutes } from '@/test/render'
 
-import { makeAccount, makePosition, mockApi } from '../trade/testing'
+import { makeAccount, makeOrder, makePosition, mockApi } from '../trade/testing'
 import type { EquityPoint } from '../trade/types'
 import { DashboardPage, dayChange } from './DashboardPage'
 
@@ -131,13 +131,14 @@ describe('without an account', () => {
   })
 })
 
-describe('the positions', () => {
+describe('the positions and open orders', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('can be closed while the account takes orders, not while it stands still', async () => {
+  it('can be closed and canceled while the account takes orders, not while it stands still', async () => {
     let still = true
     mockApi((call) => {
       if (call.path === '/accounts/12/positions') return { body: [makePosition()] }
+      if (call.path === '/accounts/12/orders') return { body: { items: [makeOrder()], next_cursor: null } }
       if (call.path === '/accounts/12') return { body: makeAccount({ standstill: still ? { kind: 'real', current: 'generated', as_of_ts: null, message: 'The account trades at real prices.' } : null }) }
       return undefined
     })
@@ -148,12 +149,22 @@ describe('the positions', () => {
       </StaticSelectionProvider>
     )
     renderRoutes([{ path: '/', element: page }], { queryClient })
+    const user = userEvent.setup()
+    const orders = within(await screen.findByRole('table', { name: 'Open orders' }))
+    /** What the menu of the order offers. */
+    const offered = async () => {
+      await user.click(await orders.findByRole('button', { name: /^Actions: order 345/ }))
+      const items = (await screen.findAllByRole('menuitem')).map((item) => item.textContent)
+      await user.keyboard('{Escape}')
+      return items
+    }
     expect(await screen.findByText('The account trades at real prices.')).toBeInTheDocument()
-    expect(await screen.findByRole('link', { name: 'AAPL' })).toBeInTheDocument()
+    expect(await offered()).toEqual(['Details and timeline'])
     expect(screen.queryByRole('button', { name: 'Close AAPL position' })).not.toBeInTheDocument()
     still = false
     await queryClient.invalidateQueries()
     expect(await screen.findByRole('button', { name: 'Close AAPL position' })).toBeInTheDocument()
+    expect(await offered()).toEqual(['Details and timeline', 'Replace', 'Cancel order'])
   })
 })
 

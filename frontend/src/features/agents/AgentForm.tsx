@@ -8,7 +8,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { ApiError } from '@/lib/api/errors'
 import { counted, formatNumber } from '@/lib/format'
 import { errorMessage } from '@/lib/api'
-import { Button, Callout, Card, Checkbox, CloseIcon, ConfirmDialog, Field, Input, RadioGroup, Select, Switch, SymbolInput, Textarea } from '@/ui'
+import { Button, Callout, Card, Checkbox, CloseIcon, ConfirmDialog, Field, Input, RadioGroup, Select, Switch, SymbolInput, Textarea, keepPlace } from '@/ui'
 
 import { showMessage, useKeptFocus, useRefusedFocus } from '../auth/focus'
 import { ProviderPicker } from '../providers/ProviderPicker'
@@ -142,7 +142,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
               {state.symbols.map((symbol) => (
                 <li key={symbol} className="inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 py-0.5 pr-1 pl-2.5 text-sm">
                   <span className="font-medium">{symbol}</span>
-                  <button type="button" aria-label={`Remove ${symbol}`} onClick={() => set({ symbols: state.symbols.filter((item) => item !== symbol) })} className="rounded-full p-0.5 text-muted hover:bg-surface-3 hover:text-fg">
+                  <button ref={keepPlace} type="button" aria-label={`Remove ${symbol}`} onClick={() => set({ symbols: state.symbols.filter((item) => item !== symbol) })} className="rounded-full p-0.5 text-muted hover:bg-surface-3 hover:text-fg">
                     <CloseIcon size={12} />
                   </button>
                 </li>

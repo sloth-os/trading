@@ -1,5 +1,6 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/lib/api/errors'
@@ -50,7 +51,7 @@ it('keeps the layout for narrow tables longer where the table asks for it', () =
 
 it('hides the placeholders of a column together with its header', () => {
   const columns: Column<Row>[] = [{ id: 'symbol', header: 'Symbol', cell: (row) => row.symbol }, { id: 'qty', header: 'Quantity', hideBelow: 'md', cell: (row) => row.qty }, { id: 'fee', header: 'Fee', hideBelow: 'xl', cell: () => '1' }]
-  render(<DataTable caption="Fills" phoneBelow={40} columns={columns} rows={undefined} loading rowKey={(row) => row.id} rowActions={() => []} skeletonRows={1} />)
+  render(<DataTable caption="Fills" phoneBelow={40} columns={columns} rows={undefined} loading rowKey={(row) => row.id} rowActions={() => []} rowLabel={(row) => row.symbol} skeletonRows={1} />)
   const hiding = (cells: HTMLElement[]) => cells.map((cell) => /(\S+):table-cell/.exec(cell.className)?.[1])
   expect(hiding(within(screen.getByTestId('skeleton-row')).getAllByRole('cell'))).toEqual([undefined, '@min-[40rem]', '@min-[63rem]', undefined])
   expect(hiding(screen.getAllByRole('columnheader'))).toEqual([undefined, '@min-[40rem]', '@min-[63rem]', undefined])
@@ -199,6 +200,23 @@ describe('DataTable', () => {
     expect(close).toHaveBeenCalledWith('AAPL')
   })
 
+  it('keeps the place of the keyboard when the row goes whose menu was used', async () => {
+    const user = userEvent.setup()
+    function Positions() {
+      const [rows, setRows] = useState(ROWS)
+      return <DataTable caption="Positions" columns={COLUMNS} rows={rows} rowKey={(row) => row.id} rowLabel={(row) => row.symbol} rowActions={(row) => [{ label: 'Close position', onSelect: () => setTimeout(() => setRows(rows.filter((other) => other !== row)), 50) }]} />
+    }
+    render(<Positions />)
+    screen.getByRole('button', { name: 'Actions: AAPL' }).focus()
+    await user.keyboard('{Enter}')
+    await user.click(await screen.findByRole('menuitem', { name: 'Close position' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Actions: AAPL' })).toHaveFocus())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Actions: AAPL' })).not.toBeInTheDocument())
+    expect(screen.getByRole('table')).toContainElement(document.activeElement as HTMLElement)
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Actions: MSFT' })).toHaveFocus()
+  })
+
   it('offers the page size in use even when it is not one of the usual ones', () => {
     render(<Pagination hasPrevious={false} hasNext onPrevious={vi.fn()} onNext={vi.fn()} pageSize={20} onPageSizeChange={vi.fn()} />)
     const select = screen.getByLabelText('Rows per page')
@@ -213,6 +231,18 @@ describe('DataTable', () => {
     expect(screen.getByRole('button', { name: /Previous/ })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: /Next/ }))
     expect(pagination.onNext).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { page: 2, count: 0, busy: false, turned: 1 },
+    { page: 2, count: 0, busy: true, turned: 0 }, // the rows are on their way
+    { page: 2, count: undefined, busy: false, turned: 0 },
+    { page: 2, count: 1, busy: false, turned: 0 },
+    { page: 1, count: 0, busy: false, turned: 0 },
+  ])('goes back when a later page has lost its last row: $count rows on page $page, busy: $busy', ({ page, count, busy, turned }) => {
+    const onPrevious = vi.fn()
+    render(<Pagination hasPrevious={page > 1} hasNext={false} onPrevious={onPrevious} onNext={vi.fn()} page={page} count={count} busy={busy} />)
+    expect(onPrevious).toHaveBeenCalledTimes(turned)
   })
 
   it('keeps the keyboard focus on the button while the page loads, and turns one page only', async () => {

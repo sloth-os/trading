@@ -10,7 +10,6 @@ import { Badge, Button, Callout, Card, DataTable, EmptyState, ErrorState, KeyVal
 import { AiPage } from '../copilot/AiNav'
 import { useProposals } from '../copilot/api'
 import { useSteady } from '../copilot/steady'
-import { usePageWithRows } from '../copilot/usePageWithRows'
 import { answeringProvider } from '../providers/answering'
 import { AnswerNotice } from '../providers/AnswerNotice'
 import { answerInWords } from '../providers/ProviderPicker'
@@ -70,7 +69,6 @@ function RunsTab({ agent, replay }: { agent: Agent; replay: boolean }) {
 function JournalTab({ agent, replay }: { agent: Agent; replay: boolean }) {
   const pager = useCursorPagination(20)
   const memories = useAgentMemories(agent.id, { cursor: pager.cursor, limit: pager.limit })
-  usePageWithRows(pager, memories)
   const { deleteMemory } = useAgentMutations()
   const confirm = useConfirm()
   const toast = useToast()
@@ -82,7 +80,7 @@ function JournalTab({ agent, replay }: { agent: Agent; replay: boolean }) {
   if (memories.isPending) return <SkeletonText lines={4} className="p-4" />
   if (!memories.data) return <ErrorState error={memories.error} onRetry={() => void memories.refetch()} compact />
   const items = memories.data.items
-  if (items.length === 0) return <EmptyState compact title="The journal is empty" description="Notes the agent writes for its future runs appear here. It reads the most recent ten at the start of every run." />
+  if (items.length === 0 && pager.page === 1) return <EmptyState compact title="The journal is empty" description="Notes the agent writes for its future runs appear here. It reads the most recent ten at the start of every run." />
   return (
     <div className="flex flex-col gap-3 p-4">
       <p className="text-xs text-muted">Written by the model for its own later runs. You can delete a note you do not want it to rely on.</p>

@@ -205,10 +205,11 @@ describe('OrdersTable', () => {
     await user.click(await screen.findByRole('radio', { name: 'All' }))
     await screen.findByRole('link', { name: 'MSFT' })
     const cancelAll = screen.getByRole('button', { name: 'Cancel all' })
-    await waitFor(() => expect(cancelAll).toBeEnabled())
     await user.click(cancelAll)
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel all orders' }))
-    await waitFor(() => expect(cancelAll).toBeDisabled())
+    await waitFor(() => expect(cancelAll).not.toBeInTheDocument())
+    // The keyboard goes on from there, not from the top of the page.
+    expect(document.activeElement).not.toBe(document.body)
   })
 
   it('replaces a working order with only the changed fields', async () => {

@@ -1,7 +1,7 @@
 /** The screen's question: which symbols, which condition, which order and which extra columns. */
 import type { FormEvent } from 'react'
 
-import { Button, Card, CloseIcon, Field, IconButton, Input, PlayIcon, PlusIcon, SegmentedControl, Select, Textarea } from '@/ui'
+import { Button, Card, CloseIcon, Field, IconButton, Input, PlayIcon, PlusIcon, SegmentedControl, Select, Textarea, keepPlace } from '@/ui'
 
 import { ExpressionInput } from '../strategies/ExpressionInput'
 import type { Watchlist } from '../trade/types'
@@ -93,7 +93,7 @@ export function ScreenForm({ screen, onChange, onRun, running, disabled, watchli
                 <Field label={`Expression of column ${index + 1}`} hideLabel error={expressionError(reports, 'column', column.expr, index)}>
                   <ExpressionInput value={column.expr} onValueChange={(expr) => setColumn(index, { expr })} maxLength={2000} placeholder="rsi(close, 14)" />
                 </Field>
-                <IconButton label={`Remove column ${index + 1}`} icon={<CloseIcon size={14} />} onClick={() => set({ columns: screen.columns.filter((_, at) => at !== index) })} />
+                <IconButton ref={keepPlace} label={`Remove column ${index + 1}`} icon={<CloseIcon size={14} />} onClick={() => set({ columns: screen.columns.filter((_, at) => at !== index) })} />
               </div>
             ))}
           </fieldset>

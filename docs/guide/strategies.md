@@ -264,7 +264,7 @@ therefore differ. TA-Lib gives an RSI of 50 where this one is undefined because 
 
 Choose a period of up to 30 years, a starting capital, the account kind and the costs, and run. The simulation uses the
 same matching engine as paper trading ([simulator guide](simulator.md)): the same order rules, commissions, slippage, margin
-and dividends. Bars before the start date are loaded to warm the indicators up. A strategy that sells short needs the
+and dividends. Daily prices have no bid and ask: what a spread would cost belongs into the slippage. Bars before the start date are loaded to warm the indicators up. A strategy that sells short needs the
 account kind *Margin* with short selling allowed. The form points it out; without it the short entries are refused, and the report says so.
 
 A run is reproducible: the same version, configuration and data give the same result. The report shows the equity

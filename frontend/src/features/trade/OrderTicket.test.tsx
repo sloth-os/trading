@@ -14,7 +14,10 @@ import { apiError, makeCompetition, makePreview, makeQuote, mockApi, type MockCa
 import type { OrderRemark } from './types'
 import { buildOrderRequest, EMPTY_TICKET, normalizeTicket, percentToFraction, validateTicket } from './ticket'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 describe('ticket rules', () => {
   it('requires the fields of each order type', () => {
@@ -193,6 +196,19 @@ describe('OrderTicket', () => {
     act(() => eventStream.dispatch('quote', at(9, 199)))
     await within(ticket).findByRole('region', { name: 'Order preview' })
     expect(within(ticket).queryByText('No price at present.')).not.toBeInTheDocument()
+  })
+
+  it('renews the estimate every minute without a new price, because what it says about the time gets old', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const old = 'The last known trade of AAPL was 6 minutes ago: the order waits for the next one.'
+    let warnings: string[] = []
+    const { user, ticket } = setup((call) => (call.path === '/accounts/12/orders/preview' ? { body: makePreview({ warnings }) } : undefined))
+    await within(ticket).findByText('$189.12')
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    await within(ticket).findByRole('region', { name: 'Order preview' }, { timeout: 3000 })
+    warnings = [old]
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(await within(ticket).findByText(old)).toBeInTheDocument()
   })
 
   it('asks for no estimate in a tab nobody looks at', async () => {

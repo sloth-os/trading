@@ -14,7 +14,7 @@ const provider = { id: 4, name: 'Work endpoint', protocol: 'openai', request_url
 async function choose(item: string, enabled: boolean) {
   const calls = mockApi((call) => (call.path === '/llm/providers' ? { body: [{ ...provider, enabled }] } : call.path === '/llm/providers/4' ? { body: { ...provider, enabled, is_default: true } } : call.path === '/llm/presets' ? { body: [] } : undefined))
   renderWithProviders(<ProvidersPanel />)
-  await userEvent.click(await screen.findByRole('button', { name: 'Row actions' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Actions: Work endpoint' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: item }))
   return calls
 }

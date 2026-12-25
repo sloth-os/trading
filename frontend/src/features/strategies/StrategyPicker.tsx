@@ -48,7 +48,7 @@ export function StrategyPicker({ value, onChange, error, disabled }: StrategyPic
         <Select
           value={value.strategyId === null ? '' : String(value.strategyId)}
           placeholder={strategies.isPending ? 'Loading…' : 'Choose a strategy'}
-          disabled={disabled || strategies.isPending}
+          disabled={disabled}
           options={options}
           onValueChange={(id) => onChange({ strategyId: Number(id), version: null })}
         />

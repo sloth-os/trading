@@ -1,0 +1,49 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { ApiError, networkError } from '@/lib/api/errors'
+import { renderWithProviders } from '@/test/render'
+
+afterEach(() => vi.useRealTimers())
+
+/** A bot that somebody pauses. `read` answers what it is doing, `pause` what became of the action. */
+function Bot({ read, pause }: { read: () => Promise<string>; pause: () => Promise<void> }) {
+  const status = useQuery({ queryKey: ['bot'], queryFn: read })
+  const change = useMutation({ mutationFn: pause })
+  return (
+    <button aria-busy={change.isPending} onClick={() => change.mutate()}>
+      {status.data}
+      {change.error ? `, ${change.error.message}` : null}
+    </button>
+  )
+}
+
+const bot = () => screen.getByRole('button')
+
+it.each([
+  { answer: 'none', error: networkError(undefined, true), reads: 2, shows: /^paused, No answer from the server/ },
+  { answer: 'a failure of the server', error: new ApiError({ status: 503, code: 'database_unavailable', message: 'No database.' }), reads: 2, shows: 'paused, No database.' },
+  { answer: 'a refusal', error: new ApiError({ status: 409, code: 'conflict', message: 'Not now.' }), reads: 1, shows: 'active, Not now.' },
+])('reads again what is on the screen when it is not known whether an action was carried out (answer: $answer)', async ({ error, reads, shows }) => {
+  const read = vi.fn<() => Promise<string>>().mockResolvedValue('paused').mockResolvedValueOnce('active')
+  renderWithProviders(<Bot read={read} pause={() => Promise.reject(error)} />)
+  await waitFor(() => expect(bot()).toHaveTextContent('active'))
+  fireEvent.click(bot())
+  // The failure appears together with the state of now.
+  await waitFor(() => expect(bot()).toHaveTextContent(error.message))
+  expect(bot()).toHaveTextContent(shows)
+  expect(read).toHaveBeenCalledTimes(reads)
+})
+
+it('tells the failure after three seconds when nothing can be read either', async () => {
+  const read = vi.fn<() => Promise<string>>().mockReturnValue(new Promise(() => {})).mockResolvedValueOnce('active')
+  renderWithProviders(<Bot read={read} pause={() => Promise.reject(networkError(undefined, true))} />)
+  await waitFor(() => expect(bot()).toHaveTextContent('active'))
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  fireEvent.click(bot())
+  await vi.advanceTimersByTimeAsync(2_900)
+  expect(bot()).toHaveAttribute('aria-busy', 'true')
+  await vi.advanceTimersByTimeAsync(200)
+  await waitFor(() => expect(bot()).toHaveTextContent('active, No answer from the server.'))
+})

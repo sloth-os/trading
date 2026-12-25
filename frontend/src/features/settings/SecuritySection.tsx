@@ -8,7 +8,7 @@ import { announce } from '@/lib/mutations'
 import { useSession } from '@/lib/session'
 import { Badge, Button, Callout, Card, Checkbox, DataTable, EmptyState, Field, Input, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
 
-import { newPasswordHint } from '../auth/errors'
+import { PASSWORD_MAY_BE_CHANGED, newPasswordHint } from '../auth/errors'
 import { showMessage, useKeptFocus, useRefusedFocus } from '../auth/focus'
 import { sessionsKey, tokensKey, useRevokeSession, useSessions } from './api'
 
@@ -73,6 +73,7 @@ function PasswordCard() {
     } catch (error) {
       if (error instanceof ApiError && error.code === 'invalid_credentials') setFields({ current_password: 'That is not your current password.' })
       else if (error instanceof ApiError && error.isValidation && Object.keys(error.fieldErrors).length > 0) setFields(error.fieldErrors)
+      else if (error instanceof ApiError && error.maybeDone) setFailure(PASSWORD_MAY_BE_CHANGED)
       else setFailure(error instanceof Error ? error.message : 'Could not change the password.')
     } finally {
       setBusy(false)

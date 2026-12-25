@@ -12,7 +12,7 @@ import { isApiError } from '@/lib/api'
 import { formatCompact, formatNumber, formatPercent, formatPrice } from '@/lib/format'
 import { useLocalSetting, useSession } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, KeyValueList, PageHeader, PlusIcon, RefreshFailed, Skeleton, SkeletonText, Time, useToast, type KeyValueItem } from '@/ui'
+import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, KeyValueList, PageHeader, PlusIcon, RefreshFailed, Skeleton, SkeletonText, Time, keepPlace, useToast, type KeyValueItem } from '@/ui'
 
 import { humanizeCode, type Bars, type Fundamentals, type IndicatorResult, type Quote } from '../trade/types'
 import { useBars, useFundamentals, useIndicators, useInstrument, useIntraday, useNews, useQuote, useWatchlistMutations, useWatchlists, type IndicatorExpression } from './api'
@@ -103,7 +103,7 @@ function IndicatorEditor({ expressions, results, error, onChange }: { expression
               <li key={item.name} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
                 <span className="min-w-0 font-medium wrap-anywhere">{item.name}</span>
                 <code className="rounded-sm bg-surface-2 px-1 text-xs break-all">{item.expr}</code>
-                <IconButton size="sm" label={`Remove indicator ${item.name}`} icon={<CloseIcon size={14} />} onClick={() => onChange(expressions.filter((other) => other.name !== item.name))} className="ml-auto" />
+                <IconButton ref={keepPlace} size="sm" label={`Remove indicator ${item.name}`} icon={<CloseIcon size={14} />} onClick={() => onChange(expressions.filter((other) => other.name !== item.name))} className="ml-auto" />
                 {result && !result.ok ? (
                   <span role="alert" className="w-full text-xs text-danger">
                     {result.error?.message ?? 'This expression could not be evaluated.'}

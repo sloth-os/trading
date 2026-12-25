@@ -94,6 +94,33 @@ describe.each(FORMS)('the form of a new $form', (form) => {
     await waitFor(() => expect(sent()).toMatchObject([{ account_kind: 'margin', settings: { allow_short: true } }]))
   })
 
+  it('checks the costs before the start and offers only those that act in a test', async () => {
+    const { user, sent } = await openForm(form)
+    await user.click(screen.getByRole('switch', { name: /^Customize costs and rules/ }))
+    expect(screen.queryByLabelText('Spread')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Commission'), 'Flat per order')
+    expect(screen.queryByLabelText('Minimum per order')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Commission'), 'Percent of order value')
+    expect(screen.getByLabelText('Minimum per order')).toBeVisible()
+    const rate = screen.getByLabelText('Rate')
+    const slippage = screen.getByLabelText('Slippage')
+    await user.clear(rate)
+    await user.type(rate, '10')
+    await user.clear(slippage)
+    await user.click(run())
+    expect(rate).toHaveAccessibleDescription(/^Enter a number between 0 and 5\./)
+    expect(slippage).toHaveAccessibleDescription(/^Enter a number between 0 and 500\./)
+    expect(sent()).toEqual([])
+
+    await user.clear(rate)
+    await user.type(rate, '0.1')
+    await user.type(slippage, '3')
+    await user.selectOptions(screen.getByLabelText('A take profit fills when the price'), 'Trades through the limit')
+    await user.click(run())
+    await screen.findByText('The run has started')
+    expect(sent()).toMatchObject([{ settings: { commission: { kind: 'percent', rate: '0.001', minimum: '0' }, slippage_bps: '3', limit_fill: 'through' } }])
+  })
+
   it('says nothing about short selling for a strategy that only buys', async () => {
     await openForm(form)
     expect(screen.queryByText(/sells short/)).not.toBeInTheDocument()

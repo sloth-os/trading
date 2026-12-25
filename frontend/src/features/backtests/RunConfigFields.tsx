@@ -1,7 +1,8 @@
 /** The fields of a run configuration: symbols, period, capital, account kind, costs, benchmark, data. */
-import { Badge, Button, Callout, Checkbox, CloseIcon, DateInput, Field, Input, NumberInput, PlusIcon, SegmentedControl, Select, Switch, SymbolInput } from '@/ui'
+import { Badge, Button, Callout, Checkbox, CloseIcon, DateInput, Field, Input, NumberInput, PlusIcon, SegmentedControl, Select, Switch, SymbolInput, keepPlace } from '@/ui'
 
-import type { CommissionKind, RulesState } from '../simulator/rules'
+import { LIMIT_FILLS, slippageHint } from '../simulator/forms'
+import { takesMinimum, type CommissionKind, type RulesState } from '../simulator/rules'
 import { addSymbol, sellsShort } from '../strategies/spec'
 import type { StrategySpec } from '../strategies/types'
 import { allowsShort, wrongSymbol, type RunConfigErrors, type RunConfigState } from './config'
@@ -43,7 +44,7 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
               <li key={symbol}>
                 <Badge className="gap-1 py-0.5 pr-0.5 font-mono">
                   {symbol}
-                  <button type="button" aria-label={`Remove ${symbol}`} className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" onClick={() => onChange({ symbols: state.symbols.filter((item) => item !== symbol) })}>
+                  <button ref={keepPlace} type="button" aria-label={`Remove ${symbol}`} className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" onClick={() => onChange({ symbols: state.symbols.filter((item) => item !== symbol) })}>
                     <CloseIcon size={12} />
                   </button>
                 </Badge>
@@ -146,20 +147,21 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
               <Select value={state.rules.commissionKind} onValueChange={(commissionKind) => setRules({ commissionKind })} options={(Object.keys(COMMISSION_LABEL) as CommissionKind[]).map((value) => ({ value, label: COMMISSION_LABEL[value] }))} />
             </Field>
             {state.rules.commissionKind !== 'none' ? (
-              <>
-                <Field label={state.rules.commissionKind === 'percent' ? 'Rate' : state.rules.commissionKind === 'per_share' ? 'Per share' : 'Per order'}>
-                  <NumberInput value={state.rules.commissionRate} maxDecimals={4} prefix={state.rules.commissionKind === 'percent' ? undefined : '$'} suffix={state.rules.commissionKind === 'percent' ? '%' : undefined} onValueChange={(commissionRate) => setRules({ commissionRate })} />
-                </Field>
-                <Field label="Minimum per order">
-                  <NumberInput value={state.rules.commissionMinimum} maxDecimals={2} prefix="$" onValueChange={(commissionMinimum) => setRules({ commissionMinimum })} />
-                </Field>
-              </>
+              <Field label={state.rules.commissionKind === 'percent' ? 'Rate' : state.rules.commissionKind === 'per_share' ? 'Per share' : 'Per order'} error={errors.rules?.commissionRate}>
+                <NumberInput value={state.rules.commissionRate} maxDecimals={4} prefix={state.rules.commissionKind === 'percent' ? undefined : '$'} suffix={state.rules.commissionKind === 'percent' ? '%' : undefined} onValueChange={(commissionRate) => setRules({ commissionRate })} />
+              </Field>
             ) : null}
-            <Field label="Slippage" hint="Basis points against every fill.">
+            {takesMinimum(state.rules.commissionKind) ? (
+              <Field label="Minimum per order" error={errors.rules?.commissionMinimum}>
+                <NumberInput value={state.rules.commissionMinimum} maxDecimals={2} prefix="$" onValueChange={(commissionMinimum) => setRules({ commissionMinimum })} />
+              </Field>
+            ) : null}
+            <Field label="Slippage" hint={slippageHint(state.rules)} error={errors.rules?.slippageBps}>
               <NumberInput value={state.rules.slippageBps} maxDecimals={2} suffix="bps" onValueChange={(slippageBps) => setRules({ slippageBps })} />
             </Field>
-            <Field label="Spread" hint="Basis points between bid and ask.">
-              <NumberInput value={state.rules.spreadBps} maxDecimals={2} suffix="bps" onValueChange={(spreadBps) => setRules({ spreadBps })} />
+            {/* No spread: daily prices have no bid and ask, so it would change nothing here. */}
+            <Field label="A take profit fills when the price" hint="It is a limit order.">
+              <Select value={state.rules.limitFill} onValueChange={(limitFill) => setRules({ limitFill })} options={LIMIT_FILLS} />
             </Field>
             <div className="flex flex-col gap-2 md:col-span-2 page-lg:col-span-4">
               <Checkbox label="Allow fractional shares" checked={state.rules.allowFractional} onCheckedChange={(allowFractional) => setRules({ allowFractional })} />

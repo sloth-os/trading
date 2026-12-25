@@ -8,12 +8,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { Link } from 'react-router'
 
 import { useSelection } from '@/app/selection'
+import { SelectionError } from '@/app/SelectionError'
 import { counted, formatNumber } from '@/lib/format'
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useUser } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
-import { Badge, Button, Callout, CloseIcon, Dialog, ErrorState, IconButton, RefreshFailed, SettingsIcon, SkeletonText, SparklesIcon, Spinner, Switch, Textarea, useToast } from '@/ui'
+import { Badge, Button, Callout, CloseIcon, Dialog, ErrorState, IconButton, RefreshFailed, SettingsIcon, SkeletonText, SparklesIcon, Spinner, Switch, Textarea, keepPlace, useToast } from '@/ui'
 
 import { answeringProvider } from '../providers/answering'
 import { AnswerNotice } from '../providers/AnswerNotice'
@@ -46,7 +47,7 @@ function Chip({ label, value, onRemove }: { label: string; value: string; onRemo
       <span className="text-muted">{label}</span>
       <span className="truncate font-medium">{value}</span>
       {onRemove ? (
-        <button type="button" onClick={onRemove} aria-label={`Remove ${label.toLowerCase()} ${value} from the context`} className="rounded-full p-0.5 text-muted hover:bg-surface-3 hover:text-fg">
+        <button ref={keepPlace} type="button" onClick={onRemove} aria-label={`Remove ${label.toLowerCase()} ${value} from the context`} className="rounded-full p-0.5 text-muted hover:bg-surface-3 hover:text-fg">
           <CloseIcon size={12} />
         </button>
       ) : (
@@ -204,7 +205,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
   const steady = useSteady(refused)
   // Until the selection is known, a message would go to the live market without an account. A refused message is
   // back in the field at once: the second click of a double click must not send it again.
-  const ready = !active && !creating && !selection.loading && !archived && !notFound && steady && Boolean(answer?.provider)
+  const ready = !active && !creating && !selection.loading && !selection.error && !archived && !notFound && steady && Boolean(answer?.provider)
   const canSend = ready && text.trim().length > 0 && !tooLong
 
   // What started a new conversation may be gone or disabled now: the keyboard goes on in the field.
@@ -445,7 +446,13 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
         <div className="flex flex-wrap items-center gap-1.5" aria-label="Context sent with your message">
           <span className="text-xs text-muted">Context:</span>
           {selection.world ? <Chip label={selection.isReplay ? 'Replay world' : 'World'} value={selection.world.name} /> : null}
-          {selection.account ? <Chip label="Account" value={selection.account.name} /> : <span className="text-xs text-muted">no account selected</span>}
+          {selection.account ? (
+            <Chip label="Account" value={selection.account.name} />
+          ) : selection.error ? (
+            <SelectionError />
+          ) : (
+            <span className="text-xs text-muted">{selection.loading ? 'loading the account…' : 'no account selected'}</span>
+          )}
           {context.symbol ? <Chip label="Symbol" value={context.symbol} onRemove={() => setDismissed((current) => ({ ...current, symbol: context.symbol ?? undefined }))} /> : null}
           {context.strategy_id ? <Chip label="Strategy" value={`#${context.strategy_id}`} onRemove={() => setDismissed((current) => ({ ...current, strategyId: context.strategy_id ?? undefined }))} /> : null}
           {settings ? <Chip label="Trades" value={settings.permission === 'propose' ? 'proposals only' : 'off'} /> : null}

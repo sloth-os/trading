@@ -33,20 +33,20 @@ export function buttonClasses(variant: ButtonVariant = 'secondary', size: Button
   )
 }
 
+function refuse(event: MouseEvent) {
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 /**
  * A button that waits for an answer takes no clicks (nor the Enter key of its form), but it stays focusable: a
  * disabled one would drop the keyboard focus, and whoever pressed it would start again at the top of the page.
+ * A double click sends a form once: its second click can come before `loading` is on the page.
  */
-function blocking({ loading, disabled, onClick }: Pick<ButtonProps, 'loading' | 'disabled' | 'onClick'>) {
-  if (!loading) return { disabled, onClick }
-  return {
-    'aria-disabled': true,
-    'aria-busy': true,
-    onClick: (event: MouseEvent) => {
-      event.preventDefault()
-      event.stopPropagation()
-    },
-  }
+function blocking({ loading, disabled, onClick, type }: Pick<ButtonProps, 'loading' | 'disabled' | 'onClick' | 'type'>) {
+  if (loading) return { 'aria-disabled': true, 'aria-busy': true, onClick: refuse }
+  if (type !== 'submit') return { disabled, onClick }
+  return { disabled, onClick: (event: MouseEvent<HTMLButtonElement>) => (event.detail > 1 ? refuse(event) : onClick?.(event)) }
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -91,7 +91,7 @@ export function Button({
       type={type ?? 'button'}
       className={buttonClasses(variant, size, className)}
       {...rest}
-      {...blocking({ loading, disabled, onClick })}
+      {...blocking({ loading, disabled, onClick, type })}
     >
       {loading ? <Spinner size={14} label="" /> : leftIcon}
       {children}
@@ -117,7 +117,7 @@ export function IconButton({ label, icon, variant = 'ghost', size = 'md', loadin
       title={rest.title ?? label}
       className={cn(buttonClasses(variant, size), '!px-0', ICON_SIZES[size], className)}
       {...rest}
-      {...blocking({ loading, disabled, onClick })}
+      {...blocking({ loading, disabled, onClick, type })}
     >
       {loading ? <Spinner size={14} label="" /> : icon}
     </button>

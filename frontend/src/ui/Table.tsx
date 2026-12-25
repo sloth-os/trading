@@ -9,6 +9,7 @@ import { Button, IconButton } from './Button'
 import { EmptyState, ErrorState, Skeleton, ZoneNamedContext } from './Display'
 import { ArrowDownIcon, ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, MoreIcon } from './icons'
 import { Select } from './Input'
+import { keepPlace } from './keepPlace'
 import { DropdownMenu, type MenuItem } from './Overlays'
 import { RefreshLine } from './RefreshFailed'
 
@@ -106,6 +107,11 @@ export function Pagination({ hasPrevious, hasNext, onPrevious, onNext, page, pag
     if (!hasNext && document.activeElement === next.current) previous.current?.focus()
     if (!hasPrevious && document.activeElement === previous.current) next.current?.focus()
   }, [hasPrevious, hasNext])
+  // The last row of a later page is gone (a canceled order, a deleted bot): an empty page would say that there is nothing at all.
+  const emptied = page !== undefined && page > 1 && count === 0 && !busy
+  useLayoutEffect(() => {
+    if (emptied) onPrevious()
+  }, [emptied, onPrevious])
   /** While a page loads a button takes no clicks but stays focusable, for the same reason. */
   const turn = (possible: boolean, onClick: () => void) => ({ disabled: !possible, 'aria-disabled': busy || undefined, onClick: busy ? undefined : onClick })
   const sizes = pageSize === undefined || pageSizeOptions.includes(pageSize) ? pageSizeOptions : [...pageSizeOptions, pageSize].sort((a, b) => a - b)
@@ -261,7 +267,19 @@ const PHONE = {
   45: { hide: 'hidden @min-[45rem]:table-cell', only: '@min-[45rem]:hidden', nowrap: '@min-[45rem]:whitespace-nowrap' },
 }
 
-export interface DataTableProps<T> {
+/** A row that has a menu or can be opened needs a name: a screen reader tells the rows and their menus apart by it. */
+type NamedRows<T> =
+  | { rowActions?: undefined; onRowClick?: undefined; rowLabel?: undefined }
+  | {
+      /** Per-row actions, shown in a menu at the end of the row. */
+      rowActions?: (row: T) => readonly RowAction[]
+      /** Makes rows clickable (also reachable with the keyboard). */
+      onRowClick?: (row: T) => void
+      /** What the row is called: "order 345, buy AAPL". */
+      rowLabel: (row: T) => string
+    }
+
+export type DataTableProps<T> = NamedRows<T> & {
   columns: readonly Column<T>[]
   /** Undefined while the first load is in flight. */
   rows: readonly T[] | undefined
@@ -279,12 +297,6 @@ export interface DataTableProps<T> {
   onSortChange?: (sort: SortState | null) => void
   /** Initial sort when uncontrolled (client-side). */
   defaultSort?: SortState
-  /** Per-row actions, shown in a menu at the end of the row. */
-  rowActions?: (row: T) => readonly RowAction[]
-  /** Makes rows clickable (also reachable with the keyboard). */
-  onRowClick?: (row: T) => void
-  /** How a row is announced when it is clickable: "Open order 345". */
-  rowLabel?: (row: T) => string
   pagination?: PaginationProps
   /**
    * The table has its phone layout, without the `md` columns and with the second lines, up to this width in rem (35 if
@@ -450,7 +462,7 @@ export function DataTable<T>({
                         <td className={cn(dense ? 'px-1.5 py-0.5' : 'px-2 py-1', 'text-right')} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                           {actions.length > 0 ? (
                             <DropdownMenu
-                              trigger={<IconButton label={rowLabel ? `Actions: ${rowLabel(row)}` : 'Row actions'} icon={<MoreIcon size={16} />} size="sm" />}
+                              trigger={<IconButton ref={keepPlace} label={`Actions: ${rowLabel?.(row) ?? ''}`} icon={<MoreIcon size={16} />} size="sm" />}
                               items={actions.map<MenuItem>((action) => ({ label: action.label, icon: action.icon, onSelect: action.onSelect, tone: action.tone, disabled: action.disabled }))}
                             />
                           ) : null}

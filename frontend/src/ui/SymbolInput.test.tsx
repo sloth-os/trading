@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -14,9 +14,10 @@ const MARKET = [hit('SYN-ALFA', 'Alfa Robotics'), hit('SYN-ALPS', 'Alps Robotics
 
 afterEach(() => vi.unstubAllGlobals())
 
-function openField() {
-  mockApi((call) => {
+function openField({ answers = Promise.resolve() }: { answers?: Promise<void> } = {}) {
+  mockApi(async (call) => {
     if (call.path !== '/market/search') return undefined
+    await answers
     const q = (call.query.get('q') ?? '').toLowerCase()
     return { body: MARKET.filter((item) => `${item.symbol} ${item.name}`.toLowerCase().includes(q)) }
   })
@@ -68,6 +69,45 @@ it('takes a text without a hit as it was typed', async () => {
   await screen.findByText(/Press Enter to use it as typed/)
   await user.keyboard('{Enter}')
   expect(picked).toHaveBeenCalledExactlyOnceWith('BRK.B')
+})
+
+it('waits for the hits when Enter comes before them', async () => {
+  let answer = () => {}
+  const { picked, field, user } = openField({ answers: new Promise((resolve) => (answer = resolve)) })
+  await user.type(field, 'robotics{Enter}')
+  expect(screen.getByText(/^Searching…/)).toHaveTextContent('Searching… Press Enter again to use “robotics” as typed.')
+  expect(picked).not.toHaveBeenCalled()
+  answer()
+  await waitFor(() => expect(picked).toHaveBeenCalledExactlyOnceWith('SYN-ALFA'))
+  expect(field).toHaveValue('SYN-ALFA')
+  expect(field).toHaveAttribute('aria-expanded', 'false')
+})
+
+it.each([
+  { name: 'nothing is found', text: 'brk.b{Enter}', picks: ['BRK.B'] },
+  { name: 'Enter is pressed again', text: 'robotics{Enter}{Enter}', picks: ['ROBOTICS'] },
+  { name: 'the text changes before the answer', text: 'robotics{Enter}{Backspace}', picks: [] },
+  { name: 'Escape closes the list', text: 'robotics{Enter}{Escape}', picks: [] },
+])('keeps to what was meant when $name', async ({ text, picks }) => {
+  let answer = () => {}
+  const { picked, field, user } = openField({ answers: new Promise((resolve) => (answer = resolve)) })
+  await user.type(field, text)
+  answer()
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  expect(picked.mock.calls.flat()).toEqual(picks)
+})
+
+it('lets a mouse choose that is moved, not one that rests where the list opens', async () => {
+  const { picked, field, user } = openField()
+  await user.type(field, 'robotics')
+  const second = await screen.findByRole('option', { name: /SYN-ALPS/ })
+  fireEvent.pointerEnter(second)
+  fireEvent.pointerOver(second)
+  expect(second).toHaveAttribute('aria-selected', 'false')
+  fireEvent.pointerMove(second)
+  expect(second).toHaveAttribute('aria-selected', 'true')
+  await user.keyboard('{Enter}')
+  expect(picked).toHaveBeenCalledExactlyOnceWith('SYN-ALPS')
 })
 
 it('closes the list when the keyboard leaves the field', async () => {

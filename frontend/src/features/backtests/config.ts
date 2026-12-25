@@ -1,7 +1,7 @@
 /** The run configuration shared by backtests and optimizations, as form state. Pure functions. */
 import { dec, tryDecimal } from '@/lib/format'
 
-import { DEFAULT_RULES, rulesFromSettings, rulesToSettings, type RulesState } from '../simulator/rules'
+import { DEFAULT_RULES, rulesErrors, rulesFromSettings, rulesToSettings, type RulesErrors, type RulesState } from '../simulator/rules'
 import { cleanSymbol, isSymbol } from '../strategies/spec'
 import type { StrategySpec } from '../strategies/types'
 import type { BacktestConfig } from './types'
@@ -86,7 +86,7 @@ export function runConfigFrom(config: Record<string, unknown>, spec: StrategySpe
 /** Whether the test accepts short entries: the simulator's default rules do not. */
 export const allowsShort = (state: RunConfigState): boolean => state.accountKind === 'margin' && state.customRules && state.rules.allowShort
 
-export type RunConfigErrors = Partial<Record<'symbols' | 'draft' | 'start' | 'end' | 'initialCapital' | 'benchmark' | 'riskFreePct' | 'params', string>>
+export type RunConfigErrors = Partial<Record<'symbols' | 'draft' | 'start' | 'end' | 'initialCapital' | 'benchmark' | 'riskFreePct' | 'params', string>> & { rules?: RulesErrors }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -115,6 +115,8 @@ export function validateRunConfig(state: RunConfigState, limits: RunLimits = DEF
   const riskFree = tryDecimal(state.riskFreePct === '' ? '0' : state.riskFreePct)
   if (!riskFree || dec.cmp(riskFree, '-5') < 0 || dec.cmp(riskFree, '25') > 0) errors.riskFreePct = 'Between −5% and 25%.'
   if (Object.values(state.params).some((text) => text.trim() !== '' && !tryDecimal(text))) errors.params = 'Parameter values must be numbers.'
+  const rules = state.customRules ? rulesErrors(state.rules, state.accountKind) : {}
+  if (Object.keys(rules).length > 0) errors.rules = rules
   return errors
 }
 

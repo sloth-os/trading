@@ -183,6 +183,14 @@ describe('one competition', () => {
     expect(await screen.findByText(state === 'finished' ? 'The standings below are final.' : /The standings below are preliminary/)).toBeInTheDocument()
   })
 
+  it.each(['settling', 'finished'] as const)('says nothing about standings that could not be loaded (%s)', async (state) => {
+    server(makeCompetition({ state, market: 'live' }), (call) => (call.path === '/competitions/5/standings' ? apiError(503, 'database_unavailable', 'Try again.') : undefined))
+    openPage()
+    expect(await screen.findByText('Could not load standings', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect(screen.getByText('The competition is over')).toBeInTheDocument()
+    expect(screen.queryByText(/The standings below/)).not.toBeInTheDocument()
+  })
+
   it('does not offer to join a running competition that takes nobody late', async () => {
     server(makeCompetition({ visibility: 'public', is_member: false, account_id: null }))
     openPage()

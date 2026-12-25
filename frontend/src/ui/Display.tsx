@@ -1,7 +1,7 @@
 /** Static display pieces: Badge, Card, StatTile, Skeleton, EmptyState, ErrorState, KeyValueList, Change, Time. */
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react'
 
-import { ApiError } from '@/lib/api/errors'
+import { ApiError, NO_ANSWER } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
 import { formatDate, formatDateTime, formatInExchangeZone, formatRelative, isSameClock, toDate, zoneAbbreviation, type DateInput } from '@/lib/format/datetime'
 import type { DecimalInput } from '@/lib/format/decimal'
@@ -207,7 +207,7 @@ export function EmptyState({ title, description, icon, action, compact = false, 
 export interface ErrorStateProps {
   /** Anything thrown; an `ApiError` shows the server's message, what it says about single fields, and its error code. */
   error: unknown
-  /** What failed, in a few words: "Could not load orders". */
+  /** What failed, in a few words: "Could not load orders". Without an answer to a change, that is said instead. */
   title?: ReactNode
   onRetry?: () => void
   retrying?: boolean
@@ -225,12 +225,12 @@ const SHOWN_REASONS = 6
 
 export function ErrorState({ error, title = 'Something went wrong', onRetry, retrying = false, compact = false, className }: ErrorStateProps) {
   const api = error instanceof ApiError ? error : null
-  const message = api?.message ?? (error instanceof Error && error.message ? error.message : 'An unexpected error occurred.')
+  const message = api?.maybeDone ? NO_ANSWER.message : (api?.message ?? (error instanceof Error && error.message ? error.message : 'An unexpected error occurred.'))
   const reasons = api?.fieldReasons ?? []
   return (
     <div ref={revealInDialog} role="alert" className={cn('flex flex-col items-center justify-center text-center wrap-anywhere', compact ? 'gap-1.5 px-4 py-6' : 'gap-2 px-6 py-12', className)}>
       <ErrorIcon size={compact ? 22 : 28} className="text-danger" />
-      <p className="text-sm font-medium text-fg">{title}</p>
+      <p className="text-sm font-medium text-fg">{api?.maybeDone ? NO_ANSWER.title : title}</p>
       <p className="max-w-md text-sm text-muted">{message}</p>
       {reasons.length > 0 ? (
         <ul className="max-w-md text-sm text-fg">

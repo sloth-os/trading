@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
+import { SelectionError } from '@/app/SelectionError'
 import { errorMessage } from '@/lib/api'
 import { formatPercent } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
@@ -11,7 +12,6 @@ import { Button, Callout, Card, DataTable, EmptyState, Field, PageHeader, RadioG
 
 import { showMessage, useRefusedFocus } from '../auth/focus'
 import { AiPage } from '../copilot/AiNav'
-import { usePageWithRows } from '../copilot/usePageWithRows'
 import { AnswerNotice } from '../providers/AnswerNotice'
 import { answeringProvider } from '../providers/answering'
 import { useProviders } from '../providers/api'
@@ -41,8 +41,9 @@ export function AnalystPage() {
   const worlds = useWorldNames()
   const pager = useCursorPagination(25)
   const analyses = useAnalyses({ cursor: pager.cursor, limit: pager.limit })
-  usePageWithRows(pager, analyses)
   const { create, remove } = useAnalysisMutations()
+  // The report would be about the live market, whichever world is selected.
+  const worldUnknown = selection.worldId === null && (selection.loading || selection.error !== null)
   useProvidePageContext({ page: 'Analyst', symbol: symbol || undefined })
 
   const submit = (event: FormEvent) => {
@@ -54,7 +55,7 @@ export function AnalystPage() {
       return
     }
     setErrors({})
-    if (!answer?.provider) return
+    if (!answer?.provider || worldUnknown) return
     announce(
       create.mutateAsync(
         // The provider that the page names, also when it is the default one: the request goes to no other.
@@ -159,10 +160,11 @@ export function AnalystPage() {
               <Callout tone="danger">{failure}</Callout>
             </div>
           ) : null}
-          <div>
-            <Button type="submit" variant="primary" loading={create.isPending} disabled={!answer?.provider}>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" variant="primary" loading={create.isPending} disabled={!answer?.provider || worldUnknown}>
               Analyze
             </Button>
+            {worldUnknown ? <SelectionError /> : null}
           </div>
         </form>
       </Card>
@@ -177,6 +179,7 @@ export function AnalystPage() {
           error={analyses.error}
           onRetry={() => void analyses.refetch()}
           empty={<EmptyState title="No analyses yet" description="Request a report above. It runs as a job; you can leave the page and come back." />}
+          rowLabel={(row) => `${row.symbol}, analysis ${row.id}`}
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/ai/analyst/${row.id}`) },
             { label: 'Delete', tone: 'danger' as const, onSelect: () => void onDelete(row) },

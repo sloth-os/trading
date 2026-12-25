@@ -134,7 +134,7 @@ export function DashboardPage() {
                 <PositionsTable key={accountId} accountId={accountId} currency={currency} compact readOnly={Boolean(detail.data?.standstill)} />
               </Card>
               <Card flush title="Open orders" actions={<Link to="/trade?tab=orders" className="text-xs font-medium text-accent-text hover:underline">All orders</Link>}>
-                <OrdersTable key={accountId} accountId={accountId} currency={currency} worldTime={isReplay} compact />
+                <OrdersTable key={accountId} accountId={accountId} currency={currency} worldTime={isReplay} compact readOnly={Boolean(detail.data?.standstill)} />
               </Card>
               <Card flush title="Recent fills" actions={<Link to="/trade?tab=fills" className="text-xs font-medium text-accent-text hover:underline">All fills</Link>}>
                 <FillsTable accountId={accountId} currency={currency} worldTime={isReplay} compact />

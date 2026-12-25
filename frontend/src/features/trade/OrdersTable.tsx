@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 
 import { dec, formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, RefreshFailed, SegmentedControl, SkeletonText, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
+import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, RefreshFailed, SegmentedControl, SkeletonText, Time, keepPlace, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
 import { Failure, noticeFailure } from '../simulator/forms'
 import { useAccountDetail, useCancelAllOrders, useCancelOrder, useOrderDetail, useOrders, useReplaceOrder } from './api'
@@ -399,8 +399,8 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
               { value: 'all', label: 'All' },
             ]}
           />
-          {readOnly ? null : (
-            <Button size="sm" variant="danger-ghost" onClick={() => void cancelEverything()} disabled={working === 0} loading={cancelAll.isPending}>
+          {readOnly || working === 0 ? null : (
+            <Button ref={keepPlace} size="sm" variant="danger-ghost" onClick={() => void cancelEverything()} loading={cancelAll.isPending}>
               Cancel all
             </Button>
           )}

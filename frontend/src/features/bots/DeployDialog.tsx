@@ -2,16 +2,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
-import { isApiError } from '@/lib/api'
+import { isApiError, isUnanswered } from '@/lib/api'
 import { tryDecimal } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Dialog, ErrorState, Field, Input, NumberInput, Select, Switch, revealInDialog, useToast } from '@/ui'
 
 import { useAccounts, useWorlds } from '../simulator/api'
+import { Failure, noticeFailure } from '../simulator/forms'
 import { cleanSymbol, isSymbol, sellsShort } from '../strategies/spec'
 import { StrategyPicker, usePickedSpec, type PickedStrategy } from '../strategies/StrategyPicker'
 import { useDeploymentMutations } from './api'
 import type { Deployment } from './types'
+
+const MAYBE_DEPLOYED = 'The bot may have been deployed, and then it trades already. Look at the list of bots before you try again.'
 
 export interface DeployDialogProps {
   open: boolean
@@ -89,7 +92,7 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
     const bot = { name: name.trim() || strategyName || 'Bot', strategy_id: picked.strategyId, version: picked.version, account_id: Number(account), symbols: overrides.length > 0 ? overrides : null, params: Object.fromEntries(typedParams.map(([key, text]) => [key, Number(text)])), active }
     announce(create.mutateAsync(bot, { onSuccess: onDeployed }), {
       onSuccess: (deployment) => toast.success('Bot deployed', deployment.status === 'active' ? 'It evaluates the next completed bar.' : 'It is paused: resume it to start trading.'),
-      onError: whenGone((error) => toast.error('Could not deploy the bot', error)),
+      onError: whenGone(noticeFailure(toast, 'Could not deploy the bot', MAYBE_DEPLOYED)),
     })
   }
 
@@ -166,7 +169,7 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
           </fieldset>
         ) : null}
         <Switch label="Start trading at once" description="Off: the bot is created paused and trades only after you resume it." checked={active} onCheckedChange={setActive} />
-        {create.error ? <ErrorState compact error={create.error} title="The bot could not be deployed" /> : null}
+        {isUnanswered(create.error) ? <Failure error={create.error} title="The bot could not be deployed" unsure={MAYBE_DEPLOYED} /> : create.error ? <ErrorState compact error={create.error} title="The bot could not be deployed" /> : null}
         {generated && isApiError(create.error) && create.error.code === 'unknown_symbol' ? (
           <div ref={revealInDialog}>
             <Callout tone="info">The market of this world is generated and has instruments of its own, such as SYN-ALFA and SYN-BYTE. Enter the ones the bot should trade under Symbols.</Callout>

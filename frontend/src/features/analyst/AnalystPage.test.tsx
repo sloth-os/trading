@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { StaticSelectionProvider, type SelectionValue } from '@/app/selection'
 import { renderRoutes } from '@/test/render'
 
 import { apiError, mockApi, type MockReply } from '../trade/testing'
@@ -13,7 +14,7 @@ const DEMO = { id: 1, name: 'Demo', demo: true, system: true, enabled: true, is_
 const WORK = { id: 3, name: 'Work endpoint', demo: false, system: false, enabled: true, is_default: false, default_model: 'large', models: [] }
 const report = (id: number) => ({ id, job_id: null, symbol: 'AAPL', horizon: 'swing', world_id: 1, status: 'done', model: 'm', provider_id: 1, as_of: '2026-03-02T09:00:00Z', created_at: '2026-03-02T09:00:00Z', finished_at: null, error: '', report_md: '', usage: {}, signal: {}, data_pack: {} })
 
-function open({ providers = () => [DEMO, WORK] as object[], create = (): MockReply => ({ status: 202, body: report(9) }), reports = [] as number[], path = '/ai/analyst?symbol=AAPL' } = {}) {
+function open({ providers = () => [DEMO, WORK] as object[], create = (): MockReply => ({ status: 202, body: report(9) }), reports = [] as number[], path = '/ai/analyst?symbol=AAPL', selection = {} as Partial<SelectionValue> } = {}) {
   const left = [...reports]
   const calls = mockApi((call) => {
     if (call.path === '/llm/providers') return { body: providers() }
@@ -29,7 +30,7 @@ function open({ providers = () => [DEMO, WORK] as object[], create = (): MockRep
     }
     return undefined
   })
-  renderRoutes([{ path: '/ai/analyst', element: <AnalystPage /> }, { path: '/ai/analyst/:analysisId', element: <p>The report</p> }], { path })
+  renderRoutes([{ path: '/ai/analyst', element: <StaticSelectionProvider value={selection}><AnalystPage /></StaticSelectionProvider> }, { path: '/ai/analyst/:analysisId', element: <p>The report</p> }], { path })
   return { requests: () => calls.filter((call) => call.method === 'POST').map((call) => call.body) }
 }
 
@@ -105,4 +106,16 @@ it('goes back a page of the history when the last report of a later one is delet
   await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete analysis' }))
   await waitFor(() => expect(history.getAllByRole('link', { name: 'AAPL' })).toHaveLength(2))
   expect(screen.queryByText('No analyses yet')).not.toBeInTheDocument()
+})
+
+it('asks for no report on the live market while the selected world is not known', async () => {
+  const retry = vi.fn()
+  const { requests } = open({ selection: { available: false, worldId: null, error: new Error('offline'), retry } })
+  await waitFor(() => expect(model()).toHaveTextContent('Model: Demo model (not an LLM)'))
+  expect(screen.getByText('Your worlds could not be loaded.')).toBeInTheDocument()
+  expect(analyze()).toBeDisabled()
+  await userEvent.type(screen.getByLabelText(/^Symbol/), '{Enter}{Enter}')
+  expect(requests()).toEqual([])
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(retry).toHaveBeenCalledTimes(1)
 })

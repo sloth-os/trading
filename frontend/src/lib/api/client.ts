@@ -66,8 +66,8 @@ export function apiHeaders(method: string, extra?: HeadersInit): Headers {
 }
 
 /** Turn a failed response into a thrown ApiError and apply the session rules. */
-export async function failFromResponse(response: Response): Promise<never> {
-  const error = await errorFromResponse(response)
+export async function failFromResponse(response: Response, changes = false): Promise<never> {
+  const error = await errorFromResponse(response, changes)
   if (error.status === 401 && !CREDENTIAL_CODES.has(error.code)) unauthorizedHandler?.(error)
   if (error.status === 403 && STALE_SESSION_CODES.has(error.code)) staleTokenHandler?.()
   throw error
@@ -75,14 +75,15 @@ export async function failFromResponse(response: Response): Promise<never> {
 
 /** The fetch core. Resolves with a successful response or throws an ApiError. */
 export async function apiFetch(request: Request): Promise<Response> {
+  const changes = !SAFE_METHODS.has(request.method.toUpperCase())
   let response: Response
   try {
     response = await fetch(withCsrf(request))
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === 'AbortError') throw cause
-    throw networkError(cause)
+    throw networkError(cause, changes)
   }
-  if (!response.ok) return failFromResponse(response)
+  if (!response.ok) return failFromResponse(response, changes)
   return response
 }
 

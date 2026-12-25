@@ -1,8 +1,8 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { makeAccount, makeWorld, mockApi } from '@/features/trade/testing'
+import { makeAccount, makeWorld, mockApi, type MockReply } from '@/features/trade/testing'
 import { renderRoutes } from '@/test/render'
 
 import { DeployDialog } from './DeployDialog'
@@ -71,13 +71,13 @@ it('shows a refusal that would appear below the part in view, and names instrume
 })
 
 /** The dialog with one strategy and one account. `sent` gives the bots that were deployed. */
-function open(spec: object, account: Parameters<typeof makeAccount>[0] = {}) {
+function open(spec: object, account: Parameters<typeof makeAccount>[0] = {}, answer: MockReply | Promise<MockReply> = { status: 201, body: { id: 9 } }) {
   const strategy = { id: 1, name: 'Trend', description: '', archived: false, version: 1, current_version: 1, tags: [], created_at: '2026-03-01T09:00:00Z', updated_at: '2026-03-01T09:00:00Z', spec: { name: 'Trend', universe: ['AAPL'], ...spec } }
   const calls = mockApi((call) => {
     if (call.path === '/accounts') return { body: [makeAccount(account)] }
     if (call.path === '/strategies') return { body: { items: [strategy], next_cursor: null } }
     if (call.path === '/strategies/1') return { body: strategy }
-    if (call.path === '/deployments') return { status: 201, body: { id: 9 } }
+    if (call.path === '/deployments') return answer
     return { body: { items: [], next_cursor: null } }
   })
   const onDeployed = vi.fn()
@@ -101,6 +101,30 @@ it('says nothing about short selling for a strategy that only buys', async () =>
   open({ signals: { long_entry: 'close > 0', short_entry: null } })
   await ready()
   expect(screen.queryByText(/sells short/)).not.toBeInTheDocument()
+})
+
+it('does not claim that there is no bot when the answer is lost', async () => {
+  const lost = Promise.reject<MockReply>(new TypeError('Failed to fetch'))
+  lost.catch(() => {})
+  const { user, onDeployed } = open({}, {}, lost)
+  await ready()
+  await user.click(screen.getByRole('button', { name: 'Deploy bot' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('The bot may have been deployed, and then it trades already. Look at the list of bots before you try again.')
+  expect(screen.queryByText(/could not/i)).not.toBeInTheDocument()
+  expect(onDeployed).not.toHaveBeenCalled()
+})
+
+it('starts in the choice of the strategy, also while the strategies are on their way', async () => {
+  let arrive: (answer: MockReply) => void = () => {}
+  mockApi((call) => (call.path === '/strategies' ? new Promise<MockReply>((resolve) => (arrive = resolve)) : { body: { items: [], next_cursor: null } }))
+  renderRoutes([{ path: '/', element: <DeployDialog open onOpenChange={() => {}} accountId={12} onDeployed={vi.fn()} /> }])
+  const strategy = await screen.findByLabelText(/^Strategy/)
+  await waitFor(() => expect(strategy).toHaveFocus())
+  expect(strategy).toBeEnabled()
+  arrive({ body: { items: [{ id: 1, name: 'Trend', version: 1 }], next_cursor: null } })
+  expect(await within(strategy).findByRole('option', { name: 'Trend' })).toBeInTheDocument()
+  expect(strategy).toHaveFocus()
 })
 
 it('is sent with Enter from its fields', async () => {

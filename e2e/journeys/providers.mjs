@@ -67,7 +67,7 @@ export async function run(h) {
     await table.waitFor()
   }
   const rowAction = async (name, action) => {
-    await row(name).getByRole('button', { name: 'Row actions' }).click()
+    await row(name).getByRole('button', { name: /^Actions: / }).click()
     await page.getByRole('menuitem', { name: action, exact: true }).click()
   }
   /** Click a button that asks the endpoint something and wait for the server's answer. */

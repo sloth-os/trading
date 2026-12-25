@@ -67,15 +67,24 @@ function flatCandle(day: string, price: number): Candle {
   return { time: day, open: price, high: price, low: price, close: price }
 }
 
+/** Whether `bars` have the prices of the test. A split since then, or a server that runs on the other kind of prices now, moves all of them. */
+function pricesOfTheTest(bars: readonly Candle[], closes: readonly Candle[]): boolean {
+  const now = new Map(bars.map((bar) => [String(bar.time), bar.close]))
+  const common = closes.filter((candle) => now.has(String(candle.time)))
+  const moved = common.filter((candle) => Math.abs((now.get(String(candle.time)) as number) - candle.close) > 0.02 * candle.close)
+  return moved.length * 2 <= common.length
+}
+
 /**
- * The candles of the price chart with trades. The closes stored with the result take the place of `bars` that are missing
- * or begin after the test (the symbol is gone, the provider is down). A long test stores only every few days: a fill on a
- * day without a price gets a candle at its own price, because a mark must never stand on another day.
+ * The candles of the price chart with trades. The closes stored with the result take the place of `bars` that are missing,
+ * begin after the test (the symbol is gone, the provider is down) or have other prices than the test, whose indicators and
+ * fills would stand elsewhere. A long test stores only every few days: a fill on a day without a price gets a candle at its
+ * own price, because a mark must never stand on another day.
  */
 export function tradeCandles(bars: readonly Candle[], stored: SymbolSeries | undefined): Candle[] {
   const closes = points(stored?.t ?? [], stored?.close).map((point) => flatCandle(String(point.time), point.value))
   const [first, begin] = [bars[0], closes[0]]
-  const candles = first && !(begin && String(begin.time) < String(first.time)) ? bars : closes
+  const candles = first && !(begin && String(begin.time) < String(first.time)) && pricesOfTheTest(bars, closes) ? bars : closes
   const days = new Set(candles.map((candle) => candle.time))
   const fills = (stored?.markers ?? []).map((marker) => flatCandle(dayOf(marker.t), marker.price)).filter((candle) => !days.has(candle.time))
   return [...candles, ...fills]

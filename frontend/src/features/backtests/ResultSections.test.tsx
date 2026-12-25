@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { renderWithProviders } from '@/test/render'
+import { createTestQueryClient, renderWithProviders } from '@/test/render'
 
 import { mockApi } from '../trade/testing'
 import { ContributionSection, DrawdownSection, EquitySection, MetricTiles, MonthlySection, TradesSection, TradesTable, WarningsSection } from './ResultSections'
@@ -126,7 +126,7 @@ describe('backtest result sections', () => {
 
   describe('the price chart with the trades', () => {
     const day = (index: number) => new Date((T0 + index * DAY) * 1000).toISOString().slice(0, 10)
-    const bar = (index: number) => ({ t: T0 + index * DAY, o: 100, h: 102, l: 99, c: 101, v: 10 })
+    const bar = (index: number, basis = 1) => ({ t: T0 + index * DAY, o: 100 * basis, h: 122 * basis, l: 99 * basis, c: (101 + 5 * Math.min(index, 4)) * basis, v: 10 })
     const mark = (index: number, side: string, price: number) => ({ t: T0 + index * DAY, side, price, qty: 1, tag: '' })
     /** The rows of the chart's table, oldest first: day, close and trades. */
     const rows = async () => {
@@ -155,10 +155,13 @@ describe('backtest result sections', () => {
     it.each([
       { prices: 'no loaded bars', bars: [] },
       { prices: 'loaded bars that begin after the first trade', bars: [bar(3), bar(4)] },
+      { prices: 'loaded bars that carry a split of today', bars: [0, 1, 2, 3, 4].map((index) => bar(index, 0.25)) },
     ])('marks each fill on its own day with $prices', async ({ bars }) => {
       const calls = mockApi((call) => (call.path === '/market/bars' ? { body: { symbol: 'AAA', timeframe: '1d', bars } } : undefined))
-      renderWithProviders(<TradesSection trades={[]} series={stored} start={day(0)} end={day(4)} />)
+      const queryClient = createTestQueryClient()
+      renderWithProviders(<TradesSection trades={[]} series={stored} start={day(0)} end={day(4)} />, { queryClient })
       await waitFor(() => expect(calls).toHaveLength(1))
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0)) // the stored closes are drawn until the bars are there
       expect(await rows()).toEqual([
         ['Jan 2, 2024', '100.00', ''],
         ['Jan 3, 2024', '104.50', 'B'],
@@ -174,8 +177,8 @@ describe('backtest result sections', () => {
       expect(await rows()).toEqual([
         ['Jan 2, 2024', '101.00', ''],
         ['Jan 3, 2024', '104.50', 'B'],
-        ['Jan 4, 2024', '101.00', ''],
-        ['Jan 6, 2024', '101.00', 'S'],
+        ['Jan 4, 2024', '111.00', ''],
+        ['Jan 6, 2024', '121.00', 'S'],
       ])
     })
   })

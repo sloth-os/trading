@@ -91,6 +91,18 @@ describe('api client', () => {
     await expect(http.get('/meta')).rejects.toMatchObject({ status: 0, code: 'network_error', isNetwork: true })
   })
 
+  it.each<[string, () => Promise<unknown>, () => Promise<Response>, boolean]>([
+    ['a change that got no answer', () => http.patch('/deployments/3', { status: 'paused' }), () => Promise.reject(new TypeError('Failed to fetch')), true],
+    ['a change on which a proxy gave up', () => http.post('/deployments', {}), async () => new Response('<h1>504</h1>', { status: 504 }), true],
+    ['a question that got no answer', () => http.get('/deployments'), () => Promise.reject(new TypeError('Failed to fetch')), false],
+    ['a question on which a proxy gave up', () => http.get('/deployments'), async () => new Response('<h1>504</h1>', { status: 504 }), false],
+    ['a change that failed on the server, which says so', () => http.post('/deployments', {}), async () => json({ error: { code: 'internal_error', message: 'The server ran into a problem.' } }, { status: 500 }), false],
+    ['a change that was refused', () => http.delete('/deployments/3'), async () => new Response('', { status: 403 }), false],
+  ])('knows what may have been carried out all the same: %s', async (_, request, answer, maybeDone) => {
+    fetchMock.mockImplementation(answer)
+    await expect(request()).rejects.toMatchObject({ maybeDone })
+  })
+
   it('signs out on 401, except for wrong credentials', async () => {
     const onUnauthorized = vi.fn()
     setUnauthorizedHandler(onUnauthorized)

@@ -2,7 +2,7 @@
 import { Toast as RToast } from 'radix-ui'
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { ApiError, errorMessage } from '@/lib/api/errors'
+import { ApiError, NO_ANSWER, errorMessage } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
 
 import { CloseIcon, ErrorIcon, InfoIcon, SuccessIcon, WarningIcon } from './icons'
@@ -22,7 +22,7 @@ export interface ToastApi {
   toast: (options: ToastOptions) => number
   success: (title: ReactNode, description?: ReactNode) => number
   info: (title: ReactNode, description?: ReactNode) => number
-  /** Show a failure. An `ApiError` contributes its message and error code. */
+  /** Show a failure. An `ApiError` contributes its message and error code; one without an answer says that instead of `title`. */
   error: (title: ReactNode, error?: unknown) => number
   dismiss: (id: number) => void
 }
@@ -56,6 +56,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       success: (title, description) => toast({ title, description, tone: 'success' }),
       info: (title, description) => toast({ title, description, tone: 'info' }),
       error: (title, error) => {
+        if (error instanceof ApiError && error.maybeDone) return toast({ title: NO_ANSWER.title, description: NO_ANSWER.message, tone: 'danger' })
         const detail = error === undefined ? undefined : errorMessage(error)
         const code = error instanceof ApiError ? ` (${error.code})` : ''
         return toast({ title, description: detail ? `${detail}${code}` : undefined, tone: 'danger' })

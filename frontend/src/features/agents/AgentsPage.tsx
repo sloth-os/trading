@@ -103,6 +103,7 @@ export function AgentsPage() {
               }
             />
           }
+          rowLabel={(row) => row.name}
           rowActions={(row) => {
             const provider = answerFor(row)?.provider
             return [

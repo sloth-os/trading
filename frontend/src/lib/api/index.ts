@@ -1,5 +1,5 @@
 export { api, apiFetch, apiHeaders, API_BASE, buildUrl, getCsrfToken, http, setCsrfToken, setStaleTokenHandler, setUnauthorizedHandler, unwrap } from './client'
 export type { HttpOptions, QueryParams } from './client'
-export { ApiError, errorFromBody, errorFromResponse, errorMessage, isApiError, networkError, normalizeFieldErrors, parseRetryAfter } from './errors'
+export { ApiError, errorFromBody, errorFromResponse, errorMessage, isApiError, isUnanswered, networkError, normalizeFieldErrors, parseRetryAfter } from './errors'
 export { itemsOf, TOKEN_SCOPES } from './types'
 export type * from './types'

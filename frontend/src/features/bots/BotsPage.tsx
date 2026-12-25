@@ -6,7 +6,6 @@ import { useSelection } from '@/app/selection'
 import { announce } from '@/lib/mutations'
 import { Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Select, useCursorPagination, useToast, type Column } from '@/ui'
 
-import { usePageWithRows } from '../copilot/usePageWithRows'
 import { useAccounts } from '../simulator/api'
 import { useDeploymentMutations, useDeployments } from './api'
 import { BarDay, BotStatusBadge } from './BotStatus'
@@ -33,7 +32,6 @@ export function BotsPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const pager = useCursorPagination(25)
   const deployments = useDeployments({ status: filter === 'all' ? undefined : filter, cursor: pager.cursor, limit: pager.limit })
-  usePageWithRows(pager, deployments)
   const accounts = useAccounts(true)
   const { update, runNow } = useDeploymentMutations()
   const accountName = useMemo(() => new Map((accounts.data ?? []).map((account) => [account.id, account.name])), [accounts.data])
@@ -137,6 +135,7 @@ export function BotsPage() {
               />
             )
           }
+          rowLabel={(row) => row.name}
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/bots/${row.id}`) },
             ...(row.status === 'active'

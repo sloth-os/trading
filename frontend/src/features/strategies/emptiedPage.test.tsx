@@ -8,7 +8,8 @@ import { createTestQueryClient, renderRoutes } from '@/test/render'
 import { BacktestsPage } from '../backtests/BacktestsPage'
 import { BotsPage } from '../bots/BotsPage'
 import { OptimizationsPage } from '../optimizations/OptimizationsPage'
-import { mockApi } from '../trade/testing'
+import { OrdersTable } from '../trade/OrdersTable'
+import { makeOrder, mockApi } from '../trade/testing'
 import { StrategiesPage } from './StrategiesPage'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -21,8 +22,9 @@ it.each<[string, ReactElement, string, string]>([
   ['backtests', <BacktestsPage />, '/backtests', '/'],
   ['optimizations', <OptimizationsPage />, '/optimizations', '/'],
   ['bots', <BotsPage />, '/deployments', '/'],
+  ['orders', <OrdersTable accountId={12} />, '/accounts/12/orders', '/'],
 ])('the list of %s goes back a page when the last row of a later page is gone', async (_, page, endpoint, path) => {
-  let rows = Array.from({ length: 26 }, (_, index) => ({ ...run, id: 26 - index, name: `Row ${26 - index}` }))
+  let rows = Array.from({ length: 26 }, (_, index) => ({ ...makeOrder({ symbol: `Row ${26 - index}` }), ...run, id: 26 - index, name: `Row ${26 - index}` }))
   mockApi((call) => {
     if (call.path !== endpoint) return { body: { items: [], next_cursor: null } }
     const from = Number(call.query.get('cursor') ?? 0)

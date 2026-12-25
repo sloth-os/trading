@@ -6,7 +6,6 @@ import { formatDate, formatNumber } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Button, Card, Change, DataTable, EmptyState, NotGiven, PageHeader, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
-import { usePageWithRows } from '../copilot/usePageWithRows'
 import { useBacktestMutations, useBacktests } from './api'
 import { tooShortFor } from './metrics'
 import { RunsNav } from './RunsNav'
@@ -30,7 +29,6 @@ export function BacktestsPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const pager = useCursorPagination(25)
   const backtests = useBacktests({ status: filter === 'all' ? undefined : filter, cursor: pager.cursor, limit: pager.limit })
-  usePageWithRows(pager, backtests)
   const { cancel, remove } = useBacktestMutations()
 
   const columns: Column<Backtest>[] = [
@@ -113,6 +111,7 @@ export function BacktestsPage() {
               />
             )
           }
+          rowLabel={(row) => row.name || `Backtest ${row.id}`}
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/backtests/${row.id}`) },
             { label: 'Run again', onSelect: () => void navigate(`/backtests/new?from=${row.id}`) },

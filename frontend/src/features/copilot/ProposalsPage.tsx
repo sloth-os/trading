@@ -7,7 +7,6 @@ import { Callout, Card, EmptyState, ErrorState, PageHeader, Pagination, Segmente
 import { AiPage } from './AiNav'
 import { useProposals } from './api'
 import { ProposalCard } from './ProposalCard'
-import { usePageWithRows } from './usePageWithRows'
 
 type Filter = 'pending' | 'all'
 
@@ -15,7 +14,6 @@ export function ProposalsPage() {
   const [filter, setFilter] = useState<Filter>('pending')
   const pager = useCursorPagination()
   const proposals = useProposals({ status: filter, cursor: pager.cursor, limit: pager.limit })
-  usePageWithRows(pager, proposals)
   useProvidePageContext({ page: 'Trade proposals' })
   const items = proposals.data?.items ?? []
 
@@ -43,7 +41,7 @@ export function ProposalsPage() {
         </Card>
       ) : proposals.error ? (
         <ErrorState error={proposals.error} onRetry={() => void proposals.refetch()} />
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && pager.page === 1 ? (
         <Card>
           <EmptyState title={filter === 'pending' ? 'Nothing waits for your decision' : 'No proposals yet'} description="Ask the copilot to place an order, or run an agent whose autonomy is “propose”." />
         </Card>

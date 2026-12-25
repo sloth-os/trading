@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 
 import { useMeta } from '@/app/meta'
+import { NO_ANSWER } from '@/lib/api/errors'
 import { useSession } from '@/lib/session'
 import { Button, Callout, ErrorState, Field, Input, SkeletonText } from '@/ui'
 
@@ -101,7 +102,7 @@ export function RegisterPage() {
         invite_code: form.inviteCode.trim() || null,
       })
     } catch (error) {
-      const described = describeAuthError(error)
+      const described = describeAuthError(error, `${NO_ANSWER.title}. Your account may have been created: try to sign in with it before you register again.`)
       setFailure(described)
       setFields(described.fields)
       setBlockedUntil(described.retryAfter ? Date.now() + described.retryAfter * 1000 : null)

@@ -4,7 +4,7 @@
  * id: the server then returns the first order instead of placing a second one. The id is remembered before the order
  * is sent and forgotten once the server has decided on it, whatever happened to the page in the meantime.
  */
-import { isApiError } from '@/lib/api'
+import { isApiError, isUnanswered } from '@/lib/api'
 
 import type { OrderRequest } from './types'
 
@@ -43,11 +43,6 @@ export function forgetOrder(accountId: number, request: OrderRequest): void {
   } catch {
     // Storage is blocked: the id was kept in memory only.
   }
-}
-
-/** The request may have been carried out although no usable answer arrived (connection lost, server failure). */
-export function isUnanswered(error: unknown): boolean {
-  return !isApiError(error) || error.isNetwork || error.status >= 500
 }
 
 /** Whether the error is the server's decision on this order. A rejected order is stored with its id, so the next attempt is a new order. */

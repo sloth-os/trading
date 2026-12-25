@@ -1,5 +1,5 @@
 /** Test helpers: render a component or a route tree with the application's providers and a fixed session. */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { render, type RenderResult } from '@testing-library/react'
 import type { ReactElement, ReactNode } from 'react'
 import { createMemoryRouter, type RouteObject } from 'react-router'
@@ -7,6 +7,7 @@ import { RouterProvider } from 'react-router/dom'
 
 import type { User } from '@/lib/api/types'
 import { StaticPreferencesProvider, type PreferencesValue } from '@/lib/preferences'
+import { createQueryClient } from '@/lib/query'
 import { StaticSessionProvider, type SessionValue } from '@/lib/session'
 import { ConfirmProvider, ToastProvider } from '@/ui'
 
@@ -33,7 +34,7 @@ export interface ProviderOptions {
 }
 
 export function createTestQueryClient(): QueryClient {
-  return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } })
+  return createQueryClient({ queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } })
 }
 
 export function TestProviders({ children, session = {}, preferences = {}, queryClient }: ProviderOptions & { children: ReactNode }) {

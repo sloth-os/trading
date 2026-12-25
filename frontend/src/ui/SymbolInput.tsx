@@ -60,9 +60,12 @@ export function SymbolInput({
   const listId = useId()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
+  /** The text for which Enter was pressed before its hits were there. */
+  const [confirmed, setConfirmed] = useState<string | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const typed = value.trim()
-  const term = useDebounce(typed, 200)
+  const settled = useDebounce(typed, 200)
+  const term = confirmed === typed ? typed : settled
   const enabled = open && term.length > 0
 
   const search = useQuery({
@@ -77,6 +80,9 @@ export function SymbolInput({
   const exact = hits.findIndex((hit) => hit.symbol.toUpperCase() === typed.toUpperCase())
   /** The hit that Enter takes: the one moved to, else the symbol that was typed, else the first. */
   const chosen = active >= 0 ? active : exact >= 0 ? exact : hits.length > 0 ? 0 : -1
+  /** What is taken with it: without a hit the text as it was typed. */
+  const taken: SearchHit | undefined = hits[chosen] ?? (allowFreeText && typed ? { symbol: typed.toUpperCase(), name: '', exchange: '', asset_class: '', currency: '' } : undefined)
+  const status = hits.length > 0 ? 'results' : search.isFetching || term !== typed ? 'loading' : search.isError ? 'error' : 'empty'
 
   useEffect(() => setActive(-1), [term])
   useEffect(() => {
@@ -92,8 +98,19 @@ export function SymbolInput({
     onValueChange(clearOnSelect ? '' : hit.symbol)
     setOpen(false)
     setActive(-1)
+    setConfirmed(null)
     onSelect?.(hit)
   }
+
+  // Whoever types the name of a company and presses Enter at once means its symbol, not the name as a symbol.
+  useEffect(() => {
+    if (confirmed === null) return
+    if (!open || confirmed !== typed) setConfirmed(null)
+    else if (status !== 'loading') {
+      setConfirmed(null)
+      if (taken) pick(taken)
+    }
+  })
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -103,15 +120,12 @@ export function SymbolInput({
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       if (hits.length > 0) setActive((chosen - 1 + hits.length) % hits.length)
-    } else if (event.key === 'Enter') {
-      const hit = hits[chosen]
-      if (hit) {
-        event.preventDefault()
-        pick(hit)
-      } else if (allowFreeText && typed) {
-        event.preventDefault()
-        pick({ symbol: typed.toUpperCase(), name: '', exchange: '', asset_class: '', currency: '' })
-      }
+    } else if (event.key === 'Enter' && open && typed && status === 'loading' && confirmed !== typed) {
+      event.preventDefault()
+      setConfirmed(typed)
+    } else if (event.key === 'Enter' && taken) {
+      event.preventDefault()
+      pick(taken)
     } else if (event.key === 'Escape' && open) {
       event.preventDefault()
       setOpen(false)
@@ -119,7 +133,6 @@ export function SymbolInput({
   }
 
   const showPanel = open && typed.length > 0
-  const status = hits.length > 0 ? 'results' : search.isFetching || term !== typed ? 'loading' : search.isError ? 'error' : 'empty'
 
   return (
     <div
@@ -173,7 +186,8 @@ export function SymbolInput({
                 role="option"
                 aria-selected={index === chosen}
                 onClick={() => pick(hit)}
-                onPointerEnter={() => setActive(index)}
+                // Not when the list opens under a mouse that rests: Enter would take what nobody has chosen.
+                onPointerMove={() => setActive(index)}
                 className={cn('flex cursor-pointer items-baseline gap-2 rounded-sm px-2 py-1.5', index === chosen && 'bg-surface-2')}
               >
                 <span className="w-20 shrink-0 font-medium text-fg">{hit.symbol}</span>
@@ -182,7 +196,7 @@ export function SymbolInput({
               </div>
             ))
           : null}
-        {status === 'loading' ? <p className="px-2 py-1.5 text-sm text-muted">Searching…</p> : null}
+        {status === 'loading' ? <p className="px-2 py-1.5 text-sm text-muted">Searching…{confirmed === typed && allowFreeText ? ` Press Enter again to use “${typed}” as typed.` : ''}</p> : null}
         {status === 'empty' ? (
           <p className="px-2 py-1.5 text-sm text-muted">
             No symbols match “{term}”.{allowFreeText ? ' Press Enter to use it as typed.' : ''}

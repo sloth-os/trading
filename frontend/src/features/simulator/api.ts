@@ -8,19 +8,12 @@ import { accountKeys, competitionKeys, createKeys, marketKeys, worldKeys } from 
 import { eventStream } from '@/lib/stream/eventStream'
 
 import { invalidateAccount } from '../trade/api'
-import { isUnanswered } from '../trade/unanswered'
 import { LIVE_WORLD_ID, type Account, type AccountCreate, type AccountDetail, type AccountUpdate, type Leaderboard, type LeaderboardPeriod, type Scenario, type StepResult, type World, type WorldCreate } from '../trade/types'
 
 /** What the clock controls change in a world. */
 const MOVES = ['now_ts', 'status', 'phase', 'speed'] as const satisfies readonly (keyof World)[]
 
 export const leaderboardKeys = createKeys('leaderboard')
-
-/**
- * For the `onError` of a mutation: what got no answer may have been carried out. `reread` is awaited, so that the failure
- * appears together with the state of now.
- */
-export const whenUnanswered = (reread: () => unknown) => (error: unknown) => (isUnanswered(error) ? reread() : undefined)
 
 /* ---- Worlds ---- */
 
@@ -69,7 +62,6 @@ export function useCreateWorld() {
   return useMutation({
     mutationFn: (body: WorldCreate): Promise<World> => unwrap(api.POST('/api/v1/worlds', { body })),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: worldKeys.all }),
-    onError: whenUnanswered(() => queryClient.invalidateQueries({ queryKey: worldKeys.all })),
   })
 }
 
@@ -97,26 +89,21 @@ export function useUpdateWorld() {
 export function useWorldClock(worldId: number | null) {
   const queryClient = useQueryClient()
   const params = { path: { world_id: worldId as number } }
-  const onError = whenUnanswered(() => queryClient.invalidateQueries({ queryKey: worldKeys.all }))
   const step = useMutation({
     mutationFn: (steps: number): Promise<StepResult> => unwrap(api.POST('/api/v1/worlds/{world_id}/step', { params, body: { steps } })),
     onSuccess: (result) => worldMoved(queryClient, result.world),
-    onError,
   })
   const play = useMutation({
     mutationFn: (speed: number | null): Promise<World> => unwrap(api.POST('/api/v1/worlds/{world_id}/play', { params, body: { speed } })),
     onSuccess: (world) => worldMoved(queryClient, world),
-    onError,
   })
   const pause = useMutation({
     mutationFn: (): Promise<World> => unwrap(api.POST('/api/v1/worlds/{world_id}/pause', { params })),
     onSuccess: (world) => worldMoved(queryClient, world),
-    onError,
   })
   const runTo = useMutation({
     mutationFn: (date: string): Promise<World> => unwrap(api.POST('/api/v1/worlds/{world_id}/run-to', { params, body: { date } })),
     onSuccess: (world) => worldMoved(queryClient, world),
-    onError,
   })
   return { step, play, pause, runTo }
 }
@@ -152,11 +139,9 @@ export function useAccountMutations() {
     if (account) invalidateAccount(queryClient, account.id)
     void queryClient.invalidateQueries({ queryKey: accountKeys.lists() })
   }
-  const onError = whenUnanswered(() => queryClient.invalidateQueries({ queryKey: accountKeys.lists() }))
   const create = useMutation({
     mutationFn: (body: AccountCreate): Promise<AccountDetail> => unwrap(api.POST('/api/v1/accounts', { body })),
     onSuccess: refresh,
-    onError,
   })
   const update = useMutation({
     mutationFn: ({ accountId, body }: { accountId: number; body: AccountUpdate }): Promise<AccountDetail> =>
@@ -167,13 +152,11 @@ export function useAccountMutations() {
     mutationFn: ({ accountId, startingCash }: { accountId: number; startingCash: string | null }): Promise<AccountDetail> =>
       unwrap(api.POST('/api/v1/accounts/{account_id}/reset', { params: { path: { account_id: accountId } }, body: { starting_cash: startingCash } })),
     onSuccess: refresh,
-    onError,
   })
   const cash = useMutation({
     mutationFn: ({ accountId, action, amount, memo }: { accountId: number; action: 'deposit' | 'withdraw'; amount: string; memo: string }): Promise<AccountDetail> =>
       unwrap(api.POST('/api/v1/accounts/{account_id}/cash', { params: { path: { account_id: accountId } }, body: { action, amount, memo } })),
     onSuccess: refresh,
-    onError,
   })
   const close = useMutation({
     mutationFn: (accountId: number): Promise<AccountDetail> => unwrap(api.DELETE('/api/v1/accounts/{account_id}', { params: { path: { account_id: accountId } } })),

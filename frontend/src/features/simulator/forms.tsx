@@ -2,11 +2,10 @@
 import type { FormEvent, ReactNode } from 'react'
 
 import { useMeta } from '@/app/meta'
-import { errorMessage, isApiError } from '@/lib/api'
+import { errorMessage, isApiError, isUnanswered } from '@/lib/api'
 import { dec, formatMoney, tryDecimal } from '@/lib/format'
 import { Button, Callout, Checkbox, Dialog, Field, NumberInput, Select, revealInDialog, type useToast } from '@/ui'
 
-import { isUnanswered } from '../trade/unanswered'
 import { takesMinimum, type CommissionKind, type RulesErrors, type RulesState } from './rules'
 
 const NO_ANSWER = 'No answer from the simulator'
@@ -79,6 +78,14 @@ const COMMISSION_OPTIONS: { value: CommissionKind; label: string }[] = [
   { value: 'flat', label: 'Flat fee per order' },
 ]
 
+export const LIMIT_FILLS: { value: RulesState['limitFill']; label: string }[] = [
+  { value: 'touch', label: 'Touches the limit' },
+  { value: 'through', label: 'Trades through the limit' },
+]
+
+/** That of coins is not offered by the forms, so they say what it is. */
+export const slippageHint = (rules: RulesState): string => `Basis points against you on market and stop orders (1 bp = 0.01%). Coins: ${rules.cryptoSlippageBps} bps.`
+
 export function RulesFields({ rules, errors, kind, currency, guardAlwaysOn = false, onChange }: { rules: RulesState; errors: RulesErrors; kind: 'cash' | 'margin'; currency: string; /** The liquidity guard cannot be turned off here. */ guardAlwaysOn?: boolean; onChange: (patch: Partial<RulesState>) => void }) {
   return (
     <fieldset className="flex flex-col gap-3 rounded-md border border-line p-3">
@@ -97,21 +104,14 @@ export function RulesFields({ rules, errors, kind, currency, guardAlwaysOn = fal
             <NumberInput value={rules.commissionMinimum} onValueChange={(commissionMinimum) => onChange({ commissionMinimum })} maxDecimals={2} min="0" numeric suffix={currency} />
           </Field>
         ) : null}
-        <Field label="Slippage" error={errors.slippageBps} hint="Basis points against you on market and stop orders (1 bp = 0.01%).">
+        <Field label="Slippage" error={errors.slippageBps} hint={slippageHint(rules)}>
           <NumberInput value={rules.slippageBps} onValueChange={(slippageBps) => onChange({ slippageBps })} maxDecimals={2} min="0" max="500" numeric suffix="bps" />
         </Field>
         <Field label="Spread" error={errors.spreadBps} hint="Basis points on each side of a live price that comes without a bid and an ask.">
           <NumberInput value={rules.spreadBps} onValueChange={(spreadBps) => onChange({ spreadBps })} maxDecimals={2} min="0" max="500" numeric suffix="bps" />
         </Field>
         <Field label="Limit orders fill when the price" hint="On daily prices. A live quote fills a limit order when it reaches the limit.">
-          <Select
-            value={rules.limitFill}
-            onValueChange={(limitFill) => onChange({ limitFill })}
-            options={[
-              { value: 'touch', label: 'Touches the limit' },
-              { value: 'through', label: 'Trades through the limit' },
-            ]}
-          />
+          <Select value={rules.limitFill} onValueChange={(limitFill) => onChange({ limitFill })} options={LIMIT_FILLS} />
         </Field>
       </div>
       <Checkbox checked={rules.allowFractional} onCheckedChange={(allowFractional) => onChange({ allowFractional })} label="Allow fractional quantities" />

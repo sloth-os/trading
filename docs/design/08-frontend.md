@@ -44,7 +44,8 @@ account) and a form library. Internationalization is **deferred**: all interface
 * The **world** and **account** selectors are global context: every market read and every trade applies to the
   selected world (live, or one of the user's replay worlds) and account. A persistent banner shows the virtual
   date of a replay world on every page; the clock controls are at the top of the Dashboard, Trade and Simulator
-  worlds pages.
+  worlds pages. While the worlds or accounts could not be loaded, the header says so, and neither the copilot nor the
+  analyst sends anything: a question about a replay world would otherwise be answered from the live market (`SelectionError`).
 * A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply, and `Connecting to market data`
   after a start of the server until its sources have answered.
 * While no source of prices answers, one sentence below the header of every page says so (`GET /meta`, asked every
@@ -131,7 +132,9 @@ event stream and stays usable; results are addressable by URL.
   `1.000,50`), and as a divider of groups when it stands where one belongs (`1,000`). When the field is left, it shows the number
   that is used.
 * A field for a symbol (`SymbolInput`) lists the matches of the text as it stands, never those of an earlier text. Enter takes the
-  marked one: the match chosen with the arrow keys, else the symbol that was typed, else the first.
+  marked one: the match chosen with the arrow keys or a moving mouse (one that rests where the list opens chooses nothing), else the
+  symbol that was typed, else the first. While the search is still going on, Enter waits for the matches, and a second Enter takes
+  the text as it was typed.
 * Fields for expressions (`ExpressionInput`, on `Textarea` with `grow`) wrap and grow with their text, so a rule is never cut
   off. For the keyboard they are one-line fields: Enter inserts the suggestion or submits the form, and a pasted line
   break becomes one space, so the character position in an error message stays right. They keep the role of a textarea
@@ -140,11 +143,17 @@ event stream and stays usable; results are addressable by URL.
   and a retry (`RefreshFailed` in `ui/`). Only a page without data shows the error in its place.
 * The outcome of an action is announced wherever the user is by then: notices go through `announce`
   (`lib/mutations.ts`), because callbacks passed to `mutate` are dropped with their component.
-* An order that got no answer (connection lost, server failure) may have been placed. Its `client_order_id` is
-  remembered per account and ticket content for the browser tab, so submitting the same ticket again returns that order
-  instead of placing a second one. The id is forgotten once the server has accepted or refused the order. Any other action in the
-  simulator without an answer (closing a position, changing or canceling an order, moving cash, resetting an account, creating
-  or joining something, moving a clock) says what may have happened and where to look, and does not claim that it failed.
+* An action that got no answer (connection lost, server failure, a proxy that gave up) may have been carried out. No notice claims
+  that it failed: it says that there was no answer and that one has to look first (`ApiError.maybeDone`, used by `toast.error` and
+  `ErrorState`). Before the notice appears, everything on the page is read again (`createQueryClient`), for at most three seconds,
+  so it stands beside the state of now, and until then the button takes no second press. In the simulator (closing a position, changing
+  or canceling an order, moving cash, resetting an account, creating or joining something, moving a clock), when a bot is deployed,
+  when an account is registered and when a password is changed, the notice names what may have happened and where to look.
+* An order that got no answer can be sent again: its `client_order_id` is remembered per account and ticket content for the
+  browser tab, so submitting the same ticket again returns that order instead of placing a second one. The id is forgotten once
+  the server has accepted or refused the order.
+* The estimate in the order ticket is renewed with every new price and every minute without one: the market closes and the last
+  trade gets older all the same.
 * The first chart of a symbol asks with `preliminary=true` and, while the answer says `loading`, again every two seconds.
   A sentence below the title says what is still to come; the view stays where the user left it when bars are replaced or
   added. The minute line waits until the splits are checked, because the same source answers one request at a time. The
@@ -156,8 +165,8 @@ event stream and stays usable; results are addressable by URL.
 
 Rules applied to every visualization:
 
-* The form follows the job: candlesticks for price (a line where only closing prices are known, as in a backtest on generated
-  prices that a server with real prices shows), lines for equity and benchmark on **one** shared axis
+* The form follows the job: candlesticks for price (a line where only closing prices are known, as in a backtest whose prices the
+  server does not give any more, because the share has been split since or the server has changed to real prices), lines for equity and benchmark on **one** shared axis
   (indexed to the same starting value — never a second y-axis), an area below zero for drawdown, a single-hue
   sequential scale for the parameter heat map, a diverging scale with a neutral midpoint for monthly returns,
   stat tiles for headline numbers.
@@ -183,14 +192,17 @@ screen: below 35 rem (`phoneBelow`: up to 45 rem for tables of many columns) it 
 important ones of them in a second line of a cell (`narrow`), such as quantity, price and profit of a position. When a table is
 still too wide, its longest words break, which are mostly names and addresses without a space; short words and figures stay whole.
 Only the comparison of the best parameters in and out of sample, the bars in an analysis, the data tables of the charts and the
-heat map of monthly returns scroll sideways in their card, and any table may on a screen narrower than 360 px.
+heat maps (monthly returns, results of an optimization) scroll sideways in their card, and any table may on a screen narrower than 360 px.
 Figures that do not fit a tile are set in smaller type, never cut off. Dates are written in one way, `Jan 2, 2020`; the form
 `2020-01-02` stays with input fields, exports and the data pack of an analysis, which is shown as the model received it. Destructive or irreversible actions (account reset, world deletion, agent autonomy
 `execute`) require confirmation. A dialog starts in the field it is about, also when it was opened from a menu, and a menu
 that is longer than the window scrolls. An overlay gives the focus back to the control it was opened from (for a menu item: the
 button of the menu; when the control is gone or disabled by then: the page), and a button that waits for an answer
-keeps the focus and takes no second press. At the last page of a list the focus goes on to the way back, and the other
-way round. When a change of page takes away the control that had the focus (the button of a form that led there), or follows a
+keeps the focus and takes no second press; a double click sends a form once. When a row goes whose menu or button was used (a canceled
+order, a removed condition), the focus stays at that place in the list (`keepPlace` in `ui/`), in some lists on the control that took it (`useKeptFocus`).
+When the last row of a later page goes, the list goes back a page (`Pagination`). The menu of a row is called by the row's name, which every table with such
+menus has to give (`rowLabel`). When the last page of a list takes away the button that led there, the focus goes to the way back, and the
+other way round. When a change of page takes away the control that had the focus (the button of a form that led there), or follows a
 link beside the page (navigation, account menu, notices), the focus goes to the content of the new page. What is shown only
 once (a token, a code, a temporary password) and long forms do not close on Escape or a click beside them. Where something is
 shown only once, no button has the focus at first: Enter pressed twice does not close it. Empty states explain what to do next; errors show the server's message, its
