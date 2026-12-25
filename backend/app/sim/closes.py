@@ -23,7 +23,6 @@ from app.sim.corporate import new_basis_from
 
 __all__ = [
     "CLOSE_HISTORY",
-    "TIMELY",
     "SessionClose",
     "has_closed",
     "last_close",
@@ -36,8 +35,6 @@ __all__ = [
 
 #: Bars to load before the first session in question: the last price of an instrument that did not trade on it.
 CLOSE_HISTORY: Final = timedelta(days=14)
-#: A quote taken this long after a moment still counts as the price of the moment.
-TIMELY: Final = timedelta(minutes=5)
 #: An instrument whose last bar is older than this and that has no later price has stopped trading.
 _ENDED_AFTER: Final = timedelta(days=7)
 
@@ -76,10 +73,10 @@ def has_closed(calendar: TradingCalendar, day: date, now: datetime) -> bool:
 
 
 def trades_on(calendar: TradingCalendar, at: datetime, now: datetime) -> bool:
-    """Whether the latest price counts for the moment ``at`` within a session: while that session goes on, and for a
-    moment just before its end that is looked at only now. Otherwise the closing price of :func:`session_of` does."""
+    """Whether the latest price counts for the moment ``at`` within a session: while that session goes on. Afterwards the
+    latest one may be from the trades after hours, and the closing price of :func:`session_of` counts."""
     session = calendar.session_at(at)
-    return session is not None and (now < session.close or now - at <= TIMELY)
+    return session is not None and now < session.close
 
 
 def traded_until(market_data: MarketData, symbol: str, calendar: TradingCalendar) -> date | None:

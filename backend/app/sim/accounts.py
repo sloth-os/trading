@@ -431,7 +431,7 @@ class AccountService:
             view = await world_view(self._deps, session, world_id)
         try:
             async with asyncio.timeout(_BENCHMARK_PATIENCE):
-                mark = await mark_at(market_for(self._deps, view, at_once=True), view.now)
+                mark = await mark_at(market_for(self._deps, view, at_once=True), view.now, start=True)
         except (TimeoutError, AppError):
             return {}
         return {BENCHMARK_START_KEY: mark.to_dict()} if mark is not None and mark.certain else {}

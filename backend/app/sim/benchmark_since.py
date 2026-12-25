@@ -6,9 +6,11 @@ moment of a replay, the factor is one. Noting the factor instead of a price keep
 restated for a split. Levels are read from the daily bars whenever the standings are computed.
 
 A replay needs no notes, its members start at the session of their first snapshot. In a live competition the start,
-later joiners and the end are noted in the document ``competitions.rules`` under ``benchmark``. A start that is not noted,
-because its price was not to be had, is the last close before it; until the benchmark has a bar of that session, there is
-no figure. The start of an account outside competitions is noted in ``accounts.settings`` (:func:`account_start`).
+later joiners and the end are noted in the document ``competitions.rules`` under ``benchmark``. A start is noted with the
+first price of a session that is asked for after it (:func:`first_mark`), as an order placed at that moment would fill.
+Until then the benchmark has not moved for the member: what everybody can see coming while it is not traded here is no
+part of the comparison. The start of an account outside competitions is noted in ``accounts.settings``
+(:func:`account_start`).
 """
 
 from __future__ import annotations
@@ -23,16 +25,24 @@ import numpy as np
 from app.core.clock import ensure_utc
 from app.core.errors import NotFound
 from app.db.models.sim import Account, Competition
-from app.marketdata.api import TradingCalendar
 from app.marketdata.types import date_to_epoch, epoch_to_date
-from app.sim.closes import CLOSE_HISTORY, TIMELY, quote_is_of_session, trades_on
+from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, trades_on
 from app.sim.mapping import BENCHMARK_START_KEY
 from app.sim.market_view import WorldMarket
 
 if TYPE_CHECKING:
     from app.sim.standings import MemberBooks
 
-__all__ = ["BenchmarkMark", "account_start", "benchmark_returns", "mark_at", "noted", "with_note"]
+__all__ = [
+    "BenchmarkMark",
+    "account_start",
+    "benchmark_returns",
+    "first_mark",
+    "mark_at",
+    "noted",
+    "with_note",
+    "without_start",
+]
 
 #: Entry of ``competitions.rules``: ``{"start": mark, "end": mark, "joined": {account id: mark}}``.
 _KEY: Final = "benchmark"
@@ -65,6 +75,27 @@ def _joined(competition: Competition, account_id: int) -> BenchmarkMark | None:
     return None if raw is None else BenchmarkMark.from_dict(raw)
 
 
+def _start_of(competition: Competition, account_id: int, joined_at: datetime, mode: str) -> BenchmarkMark | None:
+    """The start of a member of a live competition at prices of ``mode``; ``None`` while it is not noted."""
+    start_at = competition.start_at
+    began_with_it = start_at is not None and ensure_utc(joined_at) <= ensure_utc(start_at)
+    mark = noted(competition, "start") if began_with_it else _joined(competition, account_id)
+    return mark if mark is not None and mark.mode in (None, mode) else None
+
+
+def without_start(
+    competition: Competition, members: Mapping[int, datetime], mode: str
+) -> list[tuple[Literal["start", "joined"], int]]:
+    """What has to be noted for :func:`with_note`, given the accounts of the members and when they joined."""
+    start_at = competition.start_at
+    waiting: set[tuple[Literal["start", "joined"], int]] = set()
+    for account_id, joined_at in members.items():
+        if _start_of(competition, account_id, joined_at, mode) is None:
+            began_with_it = start_at is not None and ensure_utc(joined_at) <= ensure_utc(start_at)
+            waiting.add(("start", 0) if began_with_it else ("joined", account_id))
+    return sorted(waiting)
+
+
 def with_note(
     rules: Mapping[str, Any], mark: BenchmarkMark, name: Literal["start", "end", "joined"], account_id: int = 0
 ) -> dict[str, Any]:
@@ -77,14 +108,12 @@ def with_note(
     return {**rules, _KEY: notes}
 
 
-async def mark_at(
-    market: WorldMarket, at: datetime, *, otherwise: Literal["before", "after"] = "before"
-) -> BenchmarkMark | None:
-    """The benchmark at ``at``, a present or past moment of the world; ``None`` without any price.
+async def mark_at(market: WorldMarket, at: datetime, *, start: bool = False) -> BenchmarkMark | None:
+    """The benchmark at ``at``, a present or past moment of the world: the latest price while the session of that moment
+    goes on, afterwards its close, and between two sessions the close before it. ``None`` without any price.
 
-    A moment within a session is known only while it is the present. When it has passed, the close before it is
-    taken, or with ``otherwise="after"`` what the positions are valued at then: the latest price while the session
-    goes on, else its close.
+    ``start``: a price of the session in progress is good enough although its source is silent. The start of an account
+    has no second chance, and that price is nearer to it than the last close.
     """
     if market.view.is_replay:
         return None if market.view.last_session is None else BenchmarkMark(market.view.last_session)
@@ -93,41 +122,58 @@ async def mark_at(
         calendar = market.calendar_for(await market.resolve(symbol))
     except NotFound:
         return None
-    session = calendar.session_at(at)
-    last = calendar.last_completed_session(at)
+    session, last = calendar.session_at(at), calendar.last_completed_session(at)
     if last is None:
         return None
-    now, after = market.view.now, otherwise == "after"
-    present = session is not None and (trades_on(calendar, at, now) if after else now - at <= TIMELY)
-    target = session.day if session is not None and after and not present else last
+    now = market.view.now
+    in_progress = session if trades_on(calendar, at, now) else None
+    target = last if session is None or in_progress else session.day
     bars = await market.bars(symbol, start=target - CLOSE_HISTORY, end=target)
     if bars.is_empty:
         return None
     known, close = epoch_to_date(int(bars.ts[-1])), float(bars.close[-1])
-    if known == target and not present:
-        return BenchmarkMark(known, certain=session is None or after)
-    if not present and not quote_is_of_session(calendar, target, now):
-        return BenchmarkMark(known, certain=False)
-    # Either the session is in progress, or the bar of the last one has not arrived yet.
-    price = None if present else (await market.closing_marks([symbol])).get(symbol)
-    certain = price is not None
-    if price is None:
+    if in_progress is not None:
         price = (await market.marks([symbol])).get(symbol)
-    if session is not None and present:
         certain = market.answering(symbol)
-        if not after and not certain:
-            # A start has no second chance: a price of the session that is a little old is nearer to it than the last close.
+        if start and not certain:
             quote = await market.quote(symbol)
-            certain = quote is not None and ensure_utc(quote.ts) >= session.open
+            certain = quote is not None and ensure_utc(quote.ts) >= in_progress.open
+    elif known == target:
+        return BenchmarkMark(known)
+    elif quote_is_of_session(calendar, target, now):  # its bar has not arrived yet
+        price = (await market.closing_marks([symbol])).get(symbol)
+        certain = price is not None
+        if price is None:
+            price = (await market.marks([symbol])).get(symbol)
+    else:
+        price = None
     if price is None or close <= 0:
         return BenchmarkMark(known, certain=False)
-    day = session.day if session is not None and present else target
+    day = target if in_progress is None else in_progress.day
     paid = await market.actions(symbol, start=known + timedelta(days=1), end=day, kinds=("dividend",))
     return BenchmarkMark(known, (float(price) + sum(item.value for item in paid)) / close, certain, market.mode)
 
 
 def _opened_in_replay(opened: datetime) -> BenchmarkMark:
     return BenchmarkMark(ensure_utc(opened).astimezone(UTC).date())
+
+
+async def first_mark(market: WorldMarket) -> BenchmarkMark | None:
+    """The benchmark at a price of the session in progress that is asked for now, as an order that waits would fill at.
+    ``None`` while it is not traded or its source is silent."""
+    now, mode = market.view.now, market.mode
+    try:
+        instrument = await market.resolve(market.benchmark_symbol)
+    except NotFound:
+        return None
+    session = market.calendar_for(instrument).session_at(now)
+    if session is None:
+        return None
+    quote = (await market.quotes([instrument.symbol], max_age=0)).get(instrument.symbol)
+    if quote is None or ensure_utc(quote.observed_at) < now or ensure_utc(quote.ts) < session.open:
+        return None
+    mark = await mark_at(market, now, start=True)
+    return mark if mark is not None and mark.certain and mark.mode == mode else None
 
 
 async def account_start(market: WorldMarket, account: Account, opened: datetime) -> BenchmarkMark | None:
@@ -147,61 +193,39 @@ async def account_start(market: WorldMarket, account: Account, opened: datetime)
     return None if last is None else BenchmarkMark(last)
 
 
-def _start_of(
-    competition: Competition, member: MemberBooks, market: WorldMarket, calendar: TradingCalendar
-) -> BenchmarkMark | None:
-    if market.view.is_replay:
-        return None if member.opened_ts is None else _opened_in_replay(member.opened_ts)
-    own = _joined(competition, member.member.account_id)
-    if own is not None and own.mode in (None, market.mode):
-        return own
-    if competition.start_at is None:
-        return None
-    start_at, joined_at = ensure_utc(competition.start_at), ensure_utc(member.member.joined_at)
-    start = noted(competition, "start") if joined_at <= start_at else None
-    if start is not None and start.mode in (None, market.mode):
-        return start
-    last = calendar.last_completed_session(max(start_at, joined_at))
-    return None if last is None else BenchmarkMark(last, certain=False)
-
-
 async def benchmark_returns(
     market: WorldMarket, competition: Competition, members: Sequence[MemberBooks], end: BenchmarkMark | None
 ) -> dict[int, float]:
-    """The return of the benchmark from the own start of each member who is still in until ``end``, by account.
-    Members for whom it cannot be told are missing."""
+    """The return of the benchmark from the own start of each member who is still in until ``end``, by account: nothing
+    while the start waits for a price. Members for whom it cannot be told are missing."""
     if end is None:
         return {}
     try:
-        calendar = market.calendar_for(await market.resolve(market.benchmark_symbol))
+        await market.resolve(market.benchmark_symbol)
     except NotFound:
         return {}
     starts: dict[int, BenchmarkMark] = {}
+    returns: dict[int, float] = {}
     for item in members:
-        start = _start_of(competition, item, market, calendar) if item.member.withdrawn_at is None else None
+        account_id, member = item.member.account_id, item.member
+        if member.withdrawn_at is not None:
+            continue
+        if market.view.is_replay:
+            start = None if item.opened_ts is None else _opened_in_replay(item.opened_ts)
+        elif (start := _start_of(competition, account_id, member.joined_at, market.mode)) is None:
+            returns[account_id] = 0.0
         if start is not None:
-            starts[item.member.account_id] = start
+            starts[account_id] = start
     if not starts:
-        return {}
-    for day in {mark.session for mark in starts.values() if not mark.certain}:
-        info = calendar.session(day)
-        if info is not None and calendar.session_at(info.close) is None:  # its closing price is known before its bar
-            close = await mark_at(market, info.close)
-            if close is not None and close.certain:
-                starts = {key: mark if mark.certain or mark.session != day else close for key, mark in starts.items()}
+        return returns
     sessions = [mark.session for mark in starts.values()]  # one can be later than the bar the end is measured from
     bars = await market.benchmark_total_return(min(sessions), max(end.session, *sessions))
 
     def level(mark: BenchmarkMark) -> float | None:
         index = int(np.searchsorted(bars.ts, date_to_epoch(mark.session), side="right")) - 1
-        if index < 0 or (
-            not mark.certain and index == len(bars) - 1 and epoch_to_date(int(bars.ts[index])) < mark.session
-        ):
-            return None
-        return float(bars.close[index]) * mark.factor
+        return float(bars.close[index]) * mark.factor if index >= 0 else None
 
     reached = level(end)
-    returns: dict[int, float] = {}
     for account_id, start in starts.items():
         base = level(start)
         if reached is not None and base is not None and base > 0:

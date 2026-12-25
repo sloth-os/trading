@@ -779,8 +779,8 @@ async def test_without_a_price_of_the_benchmark_the_return_decides(h: Harness) -
     assert (await h.sim.competitions.standings(h.alice, competition)).ranked_by == "return"
 
 
-async def test_a_server_that_was_off_measures_the_benchmark_by_closing_prices(h: Harness) -> None:
-    """Off from the start until Friday: Friday's close of the week before (400) to Monday's close (420)."""
+async def test_while_nobody_could_trade_the_benchmark_has_not_moved(h: Harness) -> None:
+    """The server is off from before the start until days after the end. The index has gained 5 percent meanwhile."""
     await listed(h, "SPY", 400.0)
     competition = await compete(h, late_join=True, rank_by="excess_return")
     await enter(h, competition, h.alice)
@@ -793,7 +793,7 @@ async def test_a_server_that_was_off_measures_the_benchmark_by_closing_prices(h:
     h.clock.advance(60)
     await live_tick(h)
     assert (await seen(h, competition)).state == "finished"
-    assert await differences(h, competition) == {h.alice: (1, -0.05)}
+    assert await differences(h, competition) == {h.alice: (1, 0.0)}
 
 
 async def test_who_withdraws_is_valued_at_a_price_that_was_waited_for(

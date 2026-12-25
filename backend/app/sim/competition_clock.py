@@ -28,7 +28,7 @@ from typing import Final
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.clock import day_start, ensure_utc
+from app.core.clock import day_start
 from app.core.errors import AppError, NotFound
 from app.core.money import D
 from app.db.models.sim import Account, Competition, CompetitionMember, Position, World
@@ -37,7 +37,15 @@ from app.engine.types import Effects
 from app.sim import snapshots
 from app.sim.access import announce, market_for, stored_marks
 from app.sim.automation import AutomationService
-from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
+from app.sim.benchmark_since import (
+    BenchmarkMark,
+    benchmark_returns,
+    first_mark,
+    mark_at,
+    noted,
+    with_note,
+    without_start,
+)
 from app.sim.closes import (
     CLOSE_HISTORY,
     quote_is_of_session,
@@ -144,9 +152,11 @@ class CompetitionClock:
             if (await self.standstill(competition.id)) is not None:
                 return  # neither the start nor the end is known at prices of another kind; it follows later
             if competition.status == "scheduled" and has_started(competition, view):
-                await self._start(competition_id, view)
+                await self._start(competition_id)
             if has_ended(competition, view):
                 await self._settle(competition, view)
+            elif view.is_live and has_started(competition, view):
+                await self._note_starts(competition, view)
 
     async def standstill(self, competition_id: int) -> Standstill | None:
         """Set while the accounts of the competition stand still."""
@@ -182,23 +192,36 @@ class CompetitionClock:
         )
         return users if competition.created_by is None else users | {competition.created_by}
 
-    async def _start(self, competition_id: int, view: WorldView) -> None:
-        async with self._deps.db.read_session() as session:
-            row = await session.get(Competition, competition_id)
-            start_at = None if row is None else row.start_at
-        # In a replay the first snapshot of an account tells where its member started.
-        mark = None if start_at is None else await mark_at(market_for(self._deps, view), ensure_utc(start_at))
+    async def _start(self, competition_id: int) -> None:
         async with self._deps.db.write_session() as session:
             competition = await session.get(Competition, competition_id)
             if competition is None or competition.status != "scheduled":
                 return
             competition.status = "running"
-            if mark is not None and mark.certain:
-                competition.rules = with_note(competition.rules, mark, "start")
             users = await self._audience(session, competition)
         await self.tell(
             competition, users, "competition_started", f"Competition started: {competition.name}", "Orders are open."
         )
+
+    async def _note_starts(self, competition: Competition, view: WorldView) -> None:
+        """Note where the benchmark stands for everybody who has started and waits for its next price."""
+        members = select(CompetitionMember.account_id, CompetitionMember.joined_at).where(
+            CompetitionMember.competition_id == competition.id, CompetitionMember.withdrawn_at.is_(None)
+        )
+        async with self._deps.db.read_session() as session:
+            joined = {account_id: joined_at for account_id, joined_at in await session.execute(members)}
+        market = market_for(self._deps, view)
+        waiting = without_start(competition, joined, market.mode)
+        mark = await first_mark(market) if waiting else None
+        if mark is None:
+            return
+        async with self._deps.db.write_session() as session:
+            row = await session.get(Competition, competition.id)
+            if row is None:
+                return
+            for name, account_id in waiting:
+                row.rules = with_note(row.rules, mark, name, account_id)
+        self.changed(competition.id)
 
     # ------------------------------------------------------------------ the end
 
@@ -235,11 +258,6 @@ class CompetitionClock:
             books = await member_books(session, row)
         market = market_for(deps, view)
         benchmark = await benchmark_returns(market, row, books, noted(row, "end"))
-        # The start of a member may be a closing price that is not known yet, although the end is.
-        unknown = any(item.member.withdrawn_at is None and item.member.account_id not in benchmark for item in books)
-        if view.is_live and unknown and noted(row, "end") and self._patient(row.id, [market.benchmark_symbol]):
-            log.info("competition %s waits for its settlement: the start of a member is not known", row.id)
-            return
 
         async def store() -> tuple[Competition, World, list[Standing], set[int]] | None:
             async with deps.db.write_session() as session:
@@ -334,7 +352,7 @@ class CompetitionClock:
                 log.warning("competition %s ends without a certain price of the benchmark", competition.id)
         else:
             prices = await market.marks(symbols)
-            end = await mark_at(market, ends_at, otherwise="after")
+            end = await mark_at(market, ends_at)
         async with deps.db.write_session() as session:
             row = await self._unsettled(session, competition.id)
             if end is not None:
@@ -365,7 +383,7 @@ class CompetitionClock:
         market = market_for(self._deps, view)
         known = prices_at_end(competition.rules, None)
         noted_mark = noted(competition, "end")
-        mark = noted_mark or await mark_at(market, ends_at, otherwise="after")
+        mark = noted_mark or await mark_at(market, ends_at)
         moving = [
             symbol
             for symbol, ref in (await market.resolve_many(symbols)).items()

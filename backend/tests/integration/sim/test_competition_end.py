@@ -290,86 +290,82 @@ async def test_a_member_without_a_rank_does_not_change_how_the_others_are_ranked
     assert (ranked_by, rows[h.bob].rank, rows[carol].rank) == ("excess_return", 1, None)
 
 
-async def test_the_result_waits_for_the_start_of_every_member(h: Harness) -> None:
-    """Bob joins five minutes after Monday's bell. The competition ends on Tuesday within the session, and the daily bar
-    of Monday, the start of bob's comparison, arrives half an hour after that. The final values are those of the end."""
+async def test_the_daily_bar_of_the_benchmark_may_come_after_the_end(h: Harness) -> None:
+    """Bob joins five minutes after Monday's bell, the competition ends on Tuesday within the session, and the daily bar
+    of Monday arrives half an hour after that. The movement of Monday is alice's alone."""
     await benchmark(h, 400.0)
     end = datetime(2024, 12, 3, 16, 0, tzinfo=UTC)
     competition = await compete(h, end_at=end, late_join=True, rank_by="excess_return")
-    alice = await enter(h, competition, h.alice)
+    await enter(h, competition, h.alice)
     await at(h, START)
-    await h.sim.orders.submit(h.alice, alice, buy(10))
-    await after(h, 20)
     h.market.set_quote("SPY", 388.0, open=400.0)
     await at(h, CLOSE + timedelta(minutes=5))
     await enter(h, competition, h.bob)
-    await at(h, CLOSE + timedelta(minutes=21))
-    h.market.set_quote("AAA", 110.0, open=100.0)
+    h.market.set_quote("SPY", 380.0, open=380.0)
+    await at(h, datetime(2024, 12, 3, 14, 30, 5, tzinfo=UTC))
+    h.market.set_quote("SPY", 399.0, open=380.0)
     await at(h, end + timedelta(seconds=5))
-    assert not await finished(h, competition)
-    assert (await results(h, competition))[h.alice][1] == D("10100.00")
-    h.market.set_quote("AAA", 130.0, open=100.0)
+    assert await finished(h, competition)
+    expected = ("excess_return", {h.alice: Row(1, 0.0025), h.bob: Row(2, -0.05)})
+    assert await table(h, competition) == expected
     h.market.set_bar("SPY", MONDAY, 388.0)
     await at(h, end + timedelta(minutes=30))
-    assert await finished(h, competition)
-    assert (await results(h, competition))[h.alice][1] == D("10100.00")
-    ranked_by, rows = await table(h, competition)
-    assert (ranked_by, rows[h.bob].difference) == ("excess_return", 0.0)
+    assert await table(h, competition) == expected
 
 
-async def test_the_start_after_the_bell_is_known_with_the_closing_price(h: Harness) -> None:
-    """The closing price of the benchmark is settled twenty minutes after the bell, its daily bar comes in the morning."""
-    await benchmark(h, 440.0)
-    competition = await compete(h, end_at=CLOSE + timedelta(days=2), late_join=True, rank_by="excess_return")
-    await enter(h, competition, h.bob)
+OPENING = datetime(2024, 12, 3, 14, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("opening", [380.0, 420.0], ids=["a gap down", "a gap up"])
+@pytest.mark.parametrize("joined", [timedelta(hours=-17), timedelta(minutes=-5), timedelta(minutes=1)])
+async def test_who_joins_with_the_gap_in_view_gains_nothing_by_it(
+    h: Harness, joined: timedelta, opening: float
+) -> None:
+    """The benchmark closes at 400, and everybody can read at night where it will open. Carol joins without a trade: in
+    the evening, five minutes before the opening or a minute after it."""
+    await benchmark(h, 400.0)
+    competition = await compete(h, end_at=CLOSE + timedelta(days=4), late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.alice)
     await at(h, START)
-    await at(h, CLOSE + timedelta(minutes=5))
-    carol, dave = await make_user(h.db, "carol"), await make_user(h.db, "dave")
-    await enter(h, competition, carol)
-    await at(h, CLOSE + timedelta(minutes=30))
-    await enter(h, competition, dave)
-    ranked_by, rows = await table(h, competition)
-    assert ranked_by == "excess_return"
-    assert (rows[carol].difference, rows[dave].difference) == (0.0, 0.0)
-
-
-@pytest.mark.parametrize("back", [False, True])
-async def test_joining_while_the_source_of_the_benchmark_is_silent(h: Harness, back: bool) -> None:
-    """SPY has fallen from 400 to 360 since Friday. Its last price is a minute old when carol joins, because the source
-    did not answer the last request. That price is the start, and not the close of Friday. With ``back`` the source
-    answers again while carol joins."""
-    await benchmark(h, 360.0)
-    only_bars(h, "SPY", {FRIDAY: 400.0})
-    competition = await compete(h, end_at=CLOSE + timedelta(minutes=10), late_join=True, rank_by="excess_return")
-    await enter(h, competition, h.bob)
-    await at(h, START)
-    await after(h, 3600)
-    h.clock.advance(60)
-    h.market.frozen, h.market.sources_answer = not back, False
-    quotes = h.market.quotes
-
-    async def asked(*args: Any, **kwargs: Any) -> Any:
-        found = await quotes(*args, **kwargs)
-        h.market.sources_answer = back  # it tells how the latest request went
-        return found
-
-    h.market.quotes = asked  # type: ignore[method-assign]
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    h.market.set_bar("SPY", MONDAY, 400.0)
+    if joined > timedelta(0):
+        h.market.set_quote("SPY", opening, open=opening)
+    await at(h, OPENING + joined)
     carol = await make_user(h.db, "carol")
     await enter(h, competition, carol)
-    h.market.quotes = quotes  # type: ignore[method-assign]
+    h.market.set_quote("SPY", opening, open=opening)
+    moved = round(1 - opening / 400, 6)
+    for minutes in (2, 30):
+        await at(h, OPENING + timedelta(minutes=minutes))
+        assert await table(h, competition) == (
+            "excess_return",
+            {h.alice: Row(1 if moved > 0 else 2, moved), carol: Row(2 if moved > 0 else 1, 0.0)},
+        )
+
+
+@pytest.mark.parametrize("old", [timedelta(minutes=1), timedelta(hours=3)])
+async def test_joining_while_the_source_of_the_benchmark_is_silent(h: Harness, old: timedelta) -> None:
+    """SPY has fallen from 400 to 384 since its last price in memory, and carol has read that elsewhere. She starts with
+    the first price after the silence."""
+    await benchmark(h, 400.0)
+    competition = await compete(h, end_at=CLOSE + timedelta(days=4), late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.bob)
+    await at(h, START)
+    h.market.frozen, h.market.sources_answer = True, False
+    await after(h, old.total_seconds())
+    carol = await make_user(h.db, "carol")
+    await enter(h, competition, carol)
+    await after(h, 60)
+    assert (await table(h, competition))[1] == {h.bob: Row(1, 0.0), carol: Row(1, 0.0)}
+    h.market.set_quote("SPY", 384.0, open=400.0)
     h.market.frozen, h.market.sources_answer = False, True
     await after(h, 60)
-    await at(h, CLOSE + timedelta(seconds=5))
-    await at(h, CLOSE + timedelta(minutes=10, seconds=5))
-    only_bars(h, "SPY", {FRIDAY: 400.0, MONDAY: 360.0})
-    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
-    assert await finished(h, competition)
-    ranked_by, rows = await table(h, competition)
-    assert (ranked_by, rows[carol].difference) == ("excess_return", 0.0)
+    assert await table(h, competition) == ("excess_return", {h.bob: Row(1, 0.04), carol: Row(2, 0.0)})
 
 
 async def test_starting_while_the_source_of_the_benchmark_is_silent(h: Harness) -> None:
-    """The same at the start of the competition, for a member who was there before."""
+    """At the start of the competition its last price is a minute old. A minute later the source answers again."""
     await benchmark(h, 360.0)
     only_bars(h, "SPY", {FRIDAY: 400.0})
     competition = await compete(h, late_join=True, rank_by="excess_return")
@@ -386,8 +382,7 @@ async def test_starting_while_the_source_of_the_benchmark_is_silent(h: Harness) 
 
 
 async def test_the_start_of_a_benchmark_that_trades_on_weekends(h: Harness) -> None:
-    """The benchmark is a coin at 50 on Friday and at 100 since Sunday. The server is off at the start on Monday, so the
-    last close before it counts: that of Sunday."""
+    """The benchmark is a coin at 50 on Friday and at 100 since Sunday. The server is off at the start on Monday."""
     await coin(h)
     h.settings.benchmark_symbol = "CCC-USD"
     only_bars(h, "CCC-USD", {FRIDAY: 50.0, date(2024, 11, 30): 100.0, date(2024, 12, 1): 100.0})

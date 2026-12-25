@@ -267,7 +267,7 @@ In a competition everybody starts with the same simulated cash in the same marke
      The rule is checked when the order is placed: a trailing stop, or a price that jumps, can still fill lower.
    - **Trades needed for a rank**: whoever has fewer filled orders is listed after all others, without a rank.
    - **Ranked by the difference to the benchmark** instead of the return. It is offered when members can join after the start, and compares each of
-     them with the market since their own first day.
+     them with the market since they joined. In a live competition that begins with the next price of a session: whoever joins at night starts at the opening.
 2. Private competitions get a **join code**. Copy it: it is shown only once. *Manage > New join code* makes another one, and the old one
    stops working.
 3. You do not take part automatically. Press *Join* if you want to play. Bear in mind that you then also decide when the clock moves.

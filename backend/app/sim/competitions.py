@@ -38,7 +38,7 @@ from app.marketdata.symbols import is_synthetic_symbol
 from app.sim.access import announce, last_valued, market_for, mutation
 from app.sim.accounts import checked_cash, open_books, validate_settings
 from app.sim.automation import AutomationService
-from app.sim.benchmark_since import BenchmarkMark, benchmark_returns, mark_at, noted, with_note
+from app.sim.benchmark_since import benchmark_returns, mark_at, noted
 from app.sim.competition_clock import CompetitionClock
 from app.sim.competition_rules import CompetitionRules, RankBy, has_ended, has_started, prices_at_end
 from app.sim.deps import SimDeps
@@ -646,7 +646,6 @@ class CompetitionService:
     async def _join(self, user_id: int, competition_id: int, code_hash: str | None) -> CompetitionView:
         deps = self._deps
         limit = deps.settings().max_competition_members
-        mark = await self._joining_mark(competition_id)
         async with contextlib.AsyncExitStack() as stack:
             await stack.enter_async_context(self.clock.locks.hold(competition_id))
             async with deps.db.read_session() as session:
@@ -690,26 +689,11 @@ class CompetitionService:
                     competition_id=competition_id, user_id=user_id, account_id=account.id, joined_at=deps.clock()
                 )
             )
-            if mark is not None and mark.certain and view.state == "running":
-                competition.rules = with_note(competition.rules, mark, "joined", account.id)
             others = await self._member_ids(session, competition_id) if view.state == "running" else set()
         self.clock.changed(competition_id)
         deps.bus.publish(account_event(user_id, account.id))
         self._lists_changed(user_id, competition.created_by, *others)
         return await self.get(user_id, competition_id)
-
-    async def _joining_mark(self, competition_id: int) -> BenchmarkMark | None:
-        """Where the benchmark stands while somebody joins a live competition that may be running. Read before any
-        lock is taken; the snapshots of a replay account tell the same."""
-        async with self._deps.db.read_session() as session:
-            competition = await session.get(Competition, competition_id)
-            if competition is None or competition.start_at is None or not CompetitionRules.of(competition).late_join:
-                return None
-            world = await session.get(World, competition.world_id)
-        if world is None:
-            return None
-        view = build_view(world, self._deps.market_data, self._deps.clock())
-        return await mark_at(market_for(self._deps, view), view.now)
 
     async def leave(self, user_id: int, competition_id: int) -> None:
         """Before the start: remove the member and the account. Later: withdraw for good. The account is closed,
@@ -854,7 +838,7 @@ class CompetitionService:
                     made |= dict.fromkeys(at_end, as_of)
                 returns: dict[int, float] = {}
                 if still is None:
-                    end = noted(competition, "end") or await mark_at(market, as_of, otherwise="after")
+                    end = noted(competition, "end") or await mark_at(market, as_of)
                     returns = await benchmark_returns(market, competition, books, end)
                 entries = rank(competition, books, marks, returns, made=made, still=still is not None)
             result = Standings(
