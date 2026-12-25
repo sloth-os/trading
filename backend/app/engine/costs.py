@@ -66,18 +66,21 @@ def commission_for(model: CommissionModel, qty: Decimal, price: Decimal, notiona
     raise ValueError(f"unknown commission model: {model.kind}")
 
 
+def plausible_spread(price: Decimal, bid: Decimal | None, ask: Decimal | None) -> tuple[Decimal, Decimal] | None:
+    """``bid`` and ``ask`` of a source when they can be right: positive, not crossed, within 5 % of the last price."""
+    if bid is None or ask is None or not ZERO < bid <= ask:
+        return None
+    limit = mul(price, Decimal("0.05"))
+    return (bid, ask) if abs(ask - price) <= limit and abs(price - bid) <= limit else None
+
+
 def reference_spread(
     price: Decimal, bid: Decimal | None, ask: Decimal | None, spread_bps: Decimal
 ) -> tuple[Decimal, Decimal]:
-    """Return a usable ``(bid, ask)`` pair.
-
-    A source's bid/ask is used only when it is plausible (positive, not crossed, within 5 % of the last
-    price); otherwise both sides are the last price widened by the configured half-spread.
-    """
-    if bid is not None and ask is not None and ZERO < bid <= ask:
-        limit = mul(price, Decimal("0.05"))
-        if abs(ask - price) <= limit and abs(price - bid) <= limit:
-            return bid, ask
+    """A usable ``(bid, ask)`` pair: that of the source when it is plausible, otherwise the last price widened by the
+    configured half-spread."""
+    if (pair := plausible_spread(price, bid, ask)) is not None:
+        return pair
     if spread_bps > 0:
         half = spread_bps / _BPS
         low = mul(price, _ONE - half)

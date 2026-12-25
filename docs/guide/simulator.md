@@ -149,6 +149,7 @@ regular hours. Buys use the ask and sells the bid when the source has a plausibl
 slippage for market and stop orders. Orders waiting for the open fill at the official opening price. A price that is touched between two polls is not seen.
 The trade behind a quote must be at most five minutes old, or twenty when the source is delayed by fifteen. While a share is halted, or nobody trades it,
 the source goes on showing the last trade, but your order waits for the next one. The ticket says so, and a `day` order that finds none expires at the close.
+A coin that rarely changes hands fills at the bid or ask of the moment, which its source always tells.
 
 **Replay and backtests.** An order accepted at one close is matched with the next daily bar:
 

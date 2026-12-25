@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import numpy as np
 import pytest
@@ -210,3 +211,27 @@ def test_the_last_trade_before_a_halt_is_no_offer(delayed: bool, minutes: int) -
         quote = QuoteData("AAA", traded, at, 100.0, open=99.0, market_state="regular", delayed=delayed)
         seen = engine_quote(quote, calendar)
         assert seen.in_session is offered and (seen.session_open is not None) is offered
+
+
+@pytest.mark.parametrize(
+    ("fields", "offered"),
+    [
+        ({"bid": 99.8, "ask": 100.3}, True),
+        ({}, False),
+        ({"bid": 99.8}, False),
+        ({"bid": 107.0, "ask": 108.0}, False),
+    ],
+    ids=["bid and ask", "last trade only", "bid only", "bid and ask far from it"],
+)
+def test_a_coin_is_offered_between_two_trades(fields: dict[str, float], offered: bool) -> None:
+    calendar, midnight = get_calendar("24x7"), datetime(2024, 12, 3, tzinfo=UTC)
+    traded = midnight - timedelta(minutes=10)
+    source: dict[str, Any] = {"open": 90.0, "market_state": "regular", "delayed": False, **fields}
+    for at in (midnight - timedelta(minutes=1), midnight + timedelta(minutes=5)):
+        seen = engine_quote(QuoteData("CCC-USD", traded, at, 100.0, **source), calendar)
+        assert seen.in_session is offered
+        assert seen.session_open is (90.0 if offered and at < midnight else None)
+    # A share can be halted: what its source tells beside the last trade is as old as that.
+    noon = datetime(2024, 12, 2, 17, 0, tzinfo=UTC)
+    share = QuoteData("AAA", noon - timedelta(hours=1), noon, 100.0, **source)
+    assert not engine_quote(share, get_calendar("XNYS")).in_session

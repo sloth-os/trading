@@ -277,9 +277,9 @@ def _expected_price(order: EngineOrder, ref_price: Decimal, slippage_bps: Decima
     return apply_slippage(base, order.side, slippage_bps), _STOP_REACHED if reached else ""
 
 
-def _waits_for_a_trade(symbol: str, last: datetime, opened: datetime, now: datetime) -> str:
+def _waits_for_a_trade(symbol: str, last: datetime, opened: datetime | None, now: datetime) -> str:
     """What the preview says when the latest price, of ``last``, is no offer although the session has ``opened``."""
-    if last < opened:
+    if opened is not None and last < opened:
         return f"There is no price of {symbol} from this session yet: the order waits for the first one."
     minutes = int((now - last).total_seconds() // 60)
     return f"The last known trade of {symbol} was {minutes} minutes ago: the order waits for the next one."
@@ -333,7 +333,8 @@ class OrderService:
         quote = self._deps.market_data.cached_quote(instrument.symbol)
         prepared = _Prepared(normalized, instrument, ref_price, volume)
         if quote is not None:
-            prepared.source, prepared.silent_since = quote.source, silent_since(quote, context.world.now)
+            calendar = context.market.calendar_for(instrument)
+            prepared.source, prepared.silent_since = quote.source, silent_since(quote, calendar, context.world.now)
         return prepared
 
     @staticmethod
@@ -455,7 +456,8 @@ class OrderService:
             if in_progress is not None:
                 executes = "next_quote"
                 if prepared.silent_since is not None:
-                    warnings.append(_waits_for_a_trade(info.symbol, prepared.silent_since, in_progress.open, view.now))
+                    opened = None if info.is_crypto else in_progress.open
+                    warnings.append(_waits_for_a_trade(info.symbol, prepared.silent_since, opened, view.now))
             else:
                 executes = "next_session_open"
                 warnings.append("The market is closed: the order waits for the next session.")

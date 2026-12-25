@@ -215,7 +215,8 @@ An order can be matched only by a quote that the platform **observed** at or aft
 price was made in the current session, and whose session state is *regular* (24×7 instruments are always in session). The trade must also have been
 at most 5 minutes ago when it was observed, 20 with a source that is delayed by 15 (`offers.is_offer`): while a share is halted for news, or hardly
 trades, the sources go on telling the last trade, at which nobody would deal any more. The order waits for the next one, and the preview says so. A `day` order that finds none
-expires at the close.
+expires at the close. Coins are never halted, and their source tells the best bid and ask of the moment: with a plausible pair (within 5% of the last trade) they
+can be dealt in between two trades as well.
 
 | Type | Rule |
 |---|---|
@@ -650,6 +651,7 @@ equity at session closes), the median holding time of winners and of losers, and
 * Not modelled: options and futures, extended-hours trading, settlement cycles, intraday margin rules, regulatory fees on sales, hard-
   to-borrow lists, limit-up/limit-down bands and the auction after a trading halt (orders wait for the first trade that is seen, §3.1), taxes, mergers
   and spin-offs.
-* An instrument that trades less than once in five minutes fills late: its orders wait for the next trade, although in a real market somebody may be offering in between.
+* A share that trades less than once in five minutes fills late: its orders wait for the next trade, although in a real market somebody may be offering in between.
+  What the sources tell as bid and ask of a share cannot be told from what they told before a halt.
 * The public ranking reads at most 2,000 accounts, the oldest ones first.
 * A dividend that its source moves or withdraws in the night between the close that has booked it and its ex-date stays booked.

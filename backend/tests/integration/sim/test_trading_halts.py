@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
+from app.marketdata.types import CALENDAR_24X7
 from app.sim.accounts import AccountUpdate
 from app.sim.leaderboard import Leaderboard
 from tests.integration.sim.support import open_account
@@ -107,3 +108,27 @@ async def test_a_record_does_not_begin_at_a_price_from_before_the_halt(h: Harnes
     [entry] = (await Leaderboard(h.db, risk_free_rate=h.market.risk_free_rate, clock=h.clock).standings("all")).entries
     assert (entry.standing.return_pct, entry.standing.age_sessions) == (0.0, 5)
     assert entry.standing.since_ts == datetime(2024, 12, 3, 21, 0, tzinfo=UTC)
+
+
+async def test_a_coin_that_hardly_trades_is_dealt_at_bid_and_ask(h: Harness) -> None:
+    """Its last trade was a quarter of an hour ago. What its source tells of the order book is of the moment."""
+    await h.market.add_instrument("CCC-USD", asset_class="crypto", calendar=CALENDAR_24X7)
+    h.market.set_bars("CCC-USD", date(2024, 11, 25), [(50.0, 50.0, 50.0, 50.0, 1e9)] * 7)
+    last = h.clock.now - timedelta(minutes=15)
+    h.market.set_quote("CCC-USD", 50.0, ts=last, bid=49.5, ask=50.5)
+    account = (await open_account(h, h.alice, LIVE)).account.id
+    order = OrderRequest("CCC-USD", Side.BUY, qty=D(10))
+    assert (await h.sim.orders.preview(h.alice, account, order)).warnings == []
+    await h.sim.orders.submit(h.alice, account, order)
+    h.clock.advance(20)
+    await h.sim.live.tick()
+    [position] = (await h.sim.accounts.detail(h.alice, account)).positions
+    assert (position.qty, position.avg_cost) == (D(10), D("50.5"))
+    # Without them nobody knows what it would cost now.
+    h.market.set_quote("CCC-USD", 50.0, ts=last)
+    h.clock.advance(70)
+    [warning] = (await h.sim.orders.preview(h.alice, account, order)).warnings
+    assert warning == "The last known trade of CCC-USD was 16 minutes ago: the order waits for the next one."
+    await h.sim.orders.submit(h.alice, account, order)
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 0
