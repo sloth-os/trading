@@ -136,7 +136,16 @@ describe('ProposalCard', () => {
     mockApi((call) => (call.path === '/proposals/7/approve' ? apiError(409, 'proposal_expired', 'The proposal has expired.') : undefined))
     renderCard(makeProposal())
     await user.click(await ready('Approve and submit order'))
-    expect((await screen.findAllByText(/The proposal has expired\./)).length).toBeGreaterThan(0)
+    await waitFor(() => expect(screen.getAllByText(/The proposal has expired\./)).toHaveLength(2)) // in the card, too
+  })
+
+  it('says once that nobody knows whether it was approved', async () => {
+    mockApi((call) => (call.path === '/proposals/7/approve' ? Promise.reject(new TypeError('Failed to fetch')) : undefined))
+    renderCard(makeProposal())
+    await userEvent.setup().click(await ready('Approve and submit order'))
+    expect(await screen.findByText('No answer from the server')).toBeInTheDocument()
+    expect(screen.getAllByText(/The action may have been carried out all the same/)).toHaveLength(1)
+    expect(card(7)).not.toHaveTextContent('may have been carried out')
   })
 
   const REFUSED = { index: 0, action: 'submit', status: 'failed', error: { code: 'insufficient_buying_power', message: 'Insufficient buying power.', details: { required: '1876.00', available: '900.00' } } }

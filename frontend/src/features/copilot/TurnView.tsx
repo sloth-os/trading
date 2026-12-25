@@ -116,7 +116,7 @@ export interface TurnViewProps {
 }
 
 export function TurnView({ items, proposals, stopReason = null, error = null, streaming = false }: TurnViewProps) {
-  const notice = stopNotice(stopReason)
+  const notice = stopNotice(stopReason, items)
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {items.map((item, index) => {

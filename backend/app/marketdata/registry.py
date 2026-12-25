@@ -50,7 +50,7 @@ def _load(name: str, settings: Settings, fetcher: Fetcher) -> tuple[MarketDataPr
         provider = create(settings, fetcher)
     except Exception:
         logger.exception("market data adapter %s could not be created", name)
-        return None, "adapter failed to initialise"
+        return None, "adapter failed to initialize"
     if provider is None:
         return None, "not configured"
     return provider, ""

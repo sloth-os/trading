@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -103,6 +103,75 @@ describe('StrategyEditor', () => {
     })
     expect(queryClient.getQueryState(strategyKeys.detail(4))?.status).toBe('error')
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${STARTER_SPEC.name} two`)
+  })
+
+  describe('when the strategy is deleted while it is open', () => {
+    const SAVED = { ...STARTER_SPEC, universe: ['AAPL'] }
+    const saved = (id: number, spec: unknown = SAVED) => ({ id, name: 'Trend', version: 1, tags: [], spec })
+    /** The strategy is open. `gone` deletes it elsewhere; `lost`: its own deletion is carried out without an answer. */
+    async function openStrategy({ lost = false } = {}) {
+      let there = true
+      let created: unknown = null
+      const calls = mockApi((call) => {
+        if (call.path === '/quant/reference') return { body: reference }
+        if (call.path.endsWith('/openapi.json')) return { body: { paths: {} } }
+        if (call.path === '/quant/validate') return { body: { valid: true, issues: [], normalized: null } }
+        if (call.path === '/strategies' && call.method === 'POST') {
+          created = (call.body as { spec: unknown }).spec
+          return { status: 201, body: saved(5, created) }
+        }
+        if (call.path === '/strategies/5') return { body: saved(5, created) }
+        if (call.path === '/strategies/4' && call.method === 'DELETE') {
+          there = false
+          if (lost) return Promise.reject(new TypeError('Failed to fetch'))
+        }
+        if (call.path === '/strategies/4') return there ? { body: saved(4) } : apiError(404, 'strategy_not_found', 'This strategy does not exist.')
+        return undefined
+      })
+      const queryClient = createTestQueryClient()
+      renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4', queryClient })
+      const name = await screen.findByRole('textbox', { name: 'Name' })
+      const gone = async () => {
+        there = false
+        await act(async () => {
+          await queryClient.refetchQueries({ queryKey: strategyKeys.detail(4), exact: true })
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      return { user: userEvent.setup(), calls, name, gone }
+    }
+
+    it('says so, elsewhere or here without an answer', async () => {
+      const elsewhere = await openStrategy()
+      await elsewhere.gone()
+      expect(await screen.findByText('This strategy does not exist')).toBeInTheDocument()
+      cleanup()
+
+      const { user } = await openStrategy({ lost: true })
+      await user.click(screen.getByRole('button', { name: 'More actions' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Delete strategy' }))
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete strategy' }))
+      expect(await screen.findByText('No answer from the server')).toBeInTheDocument()
+      expect(screen.getByText('This strategy does not exist')).toBeInTheDocument()
+      expect(screen.queryByText(/Could not refresh/)).not.toBeInTheDocument()
+    })
+
+    it('keeps unsaved edits, and saving them creates a new strategy', async () => {
+      const { user, calls, name, gone } = await openStrategy()
+      await append(user, name, ' two')
+      await gone()
+      expect(screen.getByText('This strategy was deleted')).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${STARTER_SPEC.name} two`)
+      expect(screen.queryByText(/Could not refresh/)).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Save strategy' }))
+      expect(await screen.findByText('Strategy saved')).toBeInTheDocument()
+      expect(screen.queryByText('This strategy does not exist')).not.toBeInTheDocument()
+      await waitFor(() => expect(screen.getByText('Version 1')).toBeInTheDocument())
+      expect(screen.queryByText('This strategy was deleted')).not.toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${STARTER_SPEC.name} two`)
+      expect(calls.filter((call) => call.method === 'POST' && call.path === '/strategies').map((call) => call.body)).toMatchObject([{ spec: { name: `${STARTER_SPEC.name} two` } }])
+      expect(calls.filter((call) => call.method === 'PATCH')).toEqual([])
+    })
   })
 
   describe('when a newer version is saved elsewhere', () => {

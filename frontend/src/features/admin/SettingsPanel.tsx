@@ -8,7 +8,7 @@ import { Badge, Button, Callout, Card, ErrorState, Field, Input, NumberInput, Ra
 
 import { useRefusedFocus } from '../auth/focus'
 import { useRuntimeSettings, useUpdateRuntimeSettings, type RegistrationMode, type RuntimeSettings } from './api'
-import { changedSettings, followSaved, LIMIT_FIELDS, toFormValues, validateSettings, type SettingsFormValues } from './settingsForm'
+import { changedSettings, followSaved, LIMIT_FIELDS, toFormValues, validateSettings, wholeNumber, type SettingsFormValues } from './settingsForm'
 
 const MODES: readonly { value: RegistrationMode; label: string; description: string }[] = [
   { value: 'open', label: 'Open', description: 'Anyone who can reach this server can create an account.' },
@@ -57,7 +57,7 @@ export function SettingsPanel() {
     setErrors(found)
     if (Object.keys(found).length > 0) return
     if (changes.registration_mode === 'open') {
-      const allowance = Number(values.limits.llm_default_daily_token_limit) > 0 ? 'within the daily allowance' : 'without a limit'
+      const allowance = wholeNumber(values.limits.llm_default_daily_token_limit) ? 'within the daily allowance' : 'without a limit'
       const ok = await confirm({ title: 'Open registration to everyone?', description: `Anyone who can reach this server will be able to create an account and use the shared model providers ${allowance}.`, confirmLabel: 'Open registration', tone: 'danger' })
       if (!ok) return
     }

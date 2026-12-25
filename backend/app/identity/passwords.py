@@ -49,7 +49,7 @@ def weakness(password: str, *, username: str = "", email: str | None = None, pro
     if text in common_passwords():
         return "must not be one of the most common passwords, which are tried first"
     if _is_plain_run(text.translate(_SEPARATORS)):
-        return "must not be a plain sequence of digits, letters or neighbouring keys"
+        return "must not be a plain sequence of digits, letters or neighboring keys"
     if _is_repeated_piece(text.translate(_SEPARATORS)):
         return "must not be the same few characters again and again"
     if _core(text) in common_passwords() and len(text) - len(_core(text)) < _LITTLE:

@@ -112,7 +112,7 @@ export function MonthlySection({ rows, loading, error, onRetry }: { rows: readon
     <div className="flex flex-col gap-2">
       <HeatmapGrid
         title="Monthly returns"
-        description="Return of each calendar month. The colour scale is centred on zero."
+        description="Return of each calendar month. The color scale is centered on zero."
         variant="diverging"
         rows={grid.rows}
         columns={MONTHS}

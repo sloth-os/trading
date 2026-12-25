@@ -651,7 +651,7 @@ def _diagnostics(
         nearby = sum(neighbours) / len(neighbours)
         if nearby < 0.5 * best.objective:
             out.append(
-                f"The optimum is a sharp peak: neighbouring parameter sets average {nearby:.2f} against "
+                f"The optimum is a sharp peak: neighboring parameter sets average {nearby:.2f} against "
                 f"{best.objective:.2f}. Robust strategies do not depend on exact values."
             )
     return out

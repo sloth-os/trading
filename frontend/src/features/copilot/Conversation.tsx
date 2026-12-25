@@ -15,6 +15,7 @@ import { NO_ANSWER } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
 import { useUser } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
+import { readAgain } from '@/lib/query'
 import { Badge, Button, Callout, CloseIcon, Dialog, ErrorState, IconButton, RefreshFailed, SettingsIcon, SkeletonText, SparklesIcon, Spinner, Switch, Textarea, keepPlace, useToast } from '@/ui'
 
 import { answeringProvider } from '../providers/answering'
@@ -244,6 +245,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
         const choice = answer?.missed ? { providerId: null, model: '' } : settings.choice
         id = (await createThread({ context, provider_id: choice.providerId, model: choice.model, trade_permission: settings.permission })).id
       } catch (error) {
+        await readAgain(queryClient, error)
         setRefused({ key, reason: errorMessage(error, 'The conversation could not be started.', 'An empty conversation may have been created.') })
         return
       } finally {

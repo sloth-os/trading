@@ -271,7 +271,7 @@ function IndicatorsSection({ spec, onChange, disabled }: SectionProps) {
       <BlockIssues path="$.indicators" />
       <BlockIssues path="$.plots" />
       {names.length === 0 ? (
-        <EmptyState compact title="No indicators" description="Indicators are optional: rules may call catalogue functions directly. Naming a series makes rules easier to read and lets you plot it." />
+        <EmptyState compact title="No indicators" description="Indicators are optional: rules may call the functions of the catalog directly. Naming a series makes rules easier to read and lets you plot it." />
       ) : (
         <ul className="@container flex flex-col gap-3">
           {names.map((name, index) => {
@@ -530,7 +530,7 @@ function SizingSection({ spec, onChange, disabled }: SectionProps) {
 
 const RISK_FIELDS: { key: keyof Risk; label: string; hint: string; percent?: boolean; integer?: boolean }[] = [
   { key: 'stop_loss_pct', label: 'Stop loss', hint: 'Exit when the price moves this far against the entry.', percent: true },
-  { key: 'take_profit_pct', label: 'Take profit', hint: 'Exit when the price moves this far in favour.', percent: true },
+  { key: 'take_profit_pct', label: 'Take profit', hint: 'Exit when the price moves this far in favor.', percent: true },
   { key: 'trailing_stop_pct', label: 'Trailing stop', hint: 'Exit after a retreat of this size from the best price since entry.', percent: true },
   { key: 'atr_stop_multiple', label: 'ATR stop multiple', hint: 'Stop distance as a multiple of the average true range at entry.' },
   { key: 'atr_period', label: 'ATR period', hint: 'Bars used for the average true range.', integer: true },

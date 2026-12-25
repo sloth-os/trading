@@ -19,14 +19,18 @@ const FORMS = [
 ]
 
 /** Opens a run form with its strategy chosen. `sent` gives the configuration of the test that was started. */
-async function openForm({ page, path }: (typeof FORMS)[number], spec: object = LONG, start = (): MockReply | Promise<MockReply> => ({ status: 202, body: { id: 9 } })) {
+async function openForm(
+  { page, path }: (typeof FORMS)[number],
+  spec: object = LONG,
+  { start = () => ({ status: 202, body: { id: 9 } }), search = () => ({ body: [] }) }: Partial<Record<'start' | 'search', () => MockReply | Promise<MockReply>>> = {},
+) {
   const strategy = { id: 3, name: 'Trend', description: '', archived: false, version: 1, current_version: 1, tags: [], spec, created_at: '2026-03-01T09:00:00Z', updated_at: '2026-03-01T09:00:00Z' }
   const calls = mockApi((call) => {
     if (call.path === '/quant/reference') return { body: { limits: {}, language: {} } }
     if (call.path === '/meta') return { body: { data_mode: 'market' } }
     if (call.path === '/strategies') return { body: { items: [strategy], next_cursor: null } }
     if (call.path === '/strategies/3') return { body: strategy }
-    if (call.path === '/market/search') return { body: [] }
+    if (call.path === '/market/search') return search()
     if (call.method === 'POST' && call.path === path) return start()
     return { body: { items: [], next_cursor: null } }
   })
@@ -54,6 +58,17 @@ describe.each(FORMS)('the form of a new $form', (form) => {
     expect(sent()).toMatchObject([{ symbols: ['SYN-ALFA', 'SYN-WATT'] }])
   })
 
+  it('takes one symbol after the other, before their names have been looked up', async () => {
+    const search = () => new Promise<MockReply>((resolve) => setTimeout(() => resolve({ body: [] }), 300))
+    const { user, sent } = await openForm(form, LONG, { search })
+    await user.type(screen.getByRole('combobox', { name: 'Add a symbol' }), 'syn-watt{Enter}syn-bank{Enter}')
+    const listed = within(screen.getByRole('list', { name: 'Symbols to test' }))
+    expect(await listed.findByText('SYN-BANK')).toBeVisible()
+    await user.click(run())
+    await screen.findByText('The run has started')
+    expect(sent()).toMatchObject([{ symbols: ['SYN-ALFA', 'SYN-WATT', 'SYN-BANK'] }])
+  })
+
   it('names what cannot be a symbol, and reads BRK/B and BTC/USD as the server does', async () => {
     const { user, sent } = await openForm(form)
     const field = screen.getByRole('combobox', { name: 'Add a symbol' })
@@ -79,7 +94,7 @@ describe.each(FORMS)('the form of a new $form', (form) => {
   })
 
   it('leads to the list when nobody knows whether the run was started', async () => {
-    const { user, sent } = await openForm(form, LONG, () => Promise.reject(new TypeError('Failed to fetch')))
+    const { user, sent } = await openForm(form, LONG, { start: () => Promise.reject(new TypeError('Failed to fetch')) })
     await user.click(run())
     expect(await screen.findByText(`The ${form.form} may have been started. Look at the list of ${form.form}s before you start it again.`)).toBeVisible()
     expect(screen.getByText('No answer from the server')).toBeVisible()

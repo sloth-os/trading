@@ -303,6 +303,23 @@ describe('Send and Stop', () => {
   })
 })
 
+it('says that the model gave no answer, at once and in the stored conversation', async () => {
+  const stored = [row(1, 'user', 'How is AAPL?'), row(2, 'assistant', 'It closed higher.')]
+  serve({
+    stored,
+    answer: () => {
+      stored.push(row(3, 'user', 'And MSFT?'), { ...row(4, 'assistant', ''), parts: [] })
+      return new Response('event: message.end\ndata: {"stop_reason":"end_turn","model":"demo"}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    },
+  })
+  open({ threadId: 9 })
+  await screen.findByText('It closed higher.')
+  expect(screen.queryByText(/ended here without an answer/)).not.toBeInTheDocument()
+  await send('And MSFT?')
+  await waitFor(() => expect(screen.queryByTestId('live-turn')).not.toBeInTheDocument())
+  expect(screen.getAllByText('The model ended here without an answer. Ask once more, or choose another model.')).toHaveLength(1)
+})
+
 describe('a message that is refused', () => {
   it('goes back into the field, in front of what was typed since, and the page says why', async () => {
     let refuse: () => void = () => undefined

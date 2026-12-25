@@ -172,6 +172,27 @@ describe('sign-in form', () => {
     await waitFor(() => expect(screen.getByRole('form')).toHaveTextContent(/Repeat password.*No answer from the server\. Your account may have been created: try to sign in with it.*Create account$/))
   })
 
+  it.each([
+    ['invite', 'invite_required', 'An invitation code is required to register.'],
+    ['closed', 'registration_closed', 'Registration is closed on this server.'],
+  ] as const)('follows a mode that was changed while the page was open: %s', async (mode, code, message) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...META, registration_mode: mode }), { headers: { 'content-type': 'application/json' } })))
+    const user = userEvent.setup()
+    const register = vi.fn().mockRejectedValue(new ApiError({ status: 403, code, message }))
+    setup(vi.fn(), META, '/register', { register })
+    expect(screen.queryByLabelText(/Invitation code/)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText(/User name/), 'alice')
+    await user.type(screen.getByLabelText(/^Password/), 'my-new-password')
+    await user.type(screen.getByLabelText(/Repeat password/), 'my-new-password')
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+    if (mode === 'closed') {
+      expect(await screen.findByText(/This server does not accept new accounts/)).toBeInTheDocument()
+      return
+    }
+    expect(await screen.findByLabelText(/Invitation code/)).toHaveAccessibleDescription(/An invitation code is required to register\./)
+    expect(screen.getByLabelText(/User name/)).toHaveValue('alice')
+  })
+
   it.each(['/sign-in', '/register'])('promises no account from the administrator while registration is closed: %s', (path) => {
     setup(vi.fn(), { ...META, registration_mode: 'closed' }, path)
     expect(screen.queryByRole('link', { name: 'Create an account' })).not.toBeInTheDocument()

@@ -183,7 +183,7 @@ export async function run(h) {
     check((await backgroundOf()) !== lightBackground, 'the page background did not change with the theme')
     await until(async () => (await ben.get('/auth/me')).user.settings.theme === 'dark', 'the theme to be stored')
 
-    await page.getByRole('radiogroup', { name: 'Gain and loss colours' }).getByRole('radio', { name: /Red up, green down/ }).click()
+    await page.getByRole('radiogroup', { name: 'Gain and loss colors' }).getByRole('radio', { name: /Red up, green down/ }).click()
     await until(async () => (await html.getAttribute('data-updown')) === 'red-up', 'the red-up convention')
     await ben.shot('appearance-dark-red-up')
     await page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name: 'Light' }).click()

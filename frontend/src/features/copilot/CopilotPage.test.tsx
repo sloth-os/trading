@@ -22,9 +22,16 @@ const demo = { id: 1, name: 'Demo', demo: true, system: true, enabled: true, is_
 
 /** A server with conversations 1 to `count`, newest first, 100 a page. */
 function serve(count: number) {
-  let threads = Array.from({ length: count }, (_, index) => ({ id: count - index, title: `Talk ${count - index}`, archived: false, compacted: false, context: { world_id: 1, account_id: null, symbol: null, strategy_id: null }, created_at: AT, updated_at: AT, model: '', provider_id: null as number | null, summary: '', summary_upto_seq: 0, trade_permission: 'none' }))
+  const talk = (id: number, title = `Talk ${id}`) => ({ id, title, archived: false, compacted: false, context: { world_id: 1, account_id: null, symbol: null, strategy_id: null }, created_at: AT, updated_at: AT, model: '', provider_id: null as number | null, summary: '', summary_upto_seq: 0, trade_permission: 'none' })
+  let threads = Array.from({ length: count }, (_, index) => talk(count - index))
+  let lost = false
   const calls = mockApi((call) => {
     if (call.path === '/llm/providers') return { body: [demo] }
+    if (call.path === '/chat/threads' && call.method === 'POST') {
+      threads = [talk(threads.length + 1, ''), ...threads]
+      if (lost) return Promise.reject(new TypeError('Failed to fetch'))
+      return { status: 201, body: threads[0] }
+    }
     if (call.path === '/chat/threads') {
       const before = Number(call.query.get('cursor') ?? Infinity)
       const rows = threads.filter((thread) => String(thread.archived) === call.query.get('archived') && thread.id < before)
@@ -39,7 +46,12 @@ function serve(count: number) {
     }
     return { body: { items: [], next_cursor: null } }
   })
-  return { calls, delete: (id: number) => (threads = threads.filter((thread) => thread.id !== id)) }
+  return {
+    calls,
+    delete: (id: number) => (threads = threads.filter((thread) => thread.id !== id)),
+    /** From now on nobody hears that a conversation was created. */
+    lose: () => (lost = true),
+  }
 }
 
 const session = { user }
@@ -61,6 +73,19 @@ describe('the list of conversations', () => {
     expect(links().at(-1)).toHaveTextContent('Talk 1')
     expect(screen.queryByRole('button', { name: 'Show older ones' })).not.toBeInTheDocument()
     await waitFor(() => expect(links()[200]).toHaveFocus())
+  })
+
+  it('shows the empty conversation that was created without an answer, together with the notice', async () => {
+    const server = serve(3)
+    server.lose()
+    page('/ai/copilot')
+    await screen.findByRole('link', { name: /Talk 3/ })
+    await userEvent.type(screen.getByLabelText('Message to the copilot'), 'Hello')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText(/An empty conversation may have been created\./)).toBeInTheDocument()
+    expect(links()).toHaveLength(4)
+    expect(screen.getByLabelText('Message to the copilot')).toHaveValue('Hello')
   })
 
   it('keeps the keyboard at its place when a conversation is archived', async () => {

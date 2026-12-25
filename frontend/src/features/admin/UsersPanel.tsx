@@ -9,6 +9,7 @@ import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState
 import { DoneButton } from '../auth/DoneButton'
 import { ConfirmWithPassword } from '../auth/PasswordAgain'
 import { useAdminUsers, useUserMutations, type AdminUser, type PasswordReset } from './api'
+import { wholeNumber } from './settingsForm'
 
 function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; defaultLimit: number | null; onClose: () => void }) {
   const standard = defaultLimit === null ? '' : ` (${defaultLimit === 0 ? 'no limit' : defaultLimit.toLocaleString('en-US')})`
@@ -18,13 +19,12 @@ function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; default
   const [error, setError] = useState<string | null>(null)
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    const trimmed = text.trim()
-    const value = Number(trimmed)
-    if (trimmed !== '' && (!Number.isInteger(value) || value < 0)) {
+    const value = wholeNumber(text)
+    if (value === null && text.trim() !== '') {
       setError('Enter a whole number of tokens, or leave the field empty for the server default.')
       return
     }
-    announce(update.mutateAsync({ id: user.id, changes: { llm_daily_token_limit: trimmed === '' ? null : value } }, { onSuccess: onClose }), {
+    announce(update.mutateAsync({ id: user.id, changes: { llm_daily_token_limit: value } }, { onSuccess: onClose }), {
       onSuccess: () => toast.success(`Allowance of ${user.username} saved`),
       onError: (failure) => toast.error('Could not save the allowance', failure),
     })
@@ -126,7 +126,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
   }
   const setStatus = async (row: AdminUser, status: 'active' | 'disabled') => {
     if (status === 'disabled') {
-      const ok = await confirm({ title: `Disable ${row.username}?`, description: 'The user is signed out everywhere and cannot sign in. Their work in progress is cancelled, and their agents and bots stop running. Their data is kept.', confirmLabel: 'Disable user', tone: 'danger' })
+      const ok = await confirm({ title: `Disable ${row.username}?`, description: 'The user is signed out everywhere and cannot sign in. Their work in progress is canceled, and their agents and bots stop running. Their data is kept.', confirmLabel: 'Disable user', tone: 'danger' })
       if (!ok) return
     }
     announce(update.mutateAsync({ id: row.id, changes: { status } }), { onSuccess: () => toast.success(status === 'disabled' ? `${row.username} disabled` : `${row.username} enabled`), onError: (error) => toast.error('Could not change the user', error) })
@@ -244,6 +244,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
           description={`${resetting.username} gets a temporary password, valid for 72 hours, and has to choose a new one after signing in. The current password stops working, every session ends and all API tokens are revoked. Accounts, strategies, bots and agents stay as they are.`}
           confirmLabel="Reset password"
           reason="A temporary password opens the account, so the server makes sure that it is you who asks."
+          unsure="The password may have been reset all the same. Then the old one no longer works, and the temporary one cannot be shown any more: reset the password once more."
           onConfirm={(password) => onResetPassword(resetting, password)}
           onClose={() => setResetting(null)}
         />

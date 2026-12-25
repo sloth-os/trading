@@ -60,7 +60,7 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
               value={draft}
               onValueChange={(text) => onChange({ draft: text })}
               onSelect={(hit) => add(hit.symbol)}
-              clearOnSelect
+              several
             />
           </div>
           <Button type="button" disabled={draft.trim() === ''} leftIcon={<PlusIcon size={14} />} onClick={() => add(draft)}>

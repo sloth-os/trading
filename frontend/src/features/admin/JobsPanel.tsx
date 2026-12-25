@@ -92,7 +92,7 @@ export function JobsPanel() {
   return (
     <Card
       title="Jobs"
-      description="Backtests, optimisations, analyses and agent runs of all users. The list refreshes while something is queued or running."
+      description="Backtests, optimizations, analyses and agent trials of all users. The list refreshes while something is queued or running."
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-40">

@@ -178,7 +178,11 @@ event stream and stays usable; results are addressable by URL.
   added. The minute line waits until the splits are checked, because the same source answers one request at a time. The
   symbol page and the order ticket say *Loading the price…* while the first price of a symbol is on its way.
 * An open strategy editor looks for a newer version saved elsewhere (every 20 seconds and when the window gets the
-  focus) and offers to load it or to go on. Unsaved edits are set aside, not lost.
+  focus) and offers to load it or to go on. Unsaved edits are set aside, not lost. When the strategy itself was deleted, the page
+  says so; unsaved edits stay, and saving them creates a new strategy.
+* An answer of the copilot that ends without a word says so, live and in the stored conversation.
+* The registration page follows the mode of the server: when a request is refused because the mode was changed meanwhile, it
+  asks for the invitation code or says that registration is closed.
 
 ## 5. Charts
 

@@ -157,6 +157,7 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
       {current ? (
         <div className="border-b border-line px-3 py-2">
           <SymbolInput
+            key={current.id} // what is still being looked up belongs to the list it was typed for
             aria-label={`Add a symbol to ${current.name}`}
             placeholder="Add a symbol"
             controlSize="sm"

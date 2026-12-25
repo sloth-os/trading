@@ -329,7 +329,7 @@ The best of many tries looks good **even when no rule has any merit**. The repor
   neighbours behave alike, which makes the test stricter. Earlier tries of the same strategy count too (see
   [Skill or luck](#skill-or-luck)).
 - It warns when the out-of-sample Sharpe ratio is less than half the in-sample one, when the best value lies at the edge of its range,
-  when neighbouring values do much worse (a sharp peak), when there are fewer than 30 trades, and when many parameters
+  when neighboring values do much worse (a sharp peak), when there are fewer than 30 trades, and when many parameters
   were fitted to little data.
 
 Each time you look at the held-out result and change something, it becomes a little less out-of-sample. Decide what
@@ -350,7 +350,7 @@ higher, the result is no evidence of skill. If it is higher, it can still be luc
 - **A fork begins at zero** and says from which strategy it was taken. The tries of the original are not added, so keep them in mind.
 - **Not counted**: backtests that a model runs through its tool, for example when you ask the copilot. They are not stored and cannot be
   counted. The same holds for tries of a similar idea under another name, and for tests in other programs.
-- The yardstick assumes independent tries. Similar ones, such as neighbouring values of a parameter, count for less, so it is on the strict side.
+- The yardstick assumes independent tries. Similar ones, such as neighboring values of a parameter, count for less, so it is on the strict side.
 - It also needs to know how far worthless tries lie apart. An optimization measures that among its parameter sets. A single backtest
   cannot, nor can an optimization whose combinations all give the same result; there the spread is used that chance alone gives a worthless strategy over that many days.
 

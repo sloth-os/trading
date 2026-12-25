@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 
 import { useMeta } from '@/app/meta'
-import { NO_ANSWER } from '@/lib/api/errors'
+import { isApiError, NO_ANSWER } from '@/lib/api/errors'
 import { useSession } from '@/lib/session'
 import { Button, Callout, ErrorState, Field, Input, SkeletonText } from '@/ui'
 
@@ -11,6 +11,8 @@ import { describeAuthError, newPasswordHint, type FormFailure } from './errors'
 import { showMessage, useRefusedFocus } from './focus'
 import { useCountdown } from './SignInPage'
 
+/** Refusals that depend on the registration mode of the server, not on what was entered. */
+const MODE_CHANGED = new Set(['invite_required', 'registration_closed'])
 const USERNAME_RULE = /^[a-z0-9][a-z0-9_.-]{1,30}[a-z0-9]$/
 
 export interface RegistrationForm {
@@ -105,6 +107,8 @@ export function RegisterPage() {
       const described = describeAuthError(error, `${NO_ANSWER.title}. Your account may have been created: try to sign in with it before you register again.`)
       setFailure(described)
       setFields(described.fields)
+      // The mode was changed while this page was open: it now asks for the code, or says that nobody can register.
+      if (isApiError(error) && MODE_CHANGED.has(error.code)) void meta.refetch()
       setBlockedUntil(described.retryAfter ? Date.now() + described.retryAfter * 1000 : null)
     } finally {
       setBusy(false)

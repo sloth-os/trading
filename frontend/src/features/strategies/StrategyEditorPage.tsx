@@ -127,13 +127,19 @@ interface EditorProps {
   /** Null for a strategy that has not been saved yet. */
   strategy: Strategy | null
   initialSpec: StrategySpec
+  /** The strategy that was open here is there no more. What stands in the editor can be saved as a new one. */
+  gone?: boolean
   /** Shown under the header, for example that the strategy could not be read again. */
   notice?: ReactNode
   /** The first save of a new strategy, told before its address is opened. */
   onCreated?: (strategyId: number) => void
 }
 
-export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: EditorProps) {
+function StrategyMissing() {
+  return <EmptyState title="This strategy does not exist" description="It may have been deleted, or it belongs to somebody else. Strategies that others share are in the public gallery." action={<Button asChild><Link to="/strategies">Back to the strategies</Link></Button>} />
+}
+
+export function StrategyEditor({ strategy, initialSpec, gone = false, notice, onCreated }: EditorProps) {
   const navigate = useNavigate()
   const toast = useToast()
   const whenGone = useWhenGone()
@@ -363,6 +369,9 @@ export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: Edi
       : []),
   ]
 
+  // Unsaved edits are kept, whatever happens to the strategy.
+  if (gone && !unsaved) return <StrategyMissing />
+
   const disabledByParse = state.parseError !== null
   const formView = (
     <div ref={formRef}>
@@ -432,6 +441,11 @@ export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: Edi
             </>
           }
         />
+        {gone ? (
+          <Callout tone="warning" className="mb-4" title="This strategy was deleted">
+            Your unsaved edits are still here. Saving them creates a new strategy.
+          </Callout>
+        ) : null}
         {notice}
         {newer && newer.version !== ignored ? (
           <Callout tone="info" className="mb-4" title={`Version ${newer.version} was saved elsewhere`}>
@@ -607,7 +621,8 @@ export function StrategyEditorPage() {
   useProvidePageContext({ page: 'strategy', strategyId: id ?? undefined })
 
   if (!valid) return <ErrorState error={new Error('This address does not name a strategy.')} title="Strategy not found" />
-  if (isNew) return <StrategyEditor key={editor.key} strategy={null} initialSpec={STARTER_SPEC} onCreated={(created) => setEditor((current) => ({ ...current, created: String(created) }))} />
+  const onCreated = (created: number) => setEditor((current) => ({ ...current, created: String(created) }))
+  if (isNew) return <StrategyEditor key={editor.key} strategy={null} initialSpec={STARTER_SPEC} onCreated={onCreated} />
   if (strategy.isPending || (strategy.data && !ready)) {
     return (
       <div role="status" aria-label="Loading strategy" className="flex flex-col gap-4">
@@ -617,10 +632,19 @@ export function StrategyEditorPage() {
       </div>
     )
   }
-  if (!strategy.data && isApiError(strategy.error) && strategy.error.status === 404) {
-    return <EmptyState title="This strategy does not exist" description="It may have been deleted, or it belongs to somebody else. Strategies that others share are in the public gallery." action={<Button asChild><Link to="/strategies">Back to the strategies</Link></Button>} />
-  }
+  const gone = isApiError(strategy.error) && strategy.error.isNotFound
+  if (!strategy.data) return gone ? <StrategyMissing /> : <ErrorState error={strategy.error} title="Could not load the strategy" onRetry={() => void strategy.refetch()} />
+  // What was left of a deleted strategy has just been saved as a new one: its address follows.
+  const leaving = editor.created !== '' && editor.created !== address
   // An editor that is open stays open when a background refresh fails: it holds the unsaved edits.
-  if (!strategy.data) return <ErrorState error={strategy.error} title="Could not load the strategy" onRetry={() => void strategy.refetch()} />
-  return <StrategyEditor key={editor.key} strategy={strategy.data} initialSpec={strategy.data.spec as StrategySpec} notice={<RefreshFailed queries={[strategy]} className="mb-4" />} />
+  return (
+    <StrategyEditor
+      key={editor.key}
+      strategy={gone ? null : strategy.data}
+      gone={gone && !leaving}
+      initialSpec={strategy.data.spec as StrategySpec}
+      notice={gone ? null : <RefreshFailed queries={[strategy]} className="mb-4" />}
+      onCreated={onCreated}
+    />
+  )
 }

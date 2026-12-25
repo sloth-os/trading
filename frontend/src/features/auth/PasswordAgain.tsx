@@ -32,13 +32,15 @@ export interface ConfirmWithPasswordProps {
   description: string
   confirmLabel: string
   reason: string
+  /** What may have happened, and where to look, when nobody knows whether it was done. */
+  unsure?: string
   /** Rejects when the server refuses; the dialog then stays open and says why. */
   onConfirm: (password: string) => Promise<void>
   onClose: () => void
 }
 
 /** A confirmation that needs the password of the person who confirms. Mount it to open it. */
-export function ConfirmWithPassword({ title, description, confirmLabel, reason, onConfirm, onClose }: ConfirmWithPasswordProps) {
+export function ConfirmWithPassword({ title, description, confirmLabel, reason, unsure, onConfirm, onClose }: ConfirmWithPasswordProps) {
   const [password, setPassword] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const confirm = async () => {
@@ -64,6 +66,7 @@ export function ConfirmWithPassword({ title, description, confirmLabel, reason, 
       description={description}
       confirmLabel={confirmLabel}
       confirmDisabled={!password}
+      unsure={unsure}
       onConfirm={confirm}
     >
       <PasswordAgainField reason={reason} value={password} onChange={setPassword} error={problem} />

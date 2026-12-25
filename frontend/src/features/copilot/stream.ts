@@ -150,9 +150,17 @@ export function stageLabel(stage: string | null): string {
   return STAGES[stage] ?? stage.replace(/_/g, ' ').replace(/^./, (first) => first.toUpperCase())
 }
 
-/** A notice for every way a turn can end other than normally; null for a normal end. */
-export function stopNotice(stopReason: string | null): string | null {
+/** Whether the turn ends with something to read. Tool calls alone, or an answer of blanks, are no answer. */
+function saysSomething(items: readonly TurnItem[]): boolean {
+  const last = items.findLast((item) => item.kind !== 'text' || item.text.trim() !== '')
+  return last !== undefined && last.kind !== 'tool'
+}
+
+/** A notice for every way a turn can end other than with an answer; null when there is one. */
+export function stopNotice(stopReason: string | null, items: readonly TurnItem[]): string | null {
   switch (stopReason) {
+    case 'end_turn':
+      return saysSomething(items) ? null : 'The model ended here without an answer. Ask once more, or choose another model.'
     case 'refusal':
       return 'The model declined to answer this request.'
     case 'max_tokens':

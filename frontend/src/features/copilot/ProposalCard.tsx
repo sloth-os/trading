@@ -6,6 +6,7 @@
 import { useLayoutEffect, useRef, type MouseEvent } from 'react'
 import { Link } from 'react-router'
 
+import { isUnanswered } from '@/lib/api'
 import { formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { Badge, Button, Callout, Time, useToast, type Tone } from '@/ui'
 
@@ -279,7 +280,7 @@ export function ProposalCard({ proposal, showSource = false }: { proposal: Propo
           </Link>
         </p>
       ) : null}
-      {approve.error ? <Callout tone="danger">{approve.error instanceof Error ? approve.error.message : 'The proposal could not be approved.'}</Callout> : null}
+      {proposal.status === 'pending' && approve.error && !isUnanswered(approve.error) ? <Callout tone="danger">{approve.error.message}</Callout> : null}
     </article>
   )
 }

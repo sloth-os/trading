@@ -288,10 +288,10 @@ class _Converter:
         if not isinstance(func, ast.Name):
             if isinstance(func, ast.Attribute):
                 raise ExprError(
-                    "methods and qualified names (a.b(...)) are not supported; call a catalogue function by name",
+                    "methods and qualified names (a.b(...)) are not supported; call a function of the catalog by its name",
                     pos,
                 )
-            raise ExprError("only catalogue functions can be called, by their name", pos)
+            raise ExprError("only functions of the catalog can be called, by their name", pos)
         if func.id == _IF_PLACEHOLDER and pos in self._if_offsets:
             name = "if"
         else:

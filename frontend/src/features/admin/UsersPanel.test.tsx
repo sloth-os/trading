@@ -125,6 +125,39 @@ describe('admin user table', () => {
     expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([{ current_password: 'my-own-password' }])
   })
 
+  it('says that nobody can see the temporary password when the answer with it was lost', async () => {
+    renderPanel((call) => {
+      if (call.method === 'GET') return { body: { items: [ME, makeAdminUser()], next_cursor: null } }
+      return Promise.reject(new TypeError('Failed to fetch')) as unknown as MockReply
+    })
+    await userEvent.click(within(await rowOf('bob')).getByRole('button'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Reset password' }))
+    const question = await screen.findByRole('alertdialog')
+    await userEvent.type(within(question).getByLabelText(/Your password/), 'my-own-password')
+    await userEvent.click(within(question).getByRole('button', { name: 'Reset password' }))
+    expect(await within(question).findByText(/the temporary one cannot be shown any more: reset the password once more/)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['300,000', 300_000],
+    [' 1,000,000 ', 1_000_000],
+    ['007', 7],
+    ['300.000', null],
+    ['0x20', null],
+    ['1e5', null],
+    ['3,00', null],
+    ['1.5', null],
+  ])('reads the allowance %s as %s', async (text, limit) => {
+    const calls = renderPanel((call) => ({ body: call.method === 'GET' ? { items: [makeAdminUser()], next_cursor: null } : makeAdminUser({ llm_daily_token_limit: limit }) }))
+    await userEvent.click(within(await rowOf('bob')).getByRole('button'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Set daily token allowance' }))
+    await userEvent.type(await screen.findByLabelText('Tokens per day'), text)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    if (limit === null) expect(await screen.findByText(/Enter a whole number of tokens/)).toBeInTheDocument()
+    else await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(calls.filter((call) => call.method === 'PATCH').map((call) => call.body)).toEqual(limit === null ? [] : [{ llm_daily_token_limit: limit }])
+  })
+
   it('clears a user allowance with null and rejects a negative one', async () => {
     const calls = renderPanel((call) => {
       if (call.method === 'GET' && call.path === '/admin/users') return { body: { items: [makeAdminUser({ llm_daily_token_limit: 50000 })], next_cursor: null } }
@@ -190,8 +223,10 @@ describe('server settings form', () => {
     values.registration_mode = 'closed'
     values.default_starting_cash = '250000.50'
     values.limits.max_agents_per_user = '0'
+    values.limits.llm_default_daily_token_limit = '1,500,000'
+    values.limits.max_strategies_per_user = ' 200 '
     expect(validateSettings(values)).toEqual({})
-    expect(changedSettings(values, saved)).toEqual({ registration_mode: 'closed', default_starting_cash: '250000.50', max_agents_per_user: 0 })
+    expect(changedSettings(values, saved)).toEqual({ registration_mode: 'closed', default_starting_cash: '250000.50', max_agents_per_user: 0, llm_default_daily_token_limit: 1_500_000 })
   })
 
   it('rejects values outside the server bounds', () => {

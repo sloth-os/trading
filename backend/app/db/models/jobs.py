@@ -13,7 +13,7 @@ from app.db.types import PK, JSONType, UTCDateTime
 
 
 class Job(Base, CreatedMixin):
-    """A unit of background work (backtest, optimization, analysis, agent run)."""
+    """A unit of background work (backtest, optimization, analysis, agent trial)."""
 
     __tablename__ = "jobs"
     __table_args__ = (

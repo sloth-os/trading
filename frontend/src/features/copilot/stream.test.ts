@@ -71,8 +71,25 @@ describe('reduceTurn', () => {
   it('names the serving model when a fallback answered, and reports a refusal as a neutral notice', () => {
     const state = run([{ type: 'begin' }, event('message.start', { message_id: 1, provider: { id: 3, name: 'Claude', demo: false }, model: 'claude-main' }), event('message.end', { stop_reason: 'refusal', model: 'claude-fallback' })])
     expect(state.servedModel).toBe('claude-fallback')
-    expect(stopNotice(state.stopReason)).toMatch(/declined/)
-    expect(stopNotice('end_turn')).toBeNull()
+    expect(stopNotice(state.stopReason, state.items)).toMatch(/declined/)
+  })
+
+  it('says that a turn ended without an answer, but only when nothing can be read at its end', () => {
+    const end = event('message.end', { stop_reason: 'end_turn', model: 'demo' })
+    const tool = [event('tool.start', { call_id: 'c1', name: 'get_quotes', arguments: {} }), event('tool.end', { call_id: 'c1', ok: true, summary: 'AAPL' })]
+    const notice = (...events: TurnAction[]) => {
+      const state = run([{ type: 'begin' }, START, ...events, end])
+      return stopNotice(state.stopReason, state.items)
+    }
+    const none = 'The model ended here without an answer. Ask once more, or choose another model.'
+    expect(notice()).toBe(none)
+    expect(notice(event('text.delta', { text: ' \n' }))).toBe(none)
+    expect(notice(event('text.delta', { text: 'Let me look.' }), ...tool)).toBe(none)
+    expect(notice(...tool, event('text.delta', { text: 'It rose.' }))).toBeNull()
+    expect(notice(...tool, event('text.delta', { text: 'It rose.' }), event('text.delta', { text: '\n' }))).toBeNull()
+    expect(notice(...tool, event('proposal.created', { id: 7 }))).toBeNull()
+    // Nothing is said about a turn that goes on.
+    expect(stopNotice(null, [])).toBeNull()
   })
 
   it('keeps what arrived when an error ends the turn and closes running tools', () => {

@@ -51,9 +51,9 @@ export function AppearanceSection() {
           ]}
         />
       </Card>
-      <Card title="Gain and loss colours" description="Gains and losses always carry a sign and an arrow. The colour is a convention you can choose.">
+      <Card title="Gain and loss colors" description="Gains and losses always carry a sign and an arrow. The color is a convention you can choose.">
         <RadioGroup<ColorConvention>
-          aria-label="Gain and loss colours"
+          aria-label="Gain and loss colors"
           value={preferences.colorConvention}
           onValueChange={(convention) => preferences.setColorConvention(convention).catch(onError)}
           options={[
