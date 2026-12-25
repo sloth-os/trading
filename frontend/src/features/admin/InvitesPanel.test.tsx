@@ -96,3 +96,12 @@ it('says so when an invitation was created after its dialog had been closed', as
   expect(await screen.findByText('An invitation was created')).toBeInTheDocument()
   expect(screen.queryByText(/nobody-saw-it/)).not.toBeInTheDocument()
 })
+
+it('leads to the list when nobody knows whether the invitation was created', async () => {
+  mockApi((call) => (call.method === 'POST' ? Promise.reject(new TypeError('Failed to fetch')) : { body: { items: [], next_cursor: null } }))
+  renderRoutes([{ path: '/', element: <InvitesPanel /> }], { session: { user: makeUser({ role: 'admin' }) } })
+  const user = userEvent.setup()
+  await user.click((await screen.findAllByRole('button', { name: 'New invitation' }))[0] as HTMLElement)
+  await user.click(await screen.findByRole('button', { name: 'Create invitation' }))
+  expect(await screen.findByText('The invitation may have been created, and its code cannot be shown any more. Look at the list and revoke it before you create another.')).toBeVisible()
+})

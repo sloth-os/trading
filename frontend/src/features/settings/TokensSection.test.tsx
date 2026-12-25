@@ -109,3 +109,14 @@ it('keeps the keyboard in the list when a token is revoked, and says below its n
   await waitFor(() => expect(screen.queryByText('token 2')).not.toBeInTheDocument())
   expect(screen.getByRole('button', { name: 'Actions: token 3' })).toHaveFocus()
 })
+
+it('leads to the list when nobody knows whether the token was created', async () => {
+  mockApi((call) => (call.method === 'POST' ? Promise.reject(new TypeError('Failed to fetch')) : { body: [] }))
+  renderRoutes([{ path: '/', element: <TokensSection /> }], { session: { user: makeUser() } })
+  await userEvent.click((await screen.findAllByRole('button', { name: /create token/i }))[0]!)
+  const dialog = await screen.findByRole('dialog')
+  await userEvent.type(within(dialog).getByLabelText(/^Name/), 'backup script')
+  await userEvent.type(within(dialog).getByLabelText(/Your password/), 'my-own-password')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Create token' }))
+  expect(await within(dialog).findByText('No answer from the server. The token may have been created, and it cannot be shown any more. Look at the list and revoke it before you create another.')).toBeVisible()
+})

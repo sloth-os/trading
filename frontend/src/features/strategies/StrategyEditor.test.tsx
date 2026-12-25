@@ -166,6 +166,35 @@ describe('StrategyEditor', () => {
     })
   })
 
+  it.each([
+    { what: 'was saved', saved: true },
+    { what: 'was not saved', saved: false },
+  ])('knows its own version when the answer to saving it is lost and it $what', async ({ saved }) => {
+    let stored = { id: 4, name: 'Trend', version: 1, tags: [], spec: { ...STARTER_SPEC, universe: ['AAPL'] } }
+    mockApi((call) => {
+      if (call.path === '/quant/reference') return { body: reference }
+      if (call.path.endsWith('/openapi.json')) return { body: { paths: {} } }
+      if (call.path === '/quant/validate') return { body: { valid: true, issues: [], normalized: null } }
+      if (call.path === '/strategies/4' && call.method === 'PATCH') {
+        if (saved) stored = { ...stored, version: 2, spec: (call.body as { spec: typeof stored.spec }).spec }
+        return Promise.reject(new TypeError('Failed to fetch'))
+      }
+      if (call.path === '/strategies/4') return { body: stored }
+      return undefined
+    })
+    renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4' })
+    const user = userEvent.setup()
+    await append(user, await screen.findByRole('textbox', { name: 'Name' }), ' two')
+    await user.click(screen.getByRole('button', { name: 'Save new version' }))
+    await user.click(await screen.findByRole('button', { name: 'Save version' }))
+    expect(await screen.findByText(saved ? 'Saved as version 2' : 'No answer from the server')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText('Unsaved changes') === null).toBe(saved)
+    expect(screen.queryByText('No answer from the server') === null).toBe(saved)
+    expect(screen.queryByText(/was saved elsewhere/)).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${STARTER_SPEC.name} two`)
+  })
+
   describe('puts nothing in the place of unsaved edits without a way back', () => {
     const spec = (name: string) => ({ ...STARTER_SPEC, name, universe: ['AAPL'] })
     /** A strategy whose second version is called "Two", an AI builder that always answers with the same draft. */

@@ -14,7 +14,7 @@ const MARKET = [hit('SYN-ALFA', 'Alfa Robotics'), hit('SYN-ALPS', 'Alps Robotics
 
 afterEach(() => vi.unstubAllGlobals())
 
-function openField({ answers = Promise.resolve() }: { answers?: Promise<void> } = {}) {
+function openField({ answers = Promise.resolve(), ...field }: { answers?: Promise<void>; clearOnSelect?: boolean; several?: boolean } = {}) {
   mockApi(async (call) => {
     if (call.path !== '/market/search') return undefined
     await answers
@@ -26,7 +26,7 @@ function openField({ answers = Promise.resolve() }: { answers?: Promise<void> } 
     const [text, setText] = useState('')
     return (
       <>
-        <SymbolInput aria-label="Symbol" value={text} onValueChange={setText} onSelect={(chosen) => picked(chosen.symbol)} />
+        <SymbolInput aria-label="Symbol" value={text} onValueChange={setText} onSelect={(chosen) => picked(chosen.symbol)} {...field} />
         <button>Buy</button>
         <p>Some text of the page</p>
       </>
@@ -85,12 +85,16 @@ it('waits for the hits when Enter comes before them', async () => {
 
 it.each([
   { name: 'nothing is found', text: 'brk.b{Enter}', picks: ['BRK.B'] },
+  { name: 'the keyboard goes on to the next field', text: 'robotics{Enter}{Tab}', picks: ['SYN-ALFA'] },
+  { name: 'the keyboard goes on to the next field of a form that adds to a list', several: true, text: 'robotics{Enter}{Tab}', picks: ['SYN-ALFA'] },
+  { name: 'the keyboard leaves the search of the page header', clearOnSelect: true, text: 'robotics{Enter}{Tab}', picks: [] },
+  { name: 'the next entry of a list is typed', several: true, text: 'syn-alp{Enter}robotics{Enter}', picks: ['SYN-ALP', 'SYN-ALFA'] },
   { name: 'Enter is pressed again', text: 'robotics{Enter}{Enter}', picks: ['ROBOTICS'] },
   { name: 'the text changes before the answer', text: 'robotics{Enter}{Backspace}', picks: [] },
   { name: 'Escape closes the list', text: 'robotics{Enter}{Escape}', picks: [] },
-])('keeps to what was meant when $name', async ({ text, picks }) => {
+])('keeps to what was meant when $name', async ({ text, picks, ...kind }: { name: string; text: string; picks: string[]; clearOnSelect?: boolean; several?: boolean }) => {
   let answer = () => {}
-  const { picked, field, user } = openField({ answers: new Promise((resolve) => (answer = resolve)) })
+  const { picked, field, user } = openField({ answers: new Promise((resolve) => (answer = resolve)), clearOnSelect: kind.clearOnSelect, several: kind.several })
   await user.type(field, text)
   answer()
   await new Promise((resolve) => setTimeout(resolve, 300))

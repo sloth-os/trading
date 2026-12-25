@@ -192,9 +192,12 @@ function fieldLabel(field: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** A short sentence for any thrown value, for toasts and inline errors. */
-export function errorMessage(error: unknown, fallback = 'Something went wrong.'): string {
-  if (error instanceof ApiError) return error.message
+/**
+ * A short sentence for any thrown value, for toasts and inline errors. `unsure` says what may have happened and where to
+ * look, for a change without an answer whose outcome is not to be seen on the page.
+ */
+export function errorMessage(error: unknown, fallback = 'Something went wrong.', unsure?: string): string {
+  if (error instanceof ApiError) return error.maybeDone && unsure ? `${NO_ANSWER.title}. ${unsure}` : error.message
   if (error instanceof Error && error.message) return error.message
   return fallback
 }

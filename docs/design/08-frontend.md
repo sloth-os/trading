@@ -134,7 +134,9 @@ event stream and stays usable; results are addressable by URL.
 * A field for a symbol (`SymbolInput`) lists the matches of the text as it stands, never those of an earlier text. Enter takes the
   marked one: the match chosen with the arrow keys or a moving mouse (one that rests where the list opens chooses nothing), else the
   symbol that was typed, else the first. While the search is still going on, Enter waits for the matches, and a second Enter takes
-  the text as it was typed.
+  the text as it was typed. Enter also counts when the keyboard goes on to another field meanwhile; only the search in the header
+  forgets it then, because it would lead to another page. A field that adds to a list (`several`) can be filled without waiting:
+  what is typed after Enter begins the next entry, and the last one is taken as it was typed.
 * Fields for expressions (`ExpressionInput`, on `Textarea` with `grow`) wrap and grow with their text, so a rule is never cut
   off. For the keyboard they are one-line fields: Enter inserts the suggestion or submits the form, and a pasted line
   break becomes one space, so the character position in an error message stays right. They keep the role of a textarea
@@ -143,17 +145,25 @@ event stream and stays usable; results are addressable by URL.
   and a retry (`RefreshFailed` in `ui/`). Only a page without data shows the error in its place.
 * The outcome of an action is announced wherever the user is by then: notices go through `announce`
   (`lib/mutations.ts`), because callbacks passed to `mutate` are dropped with their component.
+* An action is sent when it is pressed or not at all. A browser that sees no network does not keep it for later (`networkMode:
+  'always'` in `lib/query.ts`): an order would otherwise be placed hours afterwards without a word, and a server on the same
+  computer could not be used without a network.
 * An action that got no answer (connection lost, server failure, a proxy that gave up) may have been carried out. No notice claims
   that it failed: it says that there was no answer and that one has to look first (`ApiError.maybeDone`, used by `toast.error` and
   `ErrorState`). Before the notice appears, everything on the page is read again (`createQueryClient`), for at most three seconds,
   so it stands beside the state of now, and until then the button takes no second press. In the simulator (closing a position, changing
-  or canceling an order, moving cash, resetting an account, creating or joining something, moving a clock), when a bot is deployed,
-  when an account is registered and when a password is changed, the notice names what may have happened and where to look.
+  or canceling an order, moving cash, resetting an account, creating or joining something, moving a clock), when an account is
+  registered, when a password is changed and wherever something is created that the page does not show (a bot, strategy, backtest,
+  optimization, trial, analysis, agent, provider, token or invitation), the notice names what may have happened and where to look.
+  The strategy editor finds out by itself: when the version on the server holds what stands in the editor, it was saved.
+* Questions that carry a document are asked by POST as well (the estimate of an order, the check of a strategy, a plan, a screen, a
+  test of a provider). They change nothing, so without an answer they say only that the server could not be reached (`QUESTIONS` in
+  `lib/api/client.ts` lists them; a new route of this kind has to be added there).
 * An order that got no answer can be sent again: its `client_order_id` is remembered per account and ticket content for the
   browser tab, so submitting the same ticket again returns that order instead of placing a second one. The id is forgotten once
   the server has accepted or refused the order.
 * The estimate in the order ticket is renewed with every new price and every minute without one: the market closes and the last
-  trade gets older all the same.
+  trade gets older all the same. When it gets no answer, the ticket says that nothing has been submitted and asks again on request.
 * The first chart of a symbol asks with `preliminary=true` and, while the answer says `loading`, again every two seconds.
   A sentence below the title says what is still to come; the view stays where the user left it when bars are replaced or
   added. The minute line waits until the splits are checked, because the same source answers one request at a time. The
@@ -199,7 +209,7 @@ Figures that do not fit a tile are set in smaller type, never cut off. Dates are
 that is longer than the window scrolls. An overlay gives the focus back to the control it was opened from (for a menu item: the
 button of the menu; when the control is gone or disabled by then: the page), and a button that waits for an answer
 keeps the focus and takes no second press; a double click sends a form once. When a row goes whose menu or button was used (a canceled
-order, a removed condition), the focus stays at that place in the list (`keepPlace` in `ui/`), in some lists on the control that took it (`useKeptFocus`).
+order, a removed condition), the focus goes to the row that takes its place (`keepPlace` in `ui/`), in some lists to the control that took it (`useKeptFocus`).
 When the last row of a later page goes, the list goes back a page (`Pagination`). The menu of a row is called by the row's name, which every table with such
 menus has to give (`rowLabel`). When the last page of a list takes away the button that led there, the focus goes to the way back, and the
 other way round. When a change of page takes away the control that had the focus (the button of a form that led there), or follows a

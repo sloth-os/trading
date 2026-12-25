@@ -27,6 +27,8 @@ export interface SymbolInputProps {
   placeholder?: string
   /** Empty the field after a pick (global search). */
   clearOnSelect?: boolean
+  /** The field adds to a list, one symbol after the other: the next may be typed before the hits for the last are there. */
+  several?: boolean
   /** Accept a typed symbol that is not in the results. */
   allowFreeText?: boolean
   controlSize?: ControlSize
@@ -48,7 +50,8 @@ export function SymbolInput({
   onSelect,
   worldId,
   placeholder = 'Search symbols',
-  clearOnSelect = false,
+  several = false,
+  clearOnSelect = several,
   allowFreeText = true,
   controlSize = 'md',
   disabled,
@@ -60,13 +63,13 @@ export function SymbolInput({
   const listId = useId()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
-  /** The text for which Enter was pressed before its hits were there. */
+  /** The text for which Enter was pressed before its hits were there. It also counts when the keyboard goes on to the next field. */
   const [confirmed, setConfirmed] = useState<string | null>(null)
   const container = useRef<HTMLDivElement>(null)
   const typed = value.trim()
   const settled = useDebounce(typed, 200)
   const term = confirmed === typed ? typed : settled
-  const enabled = open && term.length > 0
+  const enabled = (open || confirmed === typed) && term.length > 0
 
   const search = useQuery({
     queryKey: marketKeys.scope('search', term, worldId ?? null),
@@ -105,7 +108,7 @@ export function SymbolInput({
   // Whoever types the name of a company and presses Enter at once means its symbol, not the name as a symbol.
   useEffect(() => {
     if (confirmed === null) return
-    if (!open || confirmed !== typed) setConfirmed(null)
+    if (confirmed !== typed) setConfirmed(null)
     else if (status !== 'loading') {
       setConfirmed(null)
       if (taken) pick(taken)
@@ -129,7 +132,16 @@ export function SymbolInput({
     } else if (event.key === 'Escape' && open) {
       event.preventDefault()
       setOpen(false)
+      setConfirmed(null)
     }
+  }
+
+  const onChange = (text: string) => {
+    // The next entry of a list is typed already: the last one is taken as it stands, as with a second Enter.
+    const next = several && confirmed === typed && taken && text.startsWith(value) ? text.slice(value.length) : ''
+    if (next && taken) pick(taken)
+    onValueChange(next || text)
+    setOpen(true)
   }
 
   const showPanel = open && typed.length > 0
@@ -139,7 +151,9 @@ export function SymbolInput({
       ref={container}
       className={cn('relative min-w-0', className)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+        if (event.currentTarget.contains(event.relatedTarget)) return
+        setOpen(false)
+        if (clearOnSelect && !several) setConfirmed(null) // whoever goes on from a search is not led to another page later
       }}
     >
       <Input
@@ -160,10 +174,7 @@ export function SymbolInput({
         prefix={<SearchIcon size={14} />}
         suffix={showPanel && status === 'loading' ? <Spinner size={14} label="" /> : undefined}
         value={value}
-        onChange={(event) => {
-          onValueChange(event.target.value)
-          setOpen(true)
-        }}
+        onChange={(event) => onChange(event.target.value)}
         onFocus={() => setOpen(true)}
         onKeyDown={onKeyDown}
       />

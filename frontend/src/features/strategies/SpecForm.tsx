@@ -153,7 +153,7 @@ function UniverseSection({ spec, onChange, disabled }: SectionProps) {
           }}
         >
           <div className="min-w-0 flex-1">
-            <SymbolInput aria-label="Add a symbol" placeholder="Add a symbol" value={draft} onValueChange={setDraft} onSelect={(hit) => add(hit.symbol)} clearOnSelect disabled={disabled} />
+            <SymbolInput aria-label="Add a symbol" placeholder="Add a symbol" value={draft} onValueChange={setDraft} onSelect={(hit) => add(hit.symbol)} several disabled={disabled} />
           </div>
           <Button type="submit" disabled={disabled || draft.trim() === ''} leftIcon={<PlusIcon size={14} />}>
             Add

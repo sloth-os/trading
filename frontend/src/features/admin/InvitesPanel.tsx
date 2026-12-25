@@ -57,7 +57,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
         setCreated(invite)
         whenGone(() => toast.toast({ tone: 'warning', title: 'An invitation was created', description: 'You had closed the dialog, so its code was not shown. Revoke the invitation if you do not need it.' }))(invite)
       },
-      onError: (error) => toast.error('Could not create the invitation', error),
+      onError: (error) => toast.error('Could not create the invitation', error, 'The invitation may have been created, and its code cannot be shown any more. Look at the list and revoke it before you create another.'),
     })
   }
   return (

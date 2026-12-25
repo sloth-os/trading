@@ -16,6 +16,8 @@ import { useOptimizationMutations } from './api'
 import { paramsLabel } from './search'
 import type { OptimizationDetail, Trial } from './types'
 
+const MAYBE_SAVED = 'The parameters may have been saved. Look at the versions of the strategy before you save them again.'
+
 export interface ApplyTarget {
   rank: number
   trial: Trial
@@ -53,7 +55,7 @@ export function ApplyDialog({ optimization, target, onClose }: ApplyDialogProps)
       onSuccess: (saved) => {
         toast.toast({ tone: 'success', title: `Saved as version ${saved.version} of ${saved.name}`, description: 'The optimizer never changes a strategy on its own: this version was created by you.', action: { label: 'Open strategy', onClick: () => void navigate(`/strategies/${saved.id}`) } })
       },
-      onError: whenGone((error) => toast.error('Could not save the parameters', error)),
+      onError: whenGone((error) => toast.error('Could not save the parameters', error, MAYBE_SAVED)),
     })
   }
 
@@ -129,7 +131,7 @@ export function ApplyDialog({ optimization, target, onClose }: ApplyDialogProps)
         <Field label="Version note" labelAside="optional" hint="Shown in the version history.">
           <Input value={note} maxLength={300} placeholder={defaultNote} onChange={(event) => setNote(event.target.value)} />
         </Field>
-        {apply.error ? <ErrorState compact error={apply.error} title="Could not apply the parameters" /> : null}
+        {apply.error ? <ErrorState compact error={apply.error} title="Could not apply the parameters" unsure={MAYBE_SAVED} /> : null}
       </form>
     </Dialog>
   )

@@ -56,13 +56,14 @@ export function AnalystPage() {
     }
     setErrors({})
     if (!answer?.provider || worldUnknown) return
+    const unsure = `The analysis of ${wanted} may have been started. Look at the list of analyses before you start it again.`
     announce(
       create.mutateAsync(
         // The provider that the page names, also when it is the default one: the request goes to no other.
         { symbol: wanted, horizon, world_id: selection.worldId ?? 1, provider_id: answer.provider.id, model: answer.chosen && !answer.missed ? choice.model : '' },
-        { onSuccess: (analysis) => void navigate(`/ai/analyst/${analysis.id}`), onError: (error) => setFailure(errorMessage(error, 'The analysis could not be started.')) },
+        { onSuccess: (analysis) => void navigate(`/ai/analyst/${analysis.id}`), onError: (error) => setFailure(errorMessage(error, 'The analysis could not be started.', unsure)) },
       ),
-      { onError: whenGone((error) => toast.error(`The analysis of ${wanted} could not be started`, error)) },
+      { onError: whenGone((error) => toast.error(`The analysis of ${wanted} could not be started`, error, unsure)) },
     )
   }
 

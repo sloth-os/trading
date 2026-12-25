@@ -17,6 +17,8 @@ import { DEFAULT_SEARCH, gridSize, rangeCount, rangesFromSpec, toOptimizationCon
 import { OBJECTIVES, type Objective } from './types'
 import { ValidationFields } from './ValidationFields'
 
+const MAYBE_STARTED = 'The optimization may have been started. Look at the list of optimizations before you start it again.'
+
 function positiveInt(text: string | null): number | null {
   const value = Number(text)
   return text !== null && Number.isInteger(value) && value > 0 ? value : null
@@ -88,7 +90,7 @@ export function NewOptimizationPage() {
     const input = request()
     if (input === null || pendingSymbol) return
     announce(create.mutateAsync({ ...input, name: name.trim() }, { onSuccess: (optimization) => void navigate(`/backtests/optimizations/${optimization.id}`) }), {
-      onError: whenGone((error) => toast.error('The optimization could not be started', error)),
+      onError: whenGone((error) => toast.error('The optimization could not be started', error, MAYBE_STARTED)),
     })
   }
 
@@ -213,7 +215,7 @@ export function NewOptimizationPage() {
           <RunConfigFields state={config} onChange={(patch) => setConfig((current) => ({ ...current, ...patch }))} errors={submitted ? { ...configErrors, draft: pendingSymbol } : {}} spec={spec} showParams={false} syntheticOnly={defaults.syntheticOnly} maxDate={today} />
         </Card>
         {submitted && (invalid || pendingSymbol) ? <Callout tone="danger">Some fields need attention before the optimization can start.</Callout> : null}
-        {create.error ? <ErrorState compact error={create.error} title="The optimization could not be started" /> : null}
+        {create.error ? <ErrorState compact error={create.error} title="The optimization could not be started" unsure={MAYBE_STARTED} /> : null}
         <div className="flex items-center gap-2">
           <Button type="submit" variant="primary" loading={create.isPending} disabled={specLoading} leftIcon={<PlayIcon size={14} />}>
             Run optimization

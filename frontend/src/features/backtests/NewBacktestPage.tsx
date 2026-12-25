@@ -12,6 +12,8 @@ import { useBacktest, useBacktestMutations } from './api'
 import { DEFAULT_LIMITS, defaultRunConfig, runConfigFrom, toBacktestConfig, validateRunConfig, type RunConfigState, type RunLimits } from './config'
 import { RunConfigFields } from './RunConfigFields'
 
+const MAYBE_STARTED = 'The backtest may have been started. Look at the list of backtests before you start it again.'
+
 function positiveInt(text: string | null): number | null {
   const value = Number(text)
   return text !== null && Number.isInteger(value) && value > 0 ? value : null
@@ -82,7 +84,7 @@ export function NewBacktestPage() {
         { strategy_id: picked.strategyId, version: picked.version, config: { ...toBacktestConfig(config), data_mode: defaults.syntheticOnly ? 'market' : config.dataMode }, name: name.trim() },
         { onSuccess: (backtest) => void navigate(`/backtests/${backtest.id}`) },
       ),
-      { onError: whenGone((error) => toast.error('The backtest could not be started', error)) },
+      { onError: whenGone((error) => toast.error('The backtest could not be started', error, MAYBE_STARTED)) },
     )
   }
 
@@ -111,7 +113,7 @@ export function NewBacktestPage() {
         </Card>
         {defaults.syntheticOnly || config.dataMode === 'synthetic' ? <Callout tone="info">This run uses generated (synthetic) prices, not real market history. Results show how the rules behave, not how they would have performed.</Callout> : null}
         {submitted && invalid ? <Callout tone="danger">Some fields need attention before the backtest can start.</Callout> : null}
-        {create.error ? <ErrorState compact error={create.error} title="The backtest could not be started" /> : null}
+        {create.error ? <ErrorState compact error={create.error} title="The backtest could not be started" unsure={MAYBE_STARTED} /> : null}
         <div className="flex items-center gap-2">
           <Button type="submit" variant="primary" loading={create.isPending} disabled={specLoading} leftIcon={<PlayIcon size={14} />}>
             Run backtest

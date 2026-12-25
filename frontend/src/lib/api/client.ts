@@ -13,6 +13,8 @@ import type { paths } from './schema'
 export const API_BASE = '/api/v1'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+/** Questions that carry a document and are therefore asked by POST. They change nothing either. */
+const QUESTIONS = /\/(orders\/preview|(optimizations|trials)\/plan|market\/(indicators|screen)|quant\/validate|competitions\/find|providers\/(probe|\d+\/(test|capabilities)))$/
 /** 401 codes that describe the request (wrong password), not the session. */
 const CREDENTIAL_CODES = new Set(['invalid_credentials'])
 const STALE_SESSION_CODES = new Set(['csrf_failed', 'password_change_required'])
@@ -75,7 +77,7 @@ export async function failFromResponse(response: Response, changes = false): Pro
 
 /** The fetch core. Resolves with a successful response or throws an ApiError. */
 export async function apiFetch(request: Request): Promise<Response> {
-  const changes = !SAFE_METHODS.has(request.method.toUpperCase())
+  const changes = !SAFE_METHODS.has(request.method.toUpperCase()) && !QUESTIONS.test(new URL(request.url).pathname)
   let response: Response
   try {
     response = await fetch(withCsrf(request))

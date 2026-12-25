@@ -6,7 +6,7 @@ import { useDebounce } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, ErrorState, Input, PageHeader, PlusIcon, SearchIcon, Skeleton, Tabs, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
-import { useGallery, useStrategies, useStrategyMutations, useTemplates } from './api'
+import { MAYBE_CREATED, useGallery, useStrategies, useStrategyMutations, useTemplates } from './api'
 import { specToText } from './spec'
 import type { GalleryStrategy, Strategy, StrategySpec, Template } from './types'
 
@@ -152,7 +152,7 @@ function MyStrategies() {
             {
               label: 'Fork',
               onSelect: () =>
-                announce(fork.mutateAsync({ id: row.id }), { onSuccess: (copy) => toast.success('Strategy forked', `${copy.name} was added to your library.`), onError: (error) => toast.error('Could not fork the strategy', error) }),
+                announce(fork.mutateAsync({ id: row.id }), { onSuccess: (copy) => toast.success('Strategy forked', `${copy.name} was added to your library.`), onError: (error) => toast.error('Could not fork the strategy', error, MAYBE_CREATED) }),
             },
             {
               label: row.archived ? 'Restore from archive' : 'Archive',
@@ -189,7 +189,7 @@ function Templates() {
     setPendingKey(template.key)
     announce(create.mutateAsync({ template: template.key }, { onSuccess: (strategy) => void navigate(`/strategies/${strategy.id}`), onSettled: () => setPendingKey(null) }), {
       onSuccess: (strategy) => toast.success('Strategy created from the template', `${strategy.name} is in your library.`),
-      onError: (error) => toast.error('Could not create the strategy', error),
+      onError: (error) => toast.error('Could not create the strategy', error, MAYBE_CREATED),
     })
   }
   if (templates.isPending) {
@@ -246,7 +246,7 @@ function Gallery() {
   const forkIt = (entry: GalleryStrategy) =>
     announce(fork.mutateAsync({ id: entry.id }, { onSuccess: (copy) => void navigate(`/strategies/${copy.id}`) }), {
       onSuccess: (copy) => toast.success('Strategy forked', `${copy.name} is now in your library.`),
-      onError: (error) => toast.error('Could not fork the strategy', error),
+      onError: (error) => toast.error('Could not fork the strategy', error, MAYBE_CREATED),
     })
   const columns: Column<GalleryStrategy>[] = [
     {

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { renderRoutes } from '@/test/render'
 
-import { apiError, mockApi } from '../../trade/testing'
+import { apiError, mockApi, type MockReply } from '../../trade/testing'
 import { trainingText } from '../training'
 import { TrialPage } from './TrialPage'
 import { TrialsPage } from './Trials'
@@ -113,7 +113,7 @@ describe('the form of a trial', () => {
 const AGENT = { id: 5, account_id: 3, name: 'Momentum', provider_id: null, model: '', config: { universe: { mode: 'list', symbols: ['SYN-ALFA'] } } }
 
 describe('Repeat and compare', () => {
-  const open = (plan: () => ReturnType<typeof apiError>, start: () => ReturnType<typeof apiError> = () => ({ status: 202, body: makeTrial({ status: 'queued' }) }), { agent = AGENT as object, providers = [] as object[] } = {}) => {
+  const open = (plan: () => MockReply, start: () => MockReply | Promise<MockReply> = () => ({ status: 202, body: makeTrial({ status: 'queued' }) }), { agent = AGENT as object, providers = [] as object[] } = {}) => {
     const calls = mockApi((call) => {
       if (call.path === '/agents/5') return { body: agent }
       if (call.path === '/llm/providers') return { body: providers }
@@ -162,6 +162,13 @@ describe('Repeat and compare', () => {
     expect(await screen.findByText(/Nothing was sent\./)).toBeInTheDocument()
     expect(await screen.findByText('model-x (Mine)')).toBeInTheDocument()
     expect(calls.filter((call) => call.path === '/agents/5/trials')).toHaveLength(1)
+  })
+
+  it('leads to the list when nobody knows whether the trial was started', async () => {
+    open(() => ({ body: PLAN }), () => Promise.reject(new TypeError('Failed to fetch')))
+    await screen.findByText('model-x (Shared)')
+    await userEvent.click(screen.getByRole('button', { name: 'Start the trial' }))
+    expect(await screen.findByText('No answer from the server. The trial may have been started. Look at the trials of the agent before you start it again.')).toBeVisible()
   })
 
   it('says why another provider than that of the agent gets the instructions', async () => {

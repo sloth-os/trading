@@ -163,7 +163,7 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
             value={term}
             onValueChange={setTerm}
             worldId={worldId}
-            clearOnSelect
+            several
             onSelect={(hit) => add(hit.symbol)}
           />
         </div>

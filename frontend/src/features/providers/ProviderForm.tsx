@@ -108,6 +108,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
     event.preventDefault()
     setFailure(null)
     if (!check()) return
+    const unsure = provider ? undefined : 'The provider may have been saved. Look at the list of providers before you add it again.'
     const onError = (error: unknown) => {
       if (error instanceof ApiError && error.isValidation) {
         const mapped: ProviderFormErrors = {}
@@ -120,10 +121,10 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
           return
         }
       }
-      setFailure(errorMessage(error, 'The provider could not be saved.'))
+      setFailure(errorMessage(error, 'The provider could not be saved.', unsure))
     }
     const answer = provider ? update.mutateAsync({ id: provider.id, changes: toPatchBody(state, provider, system) }, { onSuccess: onSaved, onError }) : create.mutateAsync(toCreateBody(state, system), { onSuccess: onSaved, onError })
-    announce(answer, { onSuccess: (saved) => toast.success(`${saved.name} saved`), onError: whenGone((error) => toast.error('Could not save the provider', error)) })
+    announce(answer, { onSuccess: (saved) => toast.success(`${saved.name} saved`), onError: whenGone((error) => toast.error('Could not save the provider', error, unsure)) })
   }
 
   const presetOptions = [...presets.map((preset) => ({ value: presetKey(preset), label: presetLabel(preset, presets) })), { value: CUSTOM_PRESET, label: 'Custom endpoint' }]

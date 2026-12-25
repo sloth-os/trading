@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderRoutes } from '@/test/render'
 
 import { NewOptimizationPage } from '../optimizations/NewOptimizationPage'
-import { mockApi } from '../trade/testing'
+import { mockApi, type MockReply } from '../trade/testing'
 import { NewBacktestPage } from './NewBacktestPage'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -19,7 +19,7 @@ const FORMS = [
 ]
 
 /** Opens a run form with its strategy chosen. `sent` gives the configuration of the test that was started. */
-async function openForm({ page, path }: (typeof FORMS)[number], spec: object = LONG) {
+async function openForm({ page, path }: (typeof FORMS)[number], spec: object = LONG, start = (): MockReply | Promise<MockReply> => ({ status: 202, body: { id: 9 } })) {
   const strategy = { id: 3, name: 'Trend', description: '', archived: false, version: 1, current_version: 1, tags: [], spec, created_at: '2026-03-01T09:00:00Z', updated_at: '2026-03-01T09:00:00Z' }
   const calls = mockApi((call) => {
     if (call.path === '/quant/reference') return { body: { limits: {}, language: {} } }
@@ -27,7 +27,7 @@ async function openForm({ page, path }: (typeof FORMS)[number], spec: object = L
     if (call.path === '/strategies') return { body: { items: [strategy], next_cursor: null } }
     if (call.path === '/strategies/3') return { body: strategy }
     if (call.path === '/market/search') return { body: [] }
-    if (call.method === 'POST' && call.path === path) return { status: 202, body: { id: 9 } }
+    if (call.method === 'POST' && call.path === path) return start()
     return { body: { items: [], next_cursor: null } }
   })
   renderRoutes([{ path: '/', element: page }, { path: '*', element: <p>The run has started</p> }], { path: '/?strategy=3' })
@@ -76,6 +76,14 @@ describe.each(FORMS)('the form of a new $form', (form) => {
     await user.click(run())
     await screen.findByText('The run has started')
     expect(sent()).toMatchObject([{ symbols: ['SYN-ALFA', 'BRK.B', 'BTC-USD'], benchmark: 'BRK.B' }])
+  })
+
+  it('leads to the list when nobody knows whether the run was started', async () => {
+    const { user, sent } = await openForm(form, LONG, () => Promise.reject(new TypeError('Failed to fetch')))
+    await user.click(run())
+    expect(await screen.findByText(`The ${form.form} may have been started. Look at the list of ${form.form}s before you start it again.`)).toBeVisible()
+    expect(screen.getByText('No answer from the server')).toBeVisible()
+    expect(sent()).toHaveLength(1)
   })
 
   it('says that the short entries of a strategy would be refused, and allows them with one click', async () => {

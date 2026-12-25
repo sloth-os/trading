@@ -40,17 +40,29 @@ it('does not repeat what the message says already, and keeps a long list short',
 it('does not claim that an action failed when it got no answer', async () => {
   function Page() {
     const toast = useToast()
-    return <button onClick={() => toast.error('Could not pause the bot', networkError(undefined, true))}>Pause</button>
+    return (
+      <>
+        <button onClick={() => toast.error('Could not pause the bot', networkError(undefined, true))}>Pause</button>
+        <button onClick={() => toast.error('Could not fork the strategy', networkError(undefined, true), 'Look at the list of your strategies.')}>Fork</button>
+      </>
+    )
   }
   const { rerender } = render(<ErrorState title="The bot could not be paused" error={networkError(undefined, true)} />)
   expect(screen.getByRole('alert')).toHaveTextContent('No answer from the serverThe action may have been carried out all the same. Look at the page before you repeat it.')
   expect(screen.queryByText(/could not/i)).not.toBeInTheDocument()
   rerender(<ErrorState title="Could not load the bots" error={networkError()} />)
   expect(screen.getByRole('alert')).toHaveTextContent('Could not load the botsCould not reach the server.')
+  // What does not show on this page: the message says where to look.
+  rerender(<ErrorState title="The backtest could not be started" error={networkError(undefined, true)} unsure="Look at the list of backtests." />)
+  expect(screen.getByRole('alert')).toHaveTextContent('No answer from the serverLook at the list of backtests.')
+  rerender(<ErrorState title="The backtest could not be started" error={refused([], 'Too many symbols.')} unsure="Look at the list of backtests." />)
+  expect(screen.getByRole('alert')).toHaveTextContent('The backtest could not be startedToo many symbols.')
   rerender(<ToastProvider><Page /></ToastProvider>)
   await userEvent.setup().click(screen.getByRole('button', { name: 'Pause' }))
   expect(await screen.findByText('No answer from the server')).toBeInTheDocument()
   expect(screen.getByText('The action may have been carried out all the same. Look at the page before you repeat it.')).toBeInTheDocument()
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Fork' }))
+  expect(await screen.findByText('Look at the list of your strategies.')).toBeInTheDocument()
   expect(screen.queryByText(/could not/i)).not.toBeInTheDocument()
 })
 

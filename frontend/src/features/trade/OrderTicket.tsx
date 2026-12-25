@@ -6,11 +6,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref } from 'react'
 
-import { isApiError, isUnanswered, type ApiError } from '@/lib/api'
+import { errorMessage, isApiError, isUnanswered, type ApiError } from '@/lib/api'
 import { dec, formatMoney, formatPrice, formatQty, tryDecimal } from '@/lib/format'
 import { useDebounce } from '@/lib/hooks'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Button, Callout, Card, Change, Checkbox, Field, Input, KeyValueList, NumberInput, SegmentedControl, Select, SkeletonText, Spinner, Switch, SymbolInput, useToast, type KeyValueItem } from '@/ui'
+import { Button, Callout, Card, Change, Checkbox, Field, Input, KeyValueList, NumberInput, SegmentedControl, Select, SkeletonText, Spinner, Switch, SymbolInput, keepPlace, useToast, type KeyValueItem } from '@/ui'
 
 import { useQuote } from '../markets/api'
 import { useCompetition } from '../simulator/competitionApi'
@@ -474,18 +474,23 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
               </p>
             ) : null}
             {previewError ? (
-              isApiError(previewError) ? (
+              isApiError(previewError) && !isUnanswered(previewError) ? (
                 <Rejection code={previewError.code} message={previewError.message} details={previewError.details} currency={currency} />
               ) : (
-                <Callout tone="danger" title="Could not preview the order">
-                  Check the connection and change a field to try again.
+                <Callout tone="danger" title="Could not check the order">
+                  <span className="block">{errorMessage(previewError)}</span>
+                  <span className="block">Nothing has been submitted.</span>
+                  <Button ref={keepPlace} size="sm" className="mt-2" loading={preview.isFetching} onClick={() => void preview.refetch()}>
+                    Try again
+                  </Button>
                 </Callout>
               )
             ) : null}
             {!valid && !showAll ? <p className="text-xs text-muted">Fill in the ticket to see the estimated cost, fees and buying-power effect.</p> : null}
             {rejection && isUnanswered(rejection) ? (
               <Callout tone="danger" title="No answer from the simulator">
-                {rejection.message} {MAYBE_PLACED}
+                {rejection.maybeDone ? null : `${rejection.message} `}
+                {MAYBE_PLACED}
               </Callout>
             ) : rejection ? (
               <Rejection code={rejection.code} message={rejection.message} details={rejection.details} currency={currency} />

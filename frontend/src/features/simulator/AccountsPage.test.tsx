@@ -288,6 +288,21 @@ describe('a request without an answer', () => {
     expect(calls.filter((call) => call.method === 'GET' && call.path === '/accounts').length).toBeGreaterThan(asked)
   })
 
+  it('is told in a notice when the dialog was closed meanwhile', async () => {
+    let lose: (error: Error) => void = () => {}
+    server(undefined, (call) => (call.method === 'POST' && call.path === '/accounts' ? new Promise((_, reject) => (lose = reject)) : undefined))
+    openPage()
+    const user = userEvent.setup()
+    const dialog = await openDialog(user, 'New account')
+    await user.type(dialog.getByLabelText(/^Name/), 'Course')
+    await user.click(dialog.getByRole('button', { name: 'Create account' }))
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    lose(new TypeError('Failed to fetch'))
+    expect(await screen.findByText('No answer from the simulator')).toBeInTheDocument()
+    expect(screen.getByText('The account may have been created. Look at the list of accounts before you try again.')).toBeInTheDocument()
+  })
+
   it('is not mixed up with a refusal, which names the field when the reason does not', async () => {
     server(undefined, (call) =>
       call.path === '/accounts/12/cash' ? apiError(422, 'validation_failed', 'The request is not valid.', { fields: [{ field: 'body.starting_cash', message: 'Input should be greater than 0', type: 'greater_than' }] }) : undefined,

@@ -198,6 +198,25 @@ describe('OrderTicket', () => {
     expect(within(ticket).queryByText('No price at present.')).not.toBeInTheDocument()
   })
 
+  it('says that the order could not be checked when nobody answers, and checks it when asked', async () => {
+    let reachable = false
+    const { calls, user, ticket } = setup((call) => {
+      if (call.path !== '/accounts/12/orders/preview') return undefined
+      return reachable ? { body: makePreview() } : Promise.reject(new TypeError('Failed to fetch'))
+    })
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    const alert = await within(ticket).findByRole('alert', {}, { timeout: 3000 })
+    expect(alert).toHaveTextContent('Could not check the orderCould not reach the server. Check your connection and try again.Nothing has been submitted.')
+    expect(alert).not.toHaveTextContent(/rejected|may have been/i)
+    const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+    expect(submit).toBeDisabled()
+    reachable = true
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(submit).toBeEnabled())
+    expect(within(ticket).queryByText('Nothing has been submitted.')).not.toBeInTheDocument()
+    expect(calls.some((call) => call.path === '/accounts/12/orders')).toBe(false)
+  })
+
   it('renews the estimate every minute without a new price, because what it says about the time gets old', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const old = 'The last known trade of AAPL was 6 minutes ago: the order waits for the next one.'
@@ -338,8 +357,7 @@ describe('OrderTicket', () => {
     await user.click(submit)
     // The order may have been placed: the ticket must not claim a rejection.
     const alert = await within(ticket).findByRole('alert')
-    expect(alert).toHaveTextContent('No answer from the simulator')
-    expect(alert).not.toHaveTextContent('rejected')
+    expect(alert).toHaveTextContent(/^No answer from the simulatorThe order may have been placed: check the order list\. Submitting the same ticket again does not place it twice\.$/)
 
     await waitFor(() => expect(submit).toBeEnabled())
     await user.click(submit)

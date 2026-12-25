@@ -79,7 +79,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
         if (error.code === 'unknown_symbol') mapped.symbols = error.message
         if (Object.keys(mapped).length > 0) setErrors(mapped)
       }
-      setFailure(errorMessage(error, 'The agent could not be saved.'))
+      setFailure(errorMessage(error, 'The agent could not be saved.', editing ? undefined : 'The agent may have been created. Look at the list of agents before you create it again.'))
     }
   }
 
@@ -131,7 +131,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
                 }
               }}
             >
-              <SymbolInput value={symbolText} onValueChange={setSymbolText} onSelect={(hit) => addSymbol(hit.symbol)} worldId={account?.world_id ?? null} allowFreeText clearOnSelect placeholder="Add a symbol" className="sm:max-w-xs" />
+              <SymbolInput value={symbolText} onValueChange={setSymbolText} onSelect={(hit) => addSymbol(hit.symbol)} worldId={account?.world_id ?? null} allowFreeText several placeholder="Add a symbol" className="sm:max-w-xs" />
               <Button onClick={() => addSymbol(symbolText)} disabled={!symbolText.trim()}>
                 Add
               </Button>

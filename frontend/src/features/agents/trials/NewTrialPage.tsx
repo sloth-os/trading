@@ -24,6 +24,7 @@ import { useTrial, useTrialMutations, useTrialPlan, type TrialPlan } from './api
 import { defaultTrialForm, toTrialInput, validateTrialForm, type TrialFormErrors, type TrialFormState } from './form'
 import { allowanceText, DEMO_TEXT, marketText, tokensText, trialName } from './text'
 
+const MAYBE_STARTED = 'The trial may have been started. Look at the trials of the agent before you start it again.'
 const SERVER_FIELDS: Record<string, keyof TrialFormErrors> = { start: 'start', end: 'end', sessions: 'sessions', symbols: 'symbols', decide_every: 'decideEvery', repetitions: 'repetitions', strategy_id: 'strategy' }
 
 /** What the server says about single fields of the form. */
@@ -133,7 +134,7 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
           onError: (error) => setRefused(serverErrors(error)),
         },
       ),
-      { onError: whenGone((error) => toast.error('The trial could not be started', error)) },
+      { onError: whenGone((error) => toast.error('The trial could not be started', error, MAYBE_STARTED)) },
     )
   }
   const addSymbol = (text: string) => {
@@ -179,7 +180,7 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
                         }
                       }}
                     >
-                      <SymbolInput value={symbolText} onValueChange={setSymbolText} onSelect={(hit) => addSymbol(hit.symbol)} allowFreeText clearOnSelect placeholder="SYN-ALFA" className="sm:max-w-xs" />
+                      <SymbolInput value={symbolText} onValueChange={setSymbolText} onSelect={(hit) => addSymbol(hit.symbol)} allowFreeText several placeholder="SYN-ALFA" className="sm:max-w-xs" />
                       <Button onClick={() => addSymbol(symbolText)} disabled={!symbolText.trim()}>
                         Add
                       </Button>
@@ -245,7 +246,7 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
         <PlanCard plan={valid ? plan.data : undefined} error={valid ? plan.error : null} waiting={valid && (plan.isFetching || wanted === '')} onRetry={() => void plan.refetch()} />
         {create.error ? (
           <div ref={showMessage}>
-            <Callout tone="danger">{errorMessage(create.error, 'The trial could not start.')}</Callout>
+            <Callout tone="danger">{errorMessage(create.error, 'The trial could not start.', MAYBE_STARTED)}</Callout>
           </div>
         ) : null}
         <div className="flex flex-wrap gap-2">

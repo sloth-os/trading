@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError } from '@/lib/api/errors'
+import { ApiError, networkError } from '@/lib/api/errors'
 import { renderRoutes } from '@/test/render'
 
 import { mockApi } from '../trade/testing'
@@ -145,6 +145,13 @@ describe('AgentForm', () => {
     expect(screen.getByLabelText(/Largest single order/)).toHaveValue('10')
     expect(screen.getByText(/Caps the notional of one order.*Default: 10% of equity\./)).toBeInTheDocument()
     expect(screen.getByText(/the agent is paused\. Default: 25% from the peak\./)).toBeInTheDocument()
+  })
+
+  it('leads to the list when nobody knows whether the agent was created', async () => {
+    setup(valid, vi.fn().mockRejectedValue(networkError(undefined, true)))
+    await screen.findByRole('option', { name: /Paper one/ })
+    await userEvent.click(screen.getByRole('button', { name: 'Create agent' }))
+    expect(await screen.findByText('No answer from the server. The agent may have been created. Look at the list of agents before you create it again.')).toBeVisible()
   })
 
   it('asks for an explicit confirmation before autonomy "execute"', async () => {

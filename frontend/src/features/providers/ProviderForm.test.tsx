@@ -142,6 +142,15 @@ describe('ProviderForm', () => {
     expect(calls.find((call) => call.path === '/llm/providers/probe')?.body).toMatchObject({ protocol: 'openai', base_url: 'https://api.openai.com/v1', api_key: 'sk-wrong' })
   })
 
+  it('leads to the list when nobody knows whether the provider was added', async () => {
+    const user = userEvent.setup()
+    mockApi((call) => (call.path === '/llm/providers' ? Promise.reject(new TypeError('Failed to fetch')) : undefined))
+    renderWithProviders(<ProviderForm presets={PRESETS} provider={null} onSaved={vi.fn()} onCancel={vi.fn()} />)
+    await user.selectOptions(screen.getByLabelText('Preset'), 'openai:openai')
+    await user.click(screen.getByRole('button', { name: 'Save provider' }))
+    expect(await screen.findByText('No answer from the server. The provider may have been saved. Look at the list of providers before you add it again.')).toBeVisible()
+  })
+
   it('forgets the stored training date when another model is entered, and keeps one typed for it', async () => {
     const user = userEvent.setup()
     renderWithProviders(<ProviderForm presets={PRESETS} provider={makeProvider({ training_until: '2025-06' })} onSaved={vi.fn()} onCancel={vi.fn()} />)

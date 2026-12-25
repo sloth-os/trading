@@ -14,7 +14,7 @@ const DEMO = { id: 1, name: 'Demo', demo: true, system: true, enabled: true, is_
 const WORK = { id: 3, name: 'Work endpoint', demo: false, system: false, enabled: true, is_default: false, default_model: 'large', models: [] }
 const report = (id: number) => ({ id, job_id: null, symbol: 'AAPL', horizon: 'swing', world_id: 1, status: 'done', model: 'm', provider_id: 1, as_of: '2026-03-02T09:00:00Z', created_at: '2026-03-02T09:00:00Z', finished_at: null, error: '', report_md: '', usage: {}, signal: {}, data_pack: {} })
 
-function open({ providers = () => [DEMO, WORK] as object[], create = (): MockReply => ({ status: 202, body: report(9) }), reports = [] as number[], path = '/ai/analyst?symbol=AAPL', selection = {} as Partial<SelectionValue> } = {}) {
+function open({ providers = () => [DEMO, WORK] as object[], create = (): MockReply | Promise<MockReply> => ({ status: 202, body: report(9) }), reports = [] as number[], path = '/ai/analyst?symbol=AAPL', selection = {} as Partial<SelectionValue> } = {}) {
   const left = [...reports]
   const calls = mockApi((call) => {
     if (call.path === '/llm/providers') return { body: providers() }
@@ -77,6 +77,13 @@ it('says who answers now when the provider it named was disabled in the meantime
   await userEvent.click(analyze())
   expect(await screen.findByText('This model provider does not exist or is disabled.')).toBeInTheDocument()
   await waitFor(() => expect(model()).toHaveTextContent('Demo model (not an LLM)'))
+})
+
+it('leads to the list when nobody knows whether the analysis was started', async () => {
+  open({ create: () => Promise.reject(new TypeError('Failed to fetch')) })
+  await waitFor(() => expect(model()).toHaveTextContent('Model: Demo model (not an LLM)'))
+  await userEvent.click(analyze())
+  expect(await screen.findByText('No answer from the server. The analysis of AAPL may have been started. Look at the list of analyses before you start it again.')).toBeVisible()
 })
 
 it('takes the horizon of the report that is to be repeated, and leads to a missing symbol', async () => {

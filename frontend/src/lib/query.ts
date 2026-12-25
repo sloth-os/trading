@@ -71,13 +71,16 @@ const REREAD_MS = 3_000
 
 const DEFAULTS: DefaultOptions = {
   queries: {
+    networkMode: 'always', // the server may run on this computer
     staleTime: 15_000,
     gcTime: 5 * 60_000,
     retry: shouldRetry,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   },
-  mutations: { retry: false },
+  // By default the library keeps an action back, without a word, while the browser believes that there is no network, and
+  // sends it when the network returns: an order would be placed hours later, at another price.
+  mutations: { networkMode: 'always', retry: false },
 }
 
 export function createQueryClient(defaultOptions = DEFAULTS): QueryClient {

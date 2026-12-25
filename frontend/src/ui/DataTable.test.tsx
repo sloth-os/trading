@@ -200,21 +200,26 @@ describe('DataTable', () => {
     expect(close).toHaveBeenCalledWith('AAPL')
   })
 
-  it('keeps the place of the keyboard when the row goes whose menu was used', async () => {
+  it.each([
+    { gone: 'MSFT', next: 'AAPL' },
+    { gone: 'AAPL', next: 'NVDA' },
+    { gone: 'NVDA', next: 'AAPL' }, // there is none behind the last row
+  ])('goes on with the next row when the row goes whose menu was used: $gone', async ({ gone, next }) => {
     const user = userEvent.setup()
     function Positions() {
       const [rows, setRows] = useState(ROWS)
       return <DataTable caption="Positions" columns={COLUMNS} rows={rows} rowKey={(row) => row.id} rowLabel={(row) => row.symbol} rowActions={(row) => [{ label: 'Close position', onSelect: () => setTimeout(() => setRows(rows.filter((other) => other !== row)), 50) }]} />
     }
     render(<Positions />)
-    screen.getByRole('button', { name: 'Actions: AAPL' }).focus()
+    const menu = screen.getByRole('button', { name: `Actions: ${gone}` })
+    menu.focus()
     await user.keyboard('{Enter}')
     await user.click(await screen.findByRole('menuitem', { name: 'Close position' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Actions: AAPL' })).toHaveFocus())
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Actions: AAPL' })).not.toBeInTheDocument())
-    expect(screen.getByRole('table')).toContainElement(document.activeElement as HTMLElement)
+    await waitFor(() => expect(menu).toHaveFocus())
+    await waitFor(() => expect(menu).not.toBeInTheDocument())
+    expect(screen.getByRole('row', { name: new RegExp(`^${next}`) })).toHaveFocus()
     await user.tab()
-    expect(screen.getByRole('button', { name: 'Actions: MSFT' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: `Actions: ${next}` })).toHaveFocus()
   })
 
   it('offers the page size in use even when it is not one of the usual ones', () => {

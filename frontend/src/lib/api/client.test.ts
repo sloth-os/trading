@@ -103,6 +103,14 @@ describe('api client', () => {
     await expect(request()).rejects.toMatchObject({ maybeDone })
   })
 
+  it.each(['/accounts/3/orders/preview', '/market/screen', '/market/indicators', '/quant/validate', '/optimizations/plan', '/agents/4/trials/plan', '/competitions/find', '/providers/probe', '/providers/5/test', '/providers/5/capabilities', '/admin/providers/5/test'])(
+    'knows a question that carries a document: %s',
+    async (path) => {
+      fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+      await expect(http.post(path, {})).rejects.toMatchObject({ maybeDone: false, message: 'Could not reach the server. Check your connection and try again.' })
+    },
+  )
+
   it('signs out on 401, except for wrong credentials', async () => {
     const onUnauthorized = vi.fn()
     setUnauthorizedHandler(onUnauthorized)

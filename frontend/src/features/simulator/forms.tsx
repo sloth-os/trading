@@ -3,12 +3,13 @@ import type { FormEvent, ReactNode } from 'react'
 
 import { useMeta } from '@/app/meta'
 import { errorMessage, isApiError, isUnanswered } from '@/lib/api'
+import { NO_ANSWER } from '@/lib/api/errors'
 import { dec, formatMoney, tryDecimal } from '@/lib/format'
 import { Button, Callout, Checkbox, Dialog, Field, NumberInput, Select, revealInDialog, type useToast } from '@/ui'
 
 import { takesMinimum, type CommissionKind, type RulesErrors, type RulesState } from './rules'
 
-const NO_ANSWER = 'No answer from the simulator'
+const NO_ANSWER_TITLE = 'No answer from the simulator'
 
 /** The checks of the request itself do not name the field in their reason: `starting_cash` → `Starting cash: …`. */
 function fieldReason(code: string, field: string, message: string): string {
@@ -27,9 +28,11 @@ export function Failure({ error, title, unsure }: { error: unknown; title: strin
   const fields = isApiError(error) ? Object.entries(error.fieldErrors).map(([field, message]) => fieldReason(error.code, field, message)) : []
   return (
     <div ref={revealInDialog}>
-      <Callout tone="danger" title={unanswered ? NO_ANSWER : title}>
+      <Callout tone="danger" title={unanswered ? NO_ANSWER_TITLE : title}>
         {unanswered && unsure ? (
           unsure
+        ) : isApiError(error) && error.maybeDone ? (
+          NO_ANSWER.message
         ) : fields.length > 0 ? (
           <ul className="list-disc pl-4">
             {fields.map((reason) => (
@@ -51,7 +54,7 @@ export function Failure({ error, title, unsure }: { error: unknown; title: strin
 
 /** The same in a notice, for a dialog that is gone when the request fails. */
 export function noticeFailure(toast: ReturnType<typeof useToast>, title: string, unsure: string): (error: unknown) => void {
-  return (error) => void (isUnanswered(error) ? toast.toast({ tone: 'danger', title: NO_ANSWER, description: unsure }) : toast.error(title, error))
+  return (error) => void (isUnanswered(error) ? toast.toast({ tone: 'danger', title: NO_ANSWER_TITLE, description: unsure }) : toast.error(title, error))
 }
 
 const MAX_CASH = 1_000_000_000

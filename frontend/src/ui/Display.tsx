@@ -209,6 +209,8 @@ export interface ErrorStateProps {
   error: unknown
   /** What failed, in a few words: "Could not load orders". Without an answer to a change, that is said instead. */
   title?: ReactNode
+  /** What may have happened and where to look, when a change got no answer and this page would not show it. */
+  unsure?: string
   onRetry?: () => void
   retrying?: boolean
   compact?: boolean
@@ -223,9 +225,9 @@ export function revealInDialog(node: HTMLElement | null) {
 /** So many remarks on single fields are listed. */
 const SHOWN_REASONS = 6
 
-export function ErrorState({ error, title = 'Something went wrong', onRetry, retrying = false, compact = false, className }: ErrorStateProps) {
+export function ErrorState({ error, title = 'Something went wrong', unsure = NO_ANSWER.message, onRetry, retrying = false, compact = false, className }: ErrorStateProps) {
   const api = error instanceof ApiError ? error : null
-  const message = api?.maybeDone ? NO_ANSWER.message : (api?.message ?? (error instanceof Error && error.message ? error.message : 'An unexpected error occurred.'))
+  const message = api?.maybeDone ? unsure : (api?.message ?? (error instanceof Error && error.message ? error.message : 'An unexpected error occurred.'))
   const reasons = api?.fieldReasons ?? []
   return (
     <div ref={revealInDialog} role="alert" className={cn('flex flex-col items-center justify-center text-center wrap-anywhere', compact ? 'gap-1.5 px-4 py-6' : 'gap-2 px-6 py-12', className)}>

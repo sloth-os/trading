@@ -1,11 +1,16 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { onlineManager, useMutation, useQuery } from '@tanstack/react-query'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ApiError, networkError } from '@/lib/api/errors'
 import { renderWithProviders } from '@/test/render'
 
-afterEach(() => vi.useRealTimers())
+import { createQueryClient } from './query'
+
+afterEach(() => {
+  vi.useRealTimers()
+  onlineManager.setOnline(true)
+})
 
 /** A bot that somebody pauses. `read` answers what it is doing, `pause` what became of the action. */
 function Bot({ read, pause }: { read: () => Promise<string>; pause: () => Promise<void> }) {
@@ -46,4 +51,17 @@ it('tells the failure after three seconds when nothing can be read either', asyn
   expect(bot()).toHaveAttribute('aria-busy', 'true')
   await vi.advanceTimersByTimeAsync(200)
   await waitFor(() => expect(bot()).toHaveTextContent('active, No answer from the server.'))
+})
+
+it('sends an action at once also when the browser sees no network, and never later', async () => {
+  const pause = vi.fn<() => Promise<void>>().mockRejectedValueOnce(networkError(undefined, true)).mockResolvedValue()
+  // The server on this computer can be read all the same.
+  onlineManager.setOnline(false)
+  renderWithProviders(<Bot read={() => Promise.resolve('active')} pause={pause} />, { queryClient: createQueryClient() })
+  await waitFor(() => expect(bot()).toHaveTextContent('active'))
+  fireEvent.click(bot())
+  await waitFor(() => expect(bot()).toHaveTextContent('active, No answer from the server.'))
+  onlineManager.setOnline(true)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(pause).toHaveBeenCalledTimes(1)
 })

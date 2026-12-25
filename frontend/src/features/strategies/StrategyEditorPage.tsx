@@ -13,7 +13,7 @@ import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, RefreshFailed, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
 
 import { AiBuilder, useAiBuilderRoute } from './AiBuilder'
-import { languageOf, useReference, useStrategy, useStrategyMutations, useValidation, useVersions } from './api'
+import { languageOf, MAYBE_CREATED, useReference, useStrategy, useStrategyMutations, useValidation, useVersions } from './api'
 import { SuggestionsProvider } from './ExpressionInput'
 import { focusSpecPath, IssuesProvider } from './fields'
 import { IssuesPanel } from './IssuesPanel'
@@ -246,7 +246,7 @@ export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: Edi
           },
           onError: onSaveError,
         },
-      ), { onSuccess: (result) => toast.success('Strategy saved', `${result.name} is in your library.`), onError: whenGone((error) => toast.error('Could not save the strategy', error)) })
+      ), { onSuccess: (result) => toast.success('Strategy saved', `${result.name} is in your library.`), onError: whenGone((error) => toast.error('Could not save the strategy', error, MAYBE_CREATED)) })
     } else {
       announce(update.mutateAsync(
         { id: strategy.id, changes: { spec: spec as Record<string, unknown>, ...about, ...(newName ? { name: newName } : {}) } },
@@ -280,6 +280,16 @@ export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: Edi
     change({ type: 'text', text: edits.text })
   }
   const newer = strategy !== null && strategy.version > base.version && !update.isPending ? strategy : null
+  // The newer version is what stands here: most often it was saved here, and the answer was lost on its way.
+  const arrived = newer !== null && state.parseError === null && sameSpec(state.spec, newer.spec as StrategySpec) ? newer.version : null
+  const { isError: saveFailed, reset: forgetFailure } = update
+  useEffect(() => {
+    if (arrived === null) return
+    setBase({ version: arrived, spec: state.spec })
+    setOrigin(EDITED)
+    if (saveFailed) toast.success(`Saved as version ${arrived}`)
+    forgetFailure()
+  }, [arrived, forgetFailure, saveFailed, state.spec, toast])
   const loadNewer = (latest: Strategy) => {
     const spec = latest.spec as StrategySpec
     show(spec, EDITED, `version ${latest.version} was loaded`)
@@ -477,7 +487,7 @@ export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: Edi
             </div>
           </Callout>
         ))}
-        {saveError && !issuesOfError(saveError) ? <ErrorState compact className="mb-4" error={saveError} title="Could not save the strategy" /> : null}
+        {saveError && !issuesOfError(saveError) ? <ErrorState compact className="mb-4" error={saveError} title="Could not save the strategy" unsure={isNew ? MAYBE_CREATED : undefined} /> : null}
         {saveIssues ? (
           <Callout tone="danger" className="mb-4" title="The strategy was not saved">
             The server found {saveIssues.length === 1 ? 'a problem' : `${saveIssues.length} problems`}. They are listed under Validation.

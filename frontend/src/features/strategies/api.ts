@@ -15,6 +15,9 @@ export const quantKeys = createKeys('quant')
 
 type Body = Record<string, unknown>
 
+/** What to say when a new strategy got no answer. */
+export const MAYBE_CREATED = 'The strategy may have been created. Look at the list of your strategies before you create it again.'
+
 /** How often an open editor asks whether its strategy was changed elsewhere (paused while the tab is hidden). */
 const WATCH_INTERVAL_MS = 20_000
 

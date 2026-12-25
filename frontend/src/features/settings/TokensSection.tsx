@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 
-import { ApiError } from '@/lib/api/errors'
+import { ApiError, errorMessage } from '@/lib/api/errors'
 import { TOKEN_SCOPES, type ApiToken, type CreatedApiToken, type TokenScope } from '@/lib/api/types'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, Field, Input, KeyIcon, PlusIcon, Select, Time, TrashIcon, revealInDialog, useConfirm, useToast, type Column } from '@/ui'
@@ -17,6 +17,7 @@ export const SCOPE_HELP: Record<TokenScope, { label: string; description: string
   ai: { label: 'AI', description: 'Run analyses, chat with the copilot and manage agents (uses your model quota).' },
 }
 
+const MAYBE_CREATED = 'The token may have been created, and it cannot be shown any more. Look at the list and revoke it before you create another.'
 const EXPIRY_OPTIONS = [
   { value: '30', label: '30 days' },
   { value: '90', label: '90 days' },
@@ -111,13 +112,13 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
           const refused = passwordProblem(error)
           if (refused) setFields({ current_password: refused })
           else if (error instanceof ApiError && error.isValidation && Object.keys(error.fieldErrors).length > 0) setFields(error.fieldErrors)
-          else setFailure(error instanceof Error ? error.message : 'Could not create the token.')
+          else setFailure(errorMessage(error, 'Could not create the token.', MAYBE_CREATED))
         },
       },
     )
     announce(answer, {
       onSuccess: whenGone(({ name }) => toast.toast({ tone: 'warning', title: `The token “${name}” was created`, description: 'You had closed the dialog, so the token was not shown. Revoke it: nobody can use it.' })),
-      onError: whenGone((error) => toast.error('Could not create the token', error)),
+      onError: whenGone((error) => toast.error('Could not create the token', error, MAYBE_CREATED)),
     })
   }
 

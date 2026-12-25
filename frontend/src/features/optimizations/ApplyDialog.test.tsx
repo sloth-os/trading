@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { mockApi } from '@/features/trade/testing'
+import { mockApi, type MockReply } from '@/features/trade/testing'
 import { renderRoutes } from '@/test/render'
 
 import { OptimizationPage } from './OptimizationPage'
@@ -37,11 +37,11 @@ const optimization = {
 }
 
 /** The page of a finished search of version 1, with a strategy that is at version 2 and has these rules now. */
-async function openDialog(present: object) {
+async function openDialog(present: object, answer = (): MockReply | Promise<MockReply> => ({ status: 201, body: { id: 4, name: 'Trend', version: 3, spec: present } })) {
   const calls = mockApi((call) => {
     if (call.path === '/optimizations/7') return { body: optimization }
     if (call.path === '/strategies/4') return { body: { id: 4, name: 'Trend', version: 2, spec: present } }
-    if (call.path === '/optimizations/7/apply') return { status: 201, body: { id: 4, name: 'Trend', version: 3, spec: present } }
+    if (call.path === '/optimizations/7/apply') return answer()
     return undefined
   })
   renderRoutes([{ path: '/optimizations/:optimizationId', element: <OptimizationPage /> }], { path: '/optimizations/7' })
@@ -68,6 +68,12 @@ describe('applying the parameters of a search', () => {
     await user.click(create)
     await waitFor(() => expect(sent()).toMatchObject({ params: best, base: 'current' }))
     expect(await screen.findByText('Saved as version 3 of Trend')).toBeInTheDocument()
+  })
+
+  it('leads to the versions when nobody knows whether the parameters were saved', async () => {
+    const { user, dialog, create } = await openDialog(searched, () => Promise.reject(new TypeError('Failed to fetch')))
+    await user.click(create)
+    expect(await within(dialog).findByText('The parameters may have been saved. Look at the versions of the strategy before you save them again.')).toBeVisible()
   })
 
   it('says what the searched rules undo before they are chosen', async () => {
