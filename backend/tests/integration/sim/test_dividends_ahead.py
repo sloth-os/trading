@@ -4,6 +4,7 @@ a loss."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -12,7 +13,8 @@ from typing import Any
 import pytest
 
 from app.ai.risk import _day_start_equity
-from app.engine.types import OrderRequest, Side
+from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
+from app.sim.orders import OrderRejected, OrderReplace
 from tests.integration.sim.support import assert_books_reconcile, open_account
 from tests.integration.sim.test_live_cycle import CLOSE, LIVE, listed, market_buy
 from tests.integration.sim.test_live_downtime import closing_values, restart
@@ -125,3 +127,97 @@ async def test_it_is_no_loss_of_the_day_for_an_agent(h: Harness) -> None:
     ctx: Any = SimpleNamespace(simulator=h.sim, user_id=h.alice, as_of=OPENED)
     present = (await h.sim.accounts.detail(h.alice, account)).valuation.equity
     assert await _day_start_equity(ctx, account) == float(present) == 10_000.0
+
+
+@pytest.mark.parametrize("premarket", [False, True], ids=["price of the evening", "price before the opening"])
+async def test_money_that_comes_in_the_morning_before_the_close_is_booked(h: Harness, premarket: bool) -> None:
+    """The sources are silent from the bell until the next morning, and the money comes when the share is ex already:
+    whether its price still contained the dividend depends on when that was made."""
+    account = await holding(h, 5)
+    await at(h, CLOSE + timedelta(minutes=1))
+    h.market.frozen, h.market.sources_answer = True, False
+    for moment in (EVENING, NIGHT):
+        h.clock.set(moment)
+        await h.sim.live.tick()
+    h.clock.set(datetime(2024, 12, 3, 13, 0, tzinfo=UTC))
+    if premarket:
+        h.market.frozen = False
+        h.market.set_quote("AAA", 98.0, open=98.0, ts=h.clock())
+        await h.market.quotes(["AAA"], max_age=0)
+        h.market.frozen = True
+    await h.sim.accounts.deposit(h.alice, account, D(9_000))
+    h.market.frozen, h.market.sources_answer = False, True
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    h.clock.advance(600)
+    await h.sim.live.tick()
+    await at(h, OPENED, 98.0)
+    await at(h, TUESDAY_EVENING, 98.0)
+    assert await closing_values(h, account) == {MONDAY: 1_000.0, TUESDAY: 10_000.0}
+    report = await h.sim.accounts.performance(h.alice, account)
+    assert report.metrics.total_return == pytest.approx(0.0, abs=1e-9)
+
+
+async def test_money_that_comes_while_the_close_is_booked(h: Harness) -> None:
+    """The request has read the prices of the evening before the dividend is on the balance, and pays afterwards."""
+    account = await holding(h, 5)
+    await at(h, EVENING - timedelta(minutes=1))
+    h.clock.set(EVENING)
+    ask, read, booked = h.market.quotes, asyncio.Event(), asyncio.Event()
+
+    async def quotes(symbols: Any, **options: Any) -> Any:
+        found = await ask(symbols, **options)
+        if options.get("at_once") and not read.is_set():
+            read.set()
+            await booked.wait()
+        return found
+
+    h.market.quotes = quotes  # type: ignore[method-assign]
+    payment = asyncio.create_task(h.sim.accounts.deposit(h.alice, account, D(9_000)))
+    await asyncio.wait_for(read.wait(), 5)
+    await h.sim.live.tick()
+    assert await closing_values(h, account) == {MONDAY: 1_000.0}
+    booked.set()
+    assert (await payment).valuation.equity == D("10000.00")
+    await at(h, OPENED, 98.0)
+    await at(h, TUESDAY_EVENING, 98.0)
+    report = await h.sim.accounts.performance(h.alice, account)
+    assert report.metrics.total_return == pytest.approx(0.0, abs=1e-9)
+
+
+async def test_it_buys_nothing_at_the_opening(h: Harness) -> None:
+    """The other share opens thirty percent higher, before the holding has traded without its dividend of twenty dollars:
+    the account can afford as much as its value allows, and the dividend is part of that only once."""
+    h.market._actions["AAA"].clear()
+    h.market.add_action("AAA", TUESDAY, "dividend", 20.0)
+    await listed(h, "BBB")
+    h.market.set_quote("BBB", 100.0, open=100.0)
+    account = await holding(h, 100, cash="10000")
+    h.market.set_quote("BBB", 100.0, open=100.0, ts=CLOSE)
+    await at(h, EVENING)
+    power = (await h.sim.accounts.detail(h.alice, account)).valuation.buying_power
+    await h.sim.orders.submit(h.alice, account, market_buy(int(power / D(102)), "BBB"))
+    h.clock.set(datetime(2024, 12, 3, 14, 30, 30, tzinfo=UTC))
+    h.market.set_quote("BBB", 130.0, open=130.0)
+    assert (await h.sim.live.tick()).fills == 1
+    detail = await h.sim.accounts.detail(h.alice, account)
+    assert detail.valuation.equity == D("10000.00")
+    assert detail.valuation.initial_requirement <= detail.valuation.equity
+
+
+async def test_an_order_that_is_changed_refers_to_the_price_of_the_market(h: Harness) -> None:
+    """Like a new one, although the account is valued without the dividend."""
+    account = await holding(h, 5, cash="2000")
+    await at(h, EVENING)
+    trailing = OrderRequest("AAA", Side.SELL, OrderType.TRAILING_STOP, qty=D(2), trail_amount=D(5), tif=TimeInForce.GTC)
+    order = (await h.sim.orders.submit(h.alice, account, trailing)).order
+    changed = await h.sim.orders.replace(h.alice, account, order.id, OrderReplace(qty=D(3)))
+    assert (changed.ref_price, changed.trail_ref_price) == (order.ref_price, order.trail_ref_price) == (D(100), D(100))
+
+    async def accepted(qty: int) -> bool:
+        return (await h.sim.orders.preview(h.alice, account, market_buy(qty))).accepted
+
+    most = max([qty for qty in range(1, 60) if await accepted(qty)])
+    working = (await h.sim.orders.submit(h.alice, account, market_buy(1))).order
+    with pytest.raises(OrderRejected):
+        await h.sim.orders.replace(h.alice, account, working.id, OrderReplace(qty=D(most + 1)))
+    assert (await h.sim.orders.replace(h.alice, account, working.id, OrderReplace(qty=D(most)))).qty == most

@@ -28,7 +28,7 @@ from app.engine.costs import to_price
 from app.engine.types import AccountState, CashEntry, Effects, Position
 from app.marketdata.api import TradingCalendar
 from app.marketdata.types import ActionData, InstrumentRef
-from app.sim.mapping import LoadedAccount
+from app.sim.mapping import LOWEST_PRICE, LoadedAccount, paid_ahead, with_paid_ahead
 from app.sim.snapshots import SplitMark
 
 __all__ = [
@@ -235,8 +235,9 @@ async def held_before(
     in_effect: Iterable[SplitMark] = (),
 ) -> Decimal:
     """The signed quantity the account held just before ``moment``, in shares of the present basis: the position
-    without the later fills, and with the fractions of a share that later splits have turned into cash. ``in_effect``
-    are splits that the account may have no row of (:func:`with_unrecorded`)."""
+    without the later fills, and with the fractions of a share that later splits have turned into cash. The fraction of a
+    split at ``moment`` itself is missing: it was paid at the close before, with the dividend of that day in the price.
+    ``in_effect`` are splits that the account may have no row of (:func:`with_unrecorded`)."""
     account_id = loaded.account.id
     fills = await session.execute(
         select(Fill.ts, Fill.side, Fill.qty).where(
@@ -246,9 +247,9 @@ async def held_before(
     events: list[tuple[datetime, int, Decimal, Decimal]] = [
         (ensure_utc(ts), 1, -qty if side == "buy" else qty, Decimal(1)) for ts, side, qty in fills
     ]
-    # A split takes effect before the first trade on the new basis.
+    # A split takes effect before the first trade on the new basis. What it leaves of a share is gone by then.
     events += [
-        (mark.ts, 0, mark.fraction, mark.ratio)
+        (mark.ts, 0, mark.fraction if mark.ts > moment else Decimal(0), mark.ratio)
         for mark in with_unrecorded(await split_marks(session, account_id), in_effect)
         if mark.symbol == symbol and mark.ts >= moment
     ]
@@ -370,8 +371,20 @@ async def apply_split(
     instrument = loaded.instruments.get(symbol) or loaded.add_instrument(ref)
     ratio = D(action.value)
     quantum = instrument.qty_quantum(state.settings)
-    if cash_in_lieu_price is None and (new := held * ratio) != floor_to(new, quantum):
+    after = held * ratio
+    if cash_in_lieu_price is None and after != floor_to(after, quantum):
         raise PriceUnknown(symbol)
+    key = action_key(symbol, action.ex_date)
+    if cash_in_lieu_price is not None and after:
+        # The close before contains the dividend of the same day. When that is on the balance, it has been paid.
+        dividend = await session.scalar(
+            select(CashTransaction.amount).where(
+                CashTransaction.account_id == loaded.account.id,
+                CashTransaction.ref_type == DIVIDEND_REF_TYPE,
+                CashTransaction.ref_id == key,
+            )
+        )
+        cash_in_lieu_price = max(cash_in_lieu_price - (dividend or _ZERO_CASH) / after, LOWEST_PRICE)
     fraction, cash = book.apply_split(
         state,
         instrument,
@@ -382,6 +395,10 @@ async def apply_split(
         effective=new_basis,
         settled_qty=traded,
     )
+    paid = paid_ahead(loaded.account.settings)
+    if fraction and symbol in paid and paid[symbol].ex_from == new_basis:
+        rest = replace(paid[symbol], amount=paid[symbol].amount * (after - fraction) / after)
+        loaded.account.settings = with_paid_ahead(loaded.account.settings, {**paid, symbol: rest})
     row = loaded.position_rows.get(symbol)
     if row is not None and row.last_price is not None:
         row.last_price = to_price(float(row.last_price / ratio))
@@ -395,7 +412,7 @@ async def apply_split(
             _ZERO_CASH,
             state.cash,
             SPLIT_REF_TYPE,
-            action_key(symbol, action.ex_date),
+            key,
             memo,
         )
     )

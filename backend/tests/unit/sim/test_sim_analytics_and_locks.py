@@ -39,6 +39,22 @@ def test_time_weighted_returns_ignore_deposits_and_withdrawals() -> None:
     assert session_returns(points(("eod", 0, 0), ("eod", 500, 500))) == pytest.approx([0.0])  # no base: no return
 
 
+def test_nobody_loses_more_than_everything_and_nothing_makes_up_for_it() -> None:
+    """A gap can leave an account in debt. Two factors below zero would make a gain of two ruins."""
+    ruined_twice = [
+        SnapshotPoint(T0, 10_000.0, 0.0, "eod"),
+        SnapshotPoint(T0 + timedelta(days=1), -18_500.0, 0.0, "eod"),
+        SnapshotPoint(T0 + timedelta(days=1, hours=1), 10_000.0, 28_500.0, "flow"),
+        SnapshotPoint(T0 + timedelta(days=2), -18_500.0, 28_500.0, "eod"),
+        SnapshotPoint(T0 + timedelta(days=3), 0.0, 0.0, "eod"),
+        SnapshotPoint(T0 + timedelta(days=4), 10_000.0, 10_000.0, "eod"),
+        SnapshotPoint(T0 + timedelta(days=5), 11_000.0, 0.0, "eod"),
+    ]
+    assert session_returns(ruined_twice) == pytest.approx([-1.0, -1.0, 0.0, 0.0, 0.1])
+    metrics = compute_metrics(session_returns(ruined_twice), years=0.1)
+    assert (metrics.total_return, metrics.max_drawdown) == (-1.0, -1.0)
+
+
 def test_metrics_of_a_known_series() -> None:
     returns = np.array([0.10, -0.20, 0.05, 0.05])
     metrics = compute_metrics(returns, years=1.0, risk_free_rate=0.0, periods_per_year=252)

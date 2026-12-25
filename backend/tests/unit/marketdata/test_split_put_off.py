@@ -1,5 +1,5 @@
-"""Splits that a calendar announces ahead of time. A company may put one off, change its ratio or give it up: until its
-ex-date it is as good as the last word of the calendar."""
+"""Splits and dividends that are announced ahead of time. A company may put one off, change it or give it up: until its
+ex-date it is as good as the last word of its source."""
 
 from __future__ import annotations
 
@@ -30,6 +30,10 @@ def split(day: date, ratio: float = 0.1, source: str = "calendar") -> ActionData
     return ActionData("AAPL", day, "split", ratio, source)
 
 
+def dividend(day: date) -> ActionData:
+    return ActionData("AAPL", day, "dividend", 0.25, "history")
+
+
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock(THURSDAY)
@@ -51,6 +55,9 @@ class Desk:
 
     async def splits(self) -> list[ActionData]:
         return await self.service.actions("AAPL", kinds=("split",))
+
+    async def dividends(self) -> list[ActionData]:
+        return await self.service.actions("AAPL", kinds=("dividend",))
 
 
 @pytest.fixture(params=[False, True], ids=["adjusted bars", "bars as traded"])
@@ -147,3 +154,27 @@ async def test_the_second_split_of_a_year_may_have_the_ratio_of_the_first(desk: 
     desk.history.split_list = [first]
     desk.calendar.split_list = [split(MONDAY)]
     assert await desk.splits() == [first, split(MONDAY)]
+
+
+@pytest.mark.parametrize("instead", [[dividend(WEDNESDAY)], []], ids=["put off", "given up"])
+async def test_a_dividend_that_does_not_come_on_its_day_is_forgotten(
+    desk: Desk, clock: FakeClock, instead: list[ActionData]
+) -> None:
+    """Or the account would be paid for both days."""
+    desk.history.dividend_list = [dividend(MONDAY)]
+    assert await desk.dividends() == [dividend(MONDAY)]
+    clock.advance(25 * 3600)
+    desk.history.dividend_list = instead
+    assert await desk.dividends() == instead
+
+
+async def test_a_dividend_stays_when_nobody_answers_and_when_its_day_has_come(desk: Desk, clock: FakeClock) -> None:
+    desk.history.dividend_list = [dividend(MONDAY)]
+    assert await desk.dividends() == [dividend(MONDAY)]
+    clock.advance(25 * 3600)
+    desk.history.errors["dividends"] = UnavailableError("down")
+    assert await desk.dividends() == [dividend(MONDAY)]
+    desk.history.errors.clear()
+    desk.history.dividend_list = []
+    clock.set(MONDAY_EARLY + timedelta(hours=14))
+    assert await desk.dividends() == [dividend(MONDAY)]

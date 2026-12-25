@@ -75,6 +75,8 @@ class AccountContext:
     symbols: set[str] = field(default_factory=set)
     #: Valuation prices of those symbols (and of any extra symbols asked for).
     marks: dict[str, Decimal] = field(default_factory=dict)
+    #: The same prices as the market shows them, a dividend that is on the balance already included. Orders refer to these.
+    quoted: dict[str, Decimal] = field(default_factory=dict)
     #: When those of ``marks`` that come from a quote were made.
     made: dict[str, datetime] = field(default_factory=dict)
     #: The competition the account takes part in; its rules decide which orders are accepted.
@@ -89,8 +91,16 @@ class AccountContext:
 
     def price(self, marks: dict[str, Decimal], made: Mapping[str, datetime]) -> None:
         """Value the account at the latest prices ``marks``, ``made`` at these times."""
-        self.marks |= ex_dividend(marks, self.paid_on, self.paid, made)
+        self.quoted |= marks
         self.made |= made
+        self.marks |= ex_dividend(marks, self.paid_on, self.paid, made)
+
+    def paid_since(self, paid: dict[str, PaidAhead], paid_on: Mapping[str, Held]) -> None:
+        """Take over the note about dividends as it is now: a close booked since the prices were read has written it."""
+        renewed = {symbol for symbol in self.paid.keys() | paid.keys() if self.paid.get(symbol) != paid.get(symbol)}
+        self.paid, self.paid_on = paid, paid_on
+        prices = {symbol: self.quoted[symbol] for symbol in renewed & self.quoted.keys()}
+        self.marks |= ex_dividend(prices, paid_on, paid, self.made)
 
 
 def market_for(deps: SimDeps, view: WorldView, *, at_once: bool = False) -> WorldMarket:
@@ -144,6 +154,15 @@ async def last_valued(session: AsyncSession, account_ids: Iterable[int]) -> date
     return latest
 
 
+async def _dividends_ahead(session: AsyncSession, account: Account) -> tuple[dict[str, PaidAhead], dict[str, Position]]:
+    """The dividends that are on the balance ahead of their ex-date, and the positions they were paid on."""
+    paid = paid_ahead(account.settings)
+    if not paid:
+        return paid, {}
+    held = select(Position).where(Position.account_id == account.id, Position.symbol.in_(paid))
+    return paid, {row.symbol: row for row in await session.scalars(held)}
+
+
 async def open_account(
     deps: SimDeps,
     user_id: int | None,
@@ -159,10 +178,7 @@ async def open_account(
         account = await account_row(session, user_id, account_id)
         view = await world_view(deps, session, account.world_id)
         symbols = await account_symbols(session, account_id)
-        paid, paid_on = paid_ahead(account.settings), dict[str, Position]()
-        if paid:
-            held = select(Position).where(Position.account_id == account_id, Position.symbol.in_(paid))
-            paid_on = {row.symbol: row for row in await session.scalars(held)}
+        paid, paid_on = await _dividends_ahead(session, account)
         competition, left = None, False
         if account.competition_id is not None:
             competition = await session.get(Competition, account.competition_id)
@@ -243,6 +259,10 @@ async def mutation(
                 now = deps.clock()
                 last_session = context.market.calendar.last_completed_session(now)
                 context.world = dataclasses.replace(context.world, now=now, last_session=last_session)
+                if context.quoted:
+                    async with deps.db.read_session() as session:
+                        account = await account_row(session, user_id, account_id)
+                        context.paid_since(*await _dividends_ahead(session, account))
             yield context
 
 

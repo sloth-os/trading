@@ -1881,6 +1881,21 @@ class MarketDataService:
             await self._store.delete_bars(instrument.id)
             self._series_changed(instrument, None)
 
+    async def _forget_dividends(
+        self, instrument: InstrumentRef, source: str, listed: Sequence[ActionData], *, after: date, until: date
+    ) -> None:
+        """Removes dividends of ``source`` that are still ahead and that it does not list any more: put off or given up.
+        They would be paid as well as those that take their place."""
+        ahead = await self._store.read_actions(
+            instrument.id, instrument.symbol, start=after + timedelta(days=1), end=until, kinds=("dividend",)
+        )
+        dates = {dividend.ex_date for dividend in listed}
+        gone = [dividend for dividend in ahead if dividend.source == source and dividend.ex_date not in dates]
+        if gone:
+            days = ", ".join(dividend.ex_date.isoformat() for dividend in gone)
+            logger.warning("%s no longer lists the dividend of %s on %s", source, instrument.symbol, days)
+            await self._store.delete_actions(instrument.id, gone)
+
     async def _outdate(self, instrument: InstrumentRef, series: SeriesCoverage | None, ex_date: date) -> None:
         """Notes that the bars of ``series`` do not carry the split of ``ex_date`` although they were refreshed since
         then: nobody knew of it. Whoever reads them gets them adjusted from now on."""
@@ -2926,7 +2941,8 @@ class MarketDataService:
 
     async def _fetch_actions(self, instrument: InstrumentRef, *, due: date | None = None) -> bool:
         """Asks for splits and dividends and stores what is new, dividends as paid. An announced split that was still
-        ahead when its calendar was last asked, or that is ``due`` now, is forgotten when it is not listed any more."""
+        ahead when its calendar was last asked, or that is ``due`` now, is forgotten when it is not listed any more, and
+        so is a dividend that is still ahead."""
         now, mode = self._now(), self._mode_for(instrument.symbol)
         today = self._local_today(instrument)
         backfill_start, end = self._backfill_start(today), today + _ACTIONS_LOOKAHEAD
@@ -3000,6 +3016,8 @@ class MarketDataService:
         announced = without_known_splits(announced, [split for split in stored if split.source not in told])
         dated = [*splits, *(split for split in stored if split.source in told)]
         new_splits += without_known_splits(announced, dated, guessed=False)
+        if dividend_answered:
+            await self._forget_dividends(instrument, dividend_answered, dividends, after=today, until=end)
         await self._store.upsert_actions(instrument.id, [*new_splits, *dividends])
         self._uncarried.pop(instrument.id, None)
         self._prev_close.pop(instrument.symbol, None)

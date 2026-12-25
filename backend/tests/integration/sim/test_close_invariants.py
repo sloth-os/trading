@@ -206,7 +206,9 @@ class Expected:
     closes: dict[date, Fraction]
     final: Fraction
     shares: dict[str, Fraction]
-    dividends: dict[str, Fraction]
+    #: With and without the fraction of a share that a split of the same day turns into cash. That cash is less or more
+    #: by the difference, depending on which of the two is booked first.
+    dividends: dict[str, tuple[Fraction, Fraction]]
     splits: set[str]
 
 
@@ -226,7 +228,7 @@ def expected(
         cents(quantity * situation.price(symbol, situation.bought)) for symbol, quantity in shares.items()
     )
     closes: dict[date, Fraction] = {}
-    paid: dict[str, Fraction] = {}
+    paid: dict[str, tuple[Fraction, Fraction]] = {}
     applied: set[str] = set()
 
     def after_split(split: Split, quantity: Fraction) -> tuple[Fraction, Fraction]:
@@ -236,6 +238,12 @@ def expected(
             return exact, Fraction(0)
         kept = Fraction(int(exact))
         previous = situation.price(split.symbol, session(split.ex_date, -1), split.ex_date)
+        # That close contains a dividend of the same day, which has been paid for the fraction as well.
+        previous -= sum(
+            item.amount
+            for item in situation.dividends
+            if (item.symbol, item.ex_date) == (split.symbol, split.ex_date) and f"{item.symbol}:{item.ex_date}" in paid
+        )
         return kept, cents((exact - kept) * previous)
 
     def take_splits(moment: datetime) -> Fraction:
@@ -263,12 +271,14 @@ def expected(
         ahead = Fraction(0)  # is on the balance, but belongs to the next day: the close contains it as well
         for dividend in situation.dividends:
             if dividend.symbol in shares and day < dividend.ex_date <= upto:
-                entitled = shares[dividend.symbol]
+                entitled = kept = shares[dividend.symbol]
                 for split in situation.splits:
                     if split.symbol == dividend.symbol and split.ex_date == dividend.ex_date:
                         entitled *= split.ratio
-                paid[f"{dividend.symbol}:{dividend.ex_date}"] = cents(entitled * dividend.amount)
-                ahead += cents(entitled * dividend.amount)
+                        kept = entitled if books.fractions else Fraction(int(entitled))
+                amounts = cents(entitled * dividend.amount), cents(kept * dividend.amount)
+                paid[f"{dividend.symbol}:{dividend.ex_date}"] = amounts
+                ahead += amounts[0]
         cash += ahead
         if books.margin:
             days = (upto - day).days
@@ -742,10 +752,11 @@ class Run:
         ledger = stored["ledger"]
         dividends = [(ref, amount) for kind, _, ref, _, amount in ledger if kind == "dividend"]
         assert len(dividends) == len({ref for ref, _ in dividends}), f"{whose}: a dividend was booked twice"
-        assert set(dict(dividends)) == {ref for ref, amount in wanted.dividends.items() if amount}, whose
+        due = {ref for ref, amounts in wanted.dividends.items() if all(amounts)}
+        assert due <= set(dict(dividends)) <= {ref for ref, amounts in wanted.dividends.items() if any(amounts)}, whose
         for ref, amount in dividends:
-            assert close(amount, wanted.dividends[ref], 0.011), (
-                f"{whose}: dividend {ref} is {amount}, not {float(wanted.dividends[ref])}"
+            assert any(close(amount, one, 0.011) for one in wanted.dividends[ref]), (
+                f"{whose}: dividend {ref} is {amount}, not {[float(one) for one in wanted.dividends[ref]]}"
             )
         splits = [ref for _, ref_type, ref, _, _ in ledger if ref_type == "split"]
         assert sorted(splits) == sorted(wanted.splits), f"{whose}: splits booked"

@@ -467,6 +467,7 @@ Account valuation over time (floats; analytics only).
 | `long_value` | Float | no |  |
 | `short_value` | Float | no |  |
 | `net_flow` | Float | no |  |
+| `priced_at` | JSON | yes |  |
 
 ### `fills`
 

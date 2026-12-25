@@ -276,6 +276,8 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   ratio are snapped to it.
 * A source that delivered the whole split or dividend history of an instrument is asked for the last thirty days
   afterwards (`Instrument.meta`: `split_history`, `split_calendar`, `dividend_history`).
+* A dividend that is still ahead counts as long as its source lists it. When the source answers without it, it has been put off or
+  given up and is forgotten; otherwise the old day would be paid as well as the new one. What has gone ex stays.
 * A quote replaces the cached one only when it is newer; `prev_close` comes from our own bar of the previous session
   when a source does not give it. For instruments that trade around the clock it is the close of the previous UTC day,
   downloaded as a single bar when it is not stored; for the others it stays empty then.

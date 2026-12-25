@@ -506,6 +506,7 @@ class AccountService:
                 signed,
                 context.world.now,
                 shares=loaded.value_of_shares(context.marks),
+                made={symbol: context.made[symbol] for symbol in loaded.shares if symbol in context.made},
             )
         await announce(deps, persisted)
         return persisted

@@ -217,6 +217,9 @@ class EquitySnapshot(Base):
     #: Net external cash flow (deposits − withdrawals) since the previous end-of-day snapshot; the movement
     #: itself for a snapshot taken at one (``flow``).
     net_flow: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    #: For a snapshot of kind ``flow``: when the prices of the shares were made, in epoch seconds by symbol. It tells a
+    #: dividend that is booked later whether they contain it.
+    priced_at: Mapped[dict[str, float] | None] = mapped_column(JSONType)
 
 
 class Competition(Base, CreatedMixin):

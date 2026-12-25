@@ -10,7 +10,7 @@ the flow comes at the end of the interval, so the account is also valued at ever
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import floor_to
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BenchmarkComparison",
+    "BookedDividend",
     "Flows",
     "PerformanceMetrics",
     "PerformanceReport",
@@ -47,7 +48,7 @@ __all__ = [
     "levels_on",
     "load_snapshots",
     "record_flow",
-    "restate_flows",
+    "restate",
     "round_trips",
     "session_returns",
     "trade_stats",
@@ -89,37 +90,75 @@ async def booked_after(session: AsyncSession, account_id: int, ts: datetime) -> 
     return sum((amount for _, amount in entries), _ZERO), sum(flows, _ZERO) if flows else None
 
 
-async def restate_flows(
+@dataclass(frozen=True, slots=True)
+class BookedDividend:
+    """A dividend that a close has booked, signed: what the account got, or paid for shares sold short."""
+
+    symbol: str
+    amount: Decimal
+    #: From when on prices no longer contain it, and the opening of that session.
+    ex_from: datetime
+    opens: datetime
+
+
+async def restate(
     session: AsyncSession,
     account_id: int,
-    ts: datetime,
-    booked: Decimal,
+    closed_at: datetime,
     *,
-    ahead: Decimal,
+    financing: Decimal,
+    dividends: Sequence[BookedDividend],
     until: datetime,
     shares: tuple[Decimal, Decimal] | None,
 ) -> None:
-    """Add ``booked``, which belongs to the session that closed at ``ts``, to the valuations taken at later cash flows.
+    """Add what the close of ``closed_at`` has booked to the earlier valuations that it belongs to.
+
+    ``financing`` was due at the close and belongs to the payments since. A dividend belongs to every value whose prices
+    did not contain it any more: some sources publish it on its ex-date or later, and then the closes and payments since
+    the shares went ex lack it. Without that, money paid in or out in the meantime would thin out or multiply it.
 
     Shares rest from the close to ``until``, when trading begins again. They had their closing prices all that time,
     although these became known later: ``shares`` is their long and short value (``None`` when it is not known). Coins
-    keep the price of the moment. ``ahead`` is the part of ``booked`` that is a dividend of the next session: until
-    then the prices contain it as well.
+    keep the price of the moment.
     """
-    points = await session.scalars(
-        select(EquitySnapshot).where(
-            EquitySnapshot.account_id == account_id, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts > ts
+    of_account = EquitySnapshot.account_id == account_id
+    late = [item for item in dividends if item.ex_from <= closed_at and item.amount]
+    for item in late:
+        # The valuations within the day are made at prices of the session.
+        since_ex = or_(
+            and_(EquitySnapshot.kind == KIND_EOD, EquitySnapshot.ts >= item.ex_from),
+            and_(EquitySnapshot.kind == KIND_INTRADAY, EquitySnapshot.ts >= item.opens),
         )
+        amount = float(item.amount)
+        await session.execute(
+            update(EquitySnapshot)
+            .where(of_account, since_ex)
+            .values(cash=EquitySnapshot.cash + amount, equity=EquitySnapshot.equity + amount)
+            .execution_options(synchronize_session=False)
+        )
+    since = min((closed_at, *(item.ex_from for item in late)))
+    payments = await session.scalars(
+        select(EquitySnapshot).where(of_account, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts >= since)
     )
-    for point in points:
-        rests = point.ts < until
-        due = float(booked - ahead if rests else booked)
+    for point in payments:
+        rests = closed_at < point.ts < until and shares is not None
+        due = float(financing) if point.ts > closed_at else 0.0
+        due += sum(float(item.amount) for item in dividends if not _contains(point, item, at_close=rests))
         point.cash += due
         point.equity += due
         if rests and shares is not None:
             long_value, short_value = float(shares[0]), float(shares[1])
             point.equity += (long_value - point.long_value) - (short_value - point.short_value)
             point.long_value, point.short_value = long_value, short_value
+
+
+def _contains(payment: EquitySnapshot, dividend: BookedDividend, *, at_close: bool) -> bool:
+    """Whether the account was valued at a ``payment`` by a price that still contained ``dividend``. ``at_close``: it is
+    restated at the closing prices of the last session."""
+    if payment.ts < dividend.ex_from:
+        return True
+    made = None if at_close else (payment.priced_at or {}).get(dividend.symbol)
+    return made is not None and made < dividend.ex_from.timestamp()
 
 
 async def write_snapshot(
@@ -180,9 +219,10 @@ async def record_flow(
     ts: datetime,
     *,
     shares: tuple[Decimal, Decimal],
+    made: Mapping[str, datetime],
 ) -> None:
     """Value the account right after a deposit (``amount`` > 0) or withdrawal at ``ts``. The row notes the long and the
-    short value of the ``shares`` alone, without coins (see :func:`restate_flows`).
+    short value of the ``shares`` alone, without coins, and when their prices were ``made`` (see :func:`restate`).
 
     In a replay world the clock stands at the close of the session whose snapshot exists already; the
     movement comes after it, by the smallest step of a timestamp.
@@ -200,6 +240,7 @@ async def record_flow(
             long_value=float(shares[0]),
             short_value=float(shares[1]),
             net_flow=float(amount),
+            priced_at={symbol: at.timestamp() for symbol, at in sorted(made.items())},
         )
     )
 
@@ -300,14 +341,15 @@ def session_returns(points: Sequence[SnapshotLike]) -> FloatArray:
     the deposits and withdrawals between them.
 
     ``points`` are ascending and start with an end-of-day snapshot. An interval that starts without equity
-    has no defined return and counts as zero.
+    has no defined return and counts as zero. More than everything cannot be lost: who owes money at the end of an
+    interval has a return of -100 percent, and nothing that comes later makes up for it.
     """
     returns: list[float] = []
     growth, valued_flow = 1.0, 0.0
     for before, point in pairwise(points):
         flow = point.net_flow if point.kind == KIND_FLOW else point.net_flow - valued_flow
         if before.equity > 0:
-            growth *= (point.equity - flow) / before.equity
+            growth *= max(0.0, (point.equity - flow) / before.equity)
         if point.kind == KIND_FLOW:
             valued_flow += flow
         else:

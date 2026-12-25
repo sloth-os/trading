@@ -644,7 +644,7 @@ class OrderService:
                     # An absolute price replaces the offset from the parent's fill price.
                     order.meta = {key: value for key, value in order.meta.items() if key != "pct"}
             else:
-                ref_price = context.marks.get(order.symbol) or order.ref_price
+                ref_price = context.quoted.get(order.symbol) or order.ref_price
                 order.submitted_ts = view.now
                 order.ref_price = ref_price
                 if order.type is OrderType.TRAILING_STOP:
@@ -685,7 +685,7 @@ class OrderService:
                 trial,
                 request,
                 loaded.instruments[order.symbol],
-                context.marks.get(order.symbol) or order.ref_price,
+                context.quoted.get(order.symbol) or order.ref_price,
                 context.marks,
             )
             if limit is not None and limit.refusal is not None:
@@ -694,7 +694,7 @@ class OrderService:
             trial,
             request,
             loaded.instruments[order.symbol],
-            context.marks.get(order.symbol) or order.ref_price,
+            context.quoted.get(order.symbol) or order.ref_price,
             context.marks,
             view.now,
             effects,

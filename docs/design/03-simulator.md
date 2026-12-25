@@ -296,8 +296,13 @@ would double by it. In the live world the closing prices are settled some time a
 ([live cycle](#live-cycle)). An account whose holdings all rest is then valued as of the bell, without the money moved since. An account that
 holds or has traded coins since is valued as it is at the booking, and that value is dated right after
 the last movement. In either case the points of the movements are restated: shares had their closing prices all that time, coins
-the price of the moment. Interest is due on the balance at the bell, the fee for borrowed coins on the position at the booking. Return, CAGR,
-volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison are
+the price of the moment. Interest is due on the balance at the bell, the fee for borrowed coins on the position at the booking.
+A dividend that its source tells only on its ex-date or later (§6) is added to every value since the shares went ex: to the closes, to the
+valuations within the day, and to each movement at which the price of the share was made after that (`equity_snapshots.priced_at` notes when). Money
+that came or went in between would otherwise thin the dividend out or multiply it (`snapshots.restate`). A return is never below −100%: whoever
+owes money at the end of an interval has lost everything, and no later gain makes up for it.
+
+Return, CAGR, volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison are
 computed from these daily returns. The benchmark counts with its dividends reinvested, because the account's equity
 contains the dividends it received, and from the moment in which the account was opened or reset: where it stood then is noted in
 `accounts.settings` (`benchmark_start`, a session and the movement since its close, as in competitions, §8). Without a note, or with one at
@@ -385,10 +390,14 @@ continuous across splits and dividends appear as explicit cash events.
   dividend until the share trades without it, from 4:00 in New York on *x* at the earliest. Until there is such a price, the account is
   valued without the dividend everywhere: in the value of the day, on the pages, in standings, at payments, for margin and buying power, and at the
   end of a competition. The close notes for it what it has booked ahead and from when on (`paid_ahead` in `accounts.settings`,
-  `mapping.ex_dividend`), and a position tells its amount (`dividend_ahead`). In the live world some sources publish a dividend only on or after its
+  `mapping.ex_dividend`), and a position tells its amount (`dividend_ahead`). Orders refer to the price of the market all the same: the present price of an
+  order, a trailing stop and the liquidity guard follow the quotes. In the live world some sources publish a dividend only on or after its
   ex-date: each session close looks back at least 10 days and pays every dividend once (ledger reference
   `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex. The amount is per share of the ex-date: when
-  a split takes effect on the same day, the shares held before count after the split, a fraction of a share included.
+  a split takes effect on the same day, the shares held before count after the split. A fraction of a share that this split turns into cash gets
+  the dividend once, too: the close at which it is settled contains it. If the split is booked first, the fraction gets no dividend; if the
+  dividend is booked first, the fraction is settled at that close without it. A dividend that is put off or given up before its ex-date
+  is never paid (`02-market-data.md` §5).
 * **Split, ex-date *x*** — relevant in the live world only, because replay worlds and backtests already use
   split-adjusted history: when trading on *x* begins (its pre-market, or its open where there is none; never
   earlier, because quotes are on the old basis until then), position quantities are multiplied by the ratio (cost basis

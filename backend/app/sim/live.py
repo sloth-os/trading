@@ -333,7 +333,7 @@ class LiveCycle:
         closed, more_splits = await self._maintain_sessions(hot, quotes, now)
         await self._end_utc_day(now)
         marks, made = await self._marks(hot, quotes)
-        matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, now)
+        matched, fills = await self._match(hot, quotes, changed | self._new_order_symbols(hot), marks, made, now)
         taken = await self._intraday(hot, marks, made, now)
         return TickReport(now, len(symbols), len(changed), matched, fills, closed, taken, splits + more_splits)
 
@@ -464,9 +464,16 @@ class LiveCycle:
         return replace(quote, session_open=None, session_start=None)
 
     async def _match(
-        self, hot: _Hot, quotes: Mapping[str, QuoteData], symbols: set[str], marks: Mapping[str, Decimal], now: datetime
+        self,
+        hot: _Hot,
+        quotes: Mapping[str, QuoteData],
+        symbols: set[str],
+        marks: dict[str, Decimal],
+        made: Mapping[str, datetime],
+        now: datetime,
     ) -> tuple[int, int]:
-        """Match the working orders on ``symbols`` (new quote or new order) account by account."""
+        """Match the working orders on ``symbols`` (new quote or new order) account by account. What an account can
+        afford is judged by its holdings at ``marks``, ``made`` at these times, like its value."""
         usable = {
             symbol: self._without_missed_open(converted, now)
             for symbol in quotes
@@ -479,10 +486,11 @@ class LiveCycle:
                 return None
             effects = Effects()
             book.expire_orders(loaded.state, now, effects)
+            prices = ex_dividend(marks, loaded.state.positions, paid_ahead(loaded.account.settings), made)
             for symbol in relevant:
                 instrument = loaded.instruments.get(symbol)
                 if instrument is not None:
-                    book.process_quote(loaded.state, instrument, usable[symbol], marks, now, effects)
+                    book.process_quote(loaded.state, instrument, usable[symbol], prices, now, effects)
             return None if effects_empty(effects) else await persist(session, loaded, effects)
 
         matched = fills = 0
@@ -925,13 +933,18 @@ class LiveCycle:
             book.evaluate_margin(state, loaded.instruments, present, now, effects, liquidate=due)
         persisted = await persist(session, loaded, effects)
         account.last_bar_ts = key
-        if moved is not None:
-            await snapshots.restate_flows(
+        if moved is not None or any(ex_date <= day for _, ex_date, _ in dividends):
+            paid = [
+                snapshots.BookedDividend(symbol, amount, ex_from[corporate.action_key(symbol, ex_date)], opens.open)
+                for symbol, ex_date, amount in dividends
+                if (opens := calendar.session(calendar.session_on_or_after(ex_date))) is not None
+            ]
+            await snapshots.restate(
                 session,
                 account_id,
                 close_ts,
-                booked,
-                ahead=sum((item.amount for item in ahead.values()), Decimal(0)),
+                financing=booked - sum((item.amount for item in paid), Decimal(0)),
+                dividends=paid,
                 until=corporate.new_basis_from(calendar, calendar.next_session(day)),
                 shares=shares if certain else None,
             )
