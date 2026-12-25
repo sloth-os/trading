@@ -337,13 +337,14 @@ async def _universe_rows(market: WorldMarket, symbols: Sequence[str]) -> list[di
         # A quote newer than the last daily bar is compared with that bar; otherwise the last bar is
         # the price itself and the change is taken from the bar before it.
         shift = 0 if quote is not None and last_bar is not None and quote.ts.date() > last_bar else 1
+        latest = closes[-1] if shift and closes else price
         rows.append(
             {
                 "symbol": symbol,
                 "price": round(price, 4),
-                "change_1d": _change(price, closes, 1 + shift),
-                "change_5d": _change(price, closes, 5 + shift),
-                "change_1m": _change(price, closes, 21 + shift),
+                "change_1d": _change(latest, closes, 1 + shift),
+                "change_5d": _change(latest, closes, 5 + shift),
+                "change_1m": _change(latest, closes, 21 + shift),
             }
         )
     return rows

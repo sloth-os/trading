@@ -7,7 +7,7 @@ writes everything the engine changed in that same transaction. Exact columns sta
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
@@ -45,6 +45,7 @@ __all__ = [
     "RECORDS_KEY",
     "RECORD_FROM_KEY",
     "SERVICE_KEYS",
+    "AheadBySymbol",
     "AutomationClaim",
     "Held",
     "LoadedAccount",
@@ -55,7 +56,6 @@ __all__ = [
     "automation_claim",
     "effects_empty",
     "ex_dividend",
-    "in_one_price",
     "instrument_info",
     "load_state",
     "order_from_row",
@@ -122,38 +122,35 @@ class PaidAhead:
     amount: Decimal
 
 
-def paid_ahead(raw: Mapping[str, Any]) -> dict[str, PaidAhead]:
-    """What ``accounts.settings`` notes about dividends booked ahead, by symbol."""
-    return {
-        symbol: PaidAhead(datetime.fromisoformat(ex_from), Decimal(amount))
-        for symbol, (ex_from, amount) in raw.get(_PAID_AHEAD_KEY, {}).items()
-    }
+#: Dividends booked ahead by symbol. A price contains several of them when the share has not traded for long.
+type AheadBySymbol = Mapping[str, Sequence[PaidAhead]]
 
 
-def in_one_price(paid: Iterable[tuple[str, PaidAhead]]) -> dict[str, PaidAhead]:
-    """The dividends that the present price of each symbol contains, as one."""
-    notes: dict[str, PaidAhead] = {}
-    for symbol, item in paid:
-        other = notes.get(symbol)
-        notes[symbol] = (
-            item if other is None else PaidAhead(max(other.ex_from, item.ex_from), other.amount + item.amount)
-        )
+def paid_ahead(raw: Mapping[str, Any]) -> dict[str, list[PaidAhead]]:
+    """What ``accounts.settings`` notes about dividends booked ahead."""
+    notes: dict[str, list[PaidAhead]] = {}
+    for symbol, items in raw.get(_PAID_AHEAD_KEY, {}).items():
+        if isinstance(items[0], str):  # versions before 26 December 2026 noted one sum
+            items = [items]
+        notes[symbol] = [PaidAhead(datetime.fromisoformat(ex_from), Decimal(amount)) for ex_from, amount in items]
     return notes
 
 
-def with_paid_ahead(raw: Mapping[str, Any], paid: Mapping[str, PaidAhead]) -> dict[str, Any]:
+def with_paid_ahead(raw: Mapping[str, Any], paid: AheadBySymbol) -> dict[str, Any]:
     """The document ``raw`` with a note about ``paid`` instead of the one of the close before."""
     others = {key: value for key, value in raw.items() if key != _PAID_AHEAD_KEY}
-    if not paid:
-        return others
-    note = {symbol: [item.ex_from.isoformat(), str(item.amount)] for symbol, item in paid.items()}
-    return {**others, _PAID_AHEAD_KEY: note}
+    note = {symbol: [[item.ex_from.isoformat(), str(item.amount)] for item in paid[symbol]] for symbol in paid}
+    return {**others, _PAID_AHEAD_KEY: note} if note else others
 
 
-def still_contained(paid: Mapping[str, PaidAhead], made: Mapping[str, datetime]) -> dict[str, PaidAhead]:
-    """Those of ``paid`` that prices ``made`` at these times contain as well. One without a time is a close before the
-    ex-date."""
-    return {symbol: item for symbol, item in paid.items() if symbol not in made or made[symbol] < item.ex_from}
+def still_contained(paid: AheadBySymbol, made: Mapping[str, datetime]) -> dict[str, Decimal]:
+    """The sums of those of ``paid`` that prices ``made`` at these times contain as well. One without a time is a close
+    before the ex-date."""
+    contained = {
+        symbol: [item.amount for item in items if symbol not in made or made[symbol] < item.ex_from]
+        for symbol, items in paid.items()
+    }
+    return {symbol: sum(amounts, Decimal(0)) for symbol, amounts in contained.items() if amounts}
 
 
 class Held(Protocol):
@@ -164,14 +161,14 @@ class Held(Protocol):
 def ex_dividend(
     marks: dict[str, Decimal],
     positions: Mapping[str, Held],
-    paid: Mapping[str, PaidAhead],
+    paid: AheadBySymbol,
     made: Mapping[str, datetime],
 ) -> dict[str, Decimal]:
     """The prices that ``positions`` are valued at: ``marks``, ``made`` at these times, without the dividends that the
     account has got already."""
     without = {
-        symbol: max(marks[symbol] - item.amount / positions[symbol].qty, LOWEST_PRICE)
-        for symbol, item in still_contained(paid, made).items()
+        symbol: max(marks[symbol] - amount / positions[symbol].qty, LOWEST_PRICE)
+        for symbol, amount in still_contained(paid, made).items()
         if symbol in marks and symbol in positions
     }
     return {**marks, **without} if without else marks

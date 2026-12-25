@@ -33,7 +33,7 @@ HALVES: dict[str, Any] = {
 }
 
 
-async def balanced_bot(bench: Bench) -> Any:
+async def balanced_bot(bench: Bench, **spec: Any) -> Any:
     """A bot whose account holds what its rule asks for: half in each symbol."""
     h = bench.h
     for symbol in ("AAA", "BBB"):
@@ -45,7 +45,7 @@ async def balanced_bot(bench: Bench) -> Any:
         await h.sim.orders.submit(h.alice, account_id, OrderRequest(symbol, Side.BUY, qty=Decimal(48)))
     h.clock.advance(1)
     assert (await h.sim.live.tick()).fills == 2
-    saved = await bench.strategies.create(h.alice, HALVES)
+    saved = await bench.strategies.create(h.alice, HALVES | spec)
     bench.bots._retry_window = 30.0
     return await bench.bots.create(
         h.alice, DeploymentCreate(name="Halves", strategy_id=saved.strategy.id, account_id=account_id)
@@ -175,3 +175,31 @@ async def test_what_a_bot_takes_its_account_for_while_nobody_trades_a_holding_th
     run = (await wait_for_runs(bench, bot.id, 1))[0]
     [intent] = run.signals["intents"]
     assert intent["notional"] == pytest.approx(0.98 * 4_000, abs=1)
+
+
+@pytest.mark.parametrize("held", ["traded by the bot", "beside the bot"])
+async def test_a_split_is_booked_while_a_bot_reads_its_bars(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    """Bars per old share and books per new one, or the other way round, are never put together."""
+    h = bench.h
+    beside = held == "beside the bot"
+    # A bot that trades BBB alone is content with the shares it has.
+    alone = {"universe": ["BBB"], "rebalance": {"schedule": "daily", "max_weight": 0.48, "drift_threshold": 0.1}}
+    bot = await balanced_bot(bench, **(alone if beside else {}))
+    h.clock.set(datetime(2024, 12, 3, 14, 31, tzinfo=UTC))
+    read, booked = h.market.bars, []
+
+    async def bars(symbol: str, *args: Any, **kwargs: Any) -> Any:
+        if not booked and symbol == ("AAA" if beside else "BBB"):  # the last one that is read
+            booked.append(symbol)
+            h.market.set_bars("AAA", date(2024, 11, 1), [50.0] * 21)
+            await h.market.announce_split(h.market.add_action("AAA", EX_DATE, "split", 2.0))
+            h.market.set_quote("AAA", 50.0)
+            assert (await h.sim.live.tick()).splits == 1
+        return await read(symbol, *args, **kwargs)
+
+    monkeypatch.setattr(h.market, "bars", bars)
+    run = await bench.bots.run_now(h.alice, bot.id)
+    assert booked and (run.status, run.order_ids) == ("done", []), run.log
+    assert "equity 10000.00" in run.log

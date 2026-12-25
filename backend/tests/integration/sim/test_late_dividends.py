@@ -154,3 +154,48 @@ async def test_a_split_on_the_same_day_leaves_a_fraction_of_a_share(
     assert [abs(position.qty) for position in detail.positions] == [D(7) if whole else D("7.5")]
     assert await closing_values(h, account) == {MONDAY: 1_000.0, TUESDAY: 1_000.0}
     assert await total_return(h, account) == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("first", ["at the opening", "in the afternoon", "two days later"])
+@pytest.mark.parametrize("told", ["in the morning", "in the evening", "on the next day"])
+@pytest.mark.parametrize("coin", [False, True], ids=["shares", "shares and a coin"])
+async def test_every_value_of_a_day_knows_the_age_of_its_price(h: Harness, first: str, told: str, coin: bool) -> None:
+    """A share that does not trade at once on its ex-date, or not at all: its price of Monday contains the dividend that
+    is told later. No value of these days may count it twice or lack it, neither before the opening nor afterwards."""
+    trades = {
+        "at the opening": datetime(2024, 12, 3, 14, 30, tzinfo=UTC),
+        "in the afternoon": datetime(2024, 12, 3, 18, tzinfo=UTC),
+        "two days later": datetime(2024, 12, 5, 16, tzinfo=UTC),
+    }[first]
+    known = {
+        "in the morning": datetime(2024, 12, 3, 15, tzinfo=UTC),
+        "in the evening": datetime(2024, 12, 3, 21, 5, tzinfo=UTC),
+        "on the next day": datetime(2024, 12, 4, 15, tzinfo=UTC),
+    }[told]
+    account = (await open_account(h, h.alice, LIVE, cash="1000")).account.id
+    if coin:
+        await h.market.add_instrument("BTC-USD", asset_class="crypto", calendar="24x7")
+        h.market.set_quote("BTC-USD", 100.0, open=100.0)
+        await h.sim.orders.submit(h.alice, account, OrderRequest("BTC-USD", Side.BUY, qty=D(1)))
+        h.clock.advance(20)
+        assert (await h.sim.live.tick()).fills == 1
+    await traded(h, account, 5)
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    noted = False
+    for day in (MONDAY, TUESDAY, WEDNESDAY, THURSDAY):
+        for hour, minute in ((10, 0), (14, 31), (15, 1), (15, 59), (17, 1), (18, 1), (20, 59), (21, 21)):
+            now = datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC)
+            if now <= h.clock():
+                continue
+            h.clock.set(now)
+            if now >= known and not noted:
+                h.market.add_action("AAA", TUESDAY, "dividend", 1.0)
+                noted = True
+            if now >= trades and hour > 10:
+                bell = datetime(day.year, day.month, day.day, 21, tzinfo=UTC)
+                h.market.set_quote("AAA", 99.0, open=99.0, ts=min(now, bell))
+            await h.sim.live.tick()
+    chart = await h.sim.accounts.equity(h.alice, account, range_="1w")
+    assert len(chart) > 20
+    assert {f"{point.ts:%d %H:%M}": point.equity for point in chart if point.equity != 1_000.0} == {}
+    assert await total_return(h, account) == pytest.approx(0.0, abs=1e-9)

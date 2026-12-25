@@ -35,7 +35,7 @@ from app.sim.competition_rules import prices_at_end
 from app.sim.deps import SimDeps
 from app.sim.events import publish_persisted
 from app.sim.hidden import account_visible, is_hidden_account
-from app.sim.mapping import Held, PaidAhead, Persisted, ex_dividend, paid_ahead
+from app.sim.mapping import AheadBySymbol, Held, Persisted, ex_dividend, paid_ahead
 from app.sim.market_view import WorldMarket
 from app.sim.price_kind import Standstill, standstill
 from app.sim.worlds import WorldView, build_view
@@ -86,7 +86,7 @@ class AccountContext:
     #: The market data mode in which the prices of this context were read.
     mode: str = ""
     #: Dividends on the balance that prices may still contain, and the positions they were paid on.
-    paid: dict[str, PaidAhead] = field(default_factory=dict)
+    paid: AheadBySymbol = field(default_factory=dict)
     paid_on: Mapping[str, Held] = field(default_factory=dict)
     #: Average daily volumes for the liquidity guard, of the symbols that ``prepare`` has asked for.
     volumes: dict[str, float | None] = field(default_factory=dict)
@@ -106,7 +106,7 @@ class AccountContext:
         self.made |= made
         self._value(marks)
 
-    def paid_since(self, paid: dict[str, PaidAhead], paid_on: Mapping[str, Held]) -> None:
+    def paid_since(self, paid: AheadBySymbol, paid_on: Mapping[str, Held]) -> None:
         """Take over the note about dividends as it is now: a close booked since the prices were read has written it."""
         renewed = {symbol for symbol in self.paid.keys() | paid.keys() if self.paid.get(symbol) != paid.get(symbol)}
         self.paid, self.paid_on = paid, paid_on
@@ -169,7 +169,7 @@ async def last_valued(session: AsyncSession, account_ids: Iterable[int]) -> date
     return latest
 
 
-async def _dividends_ahead(session: AsyncSession, account: Account) -> tuple[dict[str, PaidAhead], dict[str, Position]]:
+async def _dividends_ahead(session: AsyncSession, account: Account) -> tuple[AheadBySymbol, dict[str, Position]]:
     """The dividends that are on the balance ahead of their ex-date, and the positions they were paid on."""
     paid = paid_ahead(account.settings)
     if not paid:

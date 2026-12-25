@@ -91,6 +91,8 @@ class FakeMarketData:
         self.late_bars: set[str] = set()
         #: No source tells a price of these at present.
         self.silent: set[str] = set()
+        #: By symbol, the day of a price that is held back because nobody has told of a split.
+        self.doubted: dict[str, date] = {}
         self.quote_calls: list[tuple[tuple[str, ...], float | None]] = []
 
     # ------------------------------------------------------------------ scripting
@@ -378,6 +380,9 @@ class FakeMarketData:
     async def seen_since(self, symbol: str, moment: datetime) -> bool:
         quote = self._quotes.get(symbol)
         return quote is not None and quote.ts >= moment
+
+    def awaits_split(self, symbol: str) -> date | None:
+        return self.doubted.get(symbol)
 
     async def confirm_split(self, split: ActionData, *, since: datetime) -> ActionData | None:
         return split

@@ -34,7 +34,7 @@ from app.marketdata.types import (
     epoch_to_date,
 )
 from app.sim.closes import last_close
-from app.sim.worlds import WorldView, book_price, session_close
+from app.sim.worlds import WorldView, book_price, quote_of_books, session_close
 
 __all__ = ["SYNTHETIC_BENCHMARK", "WorldClock", "WorldMarket", "price_source"]
 
@@ -200,9 +200,13 @@ class WorldMarket:
         upper = self._clip(end)
         if upper is not None and start is not None and start > upper:
             return BarData(symbol=instrument.symbol, timeframe=timeframe)
-        return await self._prices.bars(
+        bars = await self._prices.bars(
             instrument.symbol, start=start, end=upper, timeframe=timeframe, limit=limit, allow_fetch=allow_fetch
         )
+        if timeframe != TIMEFRAME_DAILY:  # they come as traded
+            for split in self.view.split_bases.get(instrument.symbol, ()):
+                bars = bars.per_new_share(split.ratio, split.since)
+        return bars
 
     async def chart_bars(self, symbol: str, *, end: date | None = None, limit: int | None = None) -> ChartBars:
         """Daily bars for a chart (see :meth:`MarketData.chart_bars`): in the live world possibly ahead of their
@@ -260,14 +264,15 @@ class WorldMarket:
     async def quotes(self, symbols: Sequence[str], *, max_age: float | None = None) -> dict[str, QuoteData]:
         """Latest visible prices keyed by canonical symbol; symbols without a price are omitted.
 
-        Live world: the facade's quotes. Replay world: synthesized from the cursor bar, never newer than
-        the world clock.
+        Live world: the facade's quotes, per share as the books count. Replay world: synthesized from the cursor bar,
+        never newer than the world clock.
         """
         instruments = {ref.symbol: ref for ref in (await self.resolve_many(symbols)).values()}
         if not instruments:
             return {}
         if self.view.is_live:
-            return await self._md.quotes(sorted(instruments), max_age=max_age, at_once=self._at_once)
+            latest = await self._md.quotes(sorted(instruments), max_age=max_age, at_once=self._at_once)
+            return {symbol: quote_of_books(quote, self.view.split_bases) for symbol, quote in latest.items()}
         ordered = sorted(instruments)
         series = await asyncio.gather(
             *(self._prices.bars(symbol, end=self.view.last_session, limit=2) for symbol in ordered)
@@ -279,6 +284,11 @@ class WorldMarket:
                 quotes[symbol] = quote
         return quotes
 
+    def cached_quote(self, symbol: str) -> QuoteData | None:
+        """The latest price in memory, live world only."""
+        quote = self._md.cached_quote(symbol) if self.view.is_live else None
+        return None if quote is None else quote_of_books(quote, self.view.split_bases)
+
     async def quote(self, symbol: str) -> QuoteData | None:
         instrument = await self.resolve(symbol)
         return (await self.quotes([instrument.symbol])).get(instrument.symbol)
@@ -286,9 +296,15 @@ class WorldMarket:
     async def _last_closes(
         self, instruments: Sequence[InstrumentRef]
     ) -> tuple[dict[str, Decimal], dict[str, datetime]]:
-        """The latest closing prices and when they were made."""
-        upto = self._clip(None)
-        series = await asyncio.gather(*(self._prices.bars(ref.symbol, end=upto, limit=1) for ref in instruments))
+        """The latest closing prices and when they were made, up to a split that nobody has told of."""
+
+        def upto(symbol: str) -> date | None:
+            doubted = self._md.awaits_split(symbol) if self.view.is_live else None
+            return self._clip(None if doubted is None else doubted - timedelta(days=1))
+
+        series = await asyncio.gather(
+            *(self._prices.bars(ref.symbol, end=upto(ref.symbol), limit=1) for ref in instruments)
+        )
         closes: dict[str, Decimal] = {}
         made: dict[str, datetime] = {}
         for ref, bars in zip(instruments, series, strict=True):

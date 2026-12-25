@@ -28,9 +28,11 @@ import asyncio
 import contextlib
 import hashlib
 import inspect
+import itertools
 import json
 import logging
 import math
+import operator
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -170,6 +172,8 @@ _SPLIT_ANNOUNCED: Final = timedelta(days=7)
 _SPLIT_HISTORY: Final = "split_history"
 _SPLIT_CALENDAR: Final = "split_calendar"
 _DIVIDEND_HISTORY: Final = "dividend_history"
+#: The source of a split that nobody has told: prices or a rewritten history show it. No calendar can take it back.
+_INFERRED: Final = "inferred"
 #: How long a quote whose previous close does not follow from the last one waits for word of a split.
 _BASIS_PATIENCE: Final = timedelta(minutes=15)
 #: Before the first price of a day the splits of so many days are told once more, and all since the last bar.
@@ -253,6 +257,8 @@ class OverlapCheck:
     #: First session on the new basis when it lies inside the overlap; ``None`` when every common
     #: session was rewritten (the ex-date is then the first session after the stored series).
     ex_date: date | None = None
+    #: The last session that was rewritten: the split came after it.
+    last_old: date | None = None
 
 
 def _rounding_error(prices: Any) -> Any:
@@ -276,6 +282,46 @@ def simple_split(before: float, after: float) -> float | None:
         if simple >= 1.5 and abs(simple / size - 1) <= tolerance:
             return simple if ratio > 1 else 1 / simple
     return None
+
+
+def _first(values: Iterable[float], fits: Callable[[float], bool]) -> float | None:
+    return next((value for value in values if fits(value)), None)
+
+
+def _is_nearly(one: float, other: float) -> bool:
+    """Whether two prices are the same but for rounding and a late correction."""
+    return abs(one / other - 1.0) <= max(0.002, float(_rounding_error(np.array([one, other])).sum()))
+
+
+@dataclass(frozen=True, slots=True)
+class _KnownPrice:
+    """A real price that is known of a day, to compare another one with."""
+
+    price: float
+    day: date
+    #: Whether both have to be the same: a close, or the price of the same moment.
+    exact: bool
+    #: The series whose bar it is, when it is per share of today and not of its day.
+    series: SeriesCoverage | None = None
+    #: The close of the last day on which the share was traded, as far as the sources of daily bars can tell.
+    latest: bool = False
+
+    def fits(self, value: float, expected: float | None = None) -> bool:
+        """Whether ``value`` is ``expected`` (the price itself), but for a difference that no split makes."""
+        expected = self.price if expected is None else expected
+        tolerance = MIN_SPLIT_CHANGE if self.exact else _GAP_TO_LAST_PRICE
+        return expected > 0 and abs(math.log(value / expected)) < math.log1p(tolerance)
+
+
+def _carried(bars: BarData, splits: Sequence[ActionData], price: _KnownPrice | None) -> int | None:
+    """How many of ``splits``, which all came after the last of ``bars``, their source has rewritten its history for.
+    Some do so days before the ex-date, others hours after it has begun. ``price``, that of this last day per share of
+    it, tells; ``None`` when it does not."""
+    if price is None or bars.is_empty:
+        return None
+    ratios = [1.0, *itertools.accumulate((split.value for split in splits), operator.mul)]
+    gaps = [abs(math.log(float(bars.close[-1]) * ratio / price.price)) for ratio in ratios]
+    return gaps.index(min(gaps)) if min(gaps) < math.log1p(_GAP_TO_LAST_PRICE) else None
 
 
 def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
@@ -305,7 +351,8 @@ def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
     if not common or not math.isfinite(ratio) or ratio <= 0 or abs(math.log(ratio)) < math.log1p(MIN_SPLIT_CHANGE):
         return OverlapCheck(VERDICT_MISMATCH)
     ex_date = epoch_to_date(int(stored.ts[in_stored[rewritten]])) if rewritten < len(same) else None
-    return OverlapCheck(VERDICT_SPLIT, ratio=snap_ratio(ratio, precision=blur), ex_date=ex_date)
+    last_old = epoch_to_date(int(stored.ts[in_stored[rewritten - 1]]))
+    return OverlapCheck(VERDICT_SPLIT, ratio=snap_ratio(ratio, precision=blur), ex_date=ex_date, last_old=last_old)
 
 
 def _may_hide_a_split(bars: BarData, quote: QuoteData | None) -> bool:
@@ -632,15 +679,21 @@ class MarketDataService:
         self._newest_arrivals: dict[int, asyncio.Event] = {}
         #: Instruments whose chart somebody is looking at.
         self._charted: _Expiring[int, bool] = _Expiring(self._now, 2_000)
-        self._prev_close: dict[str, tuple[date, float | None]] = {}
+        #: By symbol, the close before a day, per share of another day (today when it was read).
+        self._prev_close: dict[str, tuple[date, date, float | None]] = {}
         #: By instrument, the splits its stored bars do not carry yet, for a day and a refresh of the series.
         self._uncarried: dict[int, tuple[date, datetime, list[ActionData]]] = {}
+        #: Counts the changes of the stored splits.
+        self._splits_version = 0
         #: By symbol, a day on which its previous close could not be explained, and since when.
         self._unexplained: dict[str, tuple[date, datetime]] = {}
+        #: By symbol, the day of its latest price when that is held back (:meth:`awaits_split`).
+        self._held_back: _Expiring[str, date] = _Expiring(self._now)
         #: By instrument, when its sources last told which daily bars there are.
         self._bars_answered: dict[int, datetime] = {}
-        #: Splits that the listeners have been told of.
+        #: Splits that the listeners have been told of, and since when one of them could not deal with the others.
         self._announced: _Expiring[ActionData, bool] = _Expiring(self._now, 2_000)
+        self._untold: dict[ActionData, datetime] = {}
         self._splits_told = 0
         #: By instrument, the day of its latest quote whose splits have been looked up for the listeners.
         self._told_of_day: dict[int, date | None] = {}
@@ -928,6 +981,7 @@ class MarketDataService:
             self._unquoted,
             self._prev_close,
             self._unexplained,
+            self._held_back,
         ):
             cache.clear()
         self._rates_valid_until = None
@@ -1675,6 +1729,12 @@ class MarketDataService:
             return self._series.setdefault(instrument.id, stored)
         return self._series[instrument.id]
 
+    def _splits_changed(self, instrument: InstrumentRef) -> None:
+        """Forgets what was derived from the splits known so far."""
+        self._splits_version += 1
+        self._uncarried.pop(instrument.id, None)
+        self._prev_close.pop(instrument.symbol, None)
+
     def _series_changed(self, instrument: InstrumentRef, series: SeriesCoverage | None) -> None:
         self._series[instrument.id] = series
         self._newest.discard(instrument.id)
@@ -1738,7 +1798,10 @@ class MarketDataService:
             series = await self._series_of(instrument)
             if self._plan(instrument, series, last, want_start) is None:
                 return
+            version = self._splits_version
             await self._single(("bars", instrument.id), lambda: self._maintain(instrument, last, want_start))
+            if version != self._splits_version:  # they may have been noted after the bars had been compared with them
+                await self._check_basis(instrument)
 
     async def _maintain(self, instrument: InstrumentRef, last: date, want_start: date | None) -> None:
         series = await self._series_of(instrument, reload=True)
@@ -1878,8 +1941,11 @@ class MarketDataService:
             return []
         known = self._uncarried.get(instrument.id)
         if known is None or known[:2] != (today, series.refreshed_at):
+            version = self._splits_version
             splits = [split for split in await self._effective_splits(instrument) if split.ex_date > carried]
-            known = self._uncarried[instrument.id] = (today, series.refreshed_at, splits)
+            known = (today, series.refreshed_at, splits)
+            if version == self._splits_version:  # else another one may have been noted while these were read
+                self._uncarried[instrument.id] = known
         return known[2]
 
     def _is_as_traded(self, series: SeriesCoverage) -> bool:
@@ -1917,14 +1983,44 @@ class MarketDataService:
     async def _outdate(self, instrument: InstrumentRef, series: SeriesCoverage | None, ex_date: date) -> None:
         """Notes that the bars of ``series`` do not carry the split of ``ex_date`` although they were refreshed since
         then: nobody knew of it. Whoever reads them gets them adjusted from now on."""
-        midnight = datetime(ex_date.year, ex_date.month, ex_date.day, tzinfo=self.calendar_for(instrument).tz)
+        before = self._just_before(instrument, ex_date)
         if series is None or series.refreshed_at is None or series.source == SYNTHETIC:
             return
-        if series.refreshed_at >= midnight:
-            before = midnight - timedelta(microseconds=1)
-            updated = await self._store.outdate_series(instrument.id, seen=series.refreshed_at, refreshed_at=before)
-            if updated is not None:
-                self._series_changed(instrument, updated)
+        if series.refreshed_at > before:
+            await self._redate(instrument, series.refreshed_at, before)
+
+    async def _redate(
+        self, instrument: InstrumentRef, seen: datetime, refreshed_at: datetime, *, ratio: float = 1.0
+    ) -> None:
+        updated = await self._store.redate_series(instrument.id, seen=seen, refreshed_at=refreshed_at, ratio=ratio)
+        if updated is not None:
+            self._series_changed(instrument, updated)
+
+    async def _check_basis(self, instrument: InstrumentRef, quote: QuoteData | None = None) -> bool:
+        """Compares the stored bars with the price that is known of their last day, or with ``quote``, whether they
+        carry the splits up to the day of their download, as is presumed. ``True`` when they did not: they do now."""
+        series = await self._series_of(instrument)
+        if series is None or series.refreshed_at is None or series.source == SYNTHETIC or self._is_as_traded(series):
+            return False
+        if ("bars", instrument.id) in self._flights:
+            return False  # a download is about to change them
+        last = await self._store.read_bars(instrument.id, instrument.symbol, limit=1)
+        splits = await self._splits_since(instrument, last.last_date)
+        refreshed = series.refreshed_at.astimezone(self.calendar_for(instrument).tz).date()
+        expected, effective = (
+            sum(split.ex_date <= day for split in splits) for day in (refreshed, self._local_today(instrument))
+        )
+        carried = _carried(last, splits, self._price_known_of(instrument, last.last_date, splits, quote))
+        if carried is None or carried == expected or (carried < expected and quote is not None):
+            return False  # a quote that nobody has checked yet may itself be per new share too early
+        as_of = self._now() if carried >= effective else self._just_before(instrument, splits[carried].ex_date)
+        too_early = math.prod(split.value for split in splits[effective:carried])
+        await self._redate(instrument, series.refreshed_at, as_of, ratio=too_early)
+        return True
+
+    def _just_before(self, instrument: InstrumentRef, day: date) -> datetime:
+        tz = self.calendar_for(instrument).tz
+        return datetime(day.year, day.month, day.day, tzinfo=tz) - timedelta(microseconds=1)
 
     async def _read_series(
         self,
@@ -1960,12 +2056,31 @@ class MarketDataService:
     ) -> None:
         current = await self._series_of(instrument)
         same_kind = current is not None and (current.source == SYNTHETIC) == (provider.name == SYNTHETIC)
+        refreshed_at = self._now()
+        if provider.name != SYNTHETIC and provider.bar_basis != BASIS_RAW:
+            today, since = (
+                self._local_today(instrument),
+                await self._splits_since(instrument, bars.last_date, also=splits),
+            )
+            effective = sum(split.ex_date <= today for split in since)
+            price = self._price_known_of(instrument, bars.last_date, since)
+            carried = _carried(bars, since, price)
+            if carried is not None:
+                bars = before_splits(bars, since[effective:carried])
+                if carried < effective:
+                    refreshed_at = self._just_before(instrument, since[carried].ex_date)
+            elif price is not None:
+                self._ask_soon(instrument)  # adjusted for a split that nobody has told of yet?
+                if price.exact and (ratio := simple_split(price.price, float(bars.close[-1]))):
+                    # The first price per new share is to tell of it, so they are not to go with that one yet.
+                    bars = before_splits(bars, [ActionData(instrument.symbol, today + _DAY, "split", ratio)])
+                    refreshed_at = self._just_before(instrument, today)
         coverage = SeriesCoverage(
             instrument_id=instrument.id,
             source=provider.name,
             coverage_start=start,
             coverage_end=bars.last_date,
-            refreshed_at=self._now(),
+            refreshed_at=refreshed_at,
             # Adjusting as-traded bars may just have refreshed the actions.
             actions_checked_at=current.actions_checked_at if current is not None and same_kind else None,
         )
@@ -1977,6 +2092,36 @@ class MarketDataService:
             self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
         if provider.name == SYNTHETIC and not self._wants_synthetic(instrument):
             self._bar_retry.put((instrument.id, _STEP_UPGRADE), True, _BAR_RETRY_TTL)
+
+    async def _splits_since(
+        self, instrument: InstrumentRef, day: date | None, *, also: Iterable[ActionData] = ()
+    ) -> list[ActionData]:
+        """The splits after ``day`` in their order, also those that are still ahead."""
+        if day is None:
+            return []
+        end = self._local_today(instrument) + _SPLIT_ANNOUNCED
+        stored = await self._store.read_actions(
+            instrument.id, instrument.symbol, start=day + _DAY, end=end, kinds=("split",), synthetic=False
+        )
+        by_day = {split.ex_date: split for split in [*also, *stored] if split.ex_date > day}
+        return [by_day[ex_date] for ex_date in sorted(by_day)]
+
+    def _price_known_of(
+        self, instrument: InstrumentRef, day: date | None, splits: Sequence[ActionData], quote: QuoteData | None = None
+    ) -> _KnownPrice | None:
+        """The price of ``day`` per share of that day, as ``quote`` or the last known one shows it (``exact`` when that is
+        the close) or names it for the previous close. ``splits`` are those after ``day``."""
+        calendar = self.calendar_for(instrument)
+        quote = quote or self._quotes.get(instrument.symbol)
+        if day is None or quote is None or quote.source == SYNTHETIC:
+            return None
+        made = quote.ts.astimezone(calendar.tz).date()
+        if made == day:
+            return _KnownPrice(quote.price, day, self._tells_close(instrument, quote))
+        if quote.prev_close is None or calendar.previous_session(made) != day:
+            return None
+        ratio = math.prod(split.value for split in splits if split.ex_date <= made)
+        return _KnownPrice(quote.prev_close * ratio, day, False)
 
     async def _download(
         self,
@@ -2018,6 +2163,7 @@ class MarketDataService:
         chain = sorted(self._bar_chain(instrument, generated=generated), key=lambda p: p.name != series.source)
         answer = await self._fetch_daily(instrument, chain, overlap_start, last, PRIORITY_POLLING)
         provider, fresh = answer.provider, answer.value
+        seen = self._bars_answered.get(instrument.id, series.refreshed_at)
         if provider is not None or not answer.errors:
             self._bars_answered[instrument.id] = self._now()
         if provider is None or fresh is None:
@@ -2028,13 +2174,18 @@ class MarketDataService:
         check = compare_overlap(stored, fresh)
         reported: list[ActionData] = []
         if check.verdict == VERDICT_SPLIT:
-            reported = await self._reported_splits(instrument, check.ratio, overlap_start, last)
+            reported = await self._reported_splits(instrument, check, last)
+            if not reported:
+                ex_date = check.ex_date or self._first_new_session(instrument, fresh, check.ratio, end, seen)
+                reported = [ActionData(instrument.symbol, ex_date, "split", check.ratio, _INFERRED)]
         # Some sources rewrite their history days before the ex-date. It is stored as it is until then.
         ahead = [split for split in reported if split.ex_date > self._local_today(instrument)]
         if ahead and len(ahead) == len(reported):
             fresh = before_splits(fresh, ahead)
             check = compare_overlap(stored, fresh)
-            for split in ahead:
+            # Where only the history tells of a split that is to come, the first price per new share tells the day.
+            reported = [split for split in reported if split.source != _INFERRED]
+            for split in reported:
                 await self._announce_split(split)
         new = fresh.window(start=end + _DAY)
         if check.verdict == VERDICT_CONSISTENT:
@@ -2063,30 +2214,45 @@ class MarketDataService:
         if full.provider is None or full.value is None:
             self._bar_retry.put((instrument.id, _STEP_INCREMENTAL), True, _BAR_RETRY_TTL)
             return
-        splits = reported
-        if check.verdict == VERDICT_SPLIT:
-            if not splits:
-                ex_date = check.ex_date or new.first_date or calendar.next_session(end)
-                splits = [ActionData(instrument.symbol, ex_date, "split", check.ratio, provider.name)]
-        else:
+        if check.verdict != VERDICT_SPLIT:
             logger.warning(
                 "stored bars of %s disagree with %s (%s); the series was downloaded again",
                 instrument.symbol,
                 provider.name,
                 check.verdict,
             )
-        await self._store_series(instrument, provider, before_splits(full.value, ahead), start, last, splits=splits)
-        for split in splits:
+        await self._store_series(instrument, provider, before_splits(full.value, ahead), start, last, splits=reported)
+        for split in reported:
             await self._announce_split(split)
 
-    async def _reported_splits(
-        self, instrument: InstrumentRef, ratio: float, after: date, last: date
-    ) -> list[ActionData]:
-        """The latest reported splits that explain a measured ``ratio``, with their true ex-dates; empty
+    def _first_new_session(
+        self, instrument: InstrumentRef, fresh: BarData, ratio: float, stored_until: date, seen: datetime | None
+    ) -> date:
+        """The ex-date of a split that nobody tells, by a history that was rewritten for it since the bars were stored:
+        the day of the first price whose previous close did not follow from the last one, else the session after the
+        latest one with a price per old share, or after which the history was ``seen`` as it had been."""
+        calendar = self.calendar_for(instrument)
+        unexplained = self._unexplained.get(instrument.symbol)
+        if unexplained is not None and unexplained[0] > stored_until:
+            return unexplained[0]
+        if seen is not None and (over := calendar.last_completed_session(seen)) is not None:
+            stored_until = max(stored_until, over)
+        last = self._quotes.get(instrument.symbol)
+        if last is not None and last.source != SYNTHETIC:
+            day = last.ts.astimezone(calendar.tz).date()
+            now = fresh.window(day, day)
+            if day > stored_until and not now.is_empty:
+                change = math.log(last.price / float(now.close[-1]))
+                if abs(change - math.log(ratio)) < abs(change):
+                    stored_until = day
+        return calendar.next_session(stored_until)
+
+    async def _reported_splits(self, instrument: InstrumentRef, check: OverlapCheck, last: date) -> list[ActionData]:
+        """The latest reported splits that explain what was measured, with their true ex-dates; empty
         when no source reports them.
 
         The history may have been rewritten for a split of the running session, or of one of the next days,
-        whose bar does not exist yet.
+        whose bar does not exist yet. An older split of the same ratio is no explanation: the stored bars carry it.
         """
         today = self._local_today(instrument)
         midnight = datetime(today.year, today.month, today.day, tzinfo=self.calendar_for(instrument).tz)
@@ -2094,14 +2260,14 @@ class MarketDataService:
         reported = await self._store.read_actions(
             instrument.id,
             instrument.symbol,
-            start=after + _DAY,
-            end=today + _SPLIT_ANNOUNCED,
+            start=cast(date, check.last_old) + _DAY,
+            end=check.ex_date or today + _SPLIT_ANNOUNCED,
             kinds=("split",),
             synthetic=False,
         )
         for candidates in ([split for split in reported if split.ex_date <= today], reported):
             for index in range(len(candidates)):
-                if abs(math.prod(split.value for split in candidates[index:]) / ratio - 1.0) <= MIN_SPLIT_CHANGE:
+                if abs(math.prod(split.value for split in candidates[index:]) / check.ratio - 1.0) <= MIN_SPLIT_CHANGE:
                     return candidates[index:]
         return []
 
@@ -2110,15 +2276,16 @@ class MarketDataService:
 
         A series that was extended before gets all there is, so ever earlier starts cost one more download.
         """
-        until = cast(date, series.coverage_start) - _DAY
+        since = cast(date, series.coverage_start)
+        until, joint = since - _DAY, self.calendar_for(instrument).add_sessions(since, OVERLAP_SESSIONS - 1)
         if until < self._backfill_start(cast(date, series.coverage_end)) - _DAY:
             want_start = _HISTORY_FLOOR
         generated = series.source == SYNTHETIC
         chain = sorted(self._bar_chain(instrument, generated=generated), key=lambda p: p.name != series.source)
 
         async def call(provider: MarketDataProvider) -> BarData:
-            raw = await provider.daily_bars(instrument, want_start, until, priority=PRIORITY_BACKFILL)
-            bars = clean_bars(raw, symbol=instrument.symbol, source=provider.name, first=want_start, last=until)
+            raw = await provider.daily_bars(instrument, want_start, joint, priority=PRIORITY_BACKFILL)
+            bars = clean_bars(raw, symbol=instrument.symbol, source=provider.name, first=want_start, last=joint)
             if provider.bar_basis == BASIS_RAW and not bars.is_empty:
                 bars = adjust_for_splits(bars, await self._known_splits(instrument, cast(date, bars.last_date)))
             return bars
@@ -2129,27 +2296,37 @@ class MarketDataService:
             retry = _BAR_RETRY_TTL if answer.errors else _BAR_RETRY_SLOW_TTL
             self._bar_retry.put((instrument.id, _STEP_EXTEND), True, retry)
             return
-        if not answer.value.is_empty:
-            older = before_splits(answer.value, await self._uncarried_splits(instrument, series))
+        older = answer.value.window(end=until)
+        if not older.is_empty:
+            stored = await self._store.read_bars(instrument.id, instrument.symbol, start=since, end=joint)
+            check = compare_overlap(stored, answer.value)
+            if check.verdict == VERDICT_SPLIT and check.ex_date is None:
+                older = before_splits(older, [ActionData(instrument.symbol, since, "split", check.ratio)])
+            elif check.verdict != VERDICT_CONSISTENT:
+                older = before_splits(older, await self._uncarried_splits(instrument, series))
             await self._store.upsert_bars(instrument.id, older)
         updated = await self._store.set_series(instrument.id, coverage_start=want_start)
         self._series_changed(instrument, updated)
 
-    async def _announce_split(self, split: ActionData) -> None:
-        """Tells the listeners of ``split``, once. Returns when all of them have dealt with it, whoever told them."""
+    async def _announce_split(self, split: ActionData) -> bool:
+        """Tells the listeners of ``split``, once. Returns when all of them have dealt with it, whoever told them.
+        ``False`` when one of them could not: then they are told again with the next price of the instrument, which
+        waits for them, but not longer than for word of a split."""
         told = replace(split, source="")
-        if not self._announced.has(told):  # on its ex-date, before the history was rewritten for it
-            await self._single(("split", told), lambda: self._tell_listeners(split))
+        if self._announced.has(told):  # on its ex-date, before the history was rewritten for it
+            return True
+        return await self._single(("split", told), lambda: self._tell_listeners(split))
 
-    async def _tell_listeners(self, split: ActionData) -> None:
-        logger.warning(
-            "split detected for %s: %g new shares per old share, ex-date %s",
-            split.symbol,
-            split.value,
-            split.ex_date.isoformat(),
-        )
-        if self._bus is not None:
-            self._bus.emit("market.split", symbol=split.symbol, ex_date=split.ex_date.isoformat(), ratio=split.value)
+    async def _tell_listeners(self, split: ActionData) -> bool:
+        told = replace(split, source="")
+        if told not in self._untold:
+            logger.warning(
+                "split detected for %s: %g new shares per old share, ex-date %s",
+                split.symbol,
+                split.value,
+                split.ex_date.isoformat(),
+            )
+        failed = False
         for listener in list(self._split_listeners):
             try:
                 result = listener(split)
@@ -2157,18 +2334,25 @@ class MarketDataService:
                     await result
             except Exception:
                 logger.exception("a split listener failed for %s", split.symbol)
+                failed = True
+        if failed and self._now() - self._untold.setdefault(told, self._now()) < _BASIS_PATIENCE:
+            return False
+        self._untold.pop(told, None)
         self._splits_told += 1
-        self._announced.put(replace(split, source=""), True, 30 * _DAY.total_seconds())
+        self._announced.put(told, True, 30 * _DAY.total_seconds())
+        if self._bus is not None:
+            self._bus.emit("market.split", symbol=split.symbol, ex_date=split.ex_date.isoformat(), ratio=split.value)
+        return True
 
-    async def _tell_of_the_day(self, instrument: InstrumentRef, quote: QuoteData) -> None:
+    async def _tell_of_the_day(self, instrument: InstrumentRef, quote: QuoteData) -> bool:
         """Before the first price of a day counts, the listeners know the splits of that day and of those before. As a
         rule they have been told when a split was noted, but what follows the note may have failed, the process may have
-        ended, or the split was heard of late."""
+        ended, or the split was heard of late. ``False`` when they do not know them yet."""
         day = quote.ts.astimezone(self.calendar_for(instrument).tz).date()
         if instrument.is_24x7 or quote.source == SYNTHETIC or self._told_of_day.get(instrument.id) == day:
-            return
+            return True
 
-        async def tell() -> None:
+        async def tell() -> bool:
             while self._told_of_day.get(instrument.id) != day:
                 self._told_of_day[instrument.id] = None  # a split that is stored from here on removes the entry
                 start, series = day - _SPLITS_TOLD, await self._series_of(instrument)
@@ -2177,11 +2361,13 @@ class MarketDataService:
                 for split in await self._store.read_actions(
                     instrument.id, instrument.symbol, start=start, end=day, kinds=("split",), synthetic=False
                 ):
-                    await self._announce_split(split)
+                    if not await self._announce_split(split):
+                        return False
                 if instrument.id in self._told_of_day:
                     self._told_of_day[instrument.id] = day
+            return True
 
-        await self._single(("splits-of-day", instrument.id), tell)
+        return await self._single(("splits-of-day", instrument.id), tell)
 
     def add_split_listener(self, listener: SplitListener) -> None:
         """Calls ``listener`` for every split that is found by a rewritten history (after the re-downloaded series was
@@ -2432,10 +2618,9 @@ class MarketDataService:
             elif not instrument.is_24x7:
                 wanted.append(instrument)
         if wanted:
-            for instrument, quote in await self._collect_quotes(wanted, PRIORITY_INTERACTIVE, closing=True):
-                misplaced = self._is_misplaced(instrument, quote, await self._series_of(instrument))
-                fits = not misplaced and self._kind_fits(instrument.symbol, quote.source)
-                if fits and self._tells_close(instrument, quote):
+            for instrument, fresh in await self._collect_quotes(wanted, PRIORITY_INTERACTIVE, closing=True):
+                quote = await self._accepted(instrument, fresh)
+                if quote is not None and quote.ts == fresh.ts and self._tells_close(instrument, quote):
                     self._closing[instrument.symbol] = closing[instrument.symbol] = quote
         return closing
 
@@ -2654,9 +2839,11 @@ class MarketDataService:
         return None
 
     async def _stored_close_before(self, instrument: InstrumentRef, quote: QuoteData, day: date) -> float | None:
+        """Per share of today, for which the bars of an instrument that can be split are read."""
+        basis = day if instrument.is_24x7 else self._local_today(instrument)
         cached = self._prev_close.get(instrument.symbol)
-        if cached is not None and cached[0] == day:
-            return cached[1]
+        if cached is not None and cached[:2] == (day, basis):
+            return cached[2]
         series = await self._series_of(instrument)
         value = None
         if series is not None and (series.source == SYNTHETIC) == (quote.source == SYNTHETIC):
@@ -2664,62 +2851,107 @@ class MarketDataService:
             bars = await self._read_series(instrument, series, start=previous, end=previous)
             value = None if bars.is_empty else float(bars.close[-1])
         if self._kind_fits(instrument.symbol, quote.source) and series is self._series.get(instrument.id):
-            self._prev_close[instrument.symbol] = (day, value)
+            self._prev_close[instrument.symbol] = (day, basis, value)
         return value
 
-    async def _on_known_basis(self, instrument: InstrumentRef, quote: QuoteData) -> bool:
-        """Whether the previous close that comes with ``quote`` follows from the last close known here.
+    async def _accepted(self, instrument: InstrumentRef, quote: QuoteData) -> QuoteData | None:
+        """``quote`` as it may be given out, ``None`` while what is stored and what the accounts hold is, or may be, on
+        another basis."""
+        if self._is_misplaced(instrument, quote, await self._series_of(instrument)):
+            return None  # the real bars arrived while the sources of real quotes were being asked
+        placed = await self._per_share_of_its_day(instrument, quote)
+        if placed is None or not await self._tell_of_the_day(instrument, placed):
+            return None
+        if placed.prev_close is None:
+            placed = replace(placed, prev_close=await self._own_prev_close(instrument, placed))
+        self._held_back.discard(instrument.symbol)
+        # Asked for before the mode changed, it is of no use. Nothing is awaited between here and the cache.
+        return placed if self._kind_fits(instrument.symbol, placed.source) else None
 
-        On an ex-date the sources restate it for the splits and dividends of the day. Where the stored ones do not
-        explain it, nobody has told of a split: the bars and the books are on another basis than this quote, which
-        waits until the split history was asked. It notes a split from the opening of the ex-date on. When it does
-        not within :data:`_BASIS_PATIENCE`, a simple ratio is taken for a split and anything else for what it is.
+    async def _per_share_of_its_day(self, instrument: InstrumentRef, quote: QuoteData) -> QuoteData | None:
+        """``quote`` per share of the day it was made, ``None`` as long as that is in doubt.
+
+        The previous close that comes with it tells: it follows from the last close known here. On an ex-date the
+        sources restate it for the splits and dividends of the day. Where the stored ones do not explain it, nobody has
+        told of a split: the bars and the books are on another basis than this quote, which waits until the split
+        history was asked. It notes a split from the opening of the ex-date on. When it does not within
+        :data:`_BASIS_PATIENCE`, a simple ratio is taken for a split and anything else for what it is.
 
         After days without a price (the server was off, or nobody has asked for the instrument) the last one that is
-        known takes its place. A split may have come in between, and the bars of these days tell it.
+        known takes its place. A split may have come in between, and the bars of these days tell it. The first price of
+        a day that comes without a previous close is compared itself, in the same way.
+
+        Once the session of that day is over, the price that is known of the day itself counts as well:
+
+        * It stays when the source shows another one: per new share already, ahead of an ex-date that is to come.
+        * With the same price the source may have moved on to a later day, on which the instrument has not traded: it
+          names the close of that day itself as the previous one.
+        * As long as there is none, the quote waits for the bars of that day. It could be the one or the other.
         """
         calendar = self.calendar_for(instrument)
-        day = quote.ts.astimezone(calendar.tz).date()
+        day, today = quote.ts.astimezone(calendar.tz).date(), self._local_today(instrument)
         session, told = calendar.session(day), quote.prev_close
-        if instrument.is_24x7 or instrument.asset_class == "index" or quote.source == SYNTHETIC:
-            return True
-        if told is None or session is None:
-            return True
-        series, previous = await self._series_of(instrument), calendar.previous_session(day)
-        known, made, is_close = await self._stored_close_before(instrument, quote, day), previous, True
-        if known is None:
-            last = await self._last_price_before(instrument, series, day)
-            if last is None:
-                return True
-            known, made, is_close, series = last
-        tolerance = math.log1p(MIN_SPLIT_CHANGE if is_close else _GAP_TO_LAST_PRICE)
+        if instrument.is_24x7 or instrument.asset_class == "index" or quote.source == SYNTHETIC or session is None:
+            return quote
+        last = None
+        if told is not None or not self._has_price_of(instrument, day):
+            last = await self._last_price_before(instrument, quote, day)
+        if last is not None and told is None:
+            told, last = quote.price, replace(last, exact=False, latest=False)
+        if last is not None and told is not None and last.fits(told) and (last.series is None or day >= today):
+            return quote
+        over = self._now() >= session.close
+        seen = await self._price_of(instrument, day) if over else None
+        if last is None and (seen is None or seen.fits(quote.price)):
+            return quote  # there is nothing to compare it with, or it is what is known
 
-        def fits(value: float) -> bool:
-            return value > 0 and abs(math.log(told / value)) < tolerance
-
-        if fits(known):
-            return True
         actions = await self._store.read_actions(
             instrument.id,
             instrument.symbol,
-            start=made + _DAY,
-            end=self._local_today(instrument),
+            start=(day if last is None else last.day) + _DAY,
+            end=today + _SPLIT_ANNOUNCED,
             synthetic=False,
         )
-        splits = [action for action in actions if action.kind == "split" and action.ex_date <= day]
+        if await self._check_basis(instrument, quote):
+            return await self._per_share_of_its_day(instrument, quote)
+        until = [action for action in actions if action.kind == "split" and action.ex_date <= day]
+        later = [action for action in actions if action.kind == "split" and action.ex_date > day]
+        #: New shares per share of that day after each of the later splits, some of which are ahead.
+        ratios = list(itertools.accumulate((split.value for split in later), operator.mul))
+        if last is None or told is None:
+            assert seen is not None
+            return self._ahead_of_a_split(instrument, quote, _first(ratios, lambda by: seen.fits(quote.price * by)))
+
+        known = last.price
+        if last.series is not None:  # its bars also carry the splits since the day of the quote
+            known *= math.prod(split.value for split in later if split.ex_date <= today)
         paid = sum(action.value for action in actions if action.kind == "dividend" and action.ex_date <= day)
-        if series is not None:  # its bars also carry the splits since the day of the quote
-            known *= math.prod(action.value for action in actions if action.kind == "split" and action.ex_date > day)
-        if fits(known) or fits(known - paid):
-            return True
-        if splits and fits(known / math.prod(split.value for split in splits) - paid):
+        if last.fits(told, known) or last.fits(told, known - paid):
+            return quote
+        if until and last.fits(told, known / math.prod(split.value for split in until) - paid):
             # The bars were refreshed on the ex-date or later, but before anybody knew of the split.
-            await self._outdate(instrument, series, splits[0].ex_date)
-            return True
+            await self._outdate(instrument, last.series, until[0].ex_date)
+            return quote
         if abs(math.log(quote.price / told)) >= abs(math.log(quote.price / known)):
-            return True  # the price has not moved along with its previous close
-        if self._awaits_split(instrument, day, session.open, bars_until=previous if made < previous else None):
-            return False
+            return quote  # the price has not moved along with its previous close
+
+        if seen is not None and not seen.fits(quote.price):
+            return self._ahead_of_a_split(instrument, quote, _first(ratios, lambda by: seen.fits(quote.price * by)))
+        unseen = over and seen is None
+        if unseen and (ratio := _first(ratios, lambda by: last.fits(told, (known - paid) / by))) is not None:
+            return self._ahead_of_a_split(instrument, quote, ratio)
+        if seen is not None and today >= calendar.next_session(day) and _is_nearly(told, quote.price):
+            return quote
+        previous = calendar.previous_session(day)
+        if self._awaits_split(
+            instrument,
+            day,
+            session.open,
+            bars_until=day if unseen else None if last.exact else previous,
+            always=unseen and not self._has_bars_until(await self._series_of(instrument), day),
+        ):
+            self._held_back.put(instrument.symbol, day, _DAY.total_seconds())
+            return None
         if not self._attempts.has(("unexplained", instrument.id, day)):
             self._attempts.put(("unexplained", instrument.id, day), True, _DAY.total_seconds())
             logger.warning(
@@ -2729,25 +2961,40 @@ class MarketDataService:
                 quote.source,
                 known,
             )
-        simple = simple_split(known - paid, told) if is_close else None
+        simple = None
+        is_known = any(split.ex_date == day for split in until)  # an instrument never splits twice on one day
+        if (last.exact or last.latest) and not unseen and not is_known:
+            # A dividend of the same day may be stated per new share or per old one.
+            simple = simple_split(known, told + paid) or simple_split(known - paid, told)
         if simple is not None:
-            split = ActionData(instrument.symbol, day, "split", simple, quote.source)
+            split = ActionData(instrument.symbol, day, "split", simple, _INFERRED)
             await self._store.upsert_actions(instrument.id, [split])
-            self._uncarried.pop(instrument.id, None)
-            self._prev_close.pop(instrument.symbol, None)
-            await self._outdate(instrument, series, day)
+            self._splits_changed(instrument)
+            await self._outdate(instrument, last.series, day)
             await self._announce_split(split)
-        return True
+        return quote
 
-    async def _last_price_before(
-        self, instrument: InstrumentRef, series: SeriesCoverage | None, day: date
-    ) -> tuple[float, date, bool, SeriesCoverage | None] | None:
-        """The latest price that is known from before ``day``, its day, whether it is the close of the session before
-        ``day``, and the series if it is one of its bars. ``None`` as soon as there is a price of ``day`` itself: it has
-        been found right already."""
-        calendar = self.calendar_for(instrument)
-        previous, made = calendar.previous_session(day), date.min
+    def _ahead_of_a_split(self, instrument: InstrumentRef, quote: QuoteData, ratio: float | None) -> QuoteData | None:
+        """What to take for ``quote``, which comes per new share ahead of a split of ``ratio`` (``None``: nobody has told
+        of it): the price that is known of its moment, else the same price per share of its day."""
+        self._held_back.discard(instrument.symbol)
+        if ratio is None:
+            self._ask_soon(instrument)
         last = self._quotes.get(instrument.symbol)
+        if last is not None and last.source != SYNTHETIC and last.ts >= quote.ts:
+            # Its source has answered, and nothing has changed.
+            return replace(last, observed_at=max(last.observed_at, quote.observed_at))
+        return None if ratio is None else quote.per_new_share(1 / ratio)
+
+    async def _last_price_before(self, instrument: InstrumentRef, quote: QuoteData, day: date) -> _KnownPrice | None:
+        """The close of the session before ``day`` or, without it, the latest price that is known from before ``day``.
+        ``None`` as soon as there is a price of ``day`` itself then: it has been found right already."""
+        calendar = self.calendar_for(instrument)
+        series, previous = await self._series_of(instrument), calendar.previous_session(day)
+        close = await self._stored_close_before(instrument, quote, day)
+        if close is not None:
+            return _KnownPrice(close, previous, True, series)
+        made, last = date.min, self._quotes.get(instrument.symbol)
         if last is not None and last.source != SYNTHETIC:
             made = last.ts.astimezone(calendar.tz).date()
             if made >= day:
@@ -2755,27 +3002,67 @@ class MarketDataService:
         if series is not None and series.source != SYNTHETIC and made < previous:
             bars = await self._read_series(instrument, series, end=previous, limit=1)
             if bars.last_date is not None and bars.last_date >= made:
-                return float(bars.close[-1]), bars.last_date, False, series
+                answered = self._bars_answered.get(instrument.id)
+                ended = self._close_of(instrument, previous) + self._settles_after(instrument)
+                latest = answered is not None and answered >= ended
+                return _KnownPrice(float(bars.close[-1]), bars.last_date, False, series, latest)
         if last is None or made == date.min:
             return None
-        return last.price, made, made == previous and self._tells_close(instrument, last), None
+        return _KnownPrice(last.price, made, made == previous and self._tells_close(instrument, last))
+
+    async def _price_of(self, instrument: InstrumentRef, day: date) -> _KnownPrice | None:
+        """The close of ``day`` or, without it, the latest price from that day, per share of that day."""
+        series = await self._series_of(instrument)
+        if series is not None and self._has_bars_until(series, day):
+            bars = await self._read_series(instrument, series, start=day, end=day)
+            if not bars.is_empty:
+                later = [split.value for split in await self._effective_splits(instrument) if split.ex_date > day]
+                return _KnownPrice(float(bars.close[-1]) * math.prod(later), day, True)
+        last = self._quotes.get(instrument.symbol)
+        if last is None or last.source == SYNTHETIC:
+            return None
+        if last.ts.astimezone(self.calendar_for(instrument).tz).date() != day:
+            return None
+        return _KnownPrice(last.price, day, self._tells_close(instrument, last))
+
+    def _has_price_of(self, instrument: InstrumentRef, day: date) -> bool:
+        last = self._quotes.get(instrument.symbol)
+        if last is None or last.source == SYNTHETIC:
+            return False
+        return last.ts.astimezone(self.calendar_for(instrument).tz).date() >= day
+
+    def _has_bars_until(self, series: SeriesCoverage | None, day: date) -> bool:
+        covered = None if series is None or series.source == SYNTHETIC else series.coverage_end
+        return covered is not None and covered >= day
 
     def _awaits_split(
-        self, instrument: InstrumentRef, day: date, opens: datetime, *, bars_until: date | None = None
+        self, instrument: InstrumentRef, day: date, opens: datetime, *, bars_until: date | None, always: bool
     ) -> bool:
         """Whether a quote of ``day`` on an unknown basis still waits for word of a split, which is asked for, and with
-        ``bars_until`` for the daily bars that are missing up to then."""
+        ``bars_until`` for the daily bars that are missing up to then. ``always``: without them for any time. The wait
+        does not end before the sources have been asked at its end: no quote may have come in the meantime."""
         now = self._now()
         since = self._unexplained.get(instrument.symbol)
         if since is None or since[0] != day:
             since = self._unexplained[instrument.symbol] = (day, max(now, opens))
-        if now - since[1] >= _BASIS_PATIENCE:
+        if now - since[1] >= _BASIS_PATIENCE and not always and self._attempts.has(("basis", instrument.id)):
             return False
+        self._ask_soon(instrument, bars_until=bars_until, again_after=(opens - now).total_seconds())
+        return True
+
+    def _ask_soon(
+        self, instrument: InstrumentRef, *, bars_until: date | None = None, again_after: float = _BAR_RETRY_TTL
+    ) -> None:
         asked = ("basis", instrument.id)
         if not self._attempts.has(asked):
-            self._attempts.put(asked, True, max(_BASIS_RETRY_TTL, (opens - now).total_seconds()))
+            self._attempts.put(asked, True, max(_BASIS_RETRY_TTL, again_after))
             self._spawn(self._ask_for_split(instrument, bars_until), "marketdata:split-of-today")
-        return True
+
+    def awaits_split(self, symbol: str) -> date | None:
+        try:
+            return self._held_back.get(normalize_symbol(symbol))
+        except ValueError:
+            return None
 
     async def _ask_for_split(self, instrument: InstrumentRef, bars_until: date | None) -> None:
         """Asks the split history before everything else. :meth:`_fetch_actions` announces what it notes for today, and
@@ -2793,7 +3080,7 @@ class MarketDataService:
         if answer.value is None:
             return
         close = float(answer.value.close[-1])
-        self._prev_close[instrument.symbol] = (day, close)
+        self._prev_close[instrument.symbol] = (day, day, close)
         quote = self._quotes.get(instrument.symbol)
         if quote is None or quote.prev_close is not None or quote.source == SYNTHETIC:
             return
@@ -2803,17 +3090,10 @@ class MarketDataService:
     async def _ingest_quotes(self, accepted: Sequence[tuple[InstrumentRef, QuoteData]]) -> list[QuoteData]:
         updated: list[QuoteData] = []
         for instrument, fresh in accepted:
-            quote = fresh
-            if self._is_misplaced(instrument, quote, await self._series_of(instrument)):
-                continue  # the real bars arrived while the sources of real quotes were being asked
-            if quote.prev_close is None:
-                quote = replace(quote, prev_close=await self._own_prev_close(instrument, quote))
-            elif not await self._on_known_basis(instrument, quote):
-                continue  # what is stored and what the accounts hold is on another basis than this price
-            await self._tell_of_the_day(instrument, quote)
-            if not self._kind_fits(instrument.symbol, quote.source):
-                continue  # asked for before the mode changed; nothing is awaited between here and the cache
-            if self._tells_close(instrument, quote):
+            quote = await self._accepted(instrument, fresh)
+            if quote is None:
+                continue
+            if quote.ts == fresh.ts and self._tells_close(instrument, quote):
                 self._closing[instrument.symbol] = quote  # as it came, before it is merged with another one
             current = self._quotes.get(instrument.symbol)
             same_kind = current is not None and (current.source == SYNTHETIC) == (quote.source == SYNTHETIC)
@@ -3127,8 +3407,7 @@ class MarketDataService:
         if dividend_answered:
             await self._forget_dividends(instrument, dividend_answered, dividends, after=today, until=end)
         await self._store.upsert_actions(instrument.id, [*new_splits, *dividends])
-        self._uncarried.pop(instrument.id, None)
-        self._prev_close.pop(instrument.symbol, None)
+        self._splits_changed(instrument)
         self._told_of_day.pop(instrument.id, None)
         if marks:
             current = self._instruments.get(instrument.symbol, instrument)
@@ -3142,6 +3421,9 @@ class MarketDataService:
             series = await self._series_of(instrument)
             if series is not None and self._is_as_traded(series):
                 await self._outdate(instrument, series, today)  # its bars were adjusted for the splits known then
+        if unheard:
+            await self._check_basis(instrument)
+        if today in unheard:
             for split in new_splits:
                 if split.ex_date == today:
                     await self._announce_split(split)

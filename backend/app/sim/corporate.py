@@ -16,7 +16,7 @@ from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Final
+from typing import Final, NamedTuple
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,9 +68,10 @@ ACTION_LOOKBACK: Final = timedelta(days=10)
 _ZERO_CASH = Decimal("0.00")
 #: Memo of the marker row; :func:`split_marks` reads the figures back.
 _SPLIT_MEMO: Final = "split of {symbol}: {ratio} new shares per old share, in units of {quantum}"
-_SPLIT_FRACTION: Final = ", {fraction} of a new share settled for {cash}"
+_SPLIT_FRACTION: Final = ", {fraction} of a new share settled for {cash} at the price of {priced}"
 _SPLIT_FIGURES: Final = re.compile(
-    r": (\S+) new shares per old share, in units of ([^\s,]+)(?:, (\S+) of a new share settled for (\S+))?$"
+    r": (\S+) new shares per old share, in units of ([^\s,]+)"
+    r"(?:, (\S+) of a new share settled for (\S+)(?: at the price of (\S+))?)?$"
 )
 
 
@@ -221,8 +222,10 @@ def _mark_of(ref_id: str, ts: datetime, memo: str) -> SplitMark | None:
     figures = _SPLIT_FIGURES.search(memo)
     if figures is None:
         return None
-    ratio, quantum, fraction, cash = (D(figure or 0) for figure in figures.groups())
-    return SplitMark(ref_id.rpartition(":")[0], ensure_utc(ts), ratio, quantum, fraction, cash)
+    *numbers, priced = figures.groups()
+    ratio, quantum, fraction, cash = (D(number or 0) for number in numbers)
+    made = None if priced is None else date.fromisoformat(priced)
+    return SplitMark(ref_id.rpartition(":")[0], ensure_utc(ts), ratio, quantum, fraction, cash, made)
 
 
 async def split_into_cash(
@@ -274,12 +277,21 @@ async def held_before(
     symbol: str,
     moment: datetime,
     in_effect: Iterable[SplitMark] = (),
+    *,
+    ex_date: date | None = None,
 ) -> Decimal:
     """The signed quantity the account held just before ``moment``, in shares of the present basis: the position
-    without the later fills, and with the fractions of a share that later splits have turned into cash. The fraction of a
-    split at ``moment`` itself is missing: it was paid at the close before, with the dividend of that day in the price.
+    without the later fills, and with the fractions of a share that later splits have turned into cash.
+    ``ex_date``: that of a dividend the quantity is entitled to. A fraction that was settled at a price from before that
+    day has got the dividend with it.
     ``in_effect`` are splits that the account may have no row of (:func:`with_unrecorded`)."""
     account_id = loaded.account.id
+
+    def settled(mark: SplitMark) -> Decimal:
+        if ex_date is not None and mark.priced is not None:
+            return mark.fraction if mark.priced >= ex_date else Decimal(0)
+        return mark.fraction if mark.ts > moment else Decimal(0)
+
     fills = await session.execute(
         select(Fill.ts, Fill.side, Fill.qty).where(
             Fill.account_id == account_id, Fill.symbol == symbol, Fill.ts >= moment
@@ -290,7 +302,7 @@ async def held_before(
     ]
     # A split takes effect before the first trade on the new basis. What it leaves of a share is gone by then.
     events += [
-        (mark.ts, 0, mark.fraction if mark.ts > moment else Decimal(0), mark.ratio)
+        (mark.ts, 0, settled(mark), mark.ratio)
         for mark in with_unrecorded(await split_marks(session, account_id), in_effect)
         if mark.symbol == symbol and mark.ts >= moment
     ]
@@ -357,7 +369,7 @@ async def pay_dividends(
     for key, (symbol, action) in due.items():
         if key in booked:
             continue
-        entitled = await held_before(session, loaded, symbol, ex_from[key], in_effect)
+        entitled = await held_before(session, loaded, symbol, ex_from[key], in_effect, ex_date=action.ex_date)
         amount = book.apply_dividend(
             loaded.state, symbol, D(action.value), ts, effects, qty=entitled, ref=(DIVIDEND_REF_TYPE, key)
         )
@@ -384,25 +396,54 @@ async def dividends_paid_ahead(session: AsyncSession, account_id: int, day: date
     return paid
 
 
+class _Dividend(NamedTuple):
+    """A dividend on the ledger of an account."""
+
+    row: int
+    ex_date: date
+    per_share: Decimal
+    amount: Decimal
+
+
+async def _dividends_of(session: AsyncSession, account_id: int, symbol: str) -> list[_Dividend]:
+    rows = await session.execute(
+        select(CashTransaction.id, CashTransaction.ref_id, CashTransaction.memo, CashTransaction.amount)
+        .where(
+            CashTransaction.account_id == account_id,
+            CashTransaction.ref_type == DIVIDEND_REF_TYPE,
+            CashTransaction.ref_id.startswith(f"{symbol}:", autoescape=True),
+        )
+        .order_by(CashTransaction.id)
+    )
+    return [
+        _Dividend(row, date.fromisoformat(ref_id.rpartition(":")[2]), D(memo.partition(" ")[0]), amount)
+        for row, ref_id, memo, amount in rows
+    ]
+
+
 async def apply_split(
     session: AsyncSession,
     loaded: LoadedAccount,
     ref: InstrumentRef,
     action: ActionData,
+    calendar: TradingCalendar,
     *,
     new_basis: datetime,
     ordered_before: datetime,
     ts: datetime,
     effects: Effects,
-    cash_in_lieu_price: Decimal | None = None,
+    last_price: tuple[Decimal, date] | None = None,
+    untold: int = 0,
 ) -> bool:
     """Apply a split to the position and the open orders of its symbol ``ref`` (live world).
 
     Only what predates ``new_basis`` is adjusted, and the orders accepted before ``ordered_before``: shares traded
     and orders accepted since then are on the new basis already. A zero-amount ledger row dated ``new_basis`` marks
-    the split as applied (see :func:`already_applied` and :func:`split_marks`).
+    the split as applied (see :func:`already_applied` and :func:`split_marks`). The rows up to ``untold`` were written
+    before anybody knew of the split: dividends from its ex-date on, which are stated per new share, were paid on the
+    old number of shares. The rest of them is booked first.
     Returns whether anything was adjusted. Raises :class:`PriceUnknown`, before anything is changed, when a fraction
-    of a share would have to be settled without ``cash_in_lieu_price``.
+    of a share would have to be settled without ``last_price``: the one before the split per new share, and its day.
     """
     state = loaded.state
     symbol = action.symbol
@@ -416,40 +457,44 @@ async def apply_split(
     ratio = D(action.value)
     quantum = instrument.qty_quantum(state.settings)
     after = held * ratio
-    if cash_in_lieu_price is None and after != floor_to(after, quantum):
+    if last_price is None and after != floor_to(after, quantum):
         raise PriceUnknown(symbol)
     key = action_key(symbol, action.ex_date)
-    if cash_in_lieu_price is not None and after:
-        # The close before contains the dividend of the same day. When that is on the balance, it has been paid.
-        dividend = await session.scalar(
-            select(CashTransaction.amount).where(
-                CashTransaction.account_id == loaded.account.id,
-                CashTransaction.ref_type == DIVIDEND_REF_TYPE,
-                CashTransaction.ref_id == key,
+    paid = await _dividends_of(session, loaded.account.id, symbol)
+    rests: dict[datetime, Decimal] = {}
+    for item in paid:
+        ex_from, reference = new_basis_from(calendar, item.ex_date), action_key(symbol, item.ex_date)
+        if item.row <= untold and item.ex_date >= action.ex_date and ex_from not in rests:
+            rests[ex_from] = book.apply_dividend(
+                state, symbol, item.per_share, ts, effects, qty=after - held, ref=(DIVIDEND_REF_TYPE, reference)
             )
-        )
-        cash_in_lieu_price = max(cash_in_lieu_price - (dividend or _ZERO_CASH) / after, LOWEST_PRICE)
+    price, priced = last_price or (None, action.ex_date)
+    if price is not None and after:
+        # It contains the dividends since its day. Those that are on the balance already have been paid.
+        contained = [item.amount for item in paid if item.ex_date > priced]
+        price = max(price - sum(contained, sum(rests.values(), _ZERO_CASH)) / after, LOWEST_PRICE)
     fraction, cash = book.apply_split(
         state,
         instrument,
         ratio,
         ts,
         effects,
-        cash_in_lieu_price,
+        price,
         effective=new_basis,
         ordered_before=ordered_before,
         settled_qty=traded,
     )
-    paid = paid_ahead(loaded.account.settings)
-    if fraction and symbol in paid and paid[symbol].ex_from <= new_basis:
-        rest = replace(paid[symbol], amount=paid[symbol].amount * (after - fraction) / after)
-        loaded.account.settings = with_paid_ahead(loaded.account.settings, {**paid, symbol: rest})
+    noted = paid_ahead(loaded.account.settings)
+    if symbol in noted and after:
+        kept = (after - fraction) / after
+        present = [replace(item, amount=(item.amount + rests.get(item.ex_from, 0)) * kept) for item in noted[symbol]]
+        loaded.account.settings = with_paid_ahead(loaded.account.settings, {**noted, symbol: present})
     row = loaded.position_rows.get(symbol)
     if row is not None and row.last_price is not None:
         row.last_price = to_price(float(row.last_price / ratio))
     memo = _SPLIT_MEMO.format(symbol=symbol, ratio=to_text(ratio), quantum=to_text(quantum))
     if fraction:
-        memo += _SPLIT_FRACTION.format(fraction=to_text(fraction), cash=to_text(cash))
+        memo += _SPLIT_FRACTION.format(fraction=to_text(fraction), cash=to_text(cash), priced=priced.isoformat())
     effects.cash.append(
         CashEntry(
             new_basis,

@@ -14,7 +14,7 @@ Conventions
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -162,6 +162,18 @@ class BarData:
     def tail(self, n: int) -> BarData:
         return self.slice(max(0, len(self.ts) - n), len(self.ts))
 
+    def per_new_share(self, ratio: float, before: datetime) -> BarData:
+        """The same with what was traded before ``before`` counted in the shares of a split into ``ratio`` new ones."""
+        factor = np.where(self.ts < before.timestamp(), ratio, 1.0)
+        return replace(
+            self,
+            open=self.open / factor,
+            high=self.high / factor,
+            low=self.low / factor,
+            close=self.close / factor,
+            volume=self.volume * factor,
+        )
+
     def index_at_or_before(self, day: date) -> int:
         """Index of the last bar keyed on or before ``day``; ``-1`` when there is none."""
         return int(np.searchsorted(self.ts, date_to_epoch(day), side="right")) - 1
@@ -250,6 +262,24 @@ class QuoteData:
     @property
     def change_pct(self) -> float | None:
         return None if not self.prev_close else self.price / self.prev_close - 1.0
+
+    def per_new_share(self, ratio: float) -> QuoteData:
+        """The same quote counted in the shares of a split into ``ratio`` new ones."""
+
+        def new(price: float | None) -> float | None:
+            return None if price is None else price / ratio
+
+        return replace(
+            self,
+            price=self.price / ratio,
+            bid=new(self.bid),
+            ask=new(self.ask),
+            open=new(self.open),
+            high=new(self.high),
+            low=new(self.low),
+            prev_close=new(self.prev_close),
+            volume=None if self.volume is None else self.volume * ratio,
+        )
 
 
 @dataclass(frozen=True, slots=True)

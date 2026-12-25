@@ -15,11 +15,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import dropwhile, pairwise
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import floor_to
@@ -96,11 +97,8 @@ class BookedDividend:
 
     symbol: str
     amount: Decimal
-    #: From when on prices no longer contain it, and the opening of that session.
+    #: From when on prices no longer contain it.
     ex_from: datetime
-    opens: datetime
-    #: Whether the share has traded since, so that there is such a price.
-    traded: bool
 
 
 async def restate(
@@ -126,20 +124,22 @@ async def restate(
     ``made`` tells when these prices were made. Coins keep the price of the moment.
     """
     of_account = EquitySnapshot.account_id == account_id
-    late = [item for item in dividends if item.ex_from <= closed_at and item.traded and item.amount]
+    late = [item for item in dividends if item.ex_from <= closed_at and item.amount]
     for item in late:
-        # The valuations within the day are made at prices of the session.
-        since_ex = or_(
-            and_(EquitySnapshot.kind == KIND_EOD, EquitySnapshot.ts >= item.ex_from),
-            and_(EquitySnapshot.kind == KIND_INTRADAY, EquitySnapshot.ts >= item.opens),
-        )
+        since_ex = (of_account, EquitySnapshot.kind.in_((KIND_EOD, KIND_INTRADAY)), EquitySnapshot.ts >= item.ex_from)
         amount = float(item.amount)
         await session.execute(
             update(EquitySnapshot)
-            .where(of_account, since_ex)
+            .where(*since_ex, EquitySnapshot.priced_at.is_(None))
             .values(cash=EquitySnapshot.cash + amount, equity=EquitySnapshot.equity + amount)
             .execution_options(synchronize_session=False)
         )
+        for point in await session.scalars(
+            select(EquitySnapshot).where(*since_ex, EquitySnapshot.priced_at.is_not(None))
+        ):
+            if not _contains(point, item):
+                point.cash += amount
+                point.equity += amount
     since = min((closed_at, *(item.ex_from for item in late)))
     payments = await session.scalars(
         select(EquitySnapshot).where(of_account, EquitySnapshot.kind == KIND_FLOW, EquitySnapshot.ts >= since)
@@ -161,12 +161,12 @@ def _moments(made: Mapping[str, datetime]) -> dict[str, float]:
     return {symbol: at.timestamp() for symbol, at in sorted(made.items())}
 
 
-def _contains(payment: EquitySnapshot, dividend: BookedDividend, *, at_close: bool) -> bool:
-    """Whether the account was valued at a ``payment`` by a price that still contained ``dividend``. ``at_close``: it is
+def _contains(point: EquitySnapshot, dividend: BookedDividend, *, at_close: bool = False) -> bool:
+    """Whether the account was valued at ``point`` by a price that still contained ``dividend``. ``at_close``: it is
     restated at the closing prices of the last session."""
-    if payment.ts < dividend.ex_from:
+    if point.ts < dividend.ex_from:
         return True
-    made = None if at_close else (payment.priced_at or {}).get(dividend.symbol)
+    made = None if at_close else (point.priced_at or {}).get(dividend.symbol)
     return made is not None and made < dividend.ex_from.timestamp()
 
 
@@ -178,6 +178,7 @@ async def write_snapshot(
     kind: str = KIND_EOD,
     *,
     later_flows: Decimal | None = None,
+    older: Mapping[str, datetime] = MappingProxyType({}),
 ) -> EquitySnapshot:
     """Insert or overwrite the snapshot of ``account`` at ``ts`` (idempotent per timestamp).
 
@@ -187,6 +188,8 @@ async def write_snapshot(
     ``later_flows``, the deposits and withdrawals since ``ts``, are given for a ``valuation`` of that time: the money is
     part of it but not of the day. Without them it is a valuation of now. Payments since ``ts`` are flows of the day
     then, and its snapshot gets a time right after the last of them, because the money has earned nothing before it came.
+
+    ``older``: when the prices of the holdings were made that have not traded in that session (see :func:`restate`).
     """
     net_flow = 0.0
     later = later_flows or _ZERO
@@ -217,6 +220,7 @@ async def write_snapshot(
     row.long_value = float(valuation.long_value)
     row.short_value = float(valuation.short_value)
     row.net_flow = net_flow
+    row.priced_at = _moments(older) or None
     return row
 
 
@@ -494,6 +498,8 @@ class SplitMark:
     #: That rest, a signed part of a new share, and the cash posted for it.
     fraction: Decimal = _ZERO
     cash: Decimal = _ZERO
+    #: The day of the price that it was settled at, which contains the dividends of later ex-dates.
+    priced: date | None = None
 
 
 def round_trips(fills: Sequence[FillLike], splits: Sequence[SplitMark] = ()) -> list[RoundTrip]:

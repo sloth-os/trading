@@ -536,7 +536,7 @@ async def _cached_movers(
     if market.view.is_live:
         sim.live.watch([symbol for symbol, _ in listed], user_id=user_id)
         for symbol, name in listed:
-            quote = sim.market_data.cached_quote(symbol)
+            quote = market.cached_quote(symbol)
             if quote is not None:
                 movers.append(
                     MoverOut(symbol=symbol, name=name, price=quote.price, change_pct=quote.change_pct, ts=quote.ts)

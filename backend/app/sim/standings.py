@@ -26,7 +26,7 @@ from app.engine import book
 from app.engine.types import AccountState
 from app.engine.types import Position as EnginePosition
 from app.sim.competition_rules import CompetitionRules, RankBy
-from app.sim.mapping import PaidAhead, account_settings, ex_dividend, paid_ahead
+from app.sim.mapping import AheadBySymbol, account_settings, ex_dividend, paid_ahead
 from app.sim.snapshots import KIND_EOD, KIND_INTRADAY
 from app.sim.worlds import WorldView
 
@@ -110,7 +110,7 @@ class MemberBooks:
     state: AccountState
     #: The prices of the account's own last valuation.
     last_prices: dict[str, Decimal] = field(default_factory=dict)
-    paid_ahead: dict[str, PaidAhead] = field(default_factory=dict)
+    paid_ahead: AheadBySymbol = field(default_factory=dict)
     trades: int = 0
     #: The deepest fall from a peak and the highest value among the valuations of the equity line.
     low: float = 0.0

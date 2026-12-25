@@ -325,7 +325,8 @@ async def test_cache_only_reads_and_older_history_on_request(db: Database, clock
     await service.bars("AAPL")
     older = await service.bars("AAPL", start=date(2023, 6, 1))
     assert older.first_date == date(2023, 6, 1)
-    assert provider.calls["daily_bars"][1][:3] == ("AAPL", date(2023, 6, 1), date(2024, 12, 16))
+    # Up to ten sessions into what is stored, to compare the two.
+    assert provider.calls["daily_bars"][1][:3] == ("AAPL", date(2023, 6, 1), date(2024, 12, 31))
     await service.bars("AAPL", start=date(2023, 6, 1))
     assert provider.count("daily_bars") == 2
 
@@ -348,7 +349,7 @@ async def test_split_detection_redownloads_and_publishes_the_event(db: Database,
     np.testing.assert_allclose(after.volume[:-1], before.volume * 2)
     assert provider.count("daily_bars") == 3  # backfill, overlap check, re-download
 
-    split = ActionData("AAPL", FRIDAY, "split", 2.0, "one")
+    split = ActionData("AAPL", FRIDAY, "split", 2.0, "inferred")  # no source reports it
     event = subscription.queue.get_nowait()
     assert (event.kind, event.data) == ("market.split", {"symbol": "AAPL", "ex_date": "2026-12-18", "ratio": 2.0})
     assert heard == [split]

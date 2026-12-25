@@ -236,7 +236,7 @@ async def test_an_unavailable_split_history_does_not_cause_a_second_split_later(
     clock.set(EVENING)
     adjusted.divisor = 2.0
     await service.bars("AAPL")
-    assert heard == [split(FRIDAY - timedelta(days=7), 2.0, "adjusted")]  # the first session after the stored ones
+    assert heard == [split(FRIDAY - timedelta(days=7), 2.0, "inferred")]  # the first session after the stored ones
     actions.errors.clear()
     actions.split_list = [split(date(2026, 12, 16), 2.0)]
     clock.advance(3600)

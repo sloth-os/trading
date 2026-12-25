@@ -5,14 +5,17 @@ a loss."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from app.ai.risk import _day_start_equity
+from app.db.models.sim import CashTransaction
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.marketdata.types import CALENDAR_24X7
 from app.sim.orders import OrderRejected, OrderReplace
@@ -43,9 +46,9 @@ async def market(h: Harness) -> None:
     await h.sim.live.tick()
 
 
-async def holding(h: Harness, qty: int, cash: str = "1000") -> int:
+async def holding(h: Harness, qty: int, cash: str = "1000", **rules: Any) -> int:
     """A margin account that has bought ``qty`` shares at 100, or sold them short."""
-    settings = {"allow_short": True, "borrow_rate_apr": "0"}
+    settings = {"allow_short": True, "borrow_rate_apr": "0", **rules}
     account = (await open_account(h, h.alice, LIVE, cash=cash, kind="margin", settings=settings)).account.id
     side = Side.BUY if qty > 0 else Side.SELL
     await h.sim.orders.submit(h.alice, account, OrderRequest("AAA", side, qty=D(abs(qty))))
@@ -165,6 +168,122 @@ async def test_a_share_contains_it_until_somebody_trades_it(h: Harness, qty: int
     metrics = (await h.sim.accounts.performance(h.alice, account)).metrics
     assert (metrics.total_return, metrics.max_drawdown) == pytest.approx((0.0, 0.0), abs=1e-9)
     await assert_books_reconcile(h, account)
+
+
+@pytest.mark.parametrize("told", [NIGHT, MORNING], ids=["in the night", "in the morning"])
+@pytest.mark.parametrize("untraded", [0, 1], ids=["split of the same day", "split of the day before"])
+@pytest.mark.parametrize("ratio", [4.0, 0.2, 1.5])
+@pytest.mark.parametrize("whole", [False, True], ids=["fractions", "whole shares"])
+@pytest.mark.parametrize("qty", [5, -5])
+async def test_a_split_that_is_told_after_the_booking(
+    h: Harness, qty: int, whole: bool, ratio: float, untraded: int, told: datetime
+) -> None:
+    """It is stated per new share, and the close has paid it on the old number of shares."""
+    days = timedelta(days=untraded)
+    h.market._actions["AAA"].clear()
+    h.market.add_action("AAA", TUESDAY + days, "dividend", 2.0)
+    account = await holding(h, qty, allow_fractional=not whole)
+    await at(h, EVENING)
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    if untraded:
+        for minutes in (0, 25, 45, 46):
+            await at(h, TUESDAY_EVENING + timedelta(minutes=minutes))
+    assert (await h.sim.accounts.detail(h.alice, account)).valuation.cash == 1_000 - 100 * qty + 2 * qty
+    await at(h, told + days)
+    h.market.set_bars("AAA", date(2024, 11, 25), [100 / ratio] * 5)
+    await h.market.announce_split(h.market.add_action("AAA", TUESDAY, "split", ratio))
+    for moment in (
+        told + timedelta(seconds=30),
+        max(told, NIGHT + timedelta(hours=4)),
+        MORNING + timedelta(seconds=40),
+    ):
+        await at(h, moment + days)
+        page = await h.sim.accounts.detail(h.alice, account)
+        assert page.valuation.equity == pytest.approx(D("1000.00"), abs=D("0.02")), moment
+    entitled = D(qty) * D(str(ratio))
+    left, [position] = D(int(entitled)) if whole else entitled, page.positions
+    assert position.qty == left
+    assert position.dividend_ahead == pytest.approx(2 * left, abs=D("0.01"))
+    for hours in (0, 1):  # it opens without the dividend, which may be a large part of the price
+        await at(h, OPENED + days + timedelta(hours=hours), 100 / ratio - 2)
+        page = await h.sim.accounts.detail(h.alice, account)
+        assert page.valuation.equity == pytest.approx(D("1000.00"), abs=D("0.02"))
+        assert page.positions[0].dividend_ahead is None
+    async with h.db.read_session() as session:
+        rows = await session.execute(
+            select(CashTransaction.kind, CashTransaction.amount).where(CashTransaction.account_id == account)
+        )
+        booked = list(rows)
+    assert sum(amount for kind, amount in booked if kind == "dividend") == pytest.approx(2 * entitled, abs=D("0.01"))
+    await at(h, TUESDAY_EVENING + days, 100 / ratio - 2)
+    curve = await closing_values(h, account)
+    assert list(curve.values()) == [pytest.approx(1_000.0, abs=0.02)] * (2 + untraded)
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["told in time", "told after the split"])
+@pytest.mark.parametrize("qty", [5, -5])
+async def test_a_fraction_that_is_paid_out_gets_it_once(h: Harness, qty: int, late: bool) -> None:
+    """The share rests on Tuesday, and on Wednesday three new ones take the place of two. Half a share is paid out at the
+    price of Monday, which contains the dividend of Tuesday."""
+    [dividend] = h.market._actions["AAA"]
+    split = h.market.add_action("AAA", WEDNESDAY, "split", 1.5)
+    if late:
+        h.market._actions["AAA"] = [split]
+    account = await holding(h, qty, allow_fractional=False)
+    await h.market.announce_split(split)
+    await at(h, EVENING)
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    for minutes in (0, 25, 45, 46):
+        await at(h, TUESDAY_EVENING + timedelta(minutes=minutes))
+    h.clock.set(NIGHT + timedelta(days=1))
+    h.market.set_bars("AAA", date(2024, 11, 25), [100 / 1.5] * 5)
+    for moment in (NIGHT + timedelta(hours=4), MORNING):
+        await at(h, moment + timedelta(days=1))
+        page = await h.sim.accounts.detail(h.alice, account)
+        assert page.positions[0].qty == (7 if qty > 0 else -7)
+        assert page.valuation.equity == pytest.approx(D("1000.00"), abs=D("0.02")), moment
+    h.market._actions["AAA"] = [replace(dividend, value=2 / 1.5), split]
+    price = 98 / 1.5
+    await at(h, OPENED + timedelta(days=1), price)
+    await at(h, TUESDAY_EVENING + timedelta(days=1), price)
+    page = await h.sim.accounts.detail(h.alice, account)
+    assert page.valuation.equity == pytest.approx(D("1000.00"), abs=D("0.02"))
+    async with h.db.read_session() as session:
+        rows = await session.scalars(select(CashTransaction).where(CashTransaction.account_id == account))
+        booked = {row.kind if row.ref_type != "split" else "split": row for row in rows}
+    assert booked["split"].memo.endswith("at the price of 2024-12-02")
+    curve = await closing_values(h, account)
+    assert list(curve.values()) == [pytest.approx(1_000.0, abs=0.02)] * 3
+
+
+async def test_a_price_may_contain_one_of_two(h: Harness) -> None:
+    """On Tuesday nobody gives quotes, and the daily bar tells the close. The last quote contains the dividends of Tuesday
+    and of Wednesday, and the one that comes in the night only the second."""
+    h.market.add_action("AAA", WEDNESDAY, "dividend", 3.0)
+    account = await holding(h, 5)
+    await at(h, EVENING)
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    h.market.set_bar("AAA", TUESDAY, 98.0)
+    h.market.frozen = True
+
+    async def ahead() -> Decimal | None:
+        page = await h.sim.accounts.detail(h.alice, account)
+        assert page.valuation.equity == D("1000.00"), h.clock()
+        return page.positions[0].dividend_ahead
+
+    h.clock.set(TUESDAY_EVENING)
+    await h.sim.live.tick()
+    assert await ahead() == D(25)
+    h.market.frozen = False
+    for moment in (NIGHT, MORNING):
+        h.clock.set(moment + timedelta(days=1))
+        h.market.set_quote("AAA", 98.0, open=98.0, ts=CLOSE + timedelta(days=1))
+        await h.sim.live.tick()
+        assert await ahead() == D(15), moment
+    await at(h, OPENED + timedelta(days=1), 95.0)
+    assert await ahead() is None
+    await at(h, TUESDAY_EVENING + timedelta(days=1), 95.0)
+    assert await closing_values(h, account) == {MONDAY: 1_000.0, TUESDAY: 1_000.0, WEDNESDAY: 1_000.0}
 
 
 async def test_an_old_quote_contains_it_although_the_close_is_known(h: Harness) -> None:

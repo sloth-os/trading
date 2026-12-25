@@ -569,8 +569,9 @@ class CompetitionClock:
 
     def _patient(self, competition_id: int, symbols: Iterable[str]) -> bool:
         """Whether to go on waiting for prices of ``symbols``. The time that this may take runs while their sources
-        answer; as long as one is silent, the wait has no limit."""
-        if not all(self._deps.market_data.answering(symbol) for symbol in symbols):
+        answer; as long as one is silent, or a price is held back, the wait has no limit."""
+        md = self._deps.market_data
+        if any(not md.answering(symbol) or md.awaits_split(symbol) is not None for symbol in symbols):
             self._waits_since.pop(competition_id, None)
             return True
         now = self._deps.clock()
@@ -612,6 +613,9 @@ class CompetitionClock:
                 bars = await market.bars(symbol, start=day - CLOSE_HISTORY)
                 traded = traded_until(deps.market_data, symbol, calendar)
                 close = stored_close(bars, calendar, day, last_traded=traded)
+                if (doubted := deps.market_data.awaits_split(symbol)) is not None and doubted <= day:
+                    # The bars show a crash, and nobody has told yet whether it is a split.
+                    return (await _latest(market, [symbol], ends_at)).get(symbol), False
                 if symbol in resting and not close.certain:
                     # Until the closing price is published the latest one stands in.
                     return (await _latest(market, [symbol], ends_at)).get(symbol), False

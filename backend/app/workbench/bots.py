@@ -665,7 +665,11 @@ class BotService:
             started = utcnow()
             failed = False
             try:
-                outcome = await self._evaluate(row, view, bar_ts, started, manual=manual, wait=not (manual or give_up))
+                outcome = None
+                while outcome is None:
+                    outcome = await self._evaluate(
+                        row, view, bar_ts, started, manual=manual, wait=not (manual or give_up)
+                    )
             except (_NotReady, DatabaseUnavailable):
                 raise  # the bar is evaluated later; orders that were placed already are not placed again
             except SpecError as exc:
@@ -815,6 +819,14 @@ class BotService:
         closes = {symbol: to_price(float(series.close[-1])) for symbol, series in bars.items()}
         return {symbol: price for symbol, price in closes.items() if price is not None and symbol not in unusable}
 
+    async def _splits_on(self, account_id: int, view: WorldView) -> Any:
+        """What the prices on the books of the account depend on besides the market, in the live world."""
+        if not view.is_live:
+            return None
+        async with self._db.read_session() as session:
+            world = build_view(await session.get_one(World, view.id), self._sim.market_data, view.now)
+        return world.split_bases, world.missing(account_id)
+
     async def _evaluate(
         self,
         row: Deployment,
@@ -824,9 +836,12 @@ class BotService:
         *,
         manual: bool,
         wait: bool,
-    ) -> _Outcome:
+    ) -> _Outcome | None:
+        """Decide on a bar and place the orders. ``None``: nothing was decided, because a split was booked on the account
+        while its bars and prices were read, and some of them are per old share, others per new one."""
         runner = StrategyRunner(row.spec, row.params or None, symbols=row.symbols or None)
         market = self._sim.market(view)
+        splits = await self._splits_on(row.account_id, view)
         bars, instruments, every_day = await self._bars(market, runner, bar_ts)
         day = bar_ts.date()
         if view.is_live:
@@ -865,6 +880,8 @@ class BotService:
             latest, made = await self._sim.market(view).marks_and_times(unknown)
             noted = paid_ahead(loaded.account.settings)
             marks |= ex_dividend(view.on_books(row.account_id, latest), loaded.state.positions, noted, made)
+        if await self._splits_on(row.account_id, view) != splits:
+            return None
         portfolio = portfolio_view(loaded.state, book.valuation(loaded.state, marks))
         if ahead := float(sum(amount for symbol, amount in coming.items() if symbol not in unknown)):
             portfolio = dataclasses.replace(portfolio, equity=portfolio.equity - ahead, cash=portfolio.cash - ahead)

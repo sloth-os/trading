@@ -51,6 +51,7 @@ __all__ = [
     "bases_by",
     "book_price",
     "build_view",
+    "quote_of_books",
     "session_close",
     "split_bases",
     "split_bases_change",
@@ -220,12 +221,16 @@ def split_booked(settings: Mapping[str, Any], symbol: str, ex_date: date, accoun
     return {**settings, SPLITS_DUE_KEY: [rest(item) for item in settings.get(SPLITS_DUE_KEY, [])]}
 
 
+def quote_of_books(quote: QuoteData, bases: Mapping[str, Iterable[SplitBasis]]) -> QuoteData:
+    """The quote on the basis of the books: one made before splits that the books already carry (the previous close, until
+    the first trade of the ex-date) is restated."""
+    ratio = math.prod(item.ratio for item in bases.get(quote.symbol, ()) if quote.ts < item.since)
+    return quote if ratio == 1 else quote.per_new_share(ratio)
+
+
 def book_price(quote: QuoteData, bases: Mapping[str, Iterable[SplitBasis]]) -> Decimal | None:
-    """The quote as a valuation price on the basis of the books: a price made before splits that the books
-    already carry (the previous close, until the first trade of the ex-date) is restated."""
-    return to_price(
-        quote.price / math.prod(item.ratio for item in bases.get(quote.symbol, ()) if quote.ts < item.since)
-    )
+    """The quote as a valuation price on the basis of the books."""
+    return to_price(quote_of_books(quote, bases).price)
 
 
 @dataclass(frozen=True, slots=True)

@@ -293,16 +293,25 @@ class TradedProvider(FakeProvider):
     def __init__(self, name: str, capabilities: Sequence[Capability], *, clock: Callable[[], datetime]) -> None:
         super().__init__(name, capabilities, clock=clock, bar_basis=BASIS_RAW)
         self.traded_splits: list[tuple[date, float]] = []
+        #: When not at the opening, its quotes come per new share from then on, also those of the session before.
+        self.restates: datetime | None = None
+        #: From then on its history is adjusted for the splits, whether or not their ex-date has come. Until then the
+        #: bars are as traded, although the source says otherwise.
+        self.rewrites: datetime | None = None
 
     async def daily_bars(
         self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
     ) -> BarData:
         bars = await super().daily_bars(instrument, start, end, priority=priority)
+        everywhere = self.rewrites is not None and self.clock() >= self.rewrites
         for ex_date, ratio in self.traded_splits:
-            after = bars.ts >= date_to_epoch(ex_date)
+            after = (bars.ts >= date_to_epoch(ex_date)) | everywhere
             for column in (bars.open, bars.high, bars.low, bars.close):
                 column[after] /= ratio
         return bars
+
+    def rewrites_history(self, since: datetime) -> None:
+        self.bar_basis, self.rewrites = BASIS_SPLIT, since  # type: ignore[misc]
 
     async def quotes(
         self, instruments: Sequence[InstrumentRef], *, priority: str = PRIORITY_POLLING
@@ -311,7 +320,7 @@ class TradedProvider(FakeProvider):
         for ex_date, ratio in self.traded_splits:
             session = get_calendar("XNYS").session(ex_date)
             assert session is not None
-            if self.clock() >= session.open:
+            if self.clock() >= (self.restates or session.open):
                 for symbol, quote in found.items():
                     assert quote.prev_close is not None
                     found[symbol] = replace(quote, price=quote.price / ratio, prev_close=quote.prev_close / ratio)

@@ -498,14 +498,19 @@ class MarketStore:
             await session.flush()
             return _coverage(row)
 
-    async def outdate_series(
-        self, instrument_id: int, *, seen: datetime, refreshed_at: datetime
+    async def redate_series(
+        self, instrument_id: int, *, seen: datetime, refreshed_at: datetime, ratio: float = 1.0
     ) -> SeriesCoverage | None:
-        """Sets the time of the last refresh back, unless the daily bars have been refreshed again since ``seen``."""
+        """Changes the time that the daily bars are as of, unless they have been refreshed again since ``seen``. Of
+        bars that were adjusted for a split too early, ``ratio`` takes it back: new shares per share that they are of."""
         async with self._db.write_session() as session:
             row = await session.get(BarSeries, (instrument_id, TIMEFRAME_DAILY))
             if row is None or row.refreshed_at != seen:
                 return None
+            if ratio != 1.0:
+                prices = {name: getattr(Bar, name) * ratio for name in ("open", "high", "low", "close")}
+                bars = (Bar.instrument_id == instrument_id, Bar.timeframe == TIMEFRAME_DAILY)
+                await session.execute(update(Bar).where(*bars).values(**prices, volume=Bar.volume / ratio))
             row.refreshed_at = refreshed_at
             await session.flush()
             return _coverage(row)

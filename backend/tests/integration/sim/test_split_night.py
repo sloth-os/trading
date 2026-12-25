@@ -76,10 +76,10 @@ class Server:
         await self.sim.live.wait_background()
         await wait_until(lambda: not self.market._tasks)  # a price that does not fit raises a question
 
-    async def account(self, *, kind: str = "cash") -> int:
+    async def account(self, *, kind: str = "cash", **rules: object) -> int:
         home = Real(self.settings, self.db, self.sim)
-        allowed = {"allow_short": True} if kind == "margin" else {}
-        opened = await open_account(home, self.user, LIVE_WORLD_ID, kind=kind, settings=allowed)  # type: ignore[arg-type]
+        rules |= {"allow_short": True} if kind == "margin" else {}
+        opened = await open_account(home, self.user, LIVE_WORLD_ID, kind=kind, settings=rules)  # type: ignore[arg-type]
         return opened.account.id
 
     async def order(self, account: int, side: Side, qty: int, *, limit: float = 0, stop: float = 0) -> int:

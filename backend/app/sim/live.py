@@ -31,7 +31,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import ColumnElement, exists, or_, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
@@ -39,7 +39,7 @@ from app.core.errors import AppError, NotFound
 from app.core.events import Event
 from app.core.money import D
 from app.db.models.market import Instrument
-from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, Fill, Position, World
+from app.db.models.sim import LIVE_WORLD_ID, Account, CashTransaction, Competition, Fill, Position, World
 from app.db.models.sim import Order as OrderRow
 from app.db.postgres import DatabaseUnavailable
 from app.engine import book
@@ -66,11 +66,11 @@ from app.sim.events import quote_event
 from app.sim.mapping import (
     PUBLIC_SINCE_KEY,
     RECORD_FROM_KEY,
+    LoadedAccount,
     PaidAhead,
     Persisted,
     effects_empty,
     ex_dividend,
-    in_one_price,
     load_state,
     paid_ahead,
     persist,
@@ -86,6 +86,7 @@ from app.sim.worlds import (
     bases_by,
     book_price,
     build_view,
+    quote_of_books,
     split_bases,
     split_bases_change,
     split_booked,
@@ -152,6 +153,11 @@ class _Hot:
         return set().union(*self.holdings.values()) if self.holdings else set()
 
 
+def _made_before(since: datetime, loaded: LoadedAccount, made: Mapping[str, datetime]) -> dict[str, datetime]:
+    """The shares of the account whose price is from before ``since``, and when it was made."""
+    return {symbol: made[symbol] for symbol in loaded.shares if symbol in made and made[symbol] < since}
+
+
 class LiveCycle:
     def __init__(
         self, deps: SimDeps, automation: AutomationService, *, snapshot_interval_seconds: float = 300.0
@@ -214,7 +220,10 @@ class LiveCycle:
                 add_listener(self._on_split)
             self._listening = True
         for split in await self._stored_splits(self._deps.clock()):
-            await self._on_split(split)
+            try:
+                await self._on_split(split)
+            except Exception:  # the first tick notes and books it
+                log.exception("the split of %s on %s could not be noted", split.symbol, split.ex_date)
         if run_loop and self._loop_task is None:
             self._loop_task = asyncio.create_task(self._run(), name="sim-live-cycle")
 
@@ -478,7 +487,7 @@ class LiveCycle:
     def _publish_quotes(self, quotes: Mapping[str, QuoteData]) -> set[str]:
         changed = {symbol for symbol, quote in quotes.items() if self._seen.get(symbol) != quote.observed_at}
         for symbol in sorted(changed):
-            self._deps.bus.publish(quote_event(quotes[symbol]))
+            self._deps.bus.publish(quote_event(quote_of_books(quotes[symbol], self._split_bases)))
         self._seen = {symbol: quote.observed_at for symbol, quote in quotes.items()}
         return changed
 
@@ -747,10 +756,17 @@ class LiveCycle:
             marks |= others
             made |= times
         silent = {symbol for symbol in held if not deps.market_data.answering(symbol)}
+        # From the day of a split that nobody has told of the bars show a crash.
+        doubted = {symbol: day for symbol in held if (day := deps.market_data.awaits_split(symbol)) is not None}
         last_traded = {symbol: traded_until(deps.market_data, symbol, self._calendar(hot, symbol)) for symbol in held}
         closing = {symbol: book_price(quote, self._split_bases) for symbol, quote in quoted.items()}
 
+        def is_doubted(symbol: str, day: date) -> bool:
+            return symbol in doubted and doubted[symbol] <= day
+
         def price_of(symbol: str, day: date) -> SessionClose:
+            if is_doubted(symbol, day):
+                return SessionClose(marks.get(symbol), certain=False)
             own = self._calendar(hot, symbol)
             rests = quote_is_of_session(own, day, now)
             if rests and not has_closed(own, day, now):
@@ -810,7 +826,7 @@ class LiveCycle:
                     expecting = True
                     break
                 # Patience is for a source that answers without having the price yet, not for its silence.
-                unheard = not silent.isdisjoint(uncertain)
+                unheard = any(symbol in silent or is_doubted(symbol, day) for symbol in uncertain)
                 if uncertain and (patient or unheard):
                     waiting.add(account_id)
                     overdue = overdue or not unheard
@@ -949,22 +965,23 @@ class LiveCycle:
         dividends = await corporate.pay_dividends(
             session, loaded, actions, ex_from=ex_from, in_effect=in_effect, upto=upto, ts=ts, effects=effects
         )
-        ahead: dict[str, PaidAhead] = {}
-        gone = list(paid_ahead(account.settings).items())
+        ahead: dict[str, list[PaidAhead]] = {}
+        notes: dict[str, list[PaidAhead]] = {}
+        # A share that went ex but has not traded since has a price that still contains the dividend. When the latest
+        # price is older than the closing one, because the sources of quotes are silent, the pages need the note.
+        for symbol, items in paid_ahead(account.settings).items():
+            oldest = min(priced.get(symbol, now), made.get(symbol, now))
+            if symbol in state.positions and (rest := [item for item in items if oldest < item.ex_from]):
+                notes[symbol] = rest
         for symbol, ex_date, amount in dividends:
             item = PaidAhead(ex_from[corporate.action_key(symbol, ex_date)], amount)
             if ex_date > day:
-                ahead[symbol] = item
-            else:
-                gone.append((symbol, item))
-        # A share that went ex but has not traded since has a price that still contains the dividend. When the latest
-        # price is older than the closing one, because the sources of quotes are silent, the pages need the note.
-        oldest = {symbol: min(priced.get(symbol, now), made.get(symbol, now)) for symbol in state.positions}
-        rests = in_one_price(
-            (symbol, item) for symbol, item in gone if symbol in oldest and oldest[symbol] < item.ex_from
-        )
-        closes = ex_dividend(closes, state.positions, rests, priced)
-        account.settings = with_paid_ahead(account.settings, in_one_price([*rests.items(), *ahead.items()]))
+                ahead.setdefault(symbol, []).append(item)
+            elif symbol in state.positions and min(priced.get(symbol, now), made.get(symbol, now)) < item.ex_from:
+                notes.setdefault(symbol, []).append(item)
+        closes = ex_dividend(closes, state.positions, notes, priced)
+        noted = {symbol: [*notes.get(symbol, []), *ahead.get(symbol, [])] for symbol in notes.keys() | ahead.keys()}
+        account.settings = with_paid_ahead(account.settings, noted)
         public_since = account.settings.get(PUBLIC_SINCE_KEY)
         if public_since is not None and leaderboard_rules.record_waits(
             datetime.fromisoformat(public_since), [priced.get(symbol, now) for symbol in state.positions], close_ts
@@ -993,15 +1010,8 @@ class LiveCycle:
         account.last_bar_ts = key
         if moved is not None or any(ex_date <= day for _, ex_date, _ in dividends):
             paid = [
-                snapshots.BookedDividend(
-                    symbol,
-                    amount,
-                    starts := ex_from[corporate.action_key(symbol, ex_date)],
-                    opens.open,
-                    traded=priced.get(symbol, now) >= starts,
-                )
+                snapshots.BookedDividend(symbol, amount, ex_from[corporate.action_key(symbol, ex_date)])
                 for symbol, ex_date, amount in dividends
-                if (opens := calendar.session(calendar.session_on_or_after(ex_date))) is not None
             ]
             await snapshots.restate(
                 session,
@@ -1016,7 +1026,8 @@ class LiveCycle:
         loaded.remember_prices(ex_dividend(closes, state.positions, ahead, {}))
         if certain:
             later = moved or Decimal(0) if made_up or not moved_on else None
-            await snapshots.write_snapshot(session, account, valuation, close_ts, later_flows=later)
+            older = _made_before(corporate.new_basis_from(calendar, day), loaded, priced)
+            await snapshots.write_snapshot(session, account, valuation, close_ts, later_flows=later, older=older)
         return persisted
 
     # ------------------------------------------------------------------ intraday snapshots and margin
@@ -1031,6 +1042,10 @@ class LiveCycle:
         stamp = datetime.fromtimestamp(int(now.timestamp()) // step * step, tz=now.tzinfo)
         deps = self._deps
         world_calendar = deps.market_data.calendar("XNYS")
+        session = session_of(world_calendar, now)
+        if not quote_is_of_session(world_calendar, session, now):  # before the opening
+            session = world_calendar.next_session(session)
+        session_from = corporate.new_basis_from(world_calendar, session)
         taken = 0
 
         async def snapshot(session: AsyncSession, account_id: int) -> Persisted | None:
@@ -1046,7 +1061,12 @@ class LiveCycle:
             persisted = None if effects_empty(effects) else await persist(session, loaded, effects)
             loaded.remember_prices(prices)
             await snapshots.write_snapshot(
-                session, loaded.account, book.valuation(state, prices), stamp, snapshots.KIND_INTRADAY
+                session,
+                loaded.account,
+                book.valuation(state, prices),
+                stamp,
+                snapshots.KIND_INTRADAY,
+                older=_made_before(session_from, loaded, made),
             )
             taken += 1
             return persisted
@@ -1080,9 +1100,9 @@ class LiveCycle:
         new_basis = corporate.new_basis_from(
             deps.market_data.calendar_for(await deps.market_data.resolve(symbol)), ex_date
         )
-        now = deps.clock()
-        seen = now >= new_basis and await deps.market_data.seen_since(symbol, new_basis)
+        seen = deps.clock() >= new_basis and await deps.market_data.seen_since(symbol, new_basis)
         async with deps.db.write_session() as session:
+            now = deps.clock()  # whoever has written before has ordered at the old price as well
             world = await session.get(World, LIVE_WORLD_ID)
             if world is None or key in world.settings.get(_SPLITS_DONE_KEY, []):
                 return None
@@ -1092,7 +1112,11 @@ class LiveCycle:
                 "ex_date": ex_date.isoformat(),
                 "ratio": action.value,
                 "from": new_basis.isoformat(),
+                # The newest row of the ledger when the split was told.
+                "ledger": await session.scalar(select(func.max(CashTransaction.id))) or 0,
             }
+            if known is not None:
+                note["ledger"] = known.get("ledger", 0)
             if now >= new_basis:
                 # A split that is told late: orders given before were made for the old price as long as there was no other.
                 ordered = new_basis if known is not None or seen else now
@@ -1205,9 +1229,10 @@ class LiveCycle:
                 waiting.add(symbol)
         return waiting
 
-    async def _price_before(self, split: ActionData, bases: Iterable[SplitBasis]) -> Decimal | None:
-        """The close before the ex-date per new share, ``None`` while it is not known: what a fraction of a share is
-        worth does not depend on when the split is booked. Without a bar of that day it is the present price."""
+    async def _price_before(self, split: ActionData, bases: Iterable[SplitBasis]) -> tuple[Decimal, date] | None:
+        """The close before the ex-date per new share and the day it is from, ``None`` while it is not known: what a
+        fraction of a share is worth does not depend on when the split is booked. Without a bar of that day it is the
+        present price."""
         md = self._deps.market_data
         calendar = md.calendar_for(await md.resolve(split.symbol))
         day = calendar.previous_session(split.ex_date)
@@ -1222,13 +1247,14 @@ class LiveCycle:
         ratio = D(math.prod(action.value for action in later))
         close = stored_close(bars, calendar, day, last_traded=traded_until(md, split.symbol, calendar))
         if close.price is not None and close.certain:
-            return close.price * ratio
+            made = day if close.made is None else close.made.astimezone(calendar.tz).date()
+            return close.price * ratio, made
         cached = md.cached_quote(split.symbol)
         if cached is None or not md.answering(split.symbol):
             return None
         present = [SplitBasis(corporate.new_basis_from(calendar, item.ex_date), item.value) for item in (split, *later)]
         price = book_price(cached, {split.symbol: functools.reduce(with_basis, present, tuple(bases))})
-        return None if price is None else price * ratio
+        return None if price is None else (price * ratio, cached.ts.astimezone(calendar.tz).date())
 
     @staticmethod
     def _takes_split(symbol: str, settings: Mapping[str, Any]) -> ColumnElement[bool]:
@@ -1327,7 +1353,7 @@ class LiveCycle:
         basis = SplitBasis(new_basis, action.value)
         mode = self._mode_now()
         world = await self._world_settings()
-        in_lieu = await self._price_before(action, split_bases(world).get(symbol, ()))
+        before = await self._price_before(action, split_bases(world).get(symbol, ()))
         async with deps.db.read_session() as session:
             account_ids, unsplit = await self._concerned(session, action, note, world, now)
 
@@ -1362,11 +1388,13 @@ class LiveCycle:
                     loaded,
                     instrument,
                     action,
+                    deps.market_data.calendar_for(instrument),
                     new_basis=new_basis,
                     ordered_before=datetime.fromisoformat(note["orders"]),
                     ts=now,
                     effects=effects,
-                    cash_in_lieu_price=in_lieu if still is None and self._mode_now() == mode else None,
+                    last_price=before if still is None and self._mode_now() == mode else None,
+                    untold=note["ledger"],
                 )
             except corporate.PriceUnknown:
                 postponed.add(account_id)

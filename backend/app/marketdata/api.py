@@ -302,6 +302,11 @@ class MarketData(Protocol):
         """Whether a price of ``symbol`` made at ``moment`` or later has been given out, before the last start too."""
         ...
 
+    def awaits_split(self, symbol: str) -> date | None:
+        """The day of the latest price of ``symbol`` while that price is held back: it is on another basis than what is
+        stored, and nobody has told of a split yet. The bars from that day on may show a crash that is none."""
+        ...
+
     async def confirm_split(self, split: ActionData, *, since: datetime) -> ActionData | None:
         """The split of this ex-date as it is known now, ``None`` when it has been put off or given up. One that was
         only announced is asked for again unless its calendar has answered after ``since``."""

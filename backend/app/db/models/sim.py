@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.clock import utcnow
@@ -217,9 +217,9 @@ class EquitySnapshot(Base):
     #: Net external cash flow (deposits − withdrawals) since the previous end-of-day snapshot; the movement
     #: itself for a snapshot taken at one (``flow``).
     net_flow: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
-    #: For a snapshot of kind ``flow``: when the prices of the shares were made, in epoch seconds by symbol. It tells a
-    #: dividend that is booked later whether they contain it.
-    priced_at: Mapped[dict[str, float] | None] = mapped_column(JSONType)
+    #: When the prices were made, in epoch seconds by symbol: those of all shares for a movement, for the other kinds
+    #: only those from before the session (usually none). It tells a dividend that is booked later whether they contain it.
+    priced_at: Mapped[dict[str, float] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Competition(Base, CreatedMixin):

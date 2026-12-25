@@ -298,21 +298,22 @@ the running balance, in the same transaction as the fill.
 to the last close; replay: the cursor bar’s close, or the last close of an instrument that has stopped trading). Unrealized P&L for a long is `q × mark − B`, for a short
 `B − |q| × mark`.
 
-Account performance is time-weighted so that deposits and withdrawals do not distort it: over consecutive
-snapshots `r_t = (E_t − F_t) / E_{t−1} − 1`, where `F_t` is the net external flow since the previous one. The
-formula is exact only for a flow at the end of the interval, so the account is also valued right after every
-deposit and withdrawal (snapshot kind `flow`), and the return of a day is the product over its intervals. A
-deposit just before a gain therefore cannot multiply the return. These values are not rounded to cents, or an account of a cent
-would double by it. In the live world the closing prices are settled some time after the bell
-([live cycle](#live-cycle)). An account whose holdings all rest is then valued as of the bell, without the money moved since. An account that
-holds or has traded coins since is valued as it is at the booking, and that value is dated right after
-the last movement. In either case the points of the movements are restated: shares had their closing prices all that time, coins
-the price of the moment. Interest is due on the balance at the bell, the fee for borrowed coins on the position at the booking.
-A dividend that its source tells only on its ex-date or later (§6) is added to every value since the shares went ex: to the closes, to the
-valuations within the day, and to each movement at which the price of the share was made after that (`equity_snapshots.priced_at` notes when; for a
-movement restated at closing prices, when these were made). Money
-that came or went in between would otherwise thin the dividend out or multiply it (`snapshots.restate`). A return is never below −100%: whoever
-owes money at the end of an interval has lost everything, and no later gain makes up for it.
+Account performance is time-weighted so that deposits and withdrawals do not distort it: over consecutive snapshots
+`r_t = (E_t − F_t) / E_{t−1} − 1`, where `F_t` is the net external flow since the previous one. The formula is exact
+only for a flow at the end of the interval, so the account is also valued right after every deposit and withdrawal
+(snapshot kind `flow`), and the return of a day is the product over its intervals. A deposit just before a gain
+therefore cannot multiply the return. These values are not rounded to cents, or an account of a cent would double by
+it. In the live world the closing prices are settled some time after the bell ([live cycle](#live-cycle)). An account
+whose holdings all rest is then valued as of the bell, without the money moved since. An account that holds or has
+traded coins since is valued as it is at the booking, and that value is dated right after the last movement. In either
+case the points of the movements are restated: shares had their closing prices all that time, coins the price of the
+moment. Interest is due on the balance at the bell, the fee for borrowed coins on the position at the booking. A
+dividend that its source tells only on its ex-date or later (§6) is added to every value since the shares went ex: to
+the closes, to the valuations within the day, and to each movement, but not to a value whose price of the share still
+contained it, because the share had not traded since (`equity_snapshots.priced_at` notes when prices were made: of all
+shares for a movement, otherwise of those that are older than the session of the value). Money that came or went in
+between would otherwise thin the dividend out or multiply it (`snapshots.restate`). A return is never below −100%:
+whoever owes money at the end of an interval has lost everything, and no later gain makes up for it.
 
 Return, CAGR, volatility, Sharpe, Sortino, maximum drawdown, and the benchmark comparison are
 computed from these daily returns. The benchmark counts with its dividends reinvested, because the account's equity
@@ -394,24 +395,30 @@ costs clearly more only for low-priced shares. Both run from the trade, not from
 Stored bars are **split-adjusted and not dividend-adjusted** (`02-market-data.md`), so historical prices are
 continuous across splits and dividends appear as explicit cash events.
 
-* **Cash dividend, ex-date *x***: before the open of *x*, each account receives `q × dividend` for a long
-  position (a `dividend` ledger row) or pays it for a short. Companies pay weeks later; here the money moves with the
-  ex-date, so equity does not dip in between. Total-return analytics therefore include dividends
-  without distorting the price chart. In the live world it is the close before *x* that books the money, and prices contain the
-  dividend until the share trades without it, from 4:00 in New York on *x* at the earliest. Until there is such a price, the account is
-  valued without the dividend everywhere: in the value of the day, on the pages, in standings, at payments, for margin and buying power, and at the
-  end of a competition. The close notes for it what it has booked ahead and from when on (`paid_ahead` in `accounts.settings`,
-  `mapping.ex_dividend`), and a position tells its amount (`dividend_ahead`). The note stays until the share has traded without the dividend: past the
-  closes of days on which it does not trade, and also for a dividend that became known late, because a price from before *x* contains it either way.
-  Replay worlds and backtests have no such note: a share without a trade on *x* counts there at its last price, which contains the dividend, until it
-  trades again. Orders refer to the price of the market all the same: the present price of an
-  order, a trailing stop and the liquidity guard follow the quotes. In the live world some sources publish a dividend only on or after its
-  ex-date: each session close asks again, looks back at least 10 days and pays every dividend once (ledger reference
-  `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex. The amount is per share of the ex-date: when
-  a split takes effect on the same day, the shares held before count after the split. A fraction of a share that this split turns into cash gets
-  the dividend once, too: the close at which it is settled contains it. If the split is booked first, the fraction gets no dividend; if the
-  dividend is booked first, the fraction is settled at that close without it. A dividend that is put off or given up before its ex-date
-  is never paid (`02-market-data.md` §5).
+* **Cash dividend, ex-date *x***: before the open of *x*, each account receives `q × dividend` for a long position (a
+  `dividend` ledger row) or pays it for a short. Companies pay weeks later; here the money moves with the ex-date, so
+  equity does not dip in between. Total-return analytics therefore include dividends without distorting the price
+  chart. In the live world it is the close before *x* that books the money, and prices contain the dividend until the
+  share trades without it, from 4:00 in New York on *x* at the earliest. Until there is such a price, the account is
+  valued without the dividend everywhere: in the value of the day, on the pages, in standings, at payments, for margin
+  and buying power, and at the end of a competition. The close notes for it what it has booked ahead and from when on
+  (`paid_ahead` in `accounts.settings`, `mapping.ex_dividend`), and a position tells its amount (`dividend_ahead`).
+  The note stays until the share has traded without the dividend: past the closes of days on which it does not trade,
+  and also for a dividend that became known late, because a price from before *x* contains it either way. A price that
+  contains several dividends has a note for each of them, so that every one ends with the first trade without it.
+  Replay worlds and backtests have no such note: a share without a trade on *x* counts there at its last price, which
+  contains the dividend, until it trades again. Orders refer to the price of the market all the same: the present
+  price of an order, a trailing stop and the liquidity guard follow the quotes. In the live world some sources publish
+  a dividend only on or after its ex-date: each session close asks again, looks back at least 10 days and pays every
+  dividend once (ledger reference `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex. The
+  amount is per share of the ex-date: when a split takes effect on the same day, the shares held before count after
+  the split. A dividend that the books have paid on the old number of shares, because its split (of the same day or of
+  one before) was not known yet, is made right when the split is booked: `ledger` in the note of the split names the
+  newest row of the ledger when it was told, and a second `dividend` row on the difference follows. A fraction of a
+  share that a split turns into cash gets each dividend once, too. The price at which it is settled contains all
+  dividends since the day of that price: what has been booked of them is deducted, and none is paid on the fraction
+  later. The ledger row of the split names that day. A dividend that is put off or given up before its ex-date is
+  never paid (`02-market-data.md` §5).
 * **Split, ex-date *x*** — relevant in the live world only, because replay worlds and backtests already use
   split-adjusted history: when trading on *x* begins (its pre-market, or its open where there is none; never
   earlier, because quotes are on the old basis until then), position quantities are multiplied by the ratio (cost basis
@@ -436,14 +443,24 @@ continuous across splits and dividends appear as explicit cash events.
   which orders were given for old shares. From then on the rules above hold until the next pass of the live cycle books it. Whoever has read
   the shares of an account and then waits for their prices compares `MarketData.splits_told` and reads both again when it has changed. A pass of the live
   cycle collects all its prices before it looks at the splits.
-* **Fractions, and several splits.** A fraction of a share is settled at the close before *x*, whenever the split is booked. While that price is not known
-  (silent sources, a server on generated prices) the split waits on the accounts that need it, on which the new prices count per old share until then
-  (`WorldView.on_books`), and the later splits of the
-  symbol with it: several splits of a symbol are booked in the order of their ex-dates, and one that nobody announced, or that
-  was forgotten when the process ended, is looked up before a later one is booked. When the sources answer without a bar of
-  that day, the present price is taken. The ledger row of the split names the fraction and the cash, and a session
-  before *x* that is closed later is valued with the fraction as a share. A split leaves no row on an account that held
-  nothing when it came; the sessions and dividends before it count the earlier shares on the present basis all the same.
+* **One basis for everything that is shown next to the books.** The live world's settings keep the latest splits that
+  the books follow (`split_bases`), and every price that comes from the market data is restated for them when it was
+  made before (`quote_of_books`): quotes and their stream, the order ticket, movers, minute bars, and what tools and
+  agents of the AI features read. Before trading on the new basis begins, bars count per new share already (from
+  midnight in New York on), quotes and books per old one; the decisions of bots wait for that time to pass.
+* **While a price is held back** because a split may be behind it (`02-market-data.md` §5), pages show the last price
+  before it. The sessions of an account that holds the share are closed when the matter is settled, from that day on,
+  and so are competitions, however long it takes. A bot compares the splits on the books before it reads the bars with
+  those after it has read its last price, and starts again when they differ.
+* **Fractions, and several splits.** A fraction of a share is settled at the last price before *x*, whenever the split
+  is booked. While that price is not known (silent sources, a server on generated prices) the split waits on the
+  accounts that need it, on which the new prices count per old share until then (`WorldView.on_books`), and the later
+  splits of the symbol with it: several splits of a symbol are booked in the order of their ex-dates, and one that
+  nobody announced, or that was forgotten when the process ended, is looked up before a later one is booked. When the
+  sources answer without a bar of that day, the present price is taken. The ledger row of the split names the
+  fraction, the cash and the day of the price, and a session before *x* that is closed later is valued with the
+  fraction as a share. A split leaves no row on an account that held nothing when it came; the sessions and dividends
+  before it count the earlier shares on the present basis all the same.
 * Symbol changes, mergers, spin-offs and delistings are not automated. An instrument that stops receiving
   data matches nothing and stays valued at its last close. (A staleness mark and an administrator action that
   retires an instrument are deferred.)
@@ -585,27 +602,37 @@ allowed: otherwise all members have the same start, and the order is that of the
   for the others. Who has no rank (withdrawn, or too few trades) does not count here.
 * Competitions created before these rules existed have none of them.
 
-**The end.** From the end on no order is accepted, and bots and agents of the accounts are no longer called, and stopped by the settlement. In this order, each step one transaction: the closing prices are determined and stored; every account's working orders are canceled
-(`competition_ended`), its last value is recorded and it is closed; the final standings are stored together with the status `finished`.
-They never change again. In a replay the closing prices are the closes of the last session, and orders placed after it do not exist.
-In a live competition that ends within a session they are the latest prices, as long as the session goes on. If it ends at the bell or later, or the session is over when the
-server handles the end, be it by seconds, they are the closes of the session of the end, on the split basis the positions had then: the latest price may be from the trades after hours. Real closing prices are settled twenty minutes after the
-bell, that of the benchmark too, which is waited for in every competition that has a price of it. What trades on meanwhile, coins for example, counts at the first price after the end: it is stored with the
-competition at once (`at_end` in the `rules` document, with the latest split that was known then), and from then on the standings, the pages of the accounts and the books use it. When a split before the end
-comes to light later, the price is noted anew: the first one may be that of an old share. While closing prices are missing or a session of an account has not been closed yet, the
-settlement waits and tries again with every tick, for at most 45 minutes (without a limit while the sources are silent); after that it goes on with the last known prices and says so in the log.
-It waits without a limit as long as a split is missing on the books of a member (§6). A dividend of the session of the end that became known on its ex-date only, after the last close of the accounts, is booked when
-they are closed. Some sources tell a split, too, on that day only. After the end they are therefore asked again for whatever the members hold or have traded within the last ten days
-(`MarketData.refresh_actions`), in the background: at their pace it takes minutes for many shares, and the live cycle goes on after the settlement only. Those that do not answer are waited for like prices.
-A split that comes to light is booked by the next pass of the live cycle, before the settlement goes on.
-What no source can tell any more counts at the price of its last valuation. A share that has not traded since the ex-date of a dividend that the books have counts without
-this dividend at the end, too (§6).
-The value of an account is the same on its page, in the list of accounts and in the standings, whether it goes on, has been left, stands still (§1) or is settled: a settled account
-keeps its final prices for good, whatever kind of prices the server offers later.
-Nothing that happens in the market after the end touches the accounts. A split after it is not applied: sessions closed later use the closing prices
-and dividends as they were on the old shares. In particular a dividend counts only if its ex-date is a session that began
-before the end: the closing prices before it still contain the dividend. An interruption at any point, also a stop of
-the server, is made up at the next start: what was stored is found and not done twice. Until the final standings are stored the state is `settling`.
+**The end.** From the end on no order is accepted, and bots and agents of the accounts are no longer called, and
+stopped by the settlement. In this order, each step one transaction: the closing prices are determined and stored;
+every account's working orders are canceled (`competition_ended`), its last value is recorded and it is closed; the
+final standings are stored together with the status `finished`. They never change again. In a replay the closing
+prices are the closes of the last session, and orders placed after it do not exist. In a live competition that ends
+within a session they are the latest prices, as long as the session goes on. If it ends at the bell or later, or the
+session is over when the server handles the end, be it by seconds, they are the closes of the session of the end, on
+the split basis the positions had then: the latest price may be from the trades after hours. Real closing prices are
+settled twenty minutes after the bell, that of the benchmark too, which is waited for in every competition that has a
+price of it. What trades on meanwhile, coins for example, counts at the first price after the end: it is stored with
+the competition at once (`at_end` in the `rules` document, with the latest split that was known then), and from then
+on the standings, the pages of the accounts and the books use it. When a split before the end comes to light later,
+the price is noted anew: the first one may be that of an old share. While closing prices are missing or a session of
+an account has not been closed yet, the settlement waits and tries again with every tick, for at most 45 minutes
+(without a limit while the sources are silent, or while a price is held back because a split may be behind it); after
+that it goes on with the last known prices and says so in the log. It waits without a limit as long as a split is
+missing on the books of a member (§6). A dividend of the session of the end that became known on its ex-date only,
+after the last close of the accounts, is booked when they are closed. Some sources tell a split, too, on that day
+only. After the end they are therefore asked again for whatever the members hold or have traded within the last ten
+days (`MarketData.refresh_actions`), in the background: at their pace it takes minutes for many shares, and the live
+cycle goes on after the settlement only. Those that do not answer are waited for like prices. A split that comes to
+light is booked by the next pass of the live cycle, before the settlement goes on. What no source can tell any more
+counts at the price of its last valuation. A share that has not traded since the ex-date of a dividend that the books
+have counts without this dividend at the end, too (§6). The value of an account is the same on its page, in the list
+of accounts and in the standings, whether it goes on, has been left, stands still (§1) or is settled: a settled
+account keeps its final prices for good, whatever kind of prices the server offers later. Nothing that happens in the
+market after the end touches the accounts. A split after it is not applied: sessions closed later use the closing
+prices and dividends as they were on the old shares. In particular a dividend counts only if its ex-date is a session
+that began before the end: the closing prices before it still contain the dividend. An interruption at any point, also
+a stop of the server, is made up at the next start: what was stored is found and not done twice. Until the final
+standings are stored the state is `settling`.
 
 **People.** The game does not depend on the organizer. When they delete their account, or it is disabled, the competition, its world and the
 accounts stay, and an administrator can do what the organizer could. The organizer can delete a competition before it starts, and later only

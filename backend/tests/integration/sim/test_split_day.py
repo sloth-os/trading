@@ -44,8 +44,7 @@ class Vendor(TradedProvider):
     ) -> dict[str, QuoteData]:
         now, calendar = self.clock(), get_calendar("XNYS")
         session = calendar.session(now.date())
-        assert session is not None
-        day = now.date() if now >= session.open else calendar.previous_session(now.date())
+        day = now.date() if session is not None and now >= session.open else calendar.previous_session(now.date())
         last = calendar.session(day)
         assert last is not None
         price = price_on(day) * (0.995 if now < last.close else 1.0)
