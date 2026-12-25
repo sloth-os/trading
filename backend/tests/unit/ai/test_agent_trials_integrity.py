@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -90,6 +90,36 @@ async def test_a_trial_keeps_its_kind_of_prices(t: TrialEnv) -> None:
 # --------------------------------------------------------------------------------------------------
 # Alternatives
 # --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("minutes", [5, 19, 25], ids=lambda minutes: f"{minutes} minutes after the bell")
+async def test_a_trial_up_to_the_last_session(t: TrialEnv, minutes: int) -> None:
+    """No model is asked about a day that cannot be played yet."""
+    today = date(2024, 6, 11)
+    t.env.h.clock.set(datetime(2024, 6, 11, 20, 0, tzinfo=UTC) + timedelta(minutes=minutes))
+    agent = await t.agent()
+    wanted = TrialRequest(start=FIRST, end=today, decide_every=2, repetitions=2)
+    if minutes < 20:
+        with pytest.raises(ValidationFailed) as refused:
+            await t.trials.create(t.alice, agent.id, wanted)
+        assert "2024-06-10, the last completed session" in str(refused.value) and t.factory.runs == 0
+    else:
+        trial = await t.finished(await t.trials.create(t.alice, agent.id, wanted))
+        assert (trial.row.status, trial.row.end_ts.date()) == ("done", today)
+
+
+async def test_a_trial_whose_last_day_has_no_prices_yet_ends_with_a_reason(
+    t: TrialEnv, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The next morning. The bar of the share that the agent holds comes later than all others."""
+    t.brain(lambda _run: [buy(5), finish()])
+    t.env.h.clock.set(datetime(2024, 6, 12, 11, 0, tzinfo=UTC))
+    t.env.h.market.late_bars = {"AAA"}
+    del t.env.h.market._bars["AAA"][date(2024, 6, 11)]
+    wanted = TrialRequest(start=FIRST, end=date(2024, 6, 11), decide_every=2, repetitions=2)
+    trial = await t.finished(await t.trials.create(t.alice, (await t.agent()).id, wanted))
+    assert trial.row.status == "stopped" and "not known yet" in trial.row.error
+    assert [record for record in caplog.records if record.levelname == "ERROR"] == []
 
 
 async def test_the_benchmark_is_bought_at_the_first_open_like_everything_else(t: TrialEnv) -> None:

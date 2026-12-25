@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -196,6 +196,22 @@ async def test_a_process_that_was_suspended_over_the_open_does_not_trade_at_it(h
     h.market.set_quote("AAA", 96.0, open=90.0)
     h.clock.set(datetime(2024, 12, 3, 17, 0, tzinfo=UTC))
     assert (await h.sim.live.tick()).fills == 1
+    assert (await h.sim.orders.detail(h.alice, account_id, order_id)).order.avg_fill_price == D(96)
+
+
+async def test_an_opening_price_that_the_sources_tell_much_later_is_one_of_the_past(h: Harness) -> None:
+    """They are silent over the open. Whoever has sent an order can see elsewhere how the day goes, and take it back."""
+    account_id = await held_since_monday(h)
+    h.clock.set(MONDAY_EVENING)
+    await h.sim.live.tick()
+    order_id = (await h.sim.orders.submit(h.alice, account_id, market_buy(1))).order.id
+    h.market.frozen, h.market.sources_answer = True, False
+    for minute in range(0, 75, 5):
+        h.clock.set(datetime(2024, 12, 3, 14, 25, tzinfo=UTC) + timedelta(minutes=minute))
+        assert (await h.sim.live.tick()).fills == 0
+    h.market.frozen, h.market.sources_answer = False, True
+    h.market.set_quote("AAA", 96.0, open=90.0)
+    assert (await tick(h)).fills == 1
     assert (await h.sim.orders.detail(h.alice, account_id, order_id)).order.avg_fill_price == D(96)
 
 

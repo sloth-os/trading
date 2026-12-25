@@ -80,6 +80,7 @@ class RejectReason(StrEnum):
     COMPETITION_POSITION = "competition_position_too_large"
     COMPETITION_PRICE = "competition_price_too_low"
     LEADERBOARD_SYMBOL = "leaderboard_symbol_not_allowed"
+    SPLIT_PENDING = "split_pending"
 
 
 @dataclass(frozen=True, slots=True)

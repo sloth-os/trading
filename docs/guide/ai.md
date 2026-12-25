@@ -158,7 +158,7 @@ tokens. The [research report](../research/02-prior-art.md#4-language-models-that
 **Repeat and compare** on the page of an agent repeats it 2 to 10 times over the same market, as it is at that moment, and shows how far the results lie
 apart. Your accounts, the journal of the agent and its schedule are not touched.
 
-1. Choose the market: history between two dates, or a **generated market** that no model can know. Choose how often the agent decides (every N
+1. Choose the market: history between two dates, at the latest up to the last session whose closing prices are settled (twenty minutes after the bell), or a **generated market** that no model can know. Choose how often the agent decides (every N
    sessions) and, if you like, one of your strategies as a comparison.
 2. Read what it will take before you start: the model and its provider, the number of runs, the tokens, and what is left of today's allowance when the model is shared. The tokens
    are an average once this agent has finished runs with the same model; until then they are an upper bound. A trial has at most 300 runs and 260 sessions

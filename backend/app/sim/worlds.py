@@ -52,6 +52,7 @@ __all__ = [
     "session_close",
     "split_bases",
     "split_bases_change",
+    "split_booked",
     "with_basis",
     "world_competition",
     "world_user_ids",
@@ -167,6 +168,17 @@ def _unsplit(settings: Mapping[str, Any]) -> dict[int, dict[str, float]]:
     return dict(waiting)
 
 
+def split_booked(settings: Mapping[str, Any], symbol: str, ex_date: date, account_id: int) -> dict[str, Any]:
+    """The live world's settings once the split that waits on some accounts is on the books of ``account_id``."""
+
+    def rest(item: Mapping[str, Any]) -> Mapping[str, Any]:
+        if item["symbol"] != symbol or item["ex_date"] != ex_date.isoformat() or "accounts" not in item:
+            return item
+        return {**item, "accounts": [other for other in item["accounts"] if other != account_id]}
+
+    return {**settings, SPLITS_DUE_KEY: [rest(item) for item in settings.get(SPLITS_DUE_KEY, [])]}
+
+
 def book_price(quote: QuoteData, bases: Mapping[str, Iterable[SplitBasis]]) -> Decimal | None:
     """The quote as a valuation price on the basis of the books: a price made before splits that the books
     already carry (the previous close, until the first trade of the ex-date) is restated."""
@@ -235,6 +247,11 @@ class WorldView:
         stand-ins for real tickers are that installation's market.
         """
         return self.kind == "replay" and self.data_mode == "synthetic"
+
+    def basis(self, account_id: int, symbols: Iterable[str]) -> dict[str, tuple[Sequence[SplitBasis], float]]:
+        """What the prices of ``symbols`` on the books of the account depend on besides the market."""
+        missing = self.unsplit.get(account_id, {})
+        return {symbol: (self.split_bases.get(symbol, ()), missing.get(symbol, 1.0)) for symbol in symbols}
 
     def on_books(self, account_id: int, marks: Mapping[str, Decimal]) -> dict[str, Decimal]:
         """``marks`` on the basis of the books of the account: per old share while a split waits on it."""

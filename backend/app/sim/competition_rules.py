@@ -10,7 +10,7 @@ the competition until its end by the clock of its world, whatever the background
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final, Literal
@@ -39,6 +39,7 @@ __all__ = [
     "has_started",
     "order_limit",
     "prices_at_end",
+    "reducing_only",
     "refusal",
     "with_prices_at_end",
 ]
@@ -252,25 +253,66 @@ def order_limit(
 ) -> OrderLimit | None:
     """Judge ``request`` by the largest position and the lowest price; ``None`` when neither rule binds it.
 
+    ``ref_price`` is what the order refers to, ``marks`` value the books. Below the lowest price nothing may be opened,
+    not by an order either that waits for such a price. The unit price of a crypto pair says nothing about its quality,
+    so that rule leaves crypto out.
+    """
+    if ref_price is None or ref_price <= ZERO:
+        return None  # the engine rejects it
+    if rules.min_price is not None and not instrument.is_crypto and _best_price(request, ref_price) < rules.min_price:
+        details = {"min_price": str(rules.min_price)}
+        return reducing_only(RejectReason.COMPETITION_PRICE, state, request, instrument, ref_price, **details)
+    if rules.max_position_pct is None:
+        return None
+    prices = {instrument.symbol: ref_price, **marks}
+    most = max(ZERO, book.valuation(state, prices).equity) * rules.max_position_pct
+    limit = _within(most, state, request, instrument, ref_price, prices[instrument.symbol])
+    if limit is None or limit.refusal is None:
+        return limit
+    share = {"max_position_pct": str(rules.max_position_pct), "max_value": f"{most:.2f}"}
+    return replace(limit, details=limit.details | share)
+
+
+def reducing_only(
+    reason: RejectReason,
+    state: AccountState,
+    request: OrderRequest,
+    instrument: InstrumentInfo,
+    ref_price: Decimal | None,
+    **details: str,
+) -> OrderLimit | None:
+    """Judge ``request`` where ``reason`` forbids to open a position in the instrument: what is held can be sold, and
+    what is short bought back."""
+    if ref_price is None or ref_price <= ZERO:
+        return None  # the engine rejects it
+    limit = _within(ZERO, state, request, instrument, ref_price, ref_price)
+    if limit is None or limit.refusal is None:
+        return limit
+    figures = {name: text for name, text in limit.details.items() if name != "position_value"}
+    return replace(limit, refusal=reason, details=figures | details)
+
+
+def _within(
+    most: Decimal,
+    state: AccountState,
+    request: OrderRequest,
+    instrument: InstrumentInfo,
+    ref_price: Decimal,
+    mark: Decimal,
+) -> OrderLimit | None:
+    """Judge ``request`` where a position may be worth ``most``; ``None`` when it opens none anyway.
+
     ``state`` is the account as it is when the order is booked (read under its guard, so that two orders sent at
     the same moment see each other). All working orders on the same side count as filled. An order that only
     reduces the position is always within the rules; one that goes through zero is judged by the position it opens
-    on the other side. Below the lowest price nothing may be opened, not by an order either that waits for
-    such a price. The unit price of a crypto pair says nothing about its quality, so that rule leaves crypto out.
+    on the other side.
     """
-    if ref_price is None or ref_price <= ZERO or (request.qty is None and request.notional is None):
+    if request.qty is None and request.notional is None:
         return None  # the engine rejects it
-    cheap = (
-        rules.min_price is not None and not instrument.is_crypto and _best_price(request, ref_price) < rules.min_price
-    )
-    if rules.max_position_pct is None and not cheap:
-        return None
     buy = request.side is Side.BUY
     if not buy and book.can_short(state, instrument) is not None:
         return None  # such a sale can only reduce
     symbol = instrument.symbol
-    equity = max(ZERO, book.valuation(state, {**marks, symbol: ref_price}).equity)
-    most = ZERO if cheap else equity * (rules.max_position_pct or ZERO)
     position = state.positions.get(symbol)
     held = ZERO if position is None else position.qty if buy else -position.qty
     working = _working(state, symbol, request.side, ref_price)
@@ -281,7 +323,7 @@ def order_limit(
 
     reduce_only = False
     if held >= ZERO:
-        there = held * ref_price + working.value
+        there = held * mark + working.value
         max_qty = floor_to(max(ZERO, most - there) / price, quantum)
         resulting = there + value
         # With nothing to reduce the engine rejects a reduce-only order for its own reason.
@@ -299,19 +341,14 @@ def order_limit(
         allowed = reduces or resulting <= most
         reduce_only = reduces and (working.qty + qty) * price > most
     max_qty = max_qty.normalize()
-    details: dict[str, str] = {}
-    if not allowed:
-        details = {"max_qty": format(max_qty, "f"), "ref_price": format(ref_price, "f")}
-        if cheap:
-            details["min_price"] = str(rules.min_price)
-        else:
-            details |= {
-                "max_position_pct": str(rules.max_position_pct),
-                "max_value": f"{most:.2f}",
-                "position_value": f"{resulting:.2f}",
-            }
-    reason = RejectReason.COMPETITION_PRICE if cheap else RejectReason.COMPETITION_POSITION
-    return OrderLimit(None if allowed else reason, details, max_qty, most, reduce_only)
+    if allowed:
+        return OrderLimit(None, {}, max_qty, most, reduce_only)
+    figures = {
+        "max_qty": format(max_qty, "f"),
+        "ref_price": format(ref_price, "f"),
+        "position_value": f"{resulting:.2f}",
+    }
+    return OrderLimit(RejectReason.COMPETITION_POSITION, figures, max_qty, most)
 
 
 @dataclass(frozen=True, slots=True)

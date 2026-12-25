@@ -125,7 +125,7 @@ _CLOSING_NOTICES: Final[dict[str, str]] = {
     "max_tokens": "(The answer was cut off at the length limit.)",
     "tool_budget": "(The turn reached its tool budget before an answer was complete.)",
     "timeout": "(The turn ran out of time before an answer was complete.)",
-    "canceled": "(The request was cancelled before an answer was complete.)",
+    "canceled": "(The request was canceled before an answer was complete.)",
     "error": "(No answer: the model request failed.)",
 }
 

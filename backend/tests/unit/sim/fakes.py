@@ -84,6 +84,8 @@ class FakeMarketData:
         self.closes_after: timedelta | None = timedelta(0)
         #: Symbols whose missing bars may still come.
         self.late_bars: set[str] = set()
+        #: No source tells a price of these at present.
+        self.silent: set[str] = set()
         self.quote_calls: list[tuple[tuple[str, ...], float | None]] = []
 
     # ------------------------------------------------------------------ scripting
@@ -162,7 +164,7 @@ class FakeMarketData:
         return self.mode
 
     def answering(self, symbol: str | None = None) -> bool:
-        return self.sources_answer
+        return self.sources_answer and symbol not in self.silent
 
     async def start(self) -> None:
         return None
@@ -255,7 +257,7 @@ class FakeMarketData:
 
     def _observe(self, symbol: str) -> QuoteData | None:
         script = self._upstream.get(symbol)
-        if script is None:
+        if script is None or symbol in self.silent:
             return None
         now = self._clock()
         fields = dict(script)

@@ -13,6 +13,9 @@ from typing import Any
 import pytest
 
 from app.db.models.identity import User
+from app.engine.types import OrderRequest, Side
+from app.marketdata.types import ActionData
+from app.sim import corporate
 from app.sim.competition_clock import CompetitionClock
 from tests.integration.sim.test_closing_prices import SETTLED, closes, coin
 from tests.integration.sim.test_competitions import (
@@ -146,6 +149,57 @@ async def test_an_end_at_the_opening_of_an_ex_date_counts_the_dividend_once(h: H
     if off:
         await restart(h, opening + timedelta(seconds=5))
     await at(h, opening + timedelta(seconds=5))
+    assert await finished(h, competition)
+    assert await equity(h, competition, account) == D("10000.00")
+
+
+@pytest.mark.parametrize("told", ["the evening before", "on the ex-date"])
+@pytest.mark.parametrize("hour", [18, 21], ids=["within the session", "at its close"])
+async def test_a_dividend_of_the_last_day_counts_whenever_it_is_told(h: Harness, told: str, hour: int) -> None:
+    """Ten shares trade a dollar lower on Tuesday, the day of the end. Some sources tell a dividend on its ex-date only,
+    and no close of the account comes after that. What is sold on that day is entitled as well."""
+    end_at = datetime(2024, 12, 3, hour, 0, tzinfo=UTC)
+    competition, account = await with_coins(h, end_at=end_at)
+    if told == "the evening before":
+        h.market.add_action("AAA", TUESDAY, "dividend", 1.0)
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    if told == "on the ex-date":
+        h.market.add_action("AAA", TUESDAY, "dividend", 1.0)
+    h.market.set_quote("AAA", 99.0, open=99.0)
+    await at(h, datetime(2024, 12, 3, 14, 31, tzinfo=UTC))
+    await h.sim.orders.submit(h.bob, account, OrderRequest("AAA", Side.SELL, qty=D(10)))
+    await after(h, 20)
+    h.market.set_quote("AAA", 99.0, open=99.0, ts=end_at)
+    await at(h, end_at + timedelta(seconds=5))
+    await at(h, end_at + SETTLED + timedelta(seconds=5))
+    assert await finished(h, competition)
+    assert await equity(h, competition, account) == D("10000.00")
+
+
+async def test_the_end_waits_for_a_split_that_is_not_on_the_books_yet(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The database is busy in the pass that books the split and would settle the competition. In the next ones it answers."""
+    end_at = datetime(2024, 12, 3, 9, 0, 5, tzinfo=UTC)
+    competition, account = await with_coins(h, end_at=end_at)
+    h.market.announce_split(ActionData("AAA", TUESDAY, "split", 2.0))
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    h.market.set_bar("AAA", MONDAY, 50.0)
+    h.market.add_action("AAA", TUESDAY, "split", 2.0)
+    book_split = corporate.apply_split
+
+    async def busy(*args: Any, **options: Any) -> bool:
+        raise OSError("the database is locked")
+
+    monkeypatch.setattr(corporate, "apply_split", busy)
+    await at(h, end_at + timedelta(seconds=5))
+    assert not await finished(h, competition)
+    monkeypatch.setattr(corporate, "apply_split", book_split)
+    await after(h, 20)
+    await after(h, 20)
     assert await finished(h, competition)
     assert await equity(h, competition, account) == D("10000.00")
 

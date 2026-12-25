@@ -3,6 +3,7 @@ for every account."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.identity import User
 from app.db.models.sim import Account
 from app.db.postgres import DatabaseUnavailable
+from app.sim import corporate
 from tests.integration.sim.support import open_account
 from tests.integration.sim.test_competitions import compete, enter, live_tick
 from tests.integration.sim.test_live_cycle import CLOSE, LIVE, listed, market_buy
@@ -105,11 +107,55 @@ async def test_an_absent_database_is_one_line(
         assert set(rows) == {datetime(2024, 12, 2, tzinfo=UTC)}
 
 
+async def test_the_loop_tells_every_absence_of_the_database_once(
+    h: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It is away for six passes, answers in the next two, and is away again."""
+    tick, passes = h.sim.live.tick, 0
+    ended = asyncio.Event()
+
+    async def sometimes_away() -> Any:
+        nonlocal passes
+        passes += 1
+        if passes > 15:
+            ended.set()
+        if passes > 6 and passes not in range(9, 15):
+            return await tick()
+        raise DatabaseUnavailable("no connection")
+
+    monkeypatch.setattr(h.sim.live, "tick", sometimes_away)
+    monkeypatch.setattr("app.sim.live._KICK_DELAY_SECONDS", 0.0)
+    loop = asyncio.create_task(h.sim.live._run())
+    while not ended.is_set():
+        h.sim.live.kick()
+        await asyncio.sleep(0.001)
+    loop.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await loop
+    assert said(caplog) == ["live tick waits for the database: no connection"] * 2
+
+
+async def test_a_day_without_a_closing_price_is_one_line(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    """The source answers, but it never tells the price. After forty minutes the day is booked without a value."""
+    accounts = await holders(h, 5)
+    h.market.closes_after = None
+    for minutes in range(20, 60, 2):
+        h.clock.set(CLOSE + timedelta(minutes=minutes))
+        await h.sim.live.tick()
+    assert said(caplog) == [
+        "5 accounts wait for the closing prices of missed sessions",
+        "5 accounts have no value of 2024-12-02: the closes of ['AAA'] are unknown",
+    ]
+    async with h.db.read_session() as session:
+        rows = await session.scalars(select(Account.last_bar_ts).where(Account.id.in_(accounts)))
+        assert set(rows) == {datetime(2024, 12, 2, tzinfo=UTC)}
+
+
 async def test_a_user_who_is_deleted_during_the_close_is_no_error(
     h: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     await holders(h, 1)
-    read = h.sim.live._actions_between
+    read = corporate.actions_between
 
     async def deleted_meanwhile(*args: Any, **options: Any) -> Any:
         found = await read(*args, **options)
@@ -117,7 +163,7 @@ async def test_a_user_who_is_deleted_during_the_close_is_no_error(
             await session.execute(delete(User).where(User.id == h.alice))
         return found
 
-    monkeypatch.setattr(h.sim.live, "_actions_between", deleted_meanwhile)
+    monkeypatch.setattr(corporate, "actions_between", deleted_meanwhile)
     h.clock.set(SETTLED)
     await h.sim.live.tick()
     h.clock.advance(20)

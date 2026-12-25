@@ -84,10 +84,16 @@ async def test_the_preview_says_what_the_order_waits_for(h: Harness) -> None:
     h.market.set_quote("AAA", 160.0, open=160.0, ts=datetime(2024, 12, 2, 21, 0, tzinfo=UTC))
     await to(h, datetime(2024, 12, 3, 14, 40, tzinfo=UTC))
     assert await warnings() == ["There is no price of AAA from this session yet: the order waits for the first one."]
+    # The last trade is recent, but from before the opening.
+    h.market.set_quote("AAA", 160.0, ts=datetime(2024, 12, 4, 14, 29, 40, tzinfo=UTC))
+    h.clock.set(datetime(2024, 12, 4, 14, 30, 20, tzinfo=UTC))
+    assert await warnings() == ["There is no price of AAA from this session yet: the order waits for the first one."]
 
 
-async def test_a_record_does_not_begin_at_a_price_from_before_the_halt(h: Harness) -> None:
-    """The account was private until the news was out, and the share does not trade again on that day."""
+@pytest.mark.parametrize("source", ["closing quote", "daily bar", "daily bar on the next morning"])
+async def test_a_record_does_not_begin_at_a_price_from_before_the_halt(h: Harness, source: str) -> None:
+    """The account was private until the news was out, and the share does not trade again on that day. A daily bar does not
+    tell when the last trade of its session was."""
     account = (await open_account(h, h.alice, LIVE)).account.id
     h.market.set_quote("AAA", 100.0, open=100.0)
     h.clock.advance(20)
@@ -98,13 +104,18 @@ async def test_a_record_does_not_begin_at_a_price_from_before_the_halt(h: Harnes
     h.market.set_quote("AAA", 100.0, open=100.0, ts=h.clock.now)
     await to(h, datetime(2024, 12, 2, 18, 0, tzinfo=UTC))
     await h.sim.accounts.update(h.alice, account, AccountUpdate(is_public=True))
+    if source != "closing quote":
+        h.market.closes_after = None
     days = [date(2024, 12, day) for day in (2, 3, 4, 5, 6, 9, 10)]
     for day in days:
+        h.market.set_bar("AAA", day, 100.0 if day == days[0] else 160.0)
+        h.clock.set(datetime(day.year, day.month, day.day, 21, 20, 5, tzinfo=UTC))
         if day != days[0]:
             h.market.set_quote("AAA", 160.0, open=160.0)
-        h.clock.set(datetime(day.year, day.month, day.day, 21, 20, 5, tzinfo=UTC))
+        elif source.endswith("morning"):
+            h.clock.set(datetime(2024, 12, 3, 14, 35, tzinfo=UTC))
+            h.market.set_quote("AAA", 160.0, open=160.0)
         assert (await h.sim.live.tick()).session_closed == day
-        h.market.set_bar("AAA", day, 100.0 if day == days[0] else 160.0)
     [entry] = (await Leaderboard(h.db, risk_free_rate=h.market.risk_free_rate, clock=h.clock).standings("all")).entries
     assert (entry.standing.return_pct, entry.standing.age_sessions) == (0.0, 5)
     assert entry.standing.since_ts == datetime(2024, 12, 3, 21, 0, tzinfo=UTC)

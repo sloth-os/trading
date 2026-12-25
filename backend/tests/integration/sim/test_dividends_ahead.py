@@ -14,9 +14,10 @@ import pytest
 
 from app.ai.risk import _day_start_equity
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
+from app.marketdata.types import CALENDAR_24X7
 from app.sim.orders import OrderRejected, OrderReplace
 from tests.integration.sim.support import assert_books_reconcile, open_account
-from tests.integration.sim.test_live_cycle import CLOSE, LIVE, listed, market_buy
+from tests.integration.sim.test_live_cycle import CLOSE, LIVE, bought, listed, market_buy
 from tests.integration.sim.test_live_downtime import closing_values, restart
 from tests.unit.sim.fakes import Harness, received
 
@@ -50,6 +51,13 @@ async def holding(h: Harness, qty: int, cash: str = "1000") -> int:
     h.clock.advance(20)
     assert (await h.sim.live.tick()).fills == 1
     return account
+
+
+async def with_coin(h: Harness) -> None:
+    """There is a coin at 10. An account that holds one is valued at night as well."""
+    await h.market.add_instrument("CCC-USD", asset_class="crypto", calendar=CALENDAR_24X7)
+    h.market.set_bars("CCC-USD", date(2024, 11, 25), [(10.0, 10.0, 10.0, 10.0, 1e9)] * 7)
+    h.market.set_quote("CCC-USD", 10.0, open=10.0)
 
 
 async def at(h: Harness, moment: datetime, price: float | None = None) -> None:
@@ -204,6 +212,39 @@ async def test_it_buys_nothing_at_the_opening(h: Harness) -> None:
     assert detail.valuation.initial_requirement <= detail.valuation.equity
 
 
+async def test_it_calls_no_margin_before_the_share_goes_ex(h: Harness) -> None:
+    """Short 100 at 100 with 10,000. At 150 there are 5,000 left, and 4,500 are needed. The dividend of 20 that is charged
+    in the evening is part of the price of 150, so nobody is worse off by it: not when the close is booked, and not in the
+    night, in which a coin keeps the account awake."""
+    h.market._actions["AAA"].clear()
+    h.market.add_action("AAA", TUESDAY, "dividend", 20.0)
+    await with_coin(h)
+    account = await holding(h, -100, cash="10000")
+    await bought(h, account, 1, "CCC-USD")
+    h.market.set_quote("AAA", 150.0, open=100.0, ts=CLOSE)
+    for moment in (EVENING, datetime(2024, 12, 3, 1, 0, tzinfo=UTC), datetime(2024, 12, 3, 8, 55, tzinfo=UTC)):
+        h.clock.set(moment)
+        await h.sim.live.tick()
+    chart = await h.sim.accounts.equity(h.alice, account, range_="1w")
+    assert [point.equity for point in chart if point.ts > CLOSE] == [5_000.0] * 3  # evening, 1:00 and 8:55
+    assert h.notices == []
+
+
+async def test_a_bar_that_stands_in_for_a_quote_contains_it(h: Harness) -> None:
+    """In the pre-market of the ex-date no source has a quote of the share, after a restart for example. The bar of the
+    evening before tells its price."""
+    await with_coin(h)
+    account = await holding(h, 5)
+    await bought(h, account, 1, "CCC-USD")
+    await at(h, EVENING)
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    del h.market._quotes["AAA"], h.market._upstream["AAA"]
+    h.clock.set(datetime(2024, 12, 3, 9, 5, tzinfo=UTC))
+    assert (await h.sim.live.tick()).snapshots == 1
+    assert (await h.sim.accounts.equity(h.alice, account, range_="1w"))[-1].equity == 1_000.0
+    assert (await h.sim.accounts.detail(h.alice, account)).valuation.equity == D(1_000)
+
+
 async def test_an_order_that_is_changed_refers_to_the_price_of_the_market(h: Harness) -> None:
     """Like a new one, although the account is valued without the dividend."""
     account = await holding(h, 5, cash="2000")
@@ -242,6 +283,21 @@ async def test_an_account_that_stands_still_over_it_keeps_its_value(h: Harness, 
     h.market.set_bar("AAA", MONDAY, 100.0)
     values.add(await value(OPENED + timedelta(hours=1), 98.0))
     assert values == {D(1000)}
+
+
+async def test_an_account_that_stands_still_after_a_night_with_a_coin_keeps_its_value(h: Harness) -> None:
+    """A coin keeps it awake, so its last valuation is that of the night."""
+    await with_coin(h)
+    account = await holding(h, 5)
+    await bought(h, account, 1, "CCC-USD")
+    await at(h, EVENING)
+    h.market.set_quote("CCC-USD", 12.0, open=10.0)
+    h.clock.set(datetime(2024, 12, 3, 1, 0, tzinfo=UTC))
+    assert (await h.sim.live.tick()).snapshots == 1
+    h.market.mode = "synthetic"
+    detail = await h.sim.accounts.detail(h.alice, account)
+    assert detail.still is not None
+    assert detail.valuation.equity == D(1_002)
 
 
 async def test_an_open_page_is_told_when_the_value_of_the_day_is_booked(h: Harness) -> None:

@@ -52,6 +52,7 @@ from app.jobs.runner import JobCanceled, JobContext, JobRunner
 from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.mode import GENERATED, MIXED, MODE_SYNTHETIC, REAL, kind_of_mode
 from app.marketdata.private import EARLIEST_SECRET_SESSION, new_market_seed
+from app.marketdata.providers.common import SETTLED_AFTER
 from app.marketdata.symbols import is_synthetic_symbol
 from app.marketdata.types import CALENDAR_24X7, CALENDAR_XNYS
 from app.quant import SpecError, StrategyRunner
@@ -462,7 +463,9 @@ class TrialService:
 
     def _window(self, request: TrialRequest, name: str, calendar: TradingCalendar) -> MarketWindow:
         """The sessions a request means."""
-        last = calendar.last_completed_session(self._clock())
+        # A replay plays a session once its closing prices are known: real ones some time after the bell.
+        at_once = request.market == "generated" or self._market_data.mode == MODE_SYNTHETIC or name == CALENDAR_24X7
+        last = calendar.last_completed_session(self._clock() - (timedelta(0) if at_once else SETTLED_AFTER))
         if last is None:
             raise _invalid("end", "There is no completed session yet.")
         if (request.end is None) == (request.sessions is None):
@@ -991,6 +994,11 @@ class TrialService:
             else:
                 await self._check_prices(trial)
             result = await self._sim.replay.step(None, place.world_id)
+            if result.at_present:
+                raise TrialStopped(
+                    "The closing prices of a day of this trial are not known yet, or their sources do not answer. Try"
+                    " again later, or choose an earlier last day."
+                )
             if result.steps != 1:
                 raise RuntimeError(f"the world of trial {trial.id} did not move on")
             seen = await self._check_runs(job, trial, place, seen)

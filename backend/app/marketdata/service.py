@@ -1969,6 +1969,9 @@ class MarketDataService:
         upgrade: bool,
     ) -> None:
         """First-use backfill, or (``upgrade``) the replacement of generated stand-in bars by real ones."""
+        wanted = last
+        if not self._wants_synthetic(instrument):
+            last = self._last_final(instrument, last)  # what sources show right after a close is not the closing price
         start = self._backfill_start(last)
         if want_start is not None and want_start < start:
             start = want_start
@@ -1977,7 +1980,8 @@ class MarketDataService:
         if answer.provider is not None and answer.value is not None:
             await self._store_series(instrument, answer.provider, answer.value, start, last)
             return
-        retry = _BAR_RETRY_TTL if answer.errors else _BAR_RETRY_SLOW_TTL
+        # The first bar of a new listing may be the one that is not final yet.
+        retry = _BAR_RETRY_TTL if answer.errors or last < wanted else _BAR_RETRY_SLOW_TTL
         self._bar_retry.put((instrument.id, _STEP_UPGRADE if upgrade else _STEP_FULL), True, retry)
         if upgrade and self.mode == MODE_LIVE:
             # Live mode never serves generated data for a real instrument.
@@ -2230,7 +2234,8 @@ class MarketDataService:
                 continue
             if series.coverage_end >= day:
                 continue  # it did not trade in that session
-            answered = self._bars_answered.get(instrument.id)
+            # Since the server was started nobody may have been asked: what the sources had by then has been stored.
+            answered = self._bars_answered.get(instrument.id, series.refreshed_at)
             if answered is None or answered < session.close + self._settles_after(instrument):
                 awaited.add(instrument.symbol)
             elif day == calendar.last_completed_session(self._now() - self._settles_after(instrument)):

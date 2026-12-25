@@ -148,7 +148,7 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
             Entry("quote_ttl_seconds", "How long a cached quote counts as fresh."),
             Entry("market_poller_enabled", "Background quote polling and data refresh."),
             Entry("market_backfill_years", "Years of daily history fetched for a new symbol."),
-            Entry("market_max_hot_symbols", "Cap on symbols polled continuously."),
+            Entry("market_max_hot_symbols", "Symbols one live tick asks for; with more, the users take turns."),
             Entry("synthetic_seed", "Seed of the synthetic market generator."),
             Entry("benchmark_symbol", "Benchmark for performance comparisons."),
         ),

@@ -4,6 +4,10 @@ The sources tell the last trade, and they go on telling it while there is none: 
 for news, or when it changes hands only once an hour. What has become known since is not in that price, and nobody would
 sell at it any more. An order waits for the next trade then. Coins are never halted: between two trades their
 source tells the best bid and ask of the moment, and those are offers as well.
+
+The same holds for the official opening price, at which orders fill that have waited for the open. When the first price of
+the session is seen much later, because the server was off, the sources were silent or the account had to wait, whoever has
+sent the order knows by then what became of it, and could have taken it back.
 """
 
 from __future__ import annotations
@@ -16,12 +20,18 @@ from app.engine.types import Quote
 from app.marketdata.api import TradingCalendar
 from app.marketdata.types import CALENDAR_24X7, QuoteData
 
-__all__ = ["engine_quote", "is_offer", "silent_since"]
+__all__ = ["engine_quote", "is_offer"]
 
 #: Orders fill at a trade that is at most this old.
 _OFFER_LASTS: Final = timedelta(minutes=5)
+#: They fill at the opening price for this long after the opening.
+_OPEN_LASTS: Final = timedelta(minutes=10)
 #: What a delayed source tells is that much older.
 _SOURCE_DELAY: Final = timedelta(minutes=15)
+
+
+def _within(moment: datetime, lasts: timedelta, quote: QuoteData, now: datetime) -> bool:
+    return now - moment <= lasts + (_SOURCE_DELAY if quote.delayed else timedelta(0))
 
 
 def _tells_offers(quote: QuoteData, calendar: TradingCalendar) -> bool:
@@ -33,29 +43,26 @@ def _tells_offers(quote: QuoteData, calendar: TradingCalendar) -> bool:
     )
 
 
-def silent_since(quote: QuoteData, calendar: TradingCalendar, now: datetime) -> datetime | None:
-    """The time of the last trade when that is all ``quote`` tells and it is too long ago to deal at its price at
-    ``now``."""
-    lasts = _OFFER_LASTS + (_SOURCE_DELAY if quote.delayed else timedelta(0))
-    return None if now - quote.ts <= lasts or _tells_offers(quote, calendar) else quote.ts
-
-
-def is_offer(quote: QuoteData, calendar: TradingCalendar) -> bool:
-    """Whether one could deal at ``quote`` when it was observed: in the regular session, at a price of that session."""
+def is_offer(quote: QuoteData, calendar: TradingCalendar, now: datetime) -> bool:
+    """Whether one can deal at ``quote`` at ``now``: observed in the regular session, at a price of that session that is
+    not too old."""
     session = calendar.session_at(quote.observed_at)
+    told = quote.observed_at if _tells_offers(quote, calendar) else quote.ts
     return (
         quote.market_state == "regular"
         and session is not None
         and (quote.ts >= session.open or calendar.name == CALENDAR_24X7)
-        and silent_since(quote, calendar, quote.observed_at) is None
+        and _within(told, _OFFER_LASTS, quote, now)
     )
 
 
-def engine_quote(quote: QuoteData, calendar: TradingCalendar) -> Quote:
-    """The engine's view of a quote; it is in session when it :func:`is_offer`."""
-    session = calendar.session_at(quote.observed_at) if is_offer(quote, calendar) else None
+def engine_quote(quote: QuoteData, calendar: TradingCalendar, now: datetime) -> Quote:
+    """The engine's view of a quote at ``now``; it is in session when it :func:`is_offer`."""
+    session = calendar.session_at(quote.observed_at) if is_offer(quote, calendar, now) else None
     # A trade from before midnight tells nothing about the day that has begun for a coin.
-    of_session = session is not None and quote.ts >= session.open
+    opened = None if session is None or quote.ts < session.open else session.open
+    if opened is not None and not _within(opened, _OPEN_LASTS, quote, now):
+        opened = None
     return Quote(
         ts=quote.ts,
         observed_at=quote.observed_at,
@@ -63,6 +70,6 @@ def engine_quote(quote: QuoteData, calendar: TradingCalendar) -> Quote:
         bid=quote.bid,
         ask=quote.ask,
         in_session=session is not None,
-        session_open=quote.open if of_session else None,
-        session_start=session.open if session is not None and of_session else None,
+        session_open=None if opened is None else quote.open,
+        session_start=opened,
     )

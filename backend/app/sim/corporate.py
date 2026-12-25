@@ -10,6 +10,7 @@ row that names its symbol and ex-date.
 from __future__ import annotations
 
 import contextlib
+import logging
 import re
 from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
@@ -21,21 +22,24 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
+from app.core.errors import AppError
 from app.core.money import D, floor_to, to_text
 from app.db.models.sim import CashTransaction, Fill
 from app.engine import book
 from app.engine.costs import to_price
 from app.engine.types import AccountState, CashEntry, Effects, Position
-from app.marketdata.api import TradingCalendar
+from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.types import ActionData, InstrumentRef
 from app.sim.mapping import LOWEST_PRICE, LoadedAccount, paid_ahead, with_paid_ahead
 from app.sim.snapshots import SplitMark
 
 __all__ = [
+    "ACTION_LOOKBACK",
     "DIVIDEND_REF_TYPE",
     "SPLIT_REF_TYPE",
     "PriceUnknown",
     "action_key",
+    "actions_between",
     "already_applied",
     "apply_dividends",
     "apply_split",
@@ -49,13 +53,18 @@ __all__ = [
     "split_marks",
     "splits_in_effect",
     "with_fractions",
+    "with_split",
     "with_unrecorded",
 ]
+
+log = logging.getLogger(__name__)
 
 #: ``cash_transactions.ref_type`` of the marker row that records a split on an account.
 SPLIT_REF_TYPE: Final = "split"
 #: ``cash_transactions.ref_type`` of a dividend paid in the live world.
 DIVIDEND_REF_TYPE: Final = "dividend"
+#: Corporate actions are looked up from this long before a close on: some sources publish them late.
+ACTION_LOOKBACK: Final = timedelta(days=10)
 _ZERO_CASH = Decimal("0.00")
 #: Memo of the marker row; :func:`split_marks` reads the figures back.
 _SPLIT_MEMO: Final = "split of {symbol}: {ratio} new shares per old share, in units of {quantum}"
@@ -111,6 +120,25 @@ def action_key(symbol: str, ex_date: date) -> str:
     return f"{symbol}:{ex_date.isoformat()}"
 
 
+async def actions_between(
+    market_data: MarketData, start: date, end: date, symbols: Iterable[str]
+) -> tuple[dict[str, list[ActionData]], dict[str, datetime]]:
+    """The corporate actions of ``symbols`` and, by :func:`action_key`, when they take effect. A symbol whose sources
+    fail is left out."""
+    actions: dict[str, list[ActionData]] = {}
+    ex_from: dict[str, datetime] = {}
+    for symbol in sorted(symbols):
+        try:
+            own = market_data.calendar_for(await market_data.resolve(symbol))
+            actions[symbol] = await market_data.actions(symbol, start=start, end=end)
+        except AppError as exc:
+            log.warning("corporate actions of %s are unavailable: %s", symbol, exc.code)
+            continue
+        for action in actions[symbol]:
+            ex_from[action_key(symbol, action.ex_date)] = new_basis_from(own, action.ex_date)
+    return actions, ex_from
+
+
 def ratio_of(symbol: str, actions: Iterable[ActionData], unbooked: Container[str], upto: date) -> Decimal:
     """The splits of ``symbol`` among ``unbooked`` (by :func:`action_key`) with an ex-date up to ``upto``, together."""
     ratio = Decimal(1)
@@ -147,6 +175,19 @@ async def already_applied(session: AsyncSession, account_id: int, ref_type: str,
                 CashTransaction.account_id == account_id,
                 CashTransaction.ref_type == ref_type,
                 CashTransaction.ref_id.in_(list(keys)),
+            )
+        )
+    )
+
+
+async def with_split(session: AsyncSession, key: str, account_ids: Iterable[int]) -> set[int]:
+    """Those of ``account_ids`` whose books carry the split ``key``."""
+    return set(
+        await session.scalars(
+            select(CashTransaction.account_id).where(
+                CashTransaction.account_id.in_(list(account_ids)),
+                CashTransaction.ref_type == SPLIT_REF_TYPE,
+                CashTransaction.ref_id == key,
             )
         )
     )

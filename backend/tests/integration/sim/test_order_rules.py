@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
@@ -15,9 +16,9 @@ import pytest
 from app.core.errors import AppError, Conflict
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
 from app.marketdata.types import QuoteData
-from app.sim.orders import OrderReplace
+from app.sim.orders import OrderRejected, OrderReplace
 from tests.integration.sim.support import D0, assert_books_reconcile, open_account, replay_world
-from tests.integration.sim.test_live_cycle import LIVE, listed, market_buy
+from tests.integration.sim.test_live_cycle import LIVE, bought, listed, market_buy
 from tests.unit.sim.fakes import Harness
 
 D = Decimal
@@ -159,6 +160,29 @@ async def test_a_sale_accepted_during_a_margin_call_never_opens_a_short(h: Harne
     await h.sim.orders.submit(h.alice, account_id, OrderRequest("AAA", Side.SELL, qty=D(190)))
     await h.sim.replay.step(h.alice, world.id)
     assert (await h.sim.accounts.detail(h.alice, account_id)).positions == []
+
+
+async def test_a_position_that_cannot_be_closed_keeps_its_stop(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No source tells a price at the moment. The closing order is refused, and what protected the position stays."""
+    await listed(h)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, account_id, 10)
+    stop = OrderRequest("AAA", Side.SELL, OrderType.STOP, qty=D(10), stop_price=D(90), tif=TimeInForce.GTC)
+    protection = (await h.sim.orders.submit(h.alice, account_id, stop)).order.id
+    prepare = h.sim.orders._prepare
+
+    async def without_a_price(*args: Any) -> Any:
+        return dataclasses.replace(await prepare(*args), ref_price=None)
+
+    monkeypatch.setattr(h.sim.orders, "_prepare", without_a_price)
+    with pytest.raises(OrderRejected) as failure:
+        await h.sim.orders.close_position(h.alice, account_id, "AAA")
+    assert failure.value.code == "no_market_data"
+    rows, _ = await h.sim.orders.list(h.alice, account_id)
+    assert [(row.id, row.status) for row in rows][1:] == [(protection, "new"), (1, "filled")]
+    monkeypatch.undo()
+    await h.sim.orders.close_position(h.alice, account_id, "AAA")
+    assert (await h.sim.orders.detail(h.alice, account_id, protection)).order.status == "canceled"
 
 
 async def test_closing_the_position_does_not_call_a_forced_liquidation_off(h: Harness) -> None:

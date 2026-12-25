@@ -188,7 +188,8 @@ export const REJECT_HINTS: Record<string, string> = {
   competition_position_too_large: 'With this order, and the ones that still wait, the position would be larger than the rules of the competition allow. An order that only reduces a position is always possible.',
   competition_price_too_low: 'The price is below the lowest one at which the rules of the competition let you buy or sell short. A position you hold can still be sold.',
   competition_automation_not_allowed: 'The rules of this competition do not allow orders from bots or AI agents.',
-  leaderboard_symbol_not_allowed: 'The account is on the public leaderboard, where generated instruments are not traded beside real prices. Choose another instrument, or an account that is not public.',
+  leaderboard_symbol_not_allowed: 'The account is on the public leaderboard, where generated instruments are not traded beside real prices. A position you hold can still be sold. Otherwise choose another instrument, or an account that is not public.',
+  split_pending: 'The instrument was split, and the account still shows the number of units from before. Try again in a moment, when the split is booked. You can cancel open orders meanwhile.',
 }
 
 /** Plain words for the reasons in the timeline of an order: why its stop was triggered, why it ended, or who placed it. */

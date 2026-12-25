@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
+from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -14,6 +17,7 @@ from app.core.config import Settings
 from app.core.errors import Conflict, NotFound, ValidationFailed
 from app.db.models import Agent, AgentMemory, AgentRun, TradeProposal
 from app.db.session import Database
+from app.engine.types import OrderRequest, Side
 from app.llm.demo import ScriptStep
 from app.llm.types import LLMError, StopReason, Usage
 from tests.unit.ai.agents_support import Env, make_env, order_args
@@ -105,6 +109,33 @@ async def test_a_run_trades_inside_the_limits_and_leaves_a_decision_record(env: 
     later = env.factory.requests[-1].messages[0].text
     assert '"summary":"Bought 5 AAA."' in later and "AAA leads; keep the position small." in later
     assert '"open_orders":[{' in later
+
+
+async def test_a_dividend_on_the_balance_is_told_beside_the_price_that_still_contains_it(env: Env) -> None:
+    """The evening before the ex-date: 50 shares at 100 and a dividend of 20. Without a word about it the position would
+    look like a loss of 20 percent, in the first message of a run as in the answer of the tool."""
+    h = env.h
+    await h.sim.live.tick()
+    account_id = await env.account(h.alice)
+    agent = await env.agent(h.alice, account_id)
+    await h.sim.orders.submit(h.alice, account_id, OrderRequest("AAA", Side.BUY, qty=Decimal(10)))
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 1
+    session = h.market.calendar("XNYS").session_at(h.clock.now)
+    assert session is not None
+    h.market.closes_after = timedelta(minutes=20)
+    h.market.add_action("AAA", h.market.calendar("XNYS").next_session(session.day), "dividend", 20.0)
+    [price] = [quote.price for quote in (await h.market.quotes(["AAA"])).values()]
+    h.market.set_quote("AAA", price, ts=session.close)
+    h.clock.set(session.close + timedelta(minutes=20, seconds=5))
+    assert (await h.sim.live.tick()).session_closed == session.day
+    env.script(ScriptStep(tool_calls=[ACCOUNT]), ScriptStep(tool_calls=[FINISH]))
+    await env.agents.run_to_completion(agent.id, "manual")
+    snapshot = env.factory.requests[-1].messages[0].text
+    told = json.loads(snapshot[snapshot.index("{") : snapshot.rindex("}") + 1])
+    answered = json.loads(env.factory.requests[-1].messages[2].parts[0].content)
+    for [position] in (told["account"]["positions"], answered["positions"]):
+        assert (float(position["mark"]), position["dividend_ahead"]) == (price - 20, "200.00")
 
 
 async def test_propose_autonomy_writes_proposals_and_approval_uses_the_agents_limits(env: Env) -> None:

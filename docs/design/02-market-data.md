@@ -166,15 +166,16 @@ ordinary failures.
 
 | Data | Where | Refresh |
 |---|---|---|
-| Quotes of *hot* symbols (open orders or positions, visible charts) | memory, snapshot in SQL | every live tick (default 15 s) while the market is open |
+| Quotes of *hot* symbols (open orders or positions, visible charts) | memory, snapshot in SQL | every live tick (default 15 s) while the market is open; of more than `SQ_MARKET_MAX_HOT_SYMBOLS` (100) those whose turn it is |
 | Quotes of *warm* symbols (watchlists) | memory | about once a minute |
 | Intraday bars | memory only, 60 s for today and an hour for past days; there is no recorder that builds up an intraday history (deferred) | on request |
-| Daily bars | SQL; only the last one is renewed, together with the next | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20); afterwards one incremental fetch from twenty minutes after each session close, repeated every 15 minutes until the new bar is published |
+| Daily bars | SQL; only the last one is renewed, together with the next | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20), up to the last session whose prices are settled; afterwards one incremental fetch from twenty minutes after each session close, repeated every 15 minutes until the new bar is published |
 | Corporate actions, profile, financials, news | SQL with `fetched_at` | TTLs from hours (news) to weeks (profile); 15 minutes for key figures from a quote line |
 | Risk-free rate | SQL | daily, forward-filled |
 
 A symbol becomes hot or warm through `watch(symbols, tier, ttl)`; interest expires unless renewed, so abandoned
-symbols stop costing upstream requests. The number of hot symbols is capped (`SQ_MARKET_MAX_HOT_SYMBOLS`).
+symbols stop costing upstream requests. A live tick asks for at most `SQ_MARKET_MAX_HOT_SYMBOLS` of the hot symbols itself, in turns when there are more
+(`03-simulator.md`, *Live cycle*).
 
 **Showing and settling.** A quote serves for `SQ_QUOTE_TTL_SECONDS` (15; 60 before and after the session). After that the
 next request has to wait its turn at the source, seconds at times. A page, an order ticket and the acceptance of an order

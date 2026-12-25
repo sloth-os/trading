@@ -192,6 +192,26 @@ async def test_the_bar_of_a_session_is_asked_for_when_it_can_be_final(
     assert source.count("daily_bars") == asked + 1
 
 
+@pytest.mark.parametrize("listed", [None, FRIDAY], ids=["listed for years", "listed that day"])
+async def test_who_asks_first_after_the_bell_gets_no_provisional_bar(
+    desk: Desk, clock: FakeClock, listed: date | None
+) -> None:
+    """Nobody has asked for the bars of the share before. What its source shows as the bar of the day right after the bell
+    is not the closing price yet."""
+    source = desk.source("one", closes_after=None)
+    source.listed_since = listed
+    source.base_price = 100.05
+    market = desk(source)
+    for minutes in (0, 5, 19):
+        clock.set(CLOSE + timedelta(minutes=minutes))
+        bars = await market.bars("AAPL", limit=1)
+        assert bars.last_date == (None if listed else THURSDAY)
+    source.base_price = 100.0
+    clock.set(CLOSE + SETTLED_AFTER + timedelta(minutes=15))
+    bars = await market.bars("AAPL", limit=1)
+    assert (bars.last_date, list(bars.close)) == (FRIDAY, [price_on(FRIDAY, 100.0)])
+
+
 async def test_a_missing_bar_is_awaited_until_the_sources_have_told_what_there_is(desk: Desk, clock: FakeClock) -> None:
     source = desk.source("one", closes_after=None)
     market = desk(source)

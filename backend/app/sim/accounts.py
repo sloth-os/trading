@@ -30,7 +30,7 @@ from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.habits import Habits, habits, load_executions
 from app.sim.hidden import hidden_accounts
-from app.sim.leaderboard_rules import check_books, check_equity, records_of, with_new_record
+from app.sim.leaderboard_rules import check_books, check_equity, with_new_record
 from app.sim.mapping import (
     AUTOMATION_KEY,
     BENCHMARK_START_KEY,
@@ -398,7 +398,7 @@ class AccountService:
             rules = settings.to_dict()
             if data.is_public:
                 check_equity(starting_cash, field="starting_cash")
-                rules = with_new_record({**rules, "liquidity_guard": True}, 0)
+                rules = with_new_record({**rules, "liquidity_guard": True})
             account = Account(
                 user_id=user_id,
                 name=name,
@@ -456,9 +456,7 @@ class AccountService:
                 rules |= {key: value for key, value in account.settings.items() if key in SERVICE_KEYS}
                 if public and not account.is_public:  # or only the best of many accounts would be shown, afterwards
                     await self._check_publication(session, context)
-                    rules = with_new_record(
-                        rules, records_of(account.settings, account.is_public), since=context.world.now
-                    )
+                    rules = with_new_record(rules, since=context.world.now)
                 account.is_public = public
                 account.settings = rules
             account.version += 1
@@ -561,7 +559,7 @@ class AccountService:
             forgotten = SERVICE_KEYS - {AUTOMATION_KEY, RECORDS_KEY}
             kept = {key: value for key, value in account.settings.items() if key not in forgotten}
             if account.is_public:
-                kept = with_new_record(kept, records_of(account.settings, account.is_public))
+                kept = with_new_record(kept)
             account.settings = {**kept, **benchmark}
             account.cash = account.starting_cash
             account.net_deposits = account.starting_cash

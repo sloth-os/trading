@@ -117,6 +117,8 @@ async def get_account(ctx: ToolContext, args: GetAccountArgs) -> dict[str, Any]:
             "market_value": _text(position.market_value),
             "weight": rounded(position.market_value / equity) if equity > ZERO else None,
             "unrealized_pnl": _text(position.unrealized_pnl),
+            # Quotes still contain it, and the cash does already: without a word it would look like a loss.
+            **({} if position.dividend_ahead is None else {"dividend_ahead": _text(position.dividend_ahead)}),
         }
         for position in sorted(detail.positions, key=lambda item: abs(item.market_value), reverse=True)
     ]
@@ -233,7 +235,8 @@ PORTFOLIO_TOOLS: Final[tuple[ToolDef, ...]] = (
     ToolDef(
         "get_account",
         "One account in detail: cash, equity, buying power, positions with weights and P&L, open orders and the "
-        "remaining risk headroom for new orders.",
+        "remaining risk headroom for new orders. `dividend_ahead` of a position is a dividend of the next session that "
+        "is in the cash already (negative: charged): quotes contain it until then, `mark` and the P&L do not.",
         GetAccountArgs,
         get_account,
         "account",

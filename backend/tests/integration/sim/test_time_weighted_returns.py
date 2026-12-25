@@ -19,7 +19,7 @@ D = Decimal
 
 
 async def one_live_day(h: Harness, account_id: int, *, withdraw_again: bool) -> None:
-    """A deposit of a million into an account of one dollar earns 0.9 % on the day."""
+    """A deposit of a million into an account of a thousand dollars earns 0.9 % on the day."""
     await h.sim.live.tick()
     await h.sim.accounts.deposit(h.alice, account_id, D(1_000_000))
     await h.sim.orders.submit(h.alice, account_id, OrderRequest("AAA", Side.BUY, qty=D(9000)))
@@ -40,7 +40,7 @@ async def test_a_deposit_does_not_multiply_the_return_of_its_day(h: Harness, wit
     await h.market.add_instrument("AAA")
     h.market.set_quote("AAA", 100.0)
     h.market.set_bars("AAA", date(2024, 11, 25), [(100.0, 100.0, 100.0, 100.0, 1e9)] * 4)
-    account_id = (await open_account(h, h.alice, LIVE, cash="1")).account.id
+    account_id = (await open_account(h, h.alice, LIVE, cash="1000")).account.id
     await one_live_day(h, account_id, withdraw_again=withdraw_again)
 
     report = await h.sim.accounts.performance(h.alice, account_id)

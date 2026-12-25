@@ -149,6 +149,8 @@ class FakeProvider(BaseProvider):
         self.divisor = 1.0
         #: Sessions after this date are not published yet (``None`` = everything up to the clock).
         self.published_until: date | None = None
+        #: There are no daily bars from before this day.
+        self.listed_since: date | None = None
         #: Return bars up to the clock's date even when the caller asked for less (a source that
         #: already shows the session in progress).
         self.overshoot = False
@@ -227,7 +229,7 @@ class FakeProvider(BaseProvider):
             last = today
         return synthetic_history(
             instrument.symbol,
-            start,
+            max(start, self.listed_since or start),
             last,
             base=self.base_price,
             calendar=instrument.calendar,

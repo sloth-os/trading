@@ -53,7 +53,7 @@ removed from everything the platform puts in front of a model: tool results, dat
 | market | `get_news(symbol, limit≤10)` | headlines with source, time and URL (untrusted envelope) |
 | market | `screen_symbols(expression, universe, rank, direction, limit≤25)` | filter and rank a bounded universe (a preset name or tickers) with strategy-language expressions |
 | account | `list_accounts()`, `get_orders(status, symbol, limit≤50)` | the user’s accounts in this world; orders, newest first |
-| account | `get_account()` | cash, equity, buying power, positions with weights and P&L, open orders, remaining risk headroom |
+| account | `get_account()` | cash, equity, buying power, positions with weights and P&L (and a dividend that is on the balance already), open orders, remaining risk headroom |
 | account | `get_trade_history(limit≤50)` | recent fills |
 | account | `get_performance()` | return, drawdown, volatility, benchmark comparison |
 | trade | `place_order(symbol, side, quantity, notional, order_type, limit_price, stop_price, trail_percent, time_in_force, rationale)` | one order; exactly one of `quantity` / `notional` |
@@ -235,7 +235,9 @@ agent and shows how far the results lie apart.
 ### Trials: an agent repeated over one market
 
 A trial runs one agent 2 to 10 times over the same market and stores for every repetition the curve of equity, the
-orders, the figures and the reports of its runs. The market is history between two dates, or a generated one.
+orders, the figures and the reports of its runs. The market is history between two dates, the last of them at most the last session
+whose closing prices are settled (`02-market-data.md`), or a generated one. When a price of a day is still missing as the trial comes to it, the trial
+stops with this reason.
 
 * **Start.** A repetition begins at the close of the session before the first one, where the agent decides for the
   first time; after that it decides at the close of every N-th session, not after the last one. `sessions` sessions make

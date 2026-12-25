@@ -44,7 +44,7 @@ export function LeaderboardPage() {
     <div className="flex flex-col gap-4">
       {data && data.pending_account_ids.length > 0 ? (
         <Callout tone="info" title="Your public account is not ranked yet">
-          An account appears after {data.min_sessions} completed sessions of its record. The record begins when an account is opened in public or reset, or with the first close after it was made public.
+          An account appears after {data.min_sessions} completed sessions of its record. The record begins when an account is opened in public or reset. If it was made public later, the record begins with the first close after that: one that finds at least $500 in the account and a newer price for each of its holdings.
         </Callout>
       ) : null}
       <Card

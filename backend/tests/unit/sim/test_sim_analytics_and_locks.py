@@ -187,30 +187,45 @@ def test_replay_clock_of_round_the_clock_calendars_stops_before_the_next_open() 
 
 def test_engine_quote_is_in_session_only_for_prices_made_in_the_open_session() -> None:
     calendar = get_calendar("XNYS")
-    at = datetime(2024, 12, 2, 15, 0, tzinfo=UTC)
+    at = datetime(2024, 12, 2, 14, 35, tzinfo=UTC)
 
     def quote(ts: datetime, observed: datetime, state: str) -> QuoteData:
         return QuoteData("AAA", ts, observed, 100.0, bid=99.9, ask=100.1, open=99.0, market_state=state)
 
-    live = engine_quote(quote(at, at, "regular"), calendar)
+    live = engine_quote(quote(at, at, "regular"), calendar, at)
     assert live.in_session and live.session_open == 99.0
     assert live.session_start == datetime(2024, 12, 2, 14, 30, tzinfo=UTC)
     yesterday = datetime(2024, 11, 29, 18, 0, tzinfo=UTC)
-    assert not engine_quote(quote(yesterday, at, "regular"), calendar).in_session  # a delayed feed's old price
+    assert not engine_quote(quote(yesterday, at, "regular"), calendar, at).in_session  # a delayed feed's old price
     late = datetime(2024, 12, 2, 22, 0, tzinfo=UTC)
-    after_hours = engine_quote(quote(late, late, "post"), calendar)
+    after_hours = engine_quote(quote(late, late, "post"), calendar, late)
     assert not after_hours.in_session and after_hours.session_open is None
 
 
 @pytest.mark.parametrize(("delayed", "minutes"), [(False, 5), (True, 20)])
 def test_the_last_trade_before_a_halt_is_no_offer(delayed: bool, minutes: int) -> None:
-    """A delayed source tells of a trade a quarter of an hour later: from it an old price shows only after that time."""
+    """A delayed source tells of a trade a quarter of an hour later: from it an old price shows only after that time.
+    It makes no difference whether the source has told it just now or a while ago."""
     calendar, at = get_calendar("XNYS"), datetime(2024, 12, 2, 16, 0, tzinfo=UTC)
     for seconds, offered in ((0, True), (1, False)):
         traded = at - timedelta(minutes=minutes, seconds=seconds)
-        quote = QuoteData("AAA", traded, at, 100.0, open=99.0, market_state="regular", delayed=delayed)
-        seen = engine_quote(quote, calendar)
-        assert seen.in_session is offered and (seen.session_open is not None) is offered
+        for observed in (at, traded + timedelta(minutes=1)):
+            quote = QuoteData("AAA", traded, observed, 100.0, open=99.0, market_state="regular", delayed=delayed)
+            assert engine_quote(quote, calendar, at).in_session is offered
+
+
+@pytest.mark.parametrize(("delayed", "minutes"), [(False, 10), (True, 25)])
+def test_the_opening_price_is_one_of_the_past_after_a_while(delayed: bool, minutes: int) -> None:
+    calendar, opened = get_calendar("XNYS"), datetime(2024, 12, 2, 14, 30, tzinfo=UTC)
+    for seconds, counts in ((0, True), (1, False)):
+        at = opened + timedelta(minutes=minutes, seconds=seconds)
+        quote = QuoteData("AAA", at, at, 100.0, open=99.0, market_state="regular", delayed=delayed)
+        seen = engine_quote(quote, calendar, at)
+        assert (seen.in_session, seen.session_open, seen.session_start) == (
+            True,
+            99.0 if counts else None,
+            opened if counts else None,
+        )
 
 
 @pytest.mark.parametrize(
@@ -228,10 +243,17 @@ def test_a_coin_is_offered_between_two_trades(fields: dict[str, float], offered:
     traded = midnight - timedelta(minutes=10)
     source: dict[str, Any] = {"open": 90.0, "market_state": "regular", "delayed": False, **fields}
     for at in (midnight - timedelta(minutes=1), midnight + timedelta(minutes=5)):
-        seen = engine_quote(QuoteData("CCC-USD", traded, at, 100.0, **source), calendar)
-        assert seen.in_session is offered
-        assert seen.session_open is (90.0 if offered and at < midnight else None)
+        quote = QuoteData("CCC-USD", traded, at, 100.0, **source)
+        seen = engine_quote(quote, calendar, at)
+        assert (seen.in_session, seen.session_open) == (offered, None)
+        # What it has told of the order book is out of date as soon as a trade would be.
+        assert engine_quote(quote, calendar, at + timedelta(minutes=5)).in_session is offered
+        assert not engine_quote(quote, calendar, at + timedelta(minutes=5, seconds=1)).in_session
+    after_midnight = QuoteData(
+        "CCC-USD", midnight + timedelta(minutes=1), midnight + timedelta(minutes=2), 100.0, **source
+    )
+    assert engine_quote(after_midnight, calendar, after_midnight.observed_at).session_open == 90.0
     # A share can be halted: what its source tells beside the last trade is as old as that.
     noon = datetime(2024, 12, 2, 17, 0, tzinfo=UTC)
     share = QuoteData("AAA", noon - timedelta(hours=1), noon, 100.0, **source)
-    assert not engine_quote(share, get_calendar("XNYS")).in_session
+    assert not engine_quote(share, get_calendar("XNYS"), noon).in_session

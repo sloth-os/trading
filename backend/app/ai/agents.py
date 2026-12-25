@@ -366,6 +366,8 @@ def _account_block(detail: AccountDetail, open_orders: Sequence[Any]) -> dict[st
                 "market_value": format(position.market_value, "f"),
                 "unrealized_pnl": format(position.unrealized_pnl, "f"),
                 "weight": round(float(position.market_value / equity), 4) if equity > 0 else None,
+                # As the tool get_account explains it.
+                **({} if (ahead := position.dividend_ahead) is None else {"dividend_ahead": format(ahead, "f")}),
             }
             for position in detail.positions
         ],

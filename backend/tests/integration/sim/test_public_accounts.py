@@ -12,6 +12,7 @@ import pytest
 from app.core.errors import AppError, Conflict, ValidationFailed
 from app.db.models.sim import Account
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
+from app.marketdata.calendar import get_calendar
 from app.marketdata.types import CALENDAR_24X7
 from app.sim.accounts import AccountCreate, AccountUpdate
 from app.sim.leaderboard import MIN_SESSIONS, Leaderboard, Standings
@@ -58,8 +59,8 @@ async def opened(h: Harness, name: str = "Open", *, cash: int = 10_000, public: 
     return (await h.sim.accounts.create(h.alice, data)).account.id
 
 
-async def ranking(h: Harness) -> Standings:
-    return await Leaderboard(h.db, risk_free_rate=h.market.risk_free_rate, clock=h.clock).standings("all")
+async def ranking(h: Harness, period: str = "all") -> Standings:
+    return await Leaderboard(h.db, risk_free_rate=h.market.risk_free_rate, clock=h.clock).standings(period)
 
 
 async def publish(h: Harness, account: int, public: bool = True) -> None:
@@ -67,6 +68,52 @@ async def publish(h: Harness, account: int, public: bool = True) -> None:
 
 
 # ---------------------------------------------------------------------- the record
+
+
+async def test_what_is_not_traded_any_more_does_not_keep_a_record_from_beginning(h: Harness) -> None:
+    """The last trade of GONE was ten minutes before the publication. For all that is known it is halted for news, until
+    that takes longer than any halt."""
+    await listed(h, "GONE")
+    h.market.set_quote("GONE", 100.0, open=100.0)
+    account = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, account, 1, "GONE")
+    h.market.set_quote("GONE", 100.0, open=100.0, ts=h.clock.now)
+    h.clock.advance(600)
+    await publish(h, account)
+    for day in get_calendar("XNYS").sessions_between(MONDAY, date(2024, 12, 26)):
+        assert (await ranking(h)).entries == ()
+        await close(h, day, 100.0)
+    [entry] = (await ranking(h)).entries
+    assert entry.standing.since_ts == datetime(2024, 12, 18, 21, 0, tzinfo=UTC)
+
+
+async def test_no_return_is_measured_from_a_few_dollars(h: Harness) -> None:
+    """A fee of the owner's own choice burns the least equity, before the first close or later. On what is left the
+    rounding of cents alone would make a return: the loss before the record would be seen nowhere, and the one within it
+    not in what the last month says."""
+    before, later = await opened(h, "Before", cash=1000, public=False), await opened(h, "Later", cash=1000)
+
+    async def burn(account: int) -> None:
+        fee = {"commission": {"kind": "flat", "rate": "990"}}
+        await h.sim.accounts.update(h.alice, account, AccountUpdate(settings=fee))
+        await h.sim.orders.submit(h.alice, account, OrderRequest("AAA", Side.BUY, qty=D("0.01")))
+        h.clock.advance(20)
+        assert (await h.sim.live.tick()).fills == 1
+
+    h.clock.advance(20)
+    await publish(h, before)
+    await burn(before)
+    first, *others = get_calendar("XNYS").sessions_between(MONDAY, date(2025, 1, 10))
+    await close(h, first, 100.0)
+    h.clock.set(datetime(2024, 12, 3, 15, 0, tzinfo=UTC))
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    await burn(later)
+    for day in others:
+        await close(h, day, 100.0)
+    whole = await ranking(h)
+    assert [(entry.account_id, round(entry.standing.return_pct, 2)) for entry in whole.entries] == [(later, -0.99)]
+    assert whole.pending == ((before, h.alice),)
+    assert (await ranking(h, "1m")).pending == ((before, h.alice), (later, h.alice))
 
 
 async def test_the_record_begins_with_the_first_close_after_the_publication(h: Harness) -> None:
@@ -179,27 +226,6 @@ async def test_the_ranking_tells_how_many_records_a_trader_has_begun(h: Harness,
     assert (entry.account_id, entry.attempts) == (account, OTHERS[way])
 
 
-async def test_accounts_from_before_the_count_have_begun_one_record(h: Harness) -> None:
-    shown, left, never = [await opened(h, name) for name in ("A", "B", "C")]
-    async with h.db.write_session() as session:
-        for account in (shown, left, never):
-            row = await session.get(Account, account)
-            assert row is not None
-            row.is_public = account == shown
-            since = {PUBLIC_SINCE_KEY: h.clock.now.isoformat()} if account == left else {}
-            row.settings = {**{key: value for key, value in row.settings.items() if key != RECORDS_KEY}, **since}
-    for day in WEEKS[:6]:
-        await close(h, day, 100.0)
-    assert [entry.attempts for entry in (await ranking(h)).entries] == [2]
-    await publish(h, left)
-    await h.sim.accounts.reset(h.alice, shown)
-    for day in WEEKS[6:]:
-        await close(h, day, 100.0)
-    for day in (13, 16, 17):
-        await close(h, date(2024, 12, day), 100.0)
-    assert [entry.attempts for entry in (await ranking(h)).entries] == [4, 4]
-
-
 # ---------------------------------------------------------------------- what it may be and hold
 
 
@@ -247,6 +273,42 @@ async def test_generated_instruments_have_no_place_beside_real_prices(h: Harness
     await h.sim.orders.close_position(h.alice, public, "SYN-ALFA")
     h.clock.advance(20)
     assert (await h.sim.live.tick()).fills == 1
+
+
+async def test_what_is_held_of_them_can_be_sold_with_any_order(h: Harness) -> None:
+    """The server has changed from generated to real prices since. No order leads through zero to a short position."""
+    await h.market.add_instrument("SYN-ALFA", asset_class="synthetic")
+    h.market.set_bars("SYN-ALFA", date(2024, 11, 25), [(10.0, 10.0, 10.0, 10.0, 1e9)] * 4)
+    h.market.set_quote("SYN-ALFA", 10.0, open=10.0)
+    h.market.mode = "synthetic"
+    account = await opened(h, kind="margin", settings={**NO_COSTS, "allow_short": True})
+    await bought(h, account, 10, "SYN-ALFA")
+    h.market.mode = "live"
+
+    async def sent(side: Side, qty: int, **fields: Any) -> int:
+        order = OrderRequest("SYN-ALFA", side, qty=D(qty), **fields)
+        return (await h.sim.orders.submit(h.alice, account, order)).order.id
+
+    stop = await sent(Side.SELL, 3, type=OrderType.STOP, stop_price=D(8), tif=TimeInForce.GTC)
+    await sent(Side.SELL, 3, type=OrderType.LIMIT, limit_price=D(12), tif=TimeInForce.GTC)
+    await sent(Side.SELL, 4)
+    preview = await h.sim.orders.preview(h.alice, account, OrderRequest("SYN-ALFA", Side.SELL, qty=D(3)))
+    assert preview.position_limit is None  # that is said in competitions only
+    changed = await h.sim.orders.replace(h.alice, account, stop, OrderReplace(qty=D(20), stop_price=D(9)))
+    assert (changed.stop_price, changed.reduce_only) == (D(9), True)  # it sells what is left, no more
+    for refused in (sent(Side.BUY, 1), sent(Side.SELL, 11)):
+        with pytest.raises(OrderRejected) as rejected:
+            await refused
+        assert rejected.value.code == "leaderboard_symbol_not_allowed"
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 1
+    h.market.set_quote("SYN-ALFA", 13.0, open=10.0)
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 1
+    h.market.set_quote("SYN-ALFA", 5.0, open=10.0)
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 1
+    assert (await h.sim.accounts.detail(h.alice, account)).positions == []
 
 
 async def test_what_the_liquidity_guard_refuses_does_not_get_there_from_before(h: Harness) -> None:

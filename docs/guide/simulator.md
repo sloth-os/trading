@@ -113,7 +113,8 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 | `invalid_price` | a price is missing, or an exit of the bracket is on the wrong side of the entry price: the target belongs where the trade gains, the protective stop where it loses |
 | `nothing_to_reduce` | there is no position that a reduce-only order could shrink; turn off *Reduce only* to open one |
 | `liquidity_guard` | the price of the share is below $1, or the position, with this order and those that still wait, would exceed 10% of the average daily volume of 20 days. Orders that only reduce a position always pass |
-| `leaderboard_symbol_not_allowed` | a [public account](#leaderboard) does not trade generated instruments beside real prices |
+| `leaderboard_symbol_not_allowed` | a [public account](#leaderboard) does not trade generated instruments beside real prices. What it holds of them can be sold |
+| `split_pending` | the instrument was split, and the account still shows the number of shares from before. Usually it takes seconds; try again when the split is booked |
 | `margin_call_reduce_only` | the account is in a margin call; only orders that reduce risk are accepted |
 | `competition_not_started`, `competition_ended`, `competition_symbol_not_allowed`, `competition_automation_not_allowed`, `competition_position_too_large`, `competition_price_too_low` | the account belongs to a [competition](#competitions), whose rules decide |
 | `not_tradable`, `no_market_data` | the instrument is an index, or has no price in this world |
@@ -146,7 +147,8 @@ and similar game elements led to more, and more random, trading. There are none 
 
 **Live.** Quotes are polled about every 15 seconds, and the values of your account follow them on the open page. An order can fill only on a quote observed after you submitted it, made during
 regular hours. Buys use the ask and sells the bid when the source has a plausible pair, otherwise the last price, plus
-slippage for market and stop orders. Orders waiting for the open fill at the official opening price. A price that is touched between two polls is not seen.
+slippage for market and stop orders. Orders waiting for the open fill at the official opening price, if the first price of the session is seen within ten
+minutes of the opening (25 with a delayed source), otherwise at the price of the moment. A price that is touched between two polls is not seen.
 The trade behind a quote must be at most five minutes old, or twenty when the source is delayed by fifteen. While a share is halted, or nobody trades it,
 the source goes on showing the last trade, but your order waits for the next one. The ticket says so, and a `day` order that finds none expires at the close.
 A coin that rarely changes hands fills at the bid or ask of the moment, which its source always tells.
@@ -198,8 +200,8 @@ daily prices: day orders lapse, dividends, interest and fees are booked with the
 gets the end-of-day value of every session. If a closing price cannot be found, that day stays empty. A dividend that no source
 reports within ten days of its ex-date is not paid any more.
 
-Orders that were waiting fill at the prices after the return, never at a price from the pause; that includes an opening price that
-passed more than ten minutes ago. Margin is judged at the present prices, and a margin call found at the return gives you the
+Orders that were waiting fill at the prices after the return, never at a price from the pause; that includes an opening price of
+more than ten minutes ago. Margin is judged at the present prices, and a margin call found at the return gives you the
 usual hour.
 
 ## When an account stands still
@@ -240,14 +242,14 @@ Until 20 round trips are closed only counts and sums are given, because figures 
 ## Leaderboard
 
 Opt in per account with *Show on the public leaderboard*. Only accounts of the live world qualify. The record begins with the first close after
-you have opted in, or a day later if one of your shares has not traded since: what the account did before does not count, and to opt out and in again starts a new record. After five more sessions the account
+you have opted in, or later if one of your shares has not traded since: what the account did before does not count, and to opt out and in again starts a new record. After five more sessions the account
 is ranked by its time-weighted return over one month, three months, the year to date or since the record began. Drawdown, Sharpe
 ratio (from 20 sessions in the period on) and the number of your attempts are shown next to the return. Other users see your
 display name, the account name and these figures, never your positions or orders.
 
 So that the ranking compares trading and nothing else, a public account
 
-- begins with at least $1,000;
+- begins with at least $1,000. A record, or a period, that would begin with less than $500 is not ranked;
 - takes no deposits and withdrawals. To pay money in, for example after a margin call, take it off the leaderboard first; its record starts over when you put it back;
 - always has the liquidity guard on: no position above 10% of the usual daily volume, no purchase or short sale of shares below $1. An account that already has such positions
   or orders cannot be made public;

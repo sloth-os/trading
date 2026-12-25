@@ -171,7 +171,7 @@ async def first_mark(market: WorldMarket) -> BenchmarkMark | None:
     if not calendar.is_open(now):
         return None
     quote = (await market.quotes([instrument.symbol], max_age=0)).get(instrument.symbol)
-    if quote is None or quote.observed_at < now or not is_offer(quote, calendar):
+    if quote is None or quote.observed_at < now or not is_offer(quote, calendar, quote.observed_at):
         return None
     mark = await mark_at(market, now, start=True)
     return mark if mark is not None and mark.certain and mark.mode == mode else None

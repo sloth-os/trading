@@ -33,7 +33,7 @@ from app.core.errors import ValidationFailed
 from app.db.models import User
 from app.db.models.sim import LIVE_WORLD_ID, Account, EquitySnapshot
 from app.db.session import Database
-from app.sim.leaderboard_rules import records_of
+from app.sim.leaderboard_rules import LEAST_BASE, records_of
 from app.sim.mapping import PUBLIC_SINCE_KEY
 from app.sim.price_kind import trades_at
 from app.sim.snapshots import KIND_EOD, PERFORMANCE_KINDS, compute_metrics, session_returns
@@ -101,7 +101,7 @@ class Standings:
     period: str
     generated_at: datetime
     entries: tuple[LeaderboardEntry, ...]
-    #: ``(account_id, user_id)`` of public accounts that are too young to be ranked.
+    #: ``(account_id, user_id)`` of public accounts whose record is too young to be ranked, or worth too little.
     pending: tuple[tuple[int, int], ...]
 
 
@@ -123,7 +123,7 @@ def standing(
     points: Sequence[SnapshotPoint], start: datetime | None, *, risk_free_rate: float
 ) -> AccountStanding | None:
     """Rank figures from an account's end-of-day and flow snapshots (ascending), or ``None`` while the account is
-    younger than :data:`MIN_SESSIONS`.
+    younger than :data:`MIN_SESSIONS`, and where it was worth less than :data:`LEAST_BASE` when the period began.
 
     The period's base is the last end-of-day snapshot at or before ``start`` (the first snapshot when the account is
     younger than the period), so the first return of the period is measured from the previous close.
@@ -139,6 +139,8 @@ def standing(
             if point.kind == KIND_EOD:
                 base = index
     window = points[base:]
+    if window[0].equity < LEAST_BASE:
+        return None
     returns = session_returns(window)
     years = max((window[-1].ts - window[0].ts).total_seconds() / 86_400 / _DAYS_PER_YEAR, 0.0)
     metrics = compute_metrics(returns, years=years, risk_free_rate=risk_free_rate)
@@ -157,7 +159,9 @@ def _record(points: list[SnapshotPoint], public_since: str | None) -> list[Snaps
     if public_since is None:
         return points
     since = datetime.fromisoformat(public_since)
-    return list(dropwhile(lambda point: point.kind != KIND_EOD or point.ts < since, points))
+    return list(
+        dropwhile(lambda point: point.kind != KIND_EOD or point.ts < since or point.equity < LEAST_BASE, points)
+    )
 
 
 class Leaderboard:
@@ -241,14 +245,14 @@ class Leaderboard:
             for offset in range(0, len(traders), _ID_CHUNK):
                 owners = list(traders)[offset : offset + _ID_CHUNK]
                 begun = await session.execute(
-                    select(Account.user_id, Account.settings, Account.is_public).where(
+                    select(Account.user_id, Account.settings).where(
                         Account.world_id == LIVE_WORLD_ID,
                         Account.competition_id.is_(None),
                         Account.user_id.in_(owners),
                     )
                 )
-                for user_id, settings, is_public in begun:
-                    attempts[user_id] += records_of(settings, is_public)
+                for user_id, settings in begun:
+                    attempts[user_id] += records_of(settings)
             points: dict[int, list[SnapshotPoint]] = {account.id: [] for account in accounts}
             account_ids = list(points)
             for offset in range(0, len(account_ids), _ID_CHUNK):

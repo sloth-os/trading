@@ -63,8 +63,10 @@ playing worlds go on once all automations are registered.
 
 A scheduler loop (`live_tick`, default every 15 s, adaptive to provider pacing) does the following:
 
-1. Build the set of *hot* symbols: instruments with working orders, then instruments with open positions, then
-   instruments subscribed by connected clients.
+1. Build the set of *hot* symbols: what the accounts hold or have working orders for, then what open pages show. A tick asks
+   for at most `SQ_MARKET_MAX_HOT_SYMBOLS` (100) of them itself. When there are more, the users take turns, each with the symbol
+   that has waited longest, so nobody waits for the many symbols of somebody else. The others meet the quotes that the
+   poller has in memory.
 2. Fetch quotes (batched and paced, `02-market-data.md`) and publish `quote` events.
 3. When a session has closed: expire `day` orders, pay the next session’s dividends (splits: §6), accrue financing,
    evaluate margin and write end-of-day snapshots. The close maintenance runs on the XNYS calendar for every account,
@@ -102,8 +104,8 @@ moves `accounts.last_bar_ts`: an interrupted catch-up goes on where it stopped, 
 * A deposit or withdrawal made after the return, before the catch-up, belongs to the day on which it was made.
 * Margin is evaluated once, at the present prices. A shortfall that came and went while the server was off is no margin
   call; one that is there at the return starts its hour of grace then.
-* No order fills at a price of the past. An official open that is more than ten minutes old, and passed while the server
-  was off or the machine suspended, is ignored; waiting orders meet the first quote after the return.
+* No order fills at a price of the past: orders that waited for an open which passed in the meantime meet the first quote
+  after the return (§3.1).
 * Intraday snapshots are not made up. A bot is evaluated on the latest completed bar only.
 
 ### The kind of prices
@@ -185,7 +187,8 @@ is already partially filled can only reduce its remaining quantity.
 
 Checks run in this order; the first failure rejects the order with a machine-readable `reject_reason`:
 
-1. account is active; world is not finished; at most 200 working orders per account;
+1. account is active; world is not finished; at most 200 working orders per account; no split of the instrument waits on the
+   account (`split_pending`, §6: its books count the old shares, and the market deals in new ones);
 2. instrument exists, is tradable, has market data in this world, and is quoted in the account currency;
 3. field shape per order type; prices positive; quantity respects the quantum (whole shares unless the account
    and the instrument allow fractions);
@@ -213,7 +216,7 @@ less). All fill prices are rounded to the instrument’s price tick, away from t
 
 An order can be matched only by a quote that the platform **observed** at or after the order’s acceptance, whose
 price was made in the current session, and whose session state is *regular* (24×7 instruments are always in session). The trade must also have been
-at most 5 minutes ago when it was observed, 20 with a source that is delayed by 15 (`offers.is_offer`): while a share is halted for news, or hardly
+at most 5 minutes ago when the order fills, 20 with a source that is delayed by 15 (`offers.is_offer`): while a share is halted for news, or hardly
 trades, the sources go on telling the last trade, at which nobody would deal any more. The order waits for the next one, and the preview says so. A `day` order that finds none
 expires at the close. Coins are never halted, and their source tells the best bid and ask of the moment: with a plausible pair (within 5% of the last trade) they
 can be dealt in between two trades as well.
@@ -228,7 +231,9 @@ can be dealt in between two trades as well.
 | IOC / FOK | evaluated against the first eligible quote only; cancelled if not marketable |
 
 Market orders accepted while the session is closed stay `new` and fill at the **official opening price** of the
-next session (with slippage). Stops and limits accepted while closed are evaluated from the open: an order that
+next session (with slippage), if the first price of the session is seen within 10 minutes of the opening (25 with a source that is delayed by 15).
+When it is seen later, because the server was off, the sources were silent or the account had to wait for a closing price, everybody can know by
+then what the opening price was worth: the order meets the present price. Stops and limits accepted while closed are evaluated from the open: an order that
 is already through its price at the open fills at the open (gap rule).
 
 Because public quotes are polled, a price that touches a level between two polls is not seen. This makes limit
@@ -413,7 +418,8 @@ continuous across splits and dividends appear as explicit cash events.
   also when they were all sold since: the shares the split added come back, their cost having been charged to that sale. Stored bars are refreshed with the
   new adjustment. A quote whose price was made before *x* (the previous close, until the first trade) is restated for
   valuation wherever the books already carry the split. While the split cannot be booked on an account, its orders on the
-  symbol are not matched and the account is not valued by the live cycle.
+  symbol are not matched, no order on it is accepted or changed (`split_pending`; canceling is possible), and the account is not valued by the live cycle.
+  An order or payment that has read its prices before the split is booked on the account, and comes after it, reads them again (`access.mutation`).
   A fraction of a share is settled at the close before *x*, whenever the split is booked. While that price is not known
   (silent sources, a server on generated prices) the split waits on the accounts that need it, on which the new prices count per old share until then
   (`WorldView.on_books`), and the later splits of the
@@ -449,16 +455,21 @@ its working orders on request.
   ([04 section 5](04-quant.md#5-metrics)).
 * **The record** of an account that was opened in public begins with its opening. That of an account that is made public later begins with the
   first close after that (`public_since` in `accounts.settings`) by which everything it holds has traded again: news from a trading halt that goes on over
-  the close is known at the publication, and not yet in the price. It starts over when the account is made private and public again: whoever
+  the close is known at the publication, and not yet in the price. A daily bar does not tell when the last trade of its session was, so a close that comes
+  from one counts only when the whole session came after the publication. What has not traded for 16 days, longer than exchanges ever rest and than the SEC suspends
+  a share, is not waited for (`leaderboard_rules.record_waits`). The record starts over when the account is made private and public again: whoever
   opens many accounts could otherwise show the best of them afterwards. Accounts that were public before this rule was introduced count in full.
+* **The least base.** No return is measured from less than 500, neither that of the record nor that of a period: with a fee of the owner's own choice nearly
+  all of the least equity can be burnt, before the record begins or a month before today, and on the few dollars that are left the rounding of cents makes a return.
 * A reset erases the track record: the account must complete five sessions again before it is ranked.
 * **Attempts.** Whoever begins many records has a good one among them by chance, so the ranking tells how many the trader has begun: with every opening in
   public, publication and reset of a public account, over all accounts of the live world, closed and private ones included (`public_records` in
-  `accounts.settings`). Accounts of competitions and replay worlds do not count.
+  `accounts.settings`; for accounts from before the count migration 0013 enters one). Accounts of competitions and replay worlds do not count.
 * **What may be there** (`leaderboard_rules`). An account begins with an equity of at least 1,000 (`422 leaderboard_equity`): amounts are rounded to
   cents, which on a few dollars makes a return of its own. The liquidity guard (§2.3) always applies; an account with positions or open orders that it
-  would refuse, or that have had no price for a week, cannot be published (`409 not_for_leaderboard`). Beside real prices there is no trade in generated instruments
-  (`leaderboard_symbol_not_allowed`; what is held already can be sold): whoever knows the configuration of the server can compute their coming prices.
+  would refuse, or that have no present price, cannot be published (`409 not_for_leaderboard`). Beside real prices there is no trade in generated instruments
+  (`leaderboard_symbol_not_allowed`), because whoever knows the configuration of the server can compute their coming prices. Orders that only reduce what is held of
+  them already are accepted.
 * **Payments.** A public account takes no deposits and withdrawals (`409 public_account`). The time-weighted return neutralizes them only by the prices known
   here, and these follow the real ones by seconds to minutes, or by a night: money paid in for that time would thin out a loss, and money taken out
   would concentrate a gain, a thousand times a day if need be. Whoever wants to pay, for example to end a margin call, makes the account private first; back on the
@@ -566,6 +577,8 @@ server handles the end, be it by seconds, they are the closes of the session of 
 bell, that of the benchmark too, which is waited for in every competition that has a price of it. What trades on meanwhile, coins for example, counts at the first price after the end: it is stored with the
 competition at once (`at_end` in the `rules` document), and from then on the standings, the pages of the accounts and the books use it. While closing prices are missing or a session of an account has not been closed yet, the
 settlement waits and tries again with every tick, for at most 45 minutes (without a limit while the sources are silent); after that it goes on with the last known prices and says so in the log.
+It waits without a limit as long as a split is missing on the books of a member (§6). A dividend of the session of the end that became known on its ex-date only, after the last close of the accounts, is booked when
+they are closed.
 What no source can tell any more counts at the price of its last valuation.
 The value of an account is the same on its page, in the list of accounts and in the standings, whether it goes on, has been left, stands still (§1) or is settled: a settled account
 keeps its final prices for good, whatever kind of prices the server offers later.

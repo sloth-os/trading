@@ -611,6 +611,43 @@ async def test_bots_count_as_started_when_they_were_created(settings: Settings) 
         await database.dispose()
 
 
+@_sqlite_only
+async def test_accounts_that_were_on_the_leaderboard_have_begun_a_record(settings: Settings) -> None:
+    """Records are counted since revision 0012. An account can have been put there and taken off again before."""
+    since = "2026-12-18T00:00:00+00:00"
+    earlier = {
+        "opened in public": (True, {}),
+        "put there later": (True, {"public_since": since}),
+        "taken off": (False, {"public_since": since}),
+        "counted": (True, {"public_since": since, "public_records": 4}),
+        "private": (False, {"slippage_bps": "2"}),
+    }
+    database = make_database(settings)
+    try:
+        await upgrade_database(database, "0012")
+        async with database.write_session() as session:
+            await session.execute(_INSERT_USER_AT_0001, {"username": "first"})
+            session.add(models.World(kind="live", name="Live", calendar="XNYS", timeframe="1d", data_mode="live"))
+            await session.flush()
+            for name, (is_public, document) in earlier.items():
+                account = models.Account(user_id=1, world_id=1, name=name, is_public=is_public, settings=document)
+                account.starting_cash = account.cash = account.net_deposits = Decimal(1000)
+                session.add(account)
+        await upgrade_database(database)
+        async with database.read_session() as session:
+            rows = await session.scalars(select(models.Account).order_by(models.Account.id))
+            counted = {row.name: row.settings.get("public_records") for row in rows}
+            assert counted == {
+                "opened in public": 1,
+                "put there later": 1,
+                "taken off": 1,
+                "counted": 4,
+                "private": None,
+            }
+    finally:
+        await database.dispose()
+
+
 async def test_upgrade_is_idempotent(settings: Settings) -> None:
     database = make_database(settings)
     try:

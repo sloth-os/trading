@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -10,6 +10,7 @@ import pytest
 
 from app.core.clock import day_start
 from app.engine.types import OrderRequest, Side
+from app.marketdata.types import CALENDAR_24X7, ActionData
 from app.sim import corporate
 from app.sim.automation import AutomationContext
 from app.workbench.bots import DeploymentCreate
@@ -91,3 +92,46 @@ async def test_a_bot_waits_while_a_split_cannot_be_booked_on_its_account(
     assert (await h.sim.live.tick()).splits == 1
     run = await bench.bots.run_now(h.alice, bot.id)
     assert (run.status, run.order_ids) == ("done", [])
+
+
+@pytest.mark.parametrize(("ratio", "held", "price"), [(0.1, 505, 10.0), (1.5, 51, 100.0)])
+async def test_what_a_bot_takes_its_account_for_while_the_split_of_another_holding_waits(
+    bench: Bench, ratio: float, held: int, price: float
+) -> None:
+    """The bot trades a coin around the clock and puts 40 percent of the account into it. The account also holds a share
+    that no source has told a price of since the evening before its split. Its fraction cannot be paid out, so the books
+    keep the old shares, and every page says that the account is worth 10,000."""
+    h, coin = bench.h, "CCC-USD"
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", date(2024, 11, 1), [price] * 20)
+    await h.market.add_instrument(coin, asset_class="crypto", calendar=CALENDAR_24X7)
+    h.market.set_bars(coin, date(2024, 11, 1), [(50.0, 50.0, 50.0, 50.0, 1e9)] * 33, calendar=CALENDAR_24X7)
+    h.market.set_quote("AAA", price, open=price)
+    h.market.set_quote(coin, 50.0, open=50.0)
+    h.market.closes_after = timedelta(minutes=20)
+    await h.sim.live.tick()
+    account = (await open_account(h, h.alice, 1, cash="10000", settings={"allow_fractional": False})).account.id
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", ratio))
+    await h.sim.orders.submit(h.alice, account, OrderRequest("AAA", Side.BUY, qty=Decimal(held)))
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 1
+    h.market.silent = {"AAA"}
+    for moment in (datetime(2024, 12, 2, 21, 5, tzinfo=UTC), PRE_MARKET):
+        h.clock.set(moment)
+        assert (await h.sim.live.tick()).splits == 0
+    spec = {
+        "schema_version": 1,
+        "name": "Coins",
+        "mode": "rebalance",
+        "universe": [coin],
+        "rebalance": {"schedule": "daily", "weighting": "fixed", "weights": {coin: 0.4}, "drift_threshold": 0.01},
+    }
+    saved = await bench.strategies.create(h.alice, spec)
+    created = DeploymentCreate(name="Coins", strategy_id=saved.strategy.id, account_id=account)
+    bot = await bench.bots.create(h.alice, created)
+    h.clock.set(datetime(2024, 12, 4, 0, 1, tzinfo=UTC))
+    await h.sim.live.tick()
+    assert round((await h.sim.accounts.detail(h.alice, account)).valuation.equity, 1) == Decimal(10_000)
+    run = (await wait_for_runs(bench, bot.id, 1))[0]
+    [intent] = run.signals["intents"]
+    assert intent["notional"] == pytest.approx(0.98 * 4_000, abs=1)

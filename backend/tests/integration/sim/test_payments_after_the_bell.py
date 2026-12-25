@@ -192,6 +192,22 @@ async def test_coins_bought_and_sold_again_before_the_booking(h: Harness) -> Non
     assert await total_return(h, account) == pytest.approx(0.0, abs=1e-9)
 
 
+async def test_who_sells_the_last_coin_before_the_booking_has_not_rested(h: Harness) -> None:
+    """Ten coins at 50 when the money comes, sold at 60 a few minutes later. The day ends with what there is at the
+    booking, not with the value from before the sale."""
+    account = (await open_account(h, h.alice, LIVE, cash="1000")).account.id
+    await traded(h, account, market_buy(10, COIN))
+    await traded(h, account, market_buy(1))
+    await tick(h, CLOSE + timedelta(minutes=5))
+    await h.sim.accounts.deposit(h.alice, account, D(9_000))
+    h.market.set_quote(COIN, 60.0, open=50.0)
+    await tick(h, CLOSE + timedelta(minutes=10))
+    await traded(h, account, OrderRequest(COIN, Side.SELL, qty=D(10)))
+    await tick(h, CLOSE + SETTLED + MOMENT)
+    assert [point.equity for point in await h.sim.accounts.equity(h.alice, account)][-1] == 10_100.0
+    assert await total_return(h, account) == pytest.approx(0.01)
+
+
 async def test_coins_bought_after_the_bell_are_no_part_of_a_day_that_is_booked_on_the_next(h: Harness) -> None:
     """Nobody knows any more what the account was worth at the bell: it held other positions then."""
     account = (await open_account(h, h.alice, LIVE, cash="1000")).account.id

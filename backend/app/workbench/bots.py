@@ -35,7 +35,7 @@ from app.core.text import counted
 from app.db.models.identity import User
 from app.db.models.market import Instrument
 from app.db.models.quant import Deployment, DeploymentRun
-from app.db.models.sim import LIVE_WORLD_ID, Account
+from app.db.models.sim import LIVE_WORLD_ID, Account, World
 from app.db.postgres import DatabaseUnavailable
 from app.db.session import Database
 from app.engine import book
@@ -64,7 +64,7 @@ from app.sim.mapping import instrument_info, load_state
 from app.sim.market_view import WorldMarket
 from app.sim.orders import OrderRejected
 from app.sim.service import Simulator
-from app.sim.worlds import WorldView
+from app.sim.worlds import WorldView, build_view
 from app.workbench.common import spec_error
 from app.workbench.data import history_start
 from app.workbench.strategies import StrategyService
@@ -842,7 +842,11 @@ class BotService:
 
         async with self._db.read_session() as session:
             loaded = await load_state(session, row.account_id, user_id=row.user_id)
-            paid_ahead = await corporate.dividends_paid_ahead(session, row.account_id, day) if view.is_live else ZERO
+            paid_ahead = ZERO
+            if view.is_live:
+                paid_ahead = await corporate.dividends_paid_ahead(session, row.account_id, day)
+                # The splits that these books carry, and those that still wait on them.
+                view = build_view(await session.get_one(World, view.id), self._sim.market_data, view.now)
         # Scheduled runs are idempotent per bar and symbol (a decision has at most one intent per symbol). A
         # manual run gets order ids of its own.
         key = f"bot-{row.id}-{int(bar_ts.timestamp())}"
@@ -854,11 +858,11 @@ class BotService:
         loaded.state.orders = {
             number: order for number, order in orders.items() if order.client_order_id != f"{key}-{order.symbol}"
         }
-        closes = closing_marks(prepared, index, loaded.state.positions.keys() & prepared.data.keys())
-        if view.is_live and (others := loaded.state.positions.keys() - closes.keys()):
-            closes |= await self._other_closes(row.account_id, market, sorted(others), day)
-        unknown = loaded.state.positions.keys() - closes.keys()
-        marks = closes | (await market.marks(unknown) if unknown else {})
+        marks = closing_marks(prepared, index, loaded.state.positions.keys() & prepared.data.keys())
+        if view.is_live and (others := loaded.state.positions.keys() - marks.keys()):
+            marks |= await self._other_closes(row.account_id, market, sorted(others), day)
+        if unknown := loaded.state.positions.keys() - marks.keys():
+            marks |= view.on_books(row.account_id, await self._sim.market(view).marks(unknown))
         portfolio = portfolio_view(loaded.state, book.valuation(loaded.state, marks))
         if paid_ahead:
             portfolio = dataclasses.replace(

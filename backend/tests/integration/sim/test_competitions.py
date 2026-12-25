@@ -24,7 +24,7 @@ from app.sim.competitions import CompetitionCreate, CompetitionUpdate, Competiti
 from app.sim.orders import ORDER_SOURCES, OrderRejected, OrderReplace
 from app.sim.service import Simulator
 from tests.integration.sim.support import D0, NO_COSTS, WALL_NOW, assert_books_reconcile
-from tests.integration.sim.test_live_cycle import listed
+from tests.integration.sim.test_live_cycle import CLOSE, listed
 from tests.unit.sim.fakes import Harness
 
 D = Decimal
@@ -572,6 +572,24 @@ async def test_the_largest_position_holds_for_every_source_and_order_type(
     changed = h.sim.orders.replace(h.bob, account, accepted.order.id, OrderReplace(qty=D(26)))
     assert await refused(changed) == "competition_position_too_large"
     assert (await h.sim.orders.replace(h.bob, account, accepted.order.id, OrderReplace(qty=D(20)))).qty == D(20)
+
+
+async def test_the_largest_position_on_the_evening_before_an_ex_date(h: Harness) -> None:
+    """The dividend of Tuesday, 20 dollars a share, is on the balance already, and the price of 100 contains it still. The
+    account is worth what its page says, and so are its shares."""
+    _, account = await limited(h, end_at=datetime(2024, 12, 6, 21, 0, tzinfo=UTC))
+    await h.sim.orders.submit(h.bob, account, buy(20))
+    h.clock.advance(20)
+    await live_tick(h)
+    h.market.closes_after = timedelta(minutes=20)
+    h.market.add_action("AAA", date(2024, 12, 3), "dividend", 20.0)
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    h.clock.set(CLOSE + timedelta(minutes=20, seconds=5))
+    await live_tick(h)
+    detail = await h.sim.accounts.detail(h.bob, account)
+    assert (detail.valuation.equity, detail.valuation.long_value) == (D(10_000), D(1_600))
+    limit = (await h.sim.orders.preview(h.bob, account, buy(1))).position_limit
+    assert limit is not None and (limit.max_value, limit.max_qty) == (D(2_500), D(9))
 
 
 async def test_two_orders_at_the_same_moment_do_not_pass_together(h: Harness) -> None:

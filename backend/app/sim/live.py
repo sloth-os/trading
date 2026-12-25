@@ -21,11 +21,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import itertools
 import logging
 import math
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
@@ -41,11 +43,11 @@ from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, Fill, Positio
 from app.db.models.sim import Order as OrderRow
 from app.db.postgres import DatabaseUnavailable
 from app.engine import book
-from app.engine.types import WORKING_STATUSES, Effects, Quote
+from app.engine.types import WORKING_STATUSES, Effects
 from app.marketdata.api import TradingCalendar
 from app.marketdata.mode import GENERATED, MIXED, REAL
 from app.marketdata.types import CALENDAR_24X7, ActionData, BarData, QuoteData
-from app.sim import corporate, snapshots
+from app.sim import corporate, leaderboard_rules, snapshots
 from app.sim.access import announce, market_for
 from app.sim.automation import AutomationService
 from app.sim.closes import (
@@ -83,6 +85,7 @@ from app.sim.worlds import (
     build_view,
     split_bases,
     split_bases_change,
+    split_booked,
     with_basis,
 )
 
@@ -98,16 +101,12 @@ _MAINTAINED_KEY: Final = "maintained_session"
 _UTC_DAY_KEY: Final = "automated_utc_day"
 _SPLITS_DONE_KEY: Final = "splits_done"
 _SPLITS_REMEMBERED: Final = 500
-#: Corporate actions are looked up this many days back at a session close: some sources publish them late.
-_ACTION_LOOKBACK_DAYS: Final = 10
 #: The closing prices of real markets have settled before this time is over. Until then it is no reason for concern that
 #: one is missing, and the accounts that need it go on: their shares do not trade anyway.
 _CLOSES_SETTLED: Final = timedelta(minutes=25)
 #: How long the closing price of a missed session is waited for before the session is closed without a snapshot.
 _CLOSE_PATIENCE: Final = timedelta(minutes=15)
-#: A longer pause between two ticks means that nobody watched the market (the server was off, or the machine
-#: suspended). An official open that is older than this and was missed that way is a price of the past.
-_ABSENCE: Final = timedelta(minutes=10)
+_NEVER: Final = datetime.min.replace(tzinfo=UTC)
 _KICK_DELAY_SECONDS: Final = 0.5
 _WATCH_TTL_SECONDS: Final = 180.0
 
@@ -182,9 +181,10 @@ class LiveCycle:
         #: What the log tells once: accounts wait for closing prices, the database is away.
         self._waiting_told = False
         self._absence_told = False
-        #: The market has been watched without a longer pause since then.
-        self._watching_since: datetime | None = None
-        self._last_tick: datetime | None = None
+        #: Whether the database was away during the present pass.
+        self._absent = False
+        #: When a tick last asked for each of the hot symbols.
+        self._asked: dict[str, datetime] = {}
         self._holders: dict[str, frozenset[int]] = {}
         self._subscribers: dict[str, dict[int | None, datetime]] = {}
         self._listening = False
@@ -232,6 +232,7 @@ class LiveCycle:
     async def _run(self) -> None:
         await self._deps.market_data.ready()
         while True:
+            self._absent = False
             try:
                 await self.tick()
                 if self.after_tick is not None:
@@ -239,9 +240,10 @@ class LiveCycle:
             except asyncio.CancelledError:
                 raise
             except DatabaseUnavailable as exc:
-                log.warning("the live tick waits for the database: %s", exc)
+                self._waits_for_database("tick", exc)
             except Exception:
                 log.exception("live tick failed")
+            self._absence_told = self._absent
             interval = max(1.0, self._deps.settings().live_tick_seconds)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout=interval)
@@ -310,13 +312,12 @@ class LiveCycle:
     async def _tick(self) -> TickReport:
         self._mode = await self._deps.market_data.ready()
         hot = await self._read_hot(self._deps.clock())
-        symbols = self._register(hot, self._deps.clock())
+        symbols, others = self._register(hot, self._deps.clock())
         quotes = await self._fetch_quotes(hot, symbols)
+        cached = {symbol: self._deps.market_data.cached_quote(symbol) for symbol in others}
+        quotes |= {symbol: quote for symbol, quote in cached.items() if quote is not None}
         # Everything booked by this tick is stamped after the quotes were fetched.
         now = self._deps.clock()
-        if self._last_tick is None or now - self._last_tick > _ABSENCE:
-            self._watching_since = now
-        self._last_tick = now
         async with self._deps.db.read_session() as session:
             self._ended = await ended_live_accounts(session, now)
         splits = await self._due_splits(now)  # before anything trades on the new basis
@@ -370,29 +371,42 @@ class LiveCycle:
                 hot.calendars = {symbol: calendar for symbol, calendar in rows}
         return hot
 
-    def _register(self, hot: _Hot, now: datetime) -> list[str]:
-        """The hot symbols in priority order (working orders, positions, client subscriptions), capped,
-        and registered with the market data poller."""
-        holders: dict[str, set[int]] = {}
+    def _register(self, hot: _Hot, now: datetime) -> tuple[list[str], list[str]]:
+        """Register the symbols of the accounts and of the open pages with the market data poller. Returns those that
+        this tick asks for itself, at most as many as configured, and the others: for them the quotes of the poller
+        have to do. When there are more, the users take turns, each with the symbol that has waited longest. Whoever
+        has orders on many symbols waits longer for them, and nobody else does."""
+        own: dict[int, dict[str, None]] = {}
         for by_account in (hot.working, hot.holdings):
-            for account_id, account_symbols in by_account.items():
-                for symbol in account_symbols:
-                    holders.setdefault(symbol, set()).add(hot.users[account_id])
+            for account_id, symbols in by_account.items():
+                own.setdefault(hot.users[account_id], {}).update(dict.fromkeys(sorted(symbols)))
+        holders: dict[str, set[int]] = {}
+        for user_id, needed in own.items():
+            for symbol in needed:
+                holders.setdefault(symbol, set()).add(user_id)
         self._holders = {symbol: frozenset(users) for symbol, users in holders.items()}
+        shown = sorted(self._subscribed(now) - holders.keys())
 
+        def asked(symbol: str) -> datetime:
+            """When it was last asked for. A new order waits as if that had never happened."""
+            last = self._asked.get(symbol, _NEVER)
+            return last if last >= hot.newest_order.get(symbol, _NEVER) else _NEVER
+
+        queues = [sorted(needed, key=asked) for needed in own.values()]
+        queues.sort(key=lambda queue: max(self._asked.get(symbol, _NEVER) for symbol in queue))
+        turns = itertools.chain(*itertools.zip_longest(*queues), sorted(shown, key=asked))
+        wanted = list(dict.fromkeys(symbol for symbol in turns if symbol is not None))
         limit = max(1, self._deps.settings().market_max_hot_symbols)
-        ordered: list[str] = []
-        for group in (hot.order_symbols(), hot.position_symbols(), self._subscribed(now)):
-            ordered.extend(sorted(group - set(ordered)))
-        ordered = ordered[:limit]
-        own = [symbol for symbol in ordered if symbol in holders]
+        asking, others = wanted[:limit], wanted[limit:]
+        self._asked = {symbol: self._asked[symbol] for symbol in others if symbol in self._asked}
+        self._asked |= dict.fromkeys(asking, now)
+
         ttl = max(_WATCH_TTL_SECONDS, 3 * self._deps.settings().live_tick_seconds)
-        if own:
-            self._deps.market_data.watch(own, tier="hot", ttl=ttl)
-        others = [symbol for symbol in ordered if symbol not in holders]
-        if others:
-            self._deps.market_data.watch(others, tier="warm", ttl=ttl)
-        return ordered
+        if holders:
+            self._deps.market_data.watch([symbol for symbol in wanted if symbol in holders], tier="hot", ttl=ttl)
+        if shown:
+            self._deps.market_data.watch(shown, tier="warm", ttl=ttl)
+        return asking, others
 
     async def _fetch_quotes(self, hot: _Hot, symbols: list[str]) -> dict[str, QuoteData]:
         """Latest quotes of the hot symbols. A symbol whose newest working order is younger than the
@@ -447,13 +461,6 @@ class LiveCycle:
     def _calendar(self, hot: _Hot, symbol: str) -> TradingCalendar:
         return self._deps.market_data.calendar(hot.calendars.get(symbol, "XNYS"))
 
-    def _without_missed_open(self, quote: Quote, now: datetime) -> Quote:
-        """Orders that waited for an open that nobody watched meet the quote only."""
-        opened, watching = quote.session_start, self._watching_since
-        if opened is None or watching is None or opened >= watching or now - opened <= _ABSENCE:
-            return quote
-        return replace(quote, session_open=None, session_start=None)
-
     async def _match(
         self,
         hot: _Hot,
@@ -466,9 +473,9 @@ class LiveCycle:
         """Match the working orders on ``symbols`` (new quote or new order) account by account. What an account can
         afford is judged by its holdings at ``marks``, ``made`` at these times, like its value."""
         usable = {
-            symbol: self._without_missed_open(converted, now)
+            symbol: converted
             for symbol in quotes
-            if (converted := engine_quote(quotes[symbol], self._calendar(hot, symbol))).in_session
+            if (converted := engine_quote(quotes[symbol], self._calendar(hot, symbol), now)).in_session
         }
 
         async def match(session: AsyncSession, account_id: int, relevant: list[str]) -> Persisted | None:
@@ -525,11 +532,10 @@ class LiveCycle:
         except Exception as exc:
             if isinstance(exc, NotFound) and exc.code == "account_not_found":
                 return None  # deleted since the tick has read the accounts
-            if not isinstance(exc, DatabaseUnavailable):
+            if isinstance(exc, DatabaseUnavailable):
+                self._waits_for_database(what, exc)
+            else:
                 log.exception("live %s failed for account %s", what, account_id)
-            elif not self._absence_told:
-                log.warning("live %s waits for the database: %s", what, exc)
-                self._absence_told = True
             if retry is not None:
                 retry.add(account_id)
             return None
@@ -539,6 +545,12 @@ class LiveCycle:
         if persisted is not None:
             await announce(deps, persisted)
         return persisted
+
+    def _waits_for_database(self, what: str, exc: DatabaseUnavailable) -> None:
+        self._absent = True
+        if not self._absence_told:
+            log.warning("live %s waits for the database: %s", what, exc)
+            self._absence_told = True
 
     # ------------------------------------------------------------------ session close
 
@@ -627,7 +639,7 @@ class LiveCycle:
         ordered: set[str] = set()
         traded: set[str] = set()
         cashed: dict[int, dict[str, datetime]] = {}
-        lookback = last - timedelta(days=_ACTION_LOOKBACK_DAYS)
+        lookback = last - corporate.ACTION_LOOKBACK
         async with deps.db.read_session() as session:
             rows = await session.execute(
                 select(Account.id, Account.last_bar_ts)
@@ -676,7 +688,9 @@ class LiveCycle:
         # Loading the bars may reveal a split, and the dividends are stated on the basis of all known splits.
         bars = await self._bars_since(days[0], held, quoted.keys(), hot, now)
         splits = await self._due_splits(now) if self._pending_splits else 0
-        actions, ex_from = await self._actions_between(lookback, calendar.next_session(last), held | ordered | traded)
+        actions, ex_from = await corporate.actions_between(
+            deps.market_data, lookback, calendar.next_session(last), held | ordered | traded
+        )
         for symbol in sorted(actions):
             for action in actions[symbol]:
                 if action.kind == "split":
@@ -726,6 +740,7 @@ class LiveCycle:
         overdue = False
         failed: set[int] = set()
         blocked = False
+        unvalued: defaultdict[date, dict[int, list[str]]] = defaultdict(dict)
         for account_id, sessions in missing.items():
             symbols = hot.holdings.get(account_id, set()) | hot.working.get(account_id, set())
             symbols |= cashed.get(account_id, {}).keys()
@@ -769,7 +784,7 @@ class LiveCycle:
                     overdue = overdue or not unheard
                     break
                 if uncertain:
-                    log.warning("account %s: no snapshot of %s, the close of %s is unknown", account_id, day, uncertain)
+                    unvalued[day][account_id] = uncertain
                 work = functools.partial(
                     self._close,
                     account_id=account_id,
@@ -792,6 +807,11 @@ class LiveCycle:
                 await self._in_account(account_id, work, "session close", retry=failed)
                 if account_id in failed:
                     break  # the following sessions build on this one
+        for day, unknown in sorted(unvalued.items()):
+            symbols = set().union(*unknown.values())
+            log.warning(
+                "%d accounts have no value of %s: the closes of %s are unknown", len(unknown), day, sorted(symbols)
+            )
         if waiting and not self._waiting_told:
             log.warning("%d accounts wait for the closing prices of missed sessions", len(waiting))
         self._waiting_told = bool(waiting)
@@ -833,24 +853,6 @@ class LiveCycle:
         symbols = sorted(held)
         return dict(zip(symbols, await asyncio.gather(*(load(symbol) for symbol in symbols)), strict=True))
 
-    async def _actions_between(
-        self, start: date, end: date, symbols: Iterable[str]
-    ) -> tuple[dict[str, list[ActionData]], dict[str, datetime]]:
-        """The corporate actions of ``symbols`` and, by :func:`corporate.action_key`, when they take effect."""
-        md = self._deps.market_data
-        actions: dict[str, list[ActionData]] = {}
-        ex_from: dict[str, datetime] = {}
-        for symbol in sorted(symbols):
-            try:
-                own = md.calendar_for(await md.resolve(symbol))
-                actions[symbol] = await md.actions(symbol, start=start, end=end)
-            except AppError as exc:
-                log.warning("corporate actions of %s unavailable at the session close: %s", symbol, exc.code)
-                continue
-            for action in actions[symbol]:
-                ex_from[corporate.action_key(symbol, action.ex_date)] = corporate.new_basis_from(own, action.ex_date)
-        return actions, ex_from
-
     async def _close(
         self,
         session: AsyncSession,
@@ -870,7 +872,8 @@ class LiveCycle:
     ) -> Persisted | None:
         """Close the session of ``day`` on one account.
 
-        ``closes`` are the prices of that session, for what trades on the latest ones, ``priced`` when they were made.
+        ``closes`` are the prices of that session, for what trades on the latest ones, ``priced`` when they were made at the
+        earliest.
         ``marks``, given for the last
         completed session only, are the present prices, ``made`` at these times: a margin call is about the present, not
         about a price the account has left behind.
@@ -921,11 +924,11 @@ class LiveCycle:
         }
         account.settings = with_paid_ahead(account.settings, ahead)
         public_since = account.settings.get(PUBLIC_SINCE_KEY)
-        if public_since is not None:
-            began = datetime.fromisoformat(public_since)
-            if any(priced.get(symbol, now) < began for symbol in state.positions):
-                # A holding has been halted since: what was known of it at the publication is not in this close.
-                account.settings = {**account.settings, PUBLIC_SINCE_KEY: now.isoformat()}
+        if public_since is not None and leaderboard_rules.record_waits(
+            datetime.fromisoformat(public_since), [priced.get(symbol, now) for symbol in state.positions], close_ts
+        ):
+            following = corporate.new_basis_from(calendar, calendar.next_session(day))
+            account.settings = {**account.settings, PUBLIC_SINCE_KEY: following.isoformat()}
         # Fractions of a share that a later split has turned into cash were still shares at this close.
         cashed: list[SplitMark] = []
         if made_up:
@@ -1061,7 +1064,7 @@ class LiveCycle:
         for symbol in sorted(wanted - self._overdue.keys()):
             calendar = md.calendar_for(await md.resolve(symbol))
             today = now.astimezone(calendar.tz).date()
-            stored = await md.actions(symbol, start=today - timedelta(days=_ACTION_LOOKBACK_DAYS), end=today)
+            stored = await md.actions(symbol, start=today - corporate.ACTION_LOOKBACK, end=today)
             due = {ex_date for name, ex_date in announced if name == symbol and ex_date <= today}
             for action in stored:
                 if action.kind != "split" or action.value == 1:
@@ -1126,7 +1129,7 @@ class LiveCycle:
         today = self._deps.clock().astimezone(md.calendar_for(await md.resolve(action.symbol)).tz).date()
         if action.ex_date > today or corporate.action_key(action.symbol, action.ex_date) in done:
             return []
-        start = action.ex_date - timedelta(days=_ACTION_LOOKBACK_DAYS)
+        start = action.ex_date - corporate.ACTION_LOOKBACK
         if (maintained := world.get(_MAINTAINED_KEY)) is not None:
             start = min(start, date.fromisoformat(maintained))
         end = action.ex_date - timedelta(days=1)
@@ -1182,23 +1185,27 @@ class LiveCycle:
             )
             ended = await ended_live_accounts(session, now)
             frozen = {account_id for account_id, end in ended.items() if end.at <= new_basis}
-            holders = await session.scalars(
-                select(Position.account_id)
+            holders = await session.execute(
+                select(Position.account_id, Position.opened_ts)
                 .join(Account, Account.id == Position.account_id)
                 .where(*live, Position.symbol == action.symbol)
             )
-            with_orders = await session.scalars(
-                select(OrderRow.account_id)
+            with_orders = await session.execute(
+                select(OrderRow.account_id, OrderRow.submitted_ts)
                 .join(Account, Account.id == OrderRow.account_id)
                 .where(*live, OrderRow.symbol == action.symbol, OrderRow.status.in_(("held", *_WORKING_VALUES)))
             )
+            concerned = [(account_id, ensure_utc(since)) for account_id, since in (*holders, *with_orders)]
             # Who sold everything since then sold too little: the split left more shares.
             traders = await session.scalars(
                 select(Fill.account_id)
                 .join(Account, Account.id == Fill.account_id)
                 .where(*live, Fill.symbol == action.symbol, Fill.ts >= new_basis)
             )
-            account_ids = sorted({*holders, *with_orders, *traders} - frozen)
+            account_ids = {*(account_id for account_id, _ in concerned), *traders} - frozen
+            # From here on the prices are per new share, and it is known at every moment which books are not yet.
+            unsplit = {account_id for account_id, since in concerned if since < new_basis} - frozen
+            unsplit -= await corporate.with_split(session, key, unsplit)
 
         # Where the price is missing that a fraction of a share is settled at, the split waits for it, and the later
         # splits of the symbol wait for this one.
@@ -1206,6 +1213,11 @@ class LiveCycle:
         if any(item["symbol"] == action.symbol and item["ex_date"] < due["ex_date"] for item in waiting):
             behind = self._overdue.get(action.symbol, behind)
         postponed = set(account_ids if behind is None else behind)
+        changes = split_bases_change(world, action.symbol, basis)
+        if unsplit := unsplit | postponed:
+            await self._update_world_settings(
+                **changes, **{SPLITS_DUE_KEY: [*waiting, {**due, "accounts": sorted(unsplit)}]}
+            )
 
         async def adjust(session: AsyncSession, account_id: int) -> Persisted | None:
             if await corporate.already_applied(session, account_id, corporate.SPLIT_REF_TYPE, [key]):
@@ -1227,16 +1239,18 @@ class LiveCycle:
             except corporate.PriceUnknown:
                 postponed.add(account_id)
                 return None
-            return await persist(session, loaded, effects) if changed else None
+            persisted = await persist(session, loaded, effects) if changed else None
+            if (row := await session.get(World, LIVE_WORLD_ID)) is not None:
+                row.settings = split_booked(row.settings, action.symbol, action.ex_date, account_id)
+            return persisted
 
         adjusted = 0
         failed: set[int] = set()
-        for account_id in sorted({*account_ids} - postponed):
+        for account_id in sorted(account_ids - postponed):
             work = functools.partial(adjust, account_id=account_id)
             if await self._in_account(account_id, work, "split", retry=failed, priced=False) is not None:
                 adjusted += 1
         self._split_bases[action.symbol] = with_basis(self._split_bases.get(action.symbol, ()), basis)
-        changes = split_bases_change(world, action.symbol, basis)
         if failed or postponed:
             self._overdue[action.symbol] = frozenset(failed | postponed)
             changes[SPLITS_DUE_KEY] = [*waiting, {**due, "accounts": sorted(failed | postponed)}]

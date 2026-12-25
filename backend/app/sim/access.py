@@ -248,7 +248,8 @@ async def mutation(
     """Hold what an account mutation needs and yield the freshly read context.
 
     ``prepare`` runs after the context was read and before the account guard is taken: the place for
-    further market data reads (a new order's instrument and reference price). Inside the block the
+    further market data reads (a new order's instrument and reference price). It runs again when a split was booked on
+    the account since then: what was read are prices of other shares. Inside the block the
     caller opens one write transaction, re-loads the account with :func:`app.sim.mapping.load_state`
     and persists the engine's effects.
 
@@ -261,22 +262,29 @@ async def mutation(
     async with contextlib.AsyncExitStack() as stack:
         if world_id != LIVE_WORLD_ID:
             await stack.enter_async_context(deps.guard.clock(world_id))
-        context = await open_account(deps, user_id, account_id, at_once=at_once)
-        if context.still is not None and not while_still:
-            raise context.still.refusal()
-        if prepare is not None:
-            await prepare(context)
+
+        async def read() -> AccountContext:
+            context = await open_account(deps, user_id, account_id, at_once=at_once)
+            if context.still is not None and not while_still:
+                raise context.still.refusal()
+            if prepare is not None:
+                await prepare(context)
+            return context
+
+        context = await read()
         async with deps.guard.account(account_id):
-            if context.world.is_live:
+            while context.world.is_live:
                 # Time has passed since the context was read: a quote fetched meanwhile was observed before
                 # this mutation and must not count as newer than it.
-                now = deps.clock()
-                last_session = context.market.calendar.last_completed_session(now)
-                context.world = dataclasses.replace(context.world, now=now, last_session=last_session)
-                if context.quoted:
-                    async with deps.db.read_session() as session:
-                        account = await account_row(session, user_id, account_id)
-                        context.paid_since(*await _dividends_ahead(session, account))
+                async with deps.db.read_session() as session:
+                    world = await world_view(deps, session, world_id)
+                    account = await account_row(session, user_id, account_id)
+                    paid, paid_on = await _dividends_ahead(session, account)
+                if world.basis(account_id, context.quoted) == context.world.basis(account_id, context.quoted):
+                    context.world = world
+                    context.paid_since(paid, paid_on)
+                    break
+                context = await read()
             yield context
 
 

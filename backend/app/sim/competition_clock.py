@@ -20,8 +20,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Iterable, Sequence
-from datetime import datetime, timedelta
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Final
 
@@ -31,9 +32,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import day_start
 from app.core.errors import AppError, NotFound
 from app.core.money import D
-from app.db.models.sim import Account, Competition, CompetitionMember, Position, World
+from app.db.models.sim import Account, Competition, CompetitionMember, Fill, Position, World
 from app.engine import book
 from app.engine.types import Effects
+from app.marketdata.types import ActionData
 from app.sim import snapshots
 from app.sim.access import announce, market_for, stored_marks
 from app.sim.automation import AutomationService
@@ -61,13 +63,21 @@ from app.sim.competition_rules import (
     prices_at_end,
     with_prices_at_end,
 )
-from app.sim.corporate import new_basis_from
+from app.sim.corporate import (
+    ACTION_LOOKBACK,
+    actions_between,
+    new_basis_from,
+    on_basis_of_books,
+    pay_dividends,
+    splits_in_effect,
+)
 from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
 from app.sim.guard import KeyedLocks
 from app.sim.mapping import LOWEST_PRICE, automation_claim, load_state, persist
 from app.sim.market_view import WorldMarket
 from app.sim.price_kind import Standstill, competition_kind, standstill
+from app.sim.snapshots import SplitMark
 from app.sim.standings import Standing, member_books, rank
 from app.sim.worlds import WorldView, build_view
 
@@ -82,6 +92,16 @@ _PATIENCE: Final = timedelta(minutes=45)
 
 class _NotReady(Exception):
     """Something the settlement needs is missing for the moment."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Payouts:
+    """What :func:`app.sim.corporate.pay_dividends` needs to know, for the members of a competition."""
+
+    upto: date
+    actions: Mapping[str, Sequence[ActionData]]
+    ex_from: Mapping[str, datetime]
+    in_effect: Sequence[SplitMark]
 
 
 async def _latest(market: WorldMarket, symbols: Sequence[str], ends_at: datetime) -> dict[str, Decimal]:
@@ -251,9 +271,10 @@ class CompetitionClock:
                 self._waits_for[competition.id] = str(exc)
                 log.info("competition %s waits for its settlement: %s", competition.id, exc)
             return
+        paid = await self._paid_on_the_last_day(accounts, view, ends_at) if view.is_live else None
         for account in accounts:
             with contextlib.suppress(NotFound):  # deleted since the settlement began
-                await self._freeze(account.id, view, closing, ends_at)
+                await self._freeze(account.id, view, closing, ends_at, paid)
 
         async with deps.db.read_session() as session:
             row = await session.get(Competition, competition.id)
@@ -304,8 +325,40 @@ class CompetitionClock:
                 body = f"You finished in place {own.rank} of {len(results)} with a return of {own.return_pct:+.2%}."
             await self.tell(row, [user_id], "competition_finished", f"Competition ended: {row.name}", body)
 
-    async def _freeze(self, account_id: int, view: WorldView, closing: dict[str, Decimal], ends_at: datetime) -> None:
-        """Cancel the working orders, record the final value and close the books of one account."""
+    async def _paid_on_the_last_day(self, accounts: Sequence[Account], view: WorldView, ends_at: datetime) -> _Payouts:
+        """The dividends up to the session of the end. The close before it has booked those that were known by then, and
+        some sources tell a dividend on its ex-date only."""
+        market_data = self._deps.market_data
+        members = [account.id for account in accounts]
+        day = session_of(market_data.calendar(view.calendar), ends_at)
+        start = day - ACTION_LOOKBACK
+        async with self._deps.db.read_session() as session:
+            held = await session.scalars(select(Position.symbol).where(Position.account_id.in_(members)).distinct())
+            traded = select(Fill.symbol).where(Fill.account_id.in_(members), Fill.ts >= day_start(start)).distinct()
+            symbols = {*held, *await session.scalars(traded)}
+        actions, ex_from = await actions_between(market_data, start, day, symbols)
+        unbooked = {key for key, effective in ex_from.items() if effective >= ends_at}
+        today = {
+            symbol: view.now.astimezone(market_data.calendar_for(await market_data.resolve(symbol)).tz).date()
+            for symbol in actions
+        }
+        return _Payouts(
+            upto=day,
+            actions=on_basis_of_books(actions, unbooked, today),
+            ex_from=ex_from,
+            in_effect=splits_in_effect(actions, ex_from, unbooked),
+        )
+
+    async def _freeze(
+        self,
+        account_id: int,
+        view: WorldView,
+        closing: dict[str, Decimal],
+        ends_at: datetime,
+        paid: _Payouts | None,
+    ) -> None:
+        """Cancel the working orders, book the last dividends, record the final value and close the books of one
+        account."""
         deps = self._deps
         async with contextlib.AsyncExitStack() as stack:
             if view.is_replay:
@@ -316,6 +369,17 @@ class CompetitionClock:
                 if not loaded.active:
                     return
                 effects = Effects()
+                if paid is not None:
+                    await pay_dividends(
+                        session,
+                        loaded,
+                        paid.actions,
+                        ex_from=paid.ex_from,
+                        in_effect=paid.in_effect,
+                        upto=paid.upto,
+                        ts=ends_at,
+                        effects=effects,
+                    )
                 book.cancel_all(loaded.state, ends_at, effects, reason="competition_ended")
                 effects.account_changed = True
                 loaded.account.status = "closed"
@@ -340,6 +404,8 @@ class CompetitionClock:
             )
         market = market_for(deps, view)
         if view.is_live:
+            if unsplit := view.unsplit.keys() & {account.id for account in accounts}:
+                raise _NotReady(f"a split is missing on the books of {len(unsplit)} accounts")
             competition, end = await self._note_present(competition, view, symbols, ends_at)
             last = deps.market_data.calendar(view.calendar).last_completed_session(ends_at)
             behind = sum(
