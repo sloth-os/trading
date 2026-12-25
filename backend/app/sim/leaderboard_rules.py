@@ -17,7 +17,7 @@ come from anything but trading:
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
@@ -32,6 +32,8 @@ from app.sim.mapping import PUBLIC_SINCE_KEY, RECORDS_KEY, LoadedAccount
 __all__ = ["MIN_EQUITY", "check_books", "check_equity", "records_of", "refusal", "with_new_record"]
 
 MIN_EQUITY: Final = Decimal("1000")
+#: Longer than the exchanges ever rest: what has had no price for this time is not traded any more.
+_LAPSES_AFTER: Final = timedelta(days=7)
 
 
 def check_equity(equity: Decimal, *, field: str) -> None:
@@ -51,19 +53,25 @@ def refusal(account: Account, symbol: str, mode: str) -> RejectReason | None:
 
 
 def check_books(
-    loaded: LoadedAccount, marks: Mapping[str, Decimal], volumes: Mapping[str, float | None], mode: str
+    loaded: LoadedAccount,
+    marks: Mapping[str, Decimal],
+    made: Mapping[str, datetime],
+    volumes: Mapping[str, float | None],
+    mode: str,
+    now: datetime,
 ) -> None:
-    """Refuse the publication of an account with positions or open orders that it could not have on the leaderboard."""
+    """Refuse the publication of an account with positions or open orders that it could not have on the leaderboard, at
+    the prices ``marks``, ``made`` at these times."""
     state = loaded.state
     if loaded.symbols() - volumes.keys():
         raise Conflict("The account has changed in this moment. Try again.", code="account_changed")
     objections: dict[str, str] = {}
     for symbol in sorted(loaded.symbols()):
         price = marks.get(symbol)
-        objection: str | None = "no price at present"
+        objection: str | None = "no present price"
         if _generated(symbol, mode):
             objection = "generated prices"
-        elif price is not None:
+        elif price is not None and now - made.get(symbol, now) < _LAPSES_AFTER:
             resulting = max(book.side_exposure(state, symbol, side, price) for side in Side)
             objection = book.guard_objection(resulting, price, volumes[symbol])
         if objection is not None:

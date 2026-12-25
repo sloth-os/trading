@@ -212,7 +212,10 @@ less). All fill prices are rounded to the instrument’s price tick, away from t
 ### 3.1 Quote matching (live world)
 
 An order can be matched only by a quote that the platform **observed** at or after the order’s acceptance, whose
-price was made in the current session, and whose session state is *regular* (24×7 instruments are always in session).
+price was made in the current session, and whose session state is *regular* (24×7 instruments are always in session). The trade must also have been
+at most 5 minutes ago when it was observed, 20 with a source that is delayed by 15 (`offers.is_offer`): while a share is halted for news, or hardly
+trades, the sources go on telling the last trade, at which nobody would deal any more. The order waits for the next one, and the preview says so. A `day` order that finds none
+expires at the close.
 
 | Type | Rule |
 |---|---|
@@ -443,7 +446,8 @@ its working orders on request.
   Sharpe from 20 sessions inside the period on, over the same risk-free rate as the account's own report
   ([04 section 5](04-quant.md#5-metrics)).
 * **The record** of an account that was opened in public begins with its opening. That of an account that is made public later begins with the
-  first close after that (`public_since` in `accounts.settings`), and starts over when the account is made private and public again: whoever
+  first close after that (`public_since` in `accounts.settings`) by which everything it holds has traded again: news from a trading halt that goes on over
+  the close is known at the publication, and not yet in the price. It starts over when the account is made private and public again: whoever
   opens many accounts could otherwise show the best of them afterwards. Accounts that were public before this rule was introduced count in full.
 * A reset erases the track record: the account must complete five sessions again before it is ranked.
 * **Attempts.** Whoever begins many records has a good one among them by chance, so the ranking tells how many the trader has begun: with every opening in
@@ -451,7 +455,7 @@ its working orders on request.
   `accounts.settings`). Accounts of competitions and replay worlds do not count.
 * **What may be there** (`leaderboard_rules`). An account begins with an equity of at least 1,000 (`422 leaderboard_equity`): amounts are rounded to
   cents, which on a few dollars makes a return of its own. The liquidity guard (§2.3) always applies; an account with positions or open orders that it
-  would refuse cannot be published (`409 not_for_leaderboard`). Beside real prices there is no trade in generated instruments
+  would refuse, or that have had no price for a week, cannot be published (`409 not_for_leaderboard`). Beside real prices there is no trade in generated instruments
   (`leaderboard_symbol_not_allowed`; what is held already can be sold): whoever knows the configuration of the server can compute their coming prices.
 * **Payments.** A public account takes no deposits and withdrawals (`409 public_account`). The time-weighted return neutralizes them only by the prices known
   here, and these follow the real ones by seconds to minutes, or by a night: money paid in for that time would thin out a loss, and money taken out
@@ -643,4 +647,7 @@ equity at session closes), the median holding time of winners and of losers, and
   installation's data and never a competition's generated market.
 * A whole-market fund that is missing in the list of §9 is remarked like a sector fund. The largest position of a competition is measured per symbol: two funds on the same index are two positions.
 * Not modelled: options and futures, extended-hours trading, settlement cycles, intraday margin rules, regulatory fees on sales, hard-
-  to-borrow lists, trading halts and limit-up/limit-down bands, taxes, mergers and spin-offs.
+  to-borrow lists, limit-up/limit-down bands and the auction after a trading halt (orders wait for the first trade that is seen, §3.1), taxes, mergers
+  and spin-offs.
+* An instrument that trades less than once in five minutes fills late: its orders wait for the next trade, although in a real market somebody may be offering in between.
+* The public ranking reads at most 2,000 accounts, the oldest ones first.

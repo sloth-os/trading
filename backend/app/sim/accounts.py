@@ -470,7 +470,8 @@ class AccountService:
         if not loaded.active:
             raise Conflict("The account is closed.", code="account_closed")
         check_equity(book.valuation(loaded.state, context.marks).equity, field="is_public")
-        check_books(loaded, context.quoted, context.volumes, self._deps.market_data.mode)
+        mode, now = self._deps.market_data.mode, context.world.now
+        check_books(loaded, context.quoted, context.made, context.volumes, mode, now)
 
     # ------------------------------------------------------------------ cash
 

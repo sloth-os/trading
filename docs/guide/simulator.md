@@ -147,6 +147,8 @@ and similar game elements led to more, and more random, trading. There are none 
 **Live.** Quotes are polled about every 15 seconds, and the values of your account follow them on the open page. An order can fill only on a quote observed after you submitted it, made during
 regular hours. Buys use the ask and sells the bid when the source has a plausible pair, otherwise the last price, plus
 slippage for market and stop orders. Orders waiting for the open fill at the official opening price. A price that is touched between two polls is not seen.
+The trade behind a quote must be at most five minutes old, or twenty when the source is delayed by fifteen. While a share is halted, or nobody trades it,
+the source goes on showing the last trade, but your order waits for the next one. The ticket says so, and a `day` order that finds none expires at the close.
 
 **Replay and backtests.** An order accepted at one close is matched with the next daily bar:
 
@@ -237,7 +239,7 @@ Until 20 round trips are closed only counts and sums are given, because figures 
 ## Leaderboard
 
 Opt in per account with *Show on the public leaderboard*. Only accounts of the live world qualify. The record begins with the first close after
-you have opted in: what the account did before does not count, and to opt out and in again starts a new record. After five more sessions the account
+you have opted in, or a day later if one of your shares has not traded since: what the account did before does not count, and to opt out and in again starts a new record. After five more sessions the account
 is ranked by its time-weighted return over one month, three months, the year to date or since the record began. Drawdown, Sharpe
 ratio (from 20 sessions in the period on) and the number of your attempts are shown next to the return. Other users see your
 display name, the account name and these figures, never your positions or orders.
@@ -331,6 +333,6 @@ for every closed account.
 ## What is not modelled
 
 Options, futures, extended-hours trading, settlement delay, intraday margin rules, regulatory fees on sales, the minimum equity of a margin account (2,000
-dollars in the United States), trading halts, hard-to-borrow lists, market impact and taxes. Without a settlement delay, money from a sale can be used at once; in
+dollars in the United States), the auction after a trading halt, hard-to-borrow lists, market impact and taxes. Without a settlement delay, money from a sale can be used at once; in
 a real cash account, selling shares before they were paid for can lead to a freeze of 90 days. Public quotes can be delayed. Results in a simulator are usually better than in a market, because real orders move
 prices and real money moves people.

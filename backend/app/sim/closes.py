@@ -48,6 +48,8 @@ class SessionClose:
     certain: bool
     #: From the daily bars, which carry a split from midnight of its ex-date on. Quotes are on the basis of the books.
     stored: bool = False
+    #: When it was made, if that is known: before the session when the instrument did not trade in it.
+    made: datetime | None = None
 
 
 def session_of(calendar: TradingCalendar, at: datetime) -> date:
@@ -109,4 +111,5 @@ def stored_close(bars: BarData, calendar: TradingCalendar, day: date, *, last_tr
     is_last = index == len(bars) - 1
     ended = last_traded is not None and last_traded <= traded and day - traded > _ENDED_AFTER
     missing = is_last and traded < day and not ended and calendar.is_session(day)
-    return SessionClose(price, certain=not missing, stored=True)
+    session = calendar.session(traded)
+    return SessionClose(price, certain=not missing, stored=True, made=None if session is None else session.close)

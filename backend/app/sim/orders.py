@@ -47,6 +47,7 @@ from app.sim.access import AccountContext, account_row, announce, mutation, open
 from app.sim.competition_rules import CompetitionRules, OrderLimit, order_limit, refusal
 from app.sim.deps import SimDeps
 from app.sim.mapping import LoadedAccount, load_state, persist
+from app.sim.offers import silent_since
 from app.sim.price_kind import bind, keep_kind, standstill
 from app.sim.remarks import Remark, recent_trading, remarks_for
 from app.sim.snapshots import RoundTrip, round_trips
@@ -219,6 +220,8 @@ class _Prepared:
     avg_daily_volume: float | None
     #: Name of the source of the reference price.
     source: str = ""
+    #: When the last trade was, if it is too long ago for the order to fill at it.
+    silent_since: datetime | None = None
 
 
 def _check_number(name: str, value: Decimal | None) -> None:
@@ -274,6 +277,14 @@ def _expected_price(order: EngineOrder, ref_price: Decimal, slippage_bps: Decima
     return apply_slippage(base, order.side, slippage_bps), _STOP_REACHED if reached else ""
 
 
+def _waits_for_a_trade(symbol: str, last: datetime, opened: datetime, now: datetime) -> str:
+    """What the preview says when the latest price, of ``last``, is no offer although the session has ``opened``."""
+    if last < opened:
+        return f"There is no price of {symbol} from this session yet: the order waits for the first one."
+    minutes = int((now - last).total_seconds() // 60)
+    return f"The last known trade of {symbol} was {minutes} minutes ago: the order waits for the next one."
+
+
 def _page(limit: int) -> int:
     return max(1, min(limit, MAX_PAGE))
 
@@ -320,7 +331,10 @@ class OrderService:
             expires_ts=self._expiry(request, instrument, context),
         )
         quote = self._deps.market_data.cached_quote(instrument.symbol)
-        return _Prepared(normalized, instrument, ref_price, volume, "" if quote is None else quote.source)
+        prepared = _Prepared(normalized, instrument, ref_price, volume)
+        if quote is not None:
+            prepared.source, prepared.silent_since = quote.source, silent_since(quote, context.world.now)
+        return prepared
 
     @staticmethod
     def _barred(
@@ -437,8 +451,11 @@ class OrderService:
         view = context.world
         if view.is_live:
             calendar = context.market.calendar_for(prepared.instrument)
-            if calendar.is_open(view.now):
+            in_progress = calendar.session_at(view.now)
+            if in_progress is not None:
                 executes = "next_quote"
+                if prepared.silent_since is not None:
+                    warnings.append(_waits_for_a_trade(info.symbol, prepared.silent_since, in_progress.open, view.now))
             else:
                 executes = "next_session_open"
                 warnings.append("The market is closed: the order waits for the next session.")

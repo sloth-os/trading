@@ -364,6 +364,23 @@ async def test_joining_while_the_source_of_the_benchmark_is_silent(h: Harness, o
     assert await table(h, competition) == ("excess_return", {h.bob: Row(1, 0.04), carol: Row(2, 0.0)})
 
 
+async def test_joining_while_all_trading_is_interrupted(h: Harness) -> None:
+    """SPY has fallen by 7% and rests for a quarter of an hour, as every share does. The source answers with the last trade."""
+    await benchmark(h, 400.0)
+    competition = await compete(h, end_at=CLOSE + timedelta(days=4), late_join=True, rank_by="excess_return")
+    await enter(h, competition, h.bob)
+    await at(h, START)
+    h.market.set_quote("SPY", 372.0, open=400.0, ts=h.clock.now)
+    await after(h, 600)
+    carol = await make_user(h.db, "carol")
+    await enter(h, competition, carol)
+    await after(h, 60)
+    assert await table(h, competition) == ("excess_return", {h.bob: Row(1, 0.07), carol: Row(2, 0.0)})
+    h.market.set_quote("SPY", 364.0, open=400.0)
+    await after(h, 300)
+    assert await table(h, competition) == ("excess_return", {h.bob: Row(1, 0.09), carol: Row(2, 0.0)})
+
+
 async def test_starting_while_the_source_of_the_benchmark_is_silent(h: Harness) -> None:
     """At the start of the competition its last price is a minute old. A minute later the source answers again."""
     await benchmark(h, 360.0)

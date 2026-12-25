@@ -14,7 +14,7 @@ from app.marketdata.calendar import get_calendar
 from app.marketdata.types import QuoteData
 from app.sim.guard import Guard, KeyedLocks
 from app.sim.leaderboard import SnapshotPoint, standing
-from app.sim.live import engine_quote
+from app.sim.offers import engine_quote
 from app.sim.snapshots import compute_metrics, round_trips, session_returns, trade_stats
 from app.sim.worlds import session_close
 
@@ -199,3 +199,14 @@ def test_engine_quote_is_in_session_only_for_prices_made_in_the_open_session() -
     late = datetime(2024, 12, 2, 22, 0, tzinfo=UTC)
     after_hours = engine_quote(quote(late, late, "post"), calendar)
     assert not after_hours.in_session and after_hours.session_open is None
+
+
+@pytest.mark.parametrize(("delayed", "minutes"), [(False, 5), (True, 20)])
+def test_the_last_trade_before_a_halt_is_no_offer(delayed: bool, minutes: int) -> None:
+    """A delayed source tells of a trade a quarter of an hour later: from it an old price shows only after that time."""
+    calendar, at = get_calendar("XNYS"), datetime(2024, 12, 2, 16, 0, tzinfo=UTC)
+    for seconds, offered in ((0, True), (1, False)):
+        traded = at - timedelta(minutes=minutes, seconds=seconds)
+        quote = QuoteData("AAA", traded, at, 100.0, open=99.0, market_state="regular", delayed=delayed)
+        seen = engine_quote(quote, calendar)
+        assert seen.in_session is offered and (seen.session_open is not None) is offered

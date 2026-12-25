@@ -29,6 +29,7 @@ from app.marketdata.types import date_to_epoch, epoch_to_date
 from app.sim.closes import CLOSE_HISTORY, quote_is_of_session, trades_on
 from app.sim.mapping import BENCHMARK_START_KEY
 from app.sim.market_view import WorldMarket
+from app.sim.offers import is_offer
 
 if TYPE_CHECKING:
     from app.sim.standings import MemberBooks
@@ -159,18 +160,18 @@ def _opened_in_replay(opened: datetime) -> BenchmarkMark:
 
 
 async def first_mark(market: WorldMarket) -> BenchmarkMark | None:
-    """The benchmark at a price of the session in progress that is asked for now, as an order that waits would fill at.
-    ``None`` while it is not traded or its source is silent."""
+    """The benchmark at a price that is asked for now, as an order that waits would fill at. ``None`` while it is not
+    traded or its source is silent."""
     now, mode = market.view.now, market.mode
     try:
         instrument = await market.resolve(market.benchmark_symbol)
     except NotFound:
         return None
-    session = market.calendar_for(instrument).session_at(now)
-    if session is None:
+    calendar = market.calendar_for(instrument)
+    if not calendar.is_open(now):
         return None
     quote = (await market.quotes([instrument.symbol], max_age=0)).get(instrument.symbol)
-    if quote is None or ensure_utc(quote.observed_at) < now or ensure_utc(quote.ts) < session.open:
+    if quote is None or quote.observed_at < now or not is_offer(quote, calendar):
         return None
     mark = await mark_at(market, now, start=True)
     return mark if mark is not None and mark.certain and mark.mode == mode else None

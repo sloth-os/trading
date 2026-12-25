@@ -62,6 +62,7 @@ from app.sim.competition_rules import LiveEnd, ended_live_accounts
 from app.sim.deps import SimDeps
 from app.sim.events import quote_event
 from app.sim.mapping import (
+    PUBLIC_SINCE_KEY,
     PaidAhead,
     Persisted,
     effects_empty,
@@ -71,11 +72,12 @@ from app.sim.mapping import (
     persist,
     with_paid_ahead,
 )
+from app.sim.offers import engine_quote
 from app.sim.price_kind import held_kinds, standstill, trades_at
 from app.sim.snapshots import SplitMark
 from app.sim.worlds import SplitBasis, WorldView, book_price, build_view, split_bases, split_bases_change, with_basis
 
-__all__ = ["LiveCycle", "TickReport", "engine_quote"]
+__all__ = ["LiveCycle", "TickReport"]
 
 log = logging.getLogger(__name__)
 
@@ -136,27 +138,6 @@ class _Hot:
 
     def position_symbols(self) -> set[str]:
         return set().union(*self.holdings.values()) if self.holdings else set()
-
-
-def engine_quote(quote: QuoteData, calendar: TradingCalendar) -> Quote:
-    """The engine's view of a quote.
-
-    A quote counts as in session only when the regular session is open at its observation *and* its
-    price was made in that session: a delayed feed still showing yesterday's close just after the open
-    must not fill anything.
-    """
-    session = calendar.session_at(quote.observed_at)
-    in_session = quote.market_state == "regular" and session is not None and quote.ts >= session.open
-    return Quote(
-        ts=quote.ts,
-        observed_at=quote.observed_at,
-        price=quote.price,
-        bid=quote.bid,
-        ask=quote.ask,
-        in_session=in_session,
-        session_open=quote.open if in_session else None,
-        session_start=session.open if in_session and session is not None else None,
-    )
 
 
 class LiveCycle:
@@ -707,9 +688,9 @@ class LiveCycle:
             rests = quote_is_of_session(own, day, now)
             if rests and not has_closed(own, day, now):
                 # Its market trades on: the latest price, unless the sources are silent. It may be hours old then.
-                return SessionClose(marks.get(symbol), certain=symbol not in silent)
+                return SessionClose(marks.get(symbol), certain=symbol not in silent, made=made.get(symbol))
             if rests and (price := closing.get(symbol)) is not None:
-                return SessionClose(price, certain=True)
+                return SessionClose(price, certain=True, made=quoted[symbol].ts)
             stored = stored_close(bars[symbol], own, day, last_traded=last_traded[symbol])
             # Until its closing price is known the latest one stands in.
             return SessionClose(marks.get(symbol), certain=False) if rests and not stored.certain else stored
@@ -781,6 +762,7 @@ class LiveCycle:
                         for symbol, item in closes.items()
                         if item.price is not None
                     },
+                    priced={symbol: item.made for symbol, item in closes.items() if item.made is not None},
                     marks=marks if day == last and account_id not in self._ended else None,
                     made=made,
                     now=now,
@@ -858,6 +840,7 @@ class LiveCycle:
         ex_from: Mapping[str, datetime],
         in_effect: Sequence[SplitMark],
         closes: dict[str, Decimal],
+        priced: Mapping[str, datetime],
         marks: dict[str, Decimal] | None,
         made: Mapping[str, datetime],
         now: datetime,
@@ -865,7 +848,8 @@ class LiveCycle:
     ) -> Persisted | None:
         """Close the session of ``day`` on one account.
 
-        ``closes`` are the prices of that session, for what trades on the latest ones. ``marks``, given for the last
+        ``closes`` are the prices of that session, for what trades on the latest ones, ``priced`` when they were made.
+        ``marks``, given for the last
         completed session only, are the present prices, ``made`` at these times: a margin call is about the present, not
         about a price the account has left behind.
         The value of the day is that at the close, without what the owner has paid in or out since then. Only an
@@ -914,6 +898,12 @@ class LiveCycle:
             if ex_date > day
         }
         account.settings = with_paid_ahead(account.settings, ahead)
+        public_since = account.settings.get(PUBLIC_SINCE_KEY)
+        if public_since is not None:
+            began = datetime.fromisoformat(public_since)
+            if any(priced.get(symbol, now) < began for symbol in state.positions):
+                # A holding has been halted since: what was known of it at the publication is not in this close.
+                account.settings = {**account.settings, PUBLIC_SINCE_KEY: now.isoformat()}
         # Fractions of a share that a later split has turned into cash were still shares at this close.
         cashed: list[SplitMark] = []
         if made_up:
