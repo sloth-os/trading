@@ -1011,6 +1011,7 @@ class LiveCycle:
                 dividends=paid,
                 until=corporate.new_basis_from(calendar, calendar.next_session(day)),
                 shares=shares if certain else None,
+                made={symbol: priced[symbol] for symbol in loaded.shares if symbol in priced},
             )
         loaded.remember_prices(ex_dividend(closes, state.positions, ahead, {}))
         if certain:

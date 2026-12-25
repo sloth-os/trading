@@ -309,7 +309,8 @@ holds or has traded coins since is valued as it is at the booking, and that valu
 the last movement. In either case the points of the movements are restated: shares had their closing prices all that time, coins
 the price of the moment. Interest is due on the balance at the bell, the fee for borrowed coins on the position at the booking.
 A dividend that its source tells only on its ex-date or later (§6) is added to every value since the shares went ex: to the closes, to the
-valuations within the day, and to each movement at which the price of the share was made after that (`equity_snapshots.priced_at` notes when). Money
+valuations within the day, and to each movement at which the price of the share was made after that (`equity_snapshots.priced_at` notes when; for a
+movement restated at closing prices, when these were made). Money
 that came or went in between would otherwise thin the dividend out or multiply it (`snapshots.restate`). A return is never below −100%: whoever
 owes money at the end of an interval has lost everything, and no later gain makes up for it.
 

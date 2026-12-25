@@ -93,6 +93,28 @@ async def test_a_price_from_before_the_ex_date_contains_it_still(h: Harness, pri
     assert await total_return(h, account) == pytest.approx(0.0, abs=1e-9)
 
 
+async def test_money_that_came_while_the_sources_were_silent_follows_the_close(h: Harness) -> None:
+    """The payment is valued at the price of the evening before, which contains the dividend. The close, which is known
+    on the next day, puts it right: from then on its price is one of the ex-date."""
+    account = (await open_account(h, h.alice, LIVE, cash="1000")).account.id
+    await traded(h, account, 5)
+    await evening(h, MONDAY, 100.0)
+    h.market.frozen, h.market.sources_answer = True, False
+    h.clock.set(datetime(2024, 12, 3, 23, tzinfo=UTC))
+    await h.sim.live.tick()
+    await h.sim.accounts.deposit(h.alice, account, D(9_000))
+    h.market.frozen, h.market.sources_answer = False, True
+    h.market.set_bar("AAA", TUESDAY, 99.0)
+    h.clock.set(datetime(2024, 12, 4, 5, tzinfo=UTC))
+    h.market.set_quote("AAA", 99.0, open=99.0, ts=datetime(2024, 12, 3, 21, tzinfo=UTC))
+    await h.sim.live.tick()
+    assert await closing_values(h, account) == {MONDAY: 1_000.0, TUESDAY: 995.0}
+    h.market.add_action("AAA", TUESDAY, "dividend", 1.0)
+    await evening(h, WEDNESDAY, 99.0)
+    assert await closing_values(h, account) == {MONDAY: 1_000.0, TUESDAY: 1_000.0, WEDNESDAY: 10_000.0}
+    assert await total_return(h, account) == pytest.approx(0.0, abs=1e-9)
+
+
 @pytest.mark.parametrize("qty", [5, -5])
 @pytest.mark.parametrize("told", ["the evening before", "on the day", "while the server was off"])
 @pytest.mark.parametrize("whole", [True, False], ids=["whole shares", "fractions"])

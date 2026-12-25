@@ -112,6 +112,7 @@ async def restate(
     dividends: Sequence[BookedDividend],
     until: datetime,
     shares: tuple[Decimal, Decimal] | None,
+    made: Mapping[str, datetime],
 ) -> None:
     """Add what the close of ``closed_at`` has booked to the earlier valuations that it belongs to.
 
@@ -121,8 +122,8 @@ async def restate(
     would thin out or multiply it.
 
     Shares rest from the close to ``until``, when trading begins again. They had their closing prices all that time,
-    although these became known later: ``shares`` is their long and short value (``None`` when it is not known). Coins
-    keep the price of the moment.
+    although these became known later: ``shares`` is their long and short value (``None`` when it is not known), and
+    ``made`` tells when these prices were made. Coins keep the price of the moment.
     """
     of_account = EquitySnapshot.account_id == account_id
     late = [item for item in dividends if item.ex_from <= closed_at and item.traded and item.amount]
@@ -153,6 +154,11 @@ async def restate(
             long_value, short_value = float(shares[0]), float(shares[1])
             point.equity += (long_value - point.long_value) - (short_value - point.short_value)
             point.long_value, point.short_value = long_value, short_value
+            point.priced_at = _moments(made)  # for a dividend that is told later still
+
+
+def _moments(made: Mapping[str, datetime]) -> dict[str, float]:
+    return {symbol: at.timestamp() for symbol, at in sorted(made.items())}
 
 
 def _contains(payment: EquitySnapshot, dividend: BookedDividend, *, at_close: bool) -> bool:
@@ -243,7 +249,7 @@ async def record_flow(
             long_value=float(shares[0]),
             short_value=float(shares[1]),
             net_flow=float(amount),
-            priced_at={symbol: at.timestamp() for symbol, at in sorted(made.items())},
+            priced_at=_moments(made),
         )
     )
 
