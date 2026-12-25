@@ -137,11 +137,11 @@ export function WatchlistPanel({ worldId, compact = false, className }: Watchlis
       title="Watchlist"
       className={className}
       actions={
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
           {all.length > 1 && current ? (
             <Select aria-label="Watchlist" controlSize="sm" value={String(current.id)} onValueChange={(value) => setStoredId(Number(value))} options={all.map((list) => ({ value: String(list.id), label: list.name }))} className="max-w-40" />
           ) : current ? (
-            <span className="text-xs text-muted">{current.name}</span>
+            <span className="min-w-0 text-xs wrap-anywhere text-muted">{current.name}</span>
           ) : null}
           <DropdownMenu
             trigger={<IconButton size="sm" label="Watchlist actions" icon={<MoreIcon size={16} />} />}

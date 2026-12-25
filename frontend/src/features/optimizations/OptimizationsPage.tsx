@@ -9,6 +9,7 @@ import { periodOf } from '../backtests/BacktestsPage'
 import { RunsNav } from '../backtests/RunsNav'
 import { RunStatusBadge } from '../backtests/RunStatus'
 import { isActive } from '../backtests/types'
+import { usePageWithRows } from '../copilot/usePageWithRows'
 import { useOptimizationMutations, useOptimizations } from './api'
 import { paramsLabel } from './search'
 import { objectiveLabel, type Optimization, type OptimizationSummary } from './types'
@@ -19,6 +20,7 @@ export function OptimizationsPage() {
   const confirm = useConfirm()
   const pager = useCursorPagination(25)
   const optimizations = useOptimizations({ cursor: pager.cursor, limit: pager.limit })
+  usePageWithRows(pager, optimizations)
   const { cancel, remove } = useOptimizationMutations()
 
   const columns: Column<Optimization>[] = [

@@ -33,6 +33,13 @@ export class ApiError extends Error {
     return normalizeFieldErrors(this.details.fields)
   }
 
+  /** What the server says about single fields, for people (`Symbols 2: …`), without what `message` says already. */
+  get fieldReasons(): string[] {
+    return Object.entries(this.fieldErrors)
+      .filter(([, reason]) => !this.message.includes(reason))
+      .map(([field, reason]) => (field === '_' ? reason : `${fieldLabel(field)}: ${reason.replace(/^String should match pattern .*/s, 'has characters that are not allowed here, or is too long')}`))
+  }
+
   get isNetwork(): boolean {
     return this.status === 0
   }
@@ -152,6 +159,15 @@ export function normalizeFieldErrors(fields: unknown): Record<string, string> {
     }
   }
   return out
+}
+
+/** `config.symbols.1` → `Symbols 2`: the words of the form, without the envelopes of the request, counted from one. */
+function fieldLabel(field: string): string {
+  const words = field
+    .replace(/^config\.(?:backtest\.)?/, '')
+    .replace(/\.(\d+)(?=\.|$)/g, (_, index: string) => ` ${Number(index) + 1}`)
+    .replace(/[._]/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 /** A short sentence for any thrown value, for toasts and inline errors. */

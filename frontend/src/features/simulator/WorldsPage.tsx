@@ -11,12 +11,13 @@ import { Badge, Button, Callout, Card, ConfirmDialog, DataTable, DateInput, Dial
 
 import type { World, WorldCreate } from '../trade/types'
 import { useAccounts, useCreateWorld, useDeleteWorld, useScenarios, useUpdateWorld, useWorlds } from './api'
-import { Failure } from './forms'
+import { Failure, noticeFailure } from './forms'
 import { useSelect } from './useSelect'
 import { SPEED_OPTIONS, WorldClockControls } from './WorldClockControls'
 
 /** From this day on every live source of US stock history has prices; before it only Nasdaq does. */
 const FULL_HISTORY_START = '2007-03-01'
+const MAYBE_CREATED = 'The world may have been created. Look at the list of worlds before you try again.'
 
 export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (world: World) => void }) {
   const meta = useMeta()
@@ -55,7 +56,7 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
       body.start = start
       if (end) body.end = end
     }
-    announce(create.mutateAsync(body, { onSuccess: onCreated }), { onSuccess: (world) => toast.success('World created', `Create an account in ${world.name} to trade.`), onError: whenGone((error) => toast.error('Could not create the world', error)) })
+    announce(create.mutateAsync(body, { onSuccess: onCreated }), { onSuccess: (world) => toast.success('World created', `Create an account in ${world.name} to trade.`), onError: whenGone(noticeFailure(toast, 'Could not create the world', MAYBE_CREATED)) })
   }
 
   return (
@@ -133,7 +134,7 @@ export function CreateWorldDialog({ onClose, onCreated }: { onClose: () => void;
             Not every data source reaches back before March 2007. When none that does is answering, instruments have no price at the start of this world and cannot be traded. The synthetic market covers every start date.
           </Callout>
         ) : null}
-        <Failure error={create.error} title="The world was not created" />
+        <Failure error={create.error} title="The world was not created" unsure={MAYBE_CREATED} />
       </form>
     </Dialog>
   )
@@ -174,14 +175,36 @@ function RenameDialog({ world, onClose }: { world: World; onClose: () => void })
   )
 }
 
+function DeleteWorldDialog({ world, onClose }: { world: World; onClose: () => void }) {
+  const remove = useDeleteWorld()
+  const toast = useToast()
+  // Closed accounts are deleted too, and the page itself lists the open ones only.
+  const accounts = useAccounts(true).data?.filter((account) => account.world_id === world.id)
+  const closed = accounts?.filter((account) => account.status === 'closed').length ?? 0
+  const lost = accounts ? `The world, its ${counted(accounts.length - closed, 'open account')} and ${counted(closed, 'closed account')}` : 'The world and all its accounts, open and closed,'
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={`Delete ${world.name}?`}
+      description={`${lost} are removed, with their orders, history, bots and agents. This cannot be undone.`}
+      confirmLabel="Delete world"
+      tone="danger"
+      onConfirm={async () => {
+        await remove.mutateAsync(world.id)
+        toast.success('World deleted', world.name)
+        onClose()
+      }}
+    />
+  )
+}
+
 type DialogState = { kind: 'create' } | { kind: 'rename' | 'delete'; world: World } | null
 
 export function WorldsPage() {
   const selection = useSelection()
   const worlds = useWorlds()
   const accounts = useAccounts()
-  const remove = useDeleteWorld()
-  const toast = useToast()
   const select = useSelect()
   const [dialog, setDialog] = useState<DialogState>(null)
   const accountCount = (worldId: number) => (accounts.data ?? []).filter((account) => account.world_id === worldId).length
@@ -276,21 +299,7 @@ export function WorldsPage() {
         />
       ) : null}
       {dialog?.kind === 'rename' ? <RenameDialog world={dialog.world} onClose={() => setDialog(null)} /> : null}
-      {dialog?.kind === 'delete' ? (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => !open && setDialog(null)}
-          title={`Delete ${dialog.world.name}?`}
-          description={`The world, its ${counted(accountCount(dialog.world.id), 'account')} and their orders and history are removed. This cannot be undone.`}
-          confirmLabel="Delete world"
-          tone="danger"
-          onConfirm={async () => {
-            await remove.mutateAsync(dialog.world.id)
-            toast.success('World deleted', dialog.world.name)
-            setDialog(null)
-          }}
-        />
-      ) : null}
+      {dialog?.kind === 'delete' ? <DeleteWorldDialog world={dialog.world} onClose={() => setDialog(null)} /> : null}
     </div>
   )
 }

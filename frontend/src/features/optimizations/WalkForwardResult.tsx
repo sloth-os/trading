@@ -21,7 +21,7 @@ function Tiles({ figures }: { figures: WalkForwardFigures }) {
   const noYear = 'Too few unseen sessions to project a yearly return'
   const noEfficiency = trained === null ? 'No parameter set could be chosen' : trained <= 0 ? 'There was no gain in training to compare with' : noYear
   return (
-    <section aria-label="Key figures" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+    <section aria-label="Key figures" className="grid grid-cols-2 gap-3 page-md:grid-cols-4">
       <StatTile label="Walk-forward efficiency" value={efficiency === null ? <NotGiven reason={noEfficiency} /> : share(efficiency)} hint="Yearly return on unseen data divided by the yearly return in training. Above 50% is a good sign." />
       <StatTile
         label="Return a year, unseen data"
@@ -125,7 +125,7 @@ export function WindowsTable({ windows, objective }: { windows: readonly WalkFor
 
 function ParameterPaths({ report }: { report: WalkForwardReport }) {
   return (
-    <section aria-label="Path of each parameter" className="grid gap-4 lg:grid-cols-2">
+    <section aria-label="Path of each parameter" className="grid gap-4 page-lg:grid-cols-2">
       {report.parameters.map((parameter) => (
         <TimeSeriesChart
           key={parameter.name}

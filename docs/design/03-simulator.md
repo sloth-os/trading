@@ -52,7 +52,8 @@ after the world clock.
    `settling` until they finish or time out). Their orders queue for *d+2*.
 
 A step is therefore “the next day happens”: yesterday’s decisions execute at today’s open, and today’s close
-becomes the new present. A world can catch up with the market: at real prices the last session can be played twenty minutes after
+becomes the new present. *Run to date* repeats steps through every session up to and including the chosen day. It ends when the next session
+of the world's calendar lies after that day, and a day before the next session is refused. A world can catch up with the market: at real prices the last session can be played twenty minutes after
 its close, when the closing prices are settled (02 §4), and not before the bars of everything held or ordered are there or their
 sources have told that there is none; until then a step answers `at_present`. Auto-play repeats steps at the world’s speed and waits for settling. If the server stops
 while the automations run, the next step first completes them on the bar they were working on. After a restart
@@ -474,8 +475,9 @@ source.
 
 **Rules.** Fixed at creation, equal for all: starting cash, account type, account settings (costs, shorting, margin, limits),
 an optional list of at most 50 symbols, whether bots may trade, whether AI agents may trade, whether one can join after the start,
-and four optional rules on positions and ranking (below). They can be read before joining: on the page of a public competition, and with the
-join code for a private one. The module `competition_rules` is the only place that applies them to orders. Submission, preview, replacement and closing a position ask it, for
+and four optional rules on positions and ranking (below). All of them can be read before joining, with their exact values and the calendar of a
+replay: on the page of a public competition, and with the join code for a private one. A setting without an effect in the market of the competition is listed
+as what holds there: no spread on daily bars; live, no limit to the share of the volume, and limit orders that fill when the price touches the limit. The module `competition_rules` is the only place that applies them to orders. Submission, preview, replacement and closing a position ask it, for
 orders by hand, approved proposals of the copilot, bots, agents and API tokens. An order sent with an API token counts as a bot's order, and so does changing an
 order or approving a proposal with one; a proposal that the user approves in the browser counts as the user's own. A bot or agent whose kind is not allowed cannot be attached to the account either. The liquidity guard
 is always on in live competitions. Competition accounts take no deposits, withdrawals or resets, their settings are fixed,

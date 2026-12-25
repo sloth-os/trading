@@ -4,13 +4,13 @@
  * shows the simulator's reason from the error envelope.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type Ref } from 'react'
 
 import { isApiError, type ApiError } from '@/lib/api'
 import { dec, formatMoney, formatPrice, formatQty, tryDecimal } from '@/lib/format'
 import { useDebounce } from '@/lib/hooks'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Button, Callout, Card, Change, Checkbox, Field, Input, KeyValueList, NumberInput, SegmentedControl, Select, Spinner, Switch, SymbolInput, useToast, type KeyValueItem } from '@/ui'
+import { Button, Callout, Card, Change, Checkbox, Field, Input, KeyValueList, NumberInput, SegmentedControl, Select, SkeletonText, Spinner, Switch, SymbolInput, useToast, type KeyValueItem } from '@/ui'
 
 import { useQuote } from '../markets/api'
 import { useCompetition } from '../simulator/competitionApi'
@@ -36,7 +36,13 @@ import {
 import { humanizeCode, LIVE_WORLD_ID, ORDER_TYPE_LABELS, TIF_LABELS, type OrderPreview, type OrderType, type Position, type TimeInForce } from './types'
 import { isUnanswered } from './unanswered'
 
+export interface OrderTicketHandle {
+  /** Put this symbol into the ticket and bring the ticket into view, ready for the size of the order. */
+  trade: (symbol: string) => void
+}
+
 export interface OrderTicketProps {
+  /** Null while the accounts are on their way. */
   accountId: number | null
   worldId: number | null
   currency?: string
@@ -50,7 +56,11 @@ export interface OrderTicketProps {
   /** The account stands still: it takes no orders at present. */
   still?: boolean
   className?: string
+  ref?: Ref<OrderTicketHandle>
 }
+
+/** How long the text in the symbol field stands still before the server is asked about it. The first letters of a symbol are not one. */
+const SYMBOL_PAUSE_MS = 1000
 
 const EXECUTES: Record<OrderPreview['executes'], string> = {
   next_quote: 'On the next quote',
@@ -64,7 +74,8 @@ const TYPE_OPTIONS = (Object.keys(ORDER_TYPE_LABELS) as OrderType[]).map((value)
 function Rejection({ code, message, details, currency, silent }: { code: string; message?: string; details: Record<string, unknown>; currency: string; silent?: boolean }) {
   const required = typeof details.required === 'string' ? details.required : null
   const available = typeof details.available === 'string' ? details.available : null
-  const largest = typeof details.max_qty === 'string' ? tryDecimal(details.max_qty) : null
+  const most = code === 'competition_position_too_large' ? details.max_qty : code === 'insufficient_position' ? details.available : null
+  const largest = typeof most === 'string' ? tryDecimal(most) : null
   return (
     <Callout tone="danger" silent={silent} title={`Order rejected: ${humanizeCode(code).toLowerCase()}`}>
       <p>{message ?? REJECT_HINTS[code] ?? 'The simulator refused this order.'}</p>
@@ -73,7 +84,7 @@ function Rejection({ code, message, details, currency, silent }: { code: string;
           Needed {formatMoney(required, { currency })}, available {formatMoney(available, { currency })}.
         </p>
       ) : null}
-      {code === 'competition_position_too_large' && largest !== null ? <p className="tnum mt-1">{dec.sign(largest) > 0 ? `The largest quantity you can order now is ${formatQty(largest)}.` : 'Nothing more can be ordered in this direction now.'}</p> : null}
+      {largest !== null ? <p className="tnum mt-1">{dec.sign(largest) > 0 ? `The largest quantity you can order now is ${formatQty(largest)}.` : 'Nothing more can be ordered in this direction now.'}</p> : null}
       <p className="mt-1 text-xs text-muted">
         Code: <code>{code}</code>
       </p>
@@ -159,7 +170,7 @@ function CompetitionRules({ competitionId, currency }: { competitionId: number; 
   )
 }
 
-export function OrderTicket({ accountId, worldId, currency = 'USD', competitionId = null, symbol, onSymbolChange, positions, still = false, className }: OrderTicketProps) {
+export function OrderTicket({ accountId, worldId, currency = 'USD', competitionId = null, symbol, onSymbolChange, positions, still = false, className, ref }: OrderTicketProps) {
   const [state, setState] = useState<TicketState>({ ...EMPTY_TICKET, symbol: symbol ?? '' })
   const [touched, setTouched] = useState<Partial<Record<TicketField, boolean>>>({})
   const [showAll, setShowAll] = useState(false)
@@ -188,16 +199,28 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
   }
   const touch = (field: TicketField) => setTouched((current) => (current[field] ? current : { ...current, [field]: true }))
 
+  const symbolField = useRef<HTMLDivElement>(null)
+  const sizeField = useRef<HTMLInputElement>(null)
+  useImperativeHandle(ref, () => ({
+    trade: (next) => {
+      update({ symbol: next })
+      symbolField.current?.scrollIntoView({ block: 'nearest' })
+      sizeField.current?.focus()
+    },
+  }))
+
   const errors: TicketErrors = useMemo(() => validateTicket(state), [state])
   const valid = Object.keys(errors).length === 0
   const shown = (field: TicketField) => (showAll || touched[field] ? errors[field] : undefined)
 
   const tradedSymbol = state.symbol.trim().toUpperCase()
-  const { quote, isPending: quotePending } = useQuote(tradedSymbol || null, worldId)
+  // The symbol of the page was chosen. One that is being typed counts when the text stands still.
+  const settled = useDebounce(tradedSymbol, SYMBOL_PAUSE_MS) === tradedSymbol || tradedSymbol === symbol
+  const { quote, isPending: quotePending } = useQuote(settled && tradedSymbol ? tradedSymbol : null, worldId)
   const held = positions?.find((position) => position.symbol === tradedSymbol) ?? null
 
   // The preview follows the ticket with a short delay; submitting needs a preview of exactly this ticket.
-  const request = useMemo(() => (valid ? buildOrderRequest(state) : null), [valid, state])
+  const request = useMemo(() => (valid && settled ? buildOrderRequest(state) : null), [valid, settled, state])
   const requestKey = request ? JSON.stringify(request) : ''
   const debouncedKey = useDebounce(requestKey, 350)
   const preview = useQuery({
@@ -224,7 +247,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
   if (preview.error && failed?.error !== preview.error) setFailed({ ticketKey, error: preview.error })
   const failure = preview.error ?? (preview.isPending && failed?.ticketKey === ticketKey ? failed.error : null)
   const previewError = previewCurrent ? failure : null
-  const previewing = requestKey !== '' && (!previewCurrent || (preview.isPending && failure === null))
+  const previewing = valid && (!previewCurrent || (preview.isPending && failure === null))
   const remark = useRemark(accountId, previewData?.remarks)
   const canSubmit = accountId !== null && valid && previewData?.accepted === true && !previewing
 
@@ -260,28 +283,29 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
   return (
     <Card title="Order ticket" description="Simulated money. No real order is sent to any market." className={className}>
       {accountId === null ? (
-        <Callout tone="info" title="No account selected">
-          Create a paper account under Simulator, or pick one in the header, to place orders.
-        </Callout>
+        <SkeletonText lines={8} />
       ) : still ? (
         <Callout tone="info" title="No orders at present">
           The account takes orders again when the prices of the server are of its kind.
         </Callout>
       ) : (
         <form id={formId} onSubmit={onSubmit} noValidate className="flex flex-col gap-3" aria-label="Order ticket">
-          <Field label="Symbol" required error={shown('symbol')}>
-            <SymbolInput
-              value={state.symbol}
-              onValueChange={(value) => update({ symbol: value.toUpperCase() })}
-              onSelect={(hit) => {
-                update({ symbol: hit.symbol })
-                touch('symbol')
-                onSymbolChange?.(hit.symbol)
-              }}
-              worldId={worldId}
-              placeholder="Search a symbol"
-            />
-          </Field>
+          {/* The margin keeps the title of the card in view as well. */}
+          <div ref={symbolField} className="scroll-mt-20">
+            <Field label="Symbol" required error={shown('symbol')}>
+              <SymbolInput
+                value={state.symbol}
+                onValueChange={(value) => update({ symbol: value.toUpperCase() })}
+                onSelect={(hit) => {
+                  update({ symbol: hit.symbol })
+                  touch('symbol')
+                  onSymbolChange?.(hit.symbol)
+                }}
+                worldId={worldId}
+                placeholder="Search a symbol"
+              />
+            </Field>
+          </div>
           {tradedSymbol ? (
             <p className="-mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
               {quote ? (
@@ -338,11 +362,11 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
           </Field>
           {state.sizeMode === 'qty' ? (
             <Field label="Quantity" required error={shown('qty')}>
-              <NumberInput value={state.qty} onValueChange={(qty) => update({ qty })} onBlur={() => touch('qty')} maxDecimals={8} step="1" min="0" numeric placeholder="0" />
+              <NumberInput ref={sizeField} value={state.qty} onValueChange={(qty) => update({ qty })} onBlur={() => touch('qty')} maxDecimals={8} step="1" min="0" numeric placeholder="0" />
             </Field>
           ) : (
             <Field label="Amount" required error={shown('notional')} hint="The quantity is derived from the fill price.">
-              <NumberInput value={state.notional} onValueChange={(notional) => update({ notional })} onBlur={() => touch('notional')} maxDecimals={2} step="100" min="0" numeric placeholder="0.00" suffix={currency} />
+              <NumberInput ref={sizeField} value={state.notional} onValueChange={(notional) => update({ notional })} onBlur={() => touch('notional')} maxDecimals={2} step="100" min="0" numeric placeholder="0.00" suffix={currency} />
             </Field>
           )}
 
@@ -438,7 +462,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
             text={previewData ? estimateText(previewData, remark.shown !== null, currency) : null}
           />
           <div aria-live="polite" className="flex flex-col gap-2">
-            {previewing && valid ? (
+            {previewing ? (
               <p className="flex items-center gap-2 text-xs text-muted">
                 <Spinner size={14} /> Checking the order with the simulator…
               </p>

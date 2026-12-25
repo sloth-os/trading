@@ -61,7 +61,8 @@ export function SymbolInput({
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
   const container = useRef<HTMLDivElement>(null)
-  const term = useDebounce(value.trim(), 200)
+  const typed = value.trim()
+  const term = useDebounce(typed, 200)
   const enabled = open && term.length > 0
 
   const search = useQuery({
@@ -71,7 +72,11 @@ export function SymbolInput({
     staleTime: 60_000,
     retry: false,
   })
-  const hits = enabled ? (search.data ?? []) : []
+  // Only what the list shows: the hits of an earlier text are not those of this one.
+  const hits = enabled && term === typed ? (search.data ?? []) : []
+  const exact = hits.findIndex((hit) => hit.symbol.toUpperCase() === typed.toUpperCase())
+  /** The hit that Enter takes: the one moved to, else the symbol that was typed, else the first. */
+  const chosen = active >= 0 ? active : exact >= 0 ? exact : hits.length > 0 ? 0 : -1
 
   useEffect(() => setActive(-1), [term])
   useEffect(() => {
@@ -94,18 +99,18 @@ export function SymbolInput({
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setOpen(true)
-      setActive((index) => (hits.length === 0 ? -1 : (index + 1) % hits.length))
+      if (hits.length > 0) setActive((chosen + 1) % hits.length)
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      setActive((index) => (hits.length === 0 ? -1 : (index - 1 + hits.length) % hits.length))
+      if (hits.length > 0) setActive((chosen - 1 + hits.length) % hits.length)
     } else if (event.key === 'Enter') {
-      const hit = hits[active] ?? (hits.length > 0 && hits[0]?.symbol.toUpperCase() === value.trim().toUpperCase() ? hits[0] : undefined)
+      const hit = hits[chosen]
       if (hit) {
         event.preventDefault()
         pick(hit)
-      } else if (allowFreeText && value.trim()) {
+      } else if (allowFreeText && typed) {
         event.preventDefault()
-        pick({ symbol: value.trim().toUpperCase(), name: '', exchange: '', asset_class: '', currency: '' })
+        pick({ symbol: typed.toUpperCase(), name: '', exchange: '', asset_class: '', currency: '' })
       }
     } else if (event.key === 'Escape' && open) {
       event.preventDefault()
@@ -113,11 +118,17 @@ export function SymbolInput({
     }
   }
 
-  const showPanel = open && value.trim().length > 0
-  const status = search.isError ? 'error' : search.isFetching || term !== value.trim() ? 'loading' : hits.length === 0 ? 'empty' : 'results'
+  const showPanel = open && typed.length > 0
+  const status = hits.length > 0 ? 'results' : search.isFetching || term !== typed ? 'loading' : search.isError ? 'error' : 'empty'
 
   return (
-    <div ref={container} className={cn('relative min-w-0', className)}>
+    <div
+      ref={container}
+      className={cn('relative min-w-0', className)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+    >
       <Input
         id={id}
         role="combobox"
@@ -125,7 +136,7 @@ export function SymbolInput({
         aria-expanded={showPanel}
         aria-controls={listId}
         aria-autocomplete="list"
-        aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
+        aria-activedescendant={showPanel && chosen >= 0 ? `${listId}-${chosen}` : undefined}
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
@@ -148,6 +159,10 @@ export function SymbolInput({
         role="listbox"
         aria-label="Matching symbols"
         hidden={!showPanel}
+        // A box that scrolls is a stop of the Tab key unless it says otherwise: Tab leaves the field and closes the list.
+        tabIndex={-1}
+        // The field keeps the focus while the list is scrolled or a hit is chosen with the mouse.
+        onMouseDown={(event) => event.preventDefault()}
         className="absolute top-full right-0 left-0 z-30 mt-1 max-h-80 min-w-64 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-md"
       >
         {status === 'results'
@@ -156,11 +171,10 @@ export function SymbolInput({
                 key={`${hit.symbol}-${index}`}
                 id={`${listId}-${index}`}
                 role="option"
-                aria-selected={index === active}
-                onPointerDown={(event) => event.preventDefault()}
+                aria-selected={index === chosen}
                 onClick={() => pick(hit)}
                 onPointerEnter={() => setActive(index)}
-                className={cn('flex cursor-pointer items-baseline gap-2 rounded-sm px-2 py-1.5', index === active && 'bg-surface-2')}
+                className={cn('flex cursor-pointer items-baseline gap-2 rounded-sm px-2 py-1.5', index === chosen && 'bg-surface-2')}
               >
                 <span className="w-20 shrink-0 font-medium text-fg">{hit.symbol}</span>
                 <span className="min-w-0 flex-1 truncate text-muted">{hit.name}</span>

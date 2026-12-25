@@ -62,7 +62,7 @@ export function ScreenerPage() {
         }
       />
       <div className="flex min-w-0 flex-col gap-4">
-        <section aria-label="Examples" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <section aria-label="Examples" className="grid gap-3 sm:grid-cols-2 page-xl:grid-cols-4">
           {EXAMPLES.map((example) => (
             <button
               key={example.id}

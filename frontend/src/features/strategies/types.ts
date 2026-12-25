@@ -15,7 +15,8 @@ export type StrategyPatch = Schemas['StrategyPatch']
 export type Visibility = Strategy['visibility']
 
 export interface ParamSpec {
-  value: number
+  /** Null while the field of the form is empty: the validator asks for a number. */
+  value: number | null
   type?: 'int' | 'float'
   min?: number | null
   max?: number | null

@@ -1,8 +1,9 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/lib/api/errors'
+import { renderWithProviders } from '@/test/render'
 
 import { EmptyState, Time } from './Display'
 import { DataTable, Pagination, type Column, type PaginationProps } from './Table'
@@ -45,6 +46,73 @@ it('keeps the layout for narrow tables longer where the table asks for it', () =
   render(<DataTable caption="Fills" phoneBelow={42} rows={[1]} rowKey={(row) => row} columns={[{ id: 'symbol', header: 'Symbol', cell: () => 'AAPL', narrow: () => 'Buy 5' }, { id: 'qty', header: 'Quantity', hideBelow: 'md', cell: () => '5' }]} />)
   expect(screen.getByText('Buy 5')).toHaveClass('@min-[42rem]:hidden')
   for (const cell of [screen.getByRole('columnheader', { name: 'Quantity' }), screen.getByRole('cell', { name: '5' })]) expect(cell).toHaveClass('hidden', '@min-[42rem]:table-cell')
+})
+
+it('hides the placeholders of a column together with its header', () => {
+  const columns: Column<Row>[] = [{ id: 'symbol', header: 'Symbol', cell: (row) => row.symbol }, { id: 'qty', header: 'Quantity', hideBelow: 'md', cell: (row) => row.qty }, { id: 'fee', header: 'Fee', hideBelow: 'xl', cell: () => '1' }]
+  render(<DataTable caption="Fills" phoneBelow={40} columns={columns} rows={undefined} loading rowKey={(row) => row.id} rowActions={() => []} skeletonRows={1} />)
+  const hiding = (cells: HTMLElement[]) => cells.map((cell) => /(\S+):table-cell/.exec(cell.className)?.[1])
+  expect(hiding(within(screen.getByTestId('skeleton-row')).getAllByRole('cell'))).toEqual([undefined, '@min-[40rem]', '@min-[63rem]', undefined])
+  expect(hiding(screen.getAllByRole('columnheader'))).toEqual([undefined, '@min-[40rem]', '@min-[63rem]', undefined])
+})
+
+it('lets the name of a zone in a header, and the second line of a cell, take several lines', () => {
+  const columns: Column<number>[] = [
+    { id: 'symbol', header: 'Symbol', nowrap: true, cell: () => 'AAPL', narrow: () => 'Buy 5 for $1,234.50' },
+    { id: 'ts', header: 'World time', nowrap: true, times: true, sortValue: (row) => row, cell: () => <Time value="2024-01-23T21:00:00Z" /> },
+  ]
+  renderWithProviders(<DataTable caption="Fills" rows={[1]} rowKey={(row) => row} columns={columns} />, { preferences: { timeZone: 'America/Los_Angeles' } })
+  expect(screen.getByRole('columnheader', { name: /World time \(Los Angeles time\)/ })).not.toHaveClass('whitespace-nowrap')
+  expect(screen.getByRole('columnheader', { name: 'Symbol' })).toHaveClass('whitespace-nowrap')
+  expect(screen.getByRole('cell', { name: /AAPL/ })).toHaveClass('whitespace-nowrap')
+  expect(screen.getByText('Buy 5 for $1,234.50')).toHaveClass('whitespace-normal')
+})
+
+describe('a table with long names', () => {
+  /** jsdom has no layout: here a table is as wide as the longest text that must not break, with 10 px for a character. */
+  function layOut(card: number) {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(card)
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      const whole = [...this.querySelectorAll('td, td *')].filter((element) => !element.hasAttribute('data-long-word'))
+      const words = whole.flatMap((element) => [...element.childNodes].filter((node) => node instanceof Text).flatMap((node) => node.data.split(/[\s-]/)))
+      return Math.max(card, ...words.map((word) => word.length * 10))
+    })
+  }
+  const NAMES = ['momentum_strategy_long_only_2026', 'Schwarzenberger', 'Anna']
+  const table = (names: string[]) => (
+    <DataTable
+      caption="Accounts"
+      rows={names}
+      rowKey={(name) => name}
+      columns={[{ id: 'name', header: 'Name', cell: (name) => <strong>{name}</strong> }, { id: 'cash', header: 'Cash', cell: () => '$1,234,567.89' }]}
+    />
+  )
+  const broken = () => [...document.querySelectorAll('[data-long-word]')].map((element) => element.textContent)
+  afterEach(() => vi.restoreAllMocks())
+
+  it('keeps every word whole while it fits', () => {
+    layOut(400)
+    render(table(NAMES))
+    expect(broken()).toEqual([])
+  })
+
+  it('breaks the longest words first, and only as many as it needs to', () => {
+    layOut(200)
+    const { rerender } = render(table(NAMES))
+    expect(broken()).toEqual(['momentum_strategy_long_only_2026'])
+    rerender(table(NAMES.slice(1)))
+    expect(broken()).toEqual([])
+  })
+
+  it('breaks ordinary words only where nothing else helps, and figures never', () => {
+    layOut(140)
+    const { rerender } = render(table(NAMES))
+    expect(broken()).toEqual(['momentum_strategy_long_only_2026', 'Schwarzenberger'])
+    // The amount alone is wider than the card: breaking a name would not help.
+    layOut(100)
+    rerender(table(NAMES.slice()))
+    expect(broken()).toEqual(['momentum_strategy_long_only_2026'])
+  })
 })
 
 describe('DataTable', () => {

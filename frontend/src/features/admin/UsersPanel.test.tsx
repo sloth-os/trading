@@ -17,9 +17,9 @@ function makeAdminUser(overrides: Partial<AdminUser> = {}): AdminUser {
 
 const ME = makeAdminUser({ id: 1, username: 'alice', display_name: 'Alice', role: 'admin' })
 
-function renderPanel(handler: (call: MockCall) => MockReply) {
+function renderPanel(handler: (call: MockCall) => MockReply, defaultLimit = 200000) {
   const calls = mockApi(handler)
-  renderRoutes([{ path: '/', element: <UsersPanel defaultLimit={200000} /> }], { session: { user: makeUser({ id: 1, username: 'alice', role: 'admin' }) } })
+  renderRoutes([{ path: '/', element: <UsersPanel defaultLimit={defaultLimit} /> }], { session: { user: makeUser({ id: 1, username: 'alice', role: 'admin' }) } })
   return calls
 }
 
@@ -30,7 +30,7 @@ describe('admin user table', () => {
     renderPanel((call) => (call.path === '/admin/users' ? { body: { items: [ME, makeAdminUser({ status: 'disabled', llm_daily_token_limit: 50000 })], next_cursor: null } } : undefined))
     const alice = await rowOf('alice')
     expect(within(alice).getByText('You')).toBeInTheDocument()
-    expect(within(alice).getByText('Administrator')).toBeInTheDocument()
+    expect(within(alice).getAllByText('Administrator')).toHaveLength(2) // in its column, and on a phone below the name
     expect(within(alice).getByText('Default')).toBeInTheDocument()
     const bob = await rowOf('bob')
     expect(within(bob).getByText('Disabled')).toBeInTheDocument()
@@ -117,6 +117,7 @@ describe('admin user table', () => {
     expect(dialog).toHaveTextContent('Ended: 2 sessions and 1 API token.')
     await userEvent.keyboard('{Escape}')
     expect(dialog).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Done' })).toBeEnabled())
     await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(document.body.innerHTML).not.toContain('abcde-fghjk')
@@ -144,6 +145,28 @@ describe('admin user table', () => {
     await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ llm_daily_token_limit: null }))
   })
 
+  it.each([
+    [200000, 'Empty uses the server default (200,000). 0 blocks shared providers for this user.'],
+    [0, 'Empty uses the server default (no limit). 0 blocks shared providers for this user.'],
+  ])('keeps a user off the shared providers with 0, whatever the default of the server is: %s', async (defaultLimit, hint) => {
+    let limit: number | null = null
+    const calls = renderPanel((call) => {
+      if (call.method === 'PATCH') limit = (call.body as { llm_daily_token_limit: number }).llm_daily_token_limit
+      const bob = makeAdminUser({ llm_daily_token_limit: limit })
+      return { body: call.method === 'GET' ? { items: [bob], next_cursor: null } : bob }
+    }, defaultLimit)
+    const bob = await rowOf('bob')
+    expect(within(bob).getByText('Default')).toBeInTheDocument()
+    await userEvent.click(within(bob).getByRole('button'))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Set daily token allowance' }))
+    const field = await screen.findByLabelText('Tokens per day')
+    expect(field).toHaveAccessibleDescription(hint)
+    await userEvent.type(field, '0')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ llm_daily_token_limit: 0 }))
+    expect(await within(await rowOf('bob')).findByText('None')).toBeInTheDocument()
+  })
+
   it('searches on the server and shows the error state when the list fails', async () => {
     const calls = renderPanel((call) => (call.query.get('q') === 'zed' ? apiError(500, 'server_error', 'The database is busy') : { body: { items: [ME], next_cursor: null } }))
     await rowOf('alice')
@@ -154,11 +177,12 @@ describe('admin user table', () => {
 })
 
 describe('server settings form', () => {
-  const saved: RuntimeSettings = {
-    registration_mode: 'invite', demo_llm_enabled: true, default_starting_cash: '100000.00', overridden: [],
+  const configured: RuntimeSettings['configured'] = {
+    registration_mode: 'invite', demo_llm_enabled: true, default_starting_cash: '100000.00',
     max_accounts_per_user: 10, max_worlds_per_user: 5, max_agents_per_user: 5, max_deployments_per_user: 10, max_strategies_per_user: 200,
     max_concurrent_jobs_per_user: 2, max_open_orders_per_account: 200, llm_default_daily_token_limit: 200000, llm_max_concurrency_per_user: 2,
   }
+  const saved: RuntimeSettings = { ...configured, configured, overridden: [] }
 
   it('sends only what changed, with money kept as text', () => {
     const values = toFormValues(saved)

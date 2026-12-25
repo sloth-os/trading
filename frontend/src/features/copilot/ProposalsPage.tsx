@@ -7,6 +7,7 @@ import { Callout, Card, EmptyState, ErrorState, PageHeader, Pagination, Segmente
 import { AiPage } from './AiNav'
 import { useProposals } from './api'
 import { ProposalCard } from './ProposalCard'
+import { usePageWithRows } from './usePageWithRows'
 
 type Filter = 'pending' | 'all'
 
@@ -14,6 +15,7 @@ export function ProposalsPage() {
   const [filter, setFilter] = useState<Filter>('pending')
   const pager = useCursorPagination()
   const proposals = useProposals({ status: filter, cursor: pager.cursor, limit: pager.limit })
+  usePageWithRows(pager, proposals)
   useProvidePageContext({ page: 'Trade proposals' })
   const items = proposals.data?.items ?? []
 
@@ -47,7 +49,7 @@ export function ProposalsPage() {
         </Card>
       ) : (
         <>
-          <ul aria-label="Trade proposals" className="grid gap-3 lg:grid-cols-2">
+          <ul aria-label="Trade proposals" className="grid gap-3 page-lg:grid-cols-2">
             {items.map((proposal) => (
               <li key={proposal.id}>
                 <ProposalCard proposal={proposal} showSource />

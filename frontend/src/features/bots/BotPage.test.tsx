@@ -63,6 +63,47 @@ it('names the last evaluated bar by its session in the list of bots', async () =
   expect(await within(list).findByText('Feb 15, 2022')).toBeInTheDocument()
 })
 
+it('leads to the version it runs and to the orders of its own account, whichever account is selected', async () => {
+  mockApi((call) => {
+    if (call.path === '/deployments/5') return { body: bot }
+    if (call.path === '/deployments/5/runs') return { body: { items: [{ ...run, order_ids: [41, 42] }], next_cursor: null } }
+    if (call.path === '/accounts') return { body: [] }
+    return undefined
+  })
+  renderRoutes([{ path: '/bots/:botId', element: <BotPage /> }], { path: '/bots/5' })
+  expect(await screen.findByRole('link', { name: 'Open strategy (version 2)' })).toHaveAttribute('href', '/strategies/3?version=2')
+  await userEvent.setup().click(await screen.findByRole('button', { name: /No rule fired/ }))
+  expect(screen.getByText('#41, #42')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: /account’s orders/ })).toHaveAttribute('href', '/simulator/accounts/12?tab=orders')
+})
+
+it('says in words why an order was refused, also for runs that were stored with the code only', async () => {
+  const rejections = [
+    { symbol: 'SYN-ALFA', side: 'sell', reason: 'insufficient_position', message: 'The account does not hold enough to sell and cannot go short.' },
+    { symbol: 'SYN-BYTE', side: 'sell', reason: 'not_shortable' },
+    { symbol: 'SYN-CORE', side: 'buy', reason: 'provider_unavailable' },
+  ]
+  mockApi((call) => {
+    if (call.path === '/deployments/5') return { body: bot }
+    if (call.path === '/deployments/5/runs') return { body: { items: [{ ...run, signals: { rejections } }], next_cursor: null } }
+    if (call.path === '/accounts') return { body: [] }
+    return undefined
+  })
+  renderRoutes([{ path: '/bots/:botId', element: <BotPage /> }], { path: '/bots/5' })
+  const refused = (await screen.findByText('3 orders were refused')).closest('[role="status"]') as HTMLElement
+  expect(within(refused).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+    'SYN-ALFA sell: The account does not hold enough to sell and cannot go short.',
+    'SYN-BYTE sell: This instrument cannot be sold short. You can sell what the account holds and other sell orders do not cover yet.',
+    'SYN-CORE buy: provider unavailable',
+  ])
+})
+
+it('stops a bot under a name that leaves the way back open', async () => {
+  open('/bots/5')
+  await userEvent.setup().click(await screen.findByRole('button', { name: 'More actions' }))
+  expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toContain('Stop')
+})
+
 it('starts anew when the address changes to another bot', async () => {
   let answer = () => {}
   const loaded = new Promise<void>((resolve) => (answer = resolve))

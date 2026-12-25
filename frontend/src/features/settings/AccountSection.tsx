@@ -43,7 +43,7 @@ export function AccountSection() {
 
   return (
     <Card title="Delete account" description="Removes your profile, paper accounts, orders, strategies, backtests, conversations, model providers and API tokens from this server.">
-      <p className="mb-3 max-w-prose text-sm text-muted">This cannot be undone. Export anything you want to keep first.</p>
+      <p className="mb-3 max-w-prose text-sm text-muted">This cannot be undone. The log of the administrators keeps your user name with the time and the network address of the deletion.</p>
       <Button variant="danger" onClick={() => setDialog(true)}>
         Delete my account
       </Button>

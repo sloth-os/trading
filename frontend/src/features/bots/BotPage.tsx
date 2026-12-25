@@ -14,7 +14,7 @@ import { StandstillNotice } from '../trade/StandstillNotice'
 import { useDeployment, useDeploymentMutations, useDeploymentRuns } from './api'
 import { BarDay, BotStatusBadge, botStatusHint } from './BotStatus'
 import { RemoveBotDialog } from './RemoveBotDialog'
-import { firedCount, ruleLabel, signalsOf, type Deployment, type DeploymentRun, type RunSignals } from './types'
+import { firedCount, refusalText, ruleLabel, signalsOf, symbolsOf, type Deployment, type DeploymentRun, type RunSignals } from './types'
 
 const RUN_STATUS: Record<DeploymentRun['status'], { label: string; tone: Tone }> = {
   done: { label: 'Done', tone: 'success' },
@@ -105,7 +105,7 @@ export function SignalsView({ signals }: { signals: RunSignals }) {
           <ul className="list-disc pl-4">
             {rejections.map((rejection, index) => (
               <li key={index}>
-                <span className="font-mono">{rejection.symbol ?? '—'}</span> {sideLabel(rejection.side).toLowerCase()}: {rejection.reason ?? 'no reason given'}
+                <span className="font-mono">{rejection.symbol ?? '—'}</span> {sideLabel(rejection.side).toLowerCase()}: {refusalText(rejection)}
               </li>
             ))}
           </ul>
@@ -122,14 +122,14 @@ export function SignalsView({ signals }: { signals: RunSignals }) {
   )
 }
 
-function RunDetail({ run }: { run: DeploymentRun }) {
+function RunDetail({ run, accountId }: { run: DeploymentRun; accountId: number }) {
   return (
     <div className="flex flex-col gap-3">
       <SignalsView signals={signalsOf(run)} />
       {run.order_ids.length > 0 ? (
         <p className="text-sm">
           Orders sent: <span className="font-mono">{run.order_ids.map((id) => `#${id}`).join(', ')}</span>.{' '}
-          <Link to="/trade" className="text-accent-text hover:underline">
+          <Link to={`/simulator/accounts/${accountId}?tab=orders`} className="text-accent-text hover:underline">
             See them in the account’s orders
           </Link>
         </p>
@@ -158,8 +158,7 @@ function summaryOf(run: DeploymentRun): string {
 
 function ConfigurationCard({ bot, accountName, worldId }: { bot: Deployment; accountName: string; worldId: number | undefined }) {
   const params = Object.entries(bot.params ?? {})
-  const universe = (bot.spec as { universe?: unknown }).universe
-  const symbols = bot.symbols.length > 0 ? bot.symbols : Array.isArray(universe) ? (universe as string[]) : []
+  const symbols = symbolsOf(bot)
   return (
     <Card title="Configuration">
       <KeyValueList
@@ -169,7 +168,7 @@ function ConfigurationCard({ bot, accountName, worldId }: { bot: Deployment; acc
             label: 'Strategy',
             value:
               bot.strategy_id !== null ? (
-                <Link to={`/strategies/${bot.strategy_id}`} className="text-accent-text hover:underline">
+                <Link to={`/strategies/${bot.strategy_id}${bot.strategy_version ? `?version=${bot.strategy_version}` : ''}`} className="text-accent-text hover:underline">
                   Open strategy{bot.strategy_version ? ` (version ${bot.strategy_version})` : ''}
                 </Link>
               ) : (
@@ -237,7 +236,7 @@ function BotView({ id }: { id: number }) {
     })
   const latest = !pager.cursor ? runs.data?.items[0] : undefined
   const menu: MenuItem[] = [
-    ...(data.status === 'active' || data.status === 'paused' ? ([{ label: 'Stop for good', onSelect: () => setStatus('stopped') }, { type: 'separator' }] satisfies MenuItem[]) : []),
+    ...(data.status === 'active' || data.status === 'paused' ? ([{ label: 'Stop', onSelect: () => setStatus('stopped') }, { type: 'separator' }] satisfies MenuItem[]) : []),
     { label: 'Delete bot', tone: 'danger', onSelect: () => setRemoving(true) },
   ]
 
@@ -255,7 +254,7 @@ function BotView({ id }: { id: number }) {
           </button>
           {openRun === row.id ? (
             <div className="mt-2 mb-1">
-              <RunDetail run={row} />
+              <RunDetail run={row} accountId={data.account_id} />
             </div>
           ) : null}
         </div>

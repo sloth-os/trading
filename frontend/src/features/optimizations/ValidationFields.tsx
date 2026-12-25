@@ -73,7 +73,7 @@ export function ValidationFields({ search, onChange, errors, plan }: { search: S
             </div>
           </>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 page-lg:grid-cols-3">
             <Field label="Held out for the out-of-sample test" hint="The last part of the period, never used for choosing." error={errors.oosPct}>
               <NumberInput value={search.oosPct} maxDecimals={1} suffix="%" onValueChange={(oosPct) => onChange({ oosPct })} />
             </Field>

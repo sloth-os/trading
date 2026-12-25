@@ -6,6 +6,7 @@ import { useDebounce } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, ErrorState, Input, PageHeader, PlusIcon, SearchIcon, Skeleton, Tabs, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
+import { usePageWithRows } from '../copilot/usePageWithRows'
 import { useGallery, useStrategies, useStrategyMutations, useTemplates } from './api'
 import { specToText } from './spec'
 import type { GalleryStrategy, Strategy, StrategySpec, Template } from './types'
@@ -43,6 +44,7 @@ function MyStrategies() {
   const q = useDebounce(query.trim(), 300)
   const pager = useCursorPagination(25)
   const strategies = useStrategies({ q, includeArchived, cursor: pager.cursor, limit: pager.limit })
+  usePageWithRows(pager, strategies)
   const { update, fork, remove } = useStrategyMutations()
   const filtered = q !== '' || includeArchived
 
@@ -193,7 +195,7 @@ function Templates() {
   }
   if (templates.isPending) {
     return (
-      <div role="status" aria-label="Loading templates" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div role="status" aria-label="Loading templates" className="grid gap-3 md:grid-cols-2 page-xl:grid-cols-3">
         {Array.from({ length: 6 }, (_, index) => (
           <Skeleton key={index} className="h-40 w-full" />
         ))}
@@ -203,7 +205,7 @@ function Templates() {
   if (!templates.data) return <ErrorState error={templates.error} title="Could not load the templates" onRetry={() => void templates.refetch()} />
   if (templates.data.length === 0) return <EmptyState title="No templates" description="This installation ships no strategy templates. Start from scratch instead." />
   return (
-    <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label="Templates">
+    <ul className="grid gap-3 md:grid-cols-2 page-xl:grid-cols-3" aria-label="Templates">
       {templates.data.map((template) => {
         const spec = template.spec as StrategySpec
         return (
@@ -240,6 +242,7 @@ function Gallery() {
   const q = useDebounce(query.trim(), 300)
   const pager = useCursorPagination(25)
   const gallery = useGallery({ q, cursor: pager.cursor, limit: pager.limit })
+  usePageWithRows(pager, gallery)
   const { fork } = useStrategyMutations()
   const [preview, setPreview] = useState<GalleryStrategy | null>(null)
   const forkIt = (entry: GalleryStrategy) =>

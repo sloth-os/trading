@@ -5,23 +5,19 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { HeatmapGrid } from '@/charts'
 import { isApiError } from '@/lib/api'
 import { formatNumber, formatPercent, formatPeriod, MISSING_RATIO_REASON } from '@/lib/format'
-import { announce, useWhenGone } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, Change, DataTable, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, KeyValueList, MoreIcon, NotGiven, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
+import { announce } from '@/lib/mutations'
+import { Badge, Button, Callout, Card, Change, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, NotGiven, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
 
 import { periodOf } from '../backtests/BacktestsPage'
 import { RunProgress, RunStatusBadge } from '../backtests/RunStatus'
 import { againstLuck, TriesCard } from '../backtests/TriesCard'
 import { isActive } from '../backtests/types'
 import { useJobMessage, useOptimization, useOptimizationMutations } from './api'
+import { ApplyDialog, type ApplyTarget } from './ApplyDialog'
 import { CandidatesTable } from './CandidatesTable'
 import { paramsLabel } from './search'
 import { isPercentObjective, objectiveLabel, type OptimizationDetail, type OptimizationSummary, type Trial } from './types'
 import { WalkForwardResult } from './WalkForwardResult'
-
-interface ApplyTarget {
-  rank: number
-  trial: Trial
-}
 
 const TRIALS_PER_PAGE = 25
 
@@ -212,10 +208,8 @@ function OptimizationView({ id }: { id: number }) {
   const navigate = useNavigate()
   const toast = useToast()
   const confirm = useConfirm()
-  const { cancel, remove, apply } = useOptimizationMutations()
+  const { cancel, remove } = useOptimizationMutations()
   const [target, setTarget] = useState<ApplyTarget | null>(null)
-  const whenGone = useWhenGone(target !== null)
-  const [note, setNote] = useState('')
   const data = optimization.data
   const jobMessage = useJobMessage(data && isActive(data.status) && data.config.walk_forward ? data.job_id : null)
 
@@ -250,21 +244,6 @@ function OptimizationView({ id }: { id: number }) {
       },
     },
   ]
-  const submitApply = () => {
-    if (!target) return
-    const change = { id: data.id, params: target.trial.params, note: (note.trim() || `Optimizer: ${paramsLabel(target.trial.params)}`).slice(0, 300) }
-    const done = () => {
-      setTarget(null)
-      setNote('')
-    }
-    announce(apply.mutateAsync(change, { onSuccess: done }), {
-      onSuccess: (strategy) => {
-        toast.toast({ tone: 'success', title: `Saved as version ${strategy.version} of ${strategy.name}`, description: 'The optimizer never changes a strategy on its own: this version was created by you.', action: { label: 'Open strategy', onClick: () => void navigate(`/strategies/${strategy.id}`) } })
-      },
-      onError: whenGone((error) => toast.error('Could not save the parameters', error)),
-    })
-  }
-
   return (
     <>
       <PageHeader
@@ -275,8 +254,8 @@ function OptimizationView({ id }: { id: number }) {
           <span className="flex flex-wrap items-center gap-2">
             <RunStatusBadge status={data.status} progress={data.progress} />
             {data.strategy_id !== null ? (
-              <Link to={`/strategies/${data.strategy_id}`} className="text-accent-text hover:underline">
-                Strategy
+              <Link to={`/strategies/${data.strategy_id}${data.strategy_version ? `?version=${data.strategy_version}` : ''}`} className="text-accent-text hover:underline">
+                {data.strategy_version ? `Strategy version ${data.strategy_version}` : 'Strategy'}
               </Link>
             ) : (
               <span>Strategy deleted</span>
@@ -307,34 +286,7 @@ function OptimizationView({ id }: { id: number }) {
       <RefreshFailed queries={[optimization]} className="mb-4" />
       {data.status === 'done' ? <Result optimization={data} onApply={setTarget} /> : <RunProgress status={data.status} progress={data.progress} noun="Optimization" error={data.error} hint={`${jobMessage.data ? `${jobMessage.data} ` : ''}Trials run in parallel on the server. You can leave this page: the report stays at this address.`} />}
 
-      <Dialog
-        open={target !== null}
-        onOpenChange={(open) => {
-          if (!open) setTarget(null)
-        }}
-        title="Apply this parameter set?"
-        description={data.strategy_id !== null ? 'The values are written into the strategy as a new version. Earlier versions stay in its history, and running bots keep the version they were deployed with.' : 'The strategy of this optimization was deleted: a new strategy is created with these values.'}
-        footer={
-          <>
-            <Button onClick={() => setTarget(null)}>Cancel</Button>
-            <Button variant="primary" loading={apply.isPending} onClick={submitApply}>
-              {data.strategy_id !== null ? 'Create new version' : 'Create strategy'}
-            </Button>
-          </>
-        }
-      >
-        {target ? (
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-fg">
-              Rank {target.rank + 1}: <span className="font-mono">{paramsLabel(target.trial.params)}</span>
-            </p>
-            <Field label="Version note" labelAside="optional" hint="Shown in the version history.">
-              <Input value={note} maxLength={300} placeholder={`Optimizer: ${paramsLabel(target.trial.params)}`} onChange={(event) => setNote(event.target.value)} />
-            </Field>
-            {apply.error ? <ErrorState compact error={apply.error} title="Could not apply the parameters" /> : null}
-          </div>
-        ) : null}
-      </Dialog>
+      {target ? <ApplyDialog optimization={data} target={target} onClose={() => setTarget(null)} /> : null}
     </>
   )
 }

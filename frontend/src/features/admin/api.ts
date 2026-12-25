@@ -45,7 +45,7 @@ export function useAdminUsers(params: { q?: string; cursor?: string; limit?: num
 export interface UserChanges {
   role?: 'admin' | 'user'
   status?: 'active' | 'disabled'
-  /** A number sets the user's own allowance; `null` returns the user to the server default. */
+  /** A number sets the user's own allowance, 0 keeps the user off the shared providers; `null` returns the user to the server default. */
   llm_daily_token_limit?: number | null
   /** The administrator's own password; needed with `role: 'admin'`. */
   current_password?: string

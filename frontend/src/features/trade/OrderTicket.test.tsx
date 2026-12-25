@@ -26,6 +26,9 @@ describe('ticket rules', () => {
     expect(validateTicket({ ...base, type: 'trailing_stop', trailValue: '150' }).trailValue).toMatch(/below 100/)
     expect(validateTicket({ ...base, qty: '0' }).qty).toMatch(/greater than zero/)
     expect(validateTicket({ ...base, bracket: true }).bracket).toMatch(/take-profit or a stop-loss/)
+    // The server takes no exit that is 100% or more away; a price has no such limit.
+    expect(validateTicket({ ...base, bracket: true, takeProfit: '150', takeProfitMode: 'pct' }).takeProfit).toMatch(/below 100/)
+    expect(validateTicket({ ...base, bracket: true, takeProfit: '150', takeProfitMode: 'price' })).toEqual({})
     expect(validateTicket({ ...base, type: 'stop', stopPrice: '5', tif: 'ioc' })).toHaveProperty('tif')
   })
 
@@ -78,6 +81,47 @@ describe('OrderTicket', () => {
     answer({ body: { world_id: 1, quotes: [makeQuote({ price: 180 })], missing: [] } })
     expect(await screen.findByText('$180.00')).toBeInTheDocument()
     expect(screen.queryByText('Loading the price…')).not.toBeInTheDocument()
+  })
+
+  it('asks about a symbol when the typing has stopped, and never about its beginnings', async () => {
+    const { calls, ticket } = setup((call) => (call.path === '/accounts/12/orders/preview' ? { body: makePreview() } : undefined))
+    const priced = () => calls.filter((call) => call.path === '/market/quotes').map((call) => call.query.get('symbols'))
+    const previewed = () => new Set(calls.filter((call) => call.path === '/accounts/12/orders/preview').map((call) => (call.body as { symbol: string }).symbol))
+    const symbol = within(ticket).getByRole('combobox', { name: /^Symbol/ })
+    await within(ticket).findByText('$189.12')
+    await userEvent.setup().type(within(ticket).getByLabelText(/^Quantity/), '10')
+    await userEvent.setup().clear(symbol)
+    await userEvent.setup().type(symbol, 'SYN-REIT')
+    await waitFor(() => expect(previewed()).toContain('SYN-REIT'))
+    // As slowly as somebody types who looks for every key.
+    await userEvent.setup().clear(symbol)
+    await userEvent.setup({ delay: 400 }).type(symbol, 'IBM')
+    await waitFor(() => expect(previewed()).toContain('IBM'))
+    expect(priced()).toEqual(['AAPL', 'SYN-REIT', 'IBM'])
+    expect([...previewed()].filter((name) => name !== 'AAPL')).toEqual(['SYN-REIT', 'IBM'])
+  }, 15_000)
+
+  it('asks at once about an instrument that was chosen from the list', async () => {
+    const calls = mockApi((call) => {
+      if (call.path === '/market/search') return { body: [{ symbol: 'SYN-REIT', name: 'Generated Property', exchange: 'SYN', asset_class: 'synthetic', currency: 'USD' }] }
+      if (call.path === '/market/quotes') return { body: { world_id: 1, quotes: [makeQuote({ symbol: call.query.get('symbols') ?? '', price: 44 })], missing: [] } }
+      return undefined
+    })
+    const priced = () => calls.filter((call) => call.path === '/market/quotes').map((call) => call.query.get('symbols'))
+    function Page() {
+      const [symbol, setSymbol] = useState('AAPL')
+      return <OrderTicket accountId={12} worldId={1} symbol={symbol} onSymbolChange={setSymbol} />
+    }
+    renderWithProviders(<Page />)
+    const user = userEvent.setup()
+    const symbol = screen.getByRole('combobox', { name: /^Symbol/ })
+    await user.clear(symbol)
+    await user.type(symbol, 'property')
+    await user.click(await screen.findByRole('option', { name: /SYN-REIT/ }))
+    expect(symbol).toHaveValue('SYN-REIT')
+    await waitFor(() => expect(priced()).toContain('SYN-REIT'), { timeout: 500 })
+    expect(await screen.findByText('$44.00')).toBeInTheDocument()
+    expect(priced()).toEqual(['AAPL', 'SYN-REIT'])
   })
 
   it('shows validation messages instead of submitting an incomplete ticket', async () => {

@@ -8,6 +8,8 @@ import { TimeSeriesChart, type SeriesPoint } from '@/charts'
 import { DEFAULT_EXCHANGE_ZONE, formatMoney, toIsoDate } from '@/lib/format'
 import { Button, Card, EmptyState, PageHeader, RefreshFailed, SegmentedControl } from '@/ui'
 
+import { useAgent } from '../agents/api'
+import { useDeployment } from '../bots/api'
 import { MarketClockCard } from '../markets/MarketClockCard'
 import { WatchlistPanel } from '../markets/WatchlistPanel'
 import { WorldClockControls } from '../simulator/WorldClockControls'
@@ -17,7 +19,7 @@ import { useAccountDetail, useEquityCurve } from '../trade/api'
 import { NoAccount } from '../trade/NoAccount'
 import { OrdersTable } from '../trade/OrdersTable'
 import { PositionsTable } from '../trade/PositionsTable'
-import { humanizeCode, type AccountDetail, type EquityPoint, type EquityRange } from '../trade/types'
+import type { AccountDetail, EquityPoint, EquityRange } from '../trade/types'
 import { FirstSteps } from './FirstSteps'
 
 const RANGES: { value: EquityRange; label: string; title: string }[] = [
@@ -35,7 +37,7 @@ const FEW_CLOSES = 5
 /** Equity snapshots as chart points: calendar dates for end-of-day curves, instants when intraday points exist. */
 export function equityPoints(points: readonly EquityPoint[]): SeriesPoint[] {
   const intraday = points.some((point) => point.kind === 'intraday')
-  return points.map((point) => ({ time: intraday ? Math.floor(Date.parse(point.ts) / 1000) : point.ts.slice(0, 10), value: point.equity }))
+  return points.map((point) => ({ time: intraday ? Math.floor(Date.parse(point.ts) / 1000) : toIsoDate(point.ts, DEFAULT_EXCHANGE_ZONE), value: point.equity }))
 }
 
 /**
@@ -53,6 +55,25 @@ export function dayChange(account: Pick<AccountDetail, 'equity' | 'net_deposits'
   const paidIn = Number(account.net_deposits) - Number(account.starting_cash) - booked + (closed ? last.net_flow : 0)
   const amount = Number(account.equity) - base.equity - paidIn
   return { amount, ratio: base.equity > 0 ? amount / base.equity : null }
+}
+
+/** Who trades an automated account, with the way to its page. */
+function TradedBy({ automation }: { automation: NonNullable<AccountDetail['automation']> }) {
+  const id = Number(automation.ref_id)
+  const isBot = automation.kind === 'bot'
+  const bot = useDeployment(isBot ? id : null)
+  const agent = useAgent(isBot ? null : id)
+  const kind = isBot ? 'bot' : 'agent'
+  const name = (isBot ? bot.data : agent.data)?.name
+  return (
+    <p className="text-sm">
+      This account is traded by the {name ? `${kind} ` : null}
+      <Link to={isBot ? `/bots/${id}` : `/ai/agents/${id}`} className="font-medium break-words text-accent-text hover:underline">
+        {name ?? `${kind} ${id}`}
+      </Link>
+      . The details of an order name its source.
+    </p>
+  )
 }
 
 export function DashboardPage() {
@@ -87,7 +108,7 @@ export function DashboardPage() {
         }
       />
       {isReplay ? <WorldClockControls worldId={worldId} compact className="mb-4" /> : null}
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid items-start gap-4 page-xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="flex min-w-0 flex-col gap-4">
           <FirstSteps />
           {noAccount ? (
@@ -101,7 +122,7 @@ export function DashboardPage() {
                 series={[{ id: 'equity', name: 'Equity', data: points }]}
                 formatValue={(value) => formatMoney(value, { currency })}
                 height={260}
-                loading={curve.isPending && accountId !== null}
+                loading={curve.isPending}
                 refreshing={curve.isFetching && !curve.isPending}
                 error={curve.error ?? undefined}
                 onRetry={() => void curve.refetch()}
@@ -110,7 +131,7 @@ export function DashboardPage() {
               />
               <RefreshFailed queries={[curve]} />
               <Card flush title="Positions" actions={<Link to="/trade" className="text-xs font-medium text-accent-text hover:underline">Open trade</Link>}>
-                <PositionsTable key={accountId} accountId={accountId} currency={currency} compact />
+                <PositionsTable key={accountId} accountId={accountId} currency={currency} compact readOnly={Boolean(detail.data?.standstill)} />
               </Card>
               <Card flush title="Open orders" actions={<Link to="/trade?tab=orders" className="text-xs font-medium text-accent-text hover:underline">All orders</Link>}>
                 <OrdersTable key={accountId} accountId={accountId} currency={currency} worldTime={isReplay} compact />
@@ -126,13 +147,7 @@ export function DashboardPage() {
           <WatchlistPanel worldId={worldId} compact />
           {accountId !== null ? (
             <Card title="Agents and bots">
-              {automation ? (
-                <p className="text-sm">
-                  This account is traded by {humanizeCode(automation.kind).toLowerCase()} <span className="font-medium">{automation.ref_id}</span>. Its orders appear in the order list with their source.
-                </p>
-              ) : (
-                <p className="text-sm text-muted">No agent or bot trades this account. Orders placed by automation will be listed here with their source.</p>
-              )}
+              {automation ? <TradedBy automation={automation} /> : <p className="text-sm text-muted">No agent or bot trades this account. One that does is named here.</p>}
             </Card>
           ) : null}
         </div>

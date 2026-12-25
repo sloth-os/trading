@@ -58,7 +58,8 @@ export function ConfidenceMeter({ confidence }: { confidence: number | null }) {
   )
 }
 
-export function SignalCard({ signal, symbol, demo }: { signal: Signal; symbol: string; demo: boolean }) {
+/** `onTrade` runs before the link to the order ticket is followed. */
+export function SignalCard({ signal, symbol, demo, onTrade }: { signal: Signal; symbol: string; demo: boolean; onTrade: () => void }) {
   const plan = signal.plan
   return (
     <Card
@@ -122,7 +123,9 @@ export function SignalCard({ signal, symbol, demo }: { signal: Signal; symbol: s
                 />
                 <div>
                   <Button size="sm" asChild>
-                    <Link to={`/trade?symbol=${encodeURIComponent(symbol)}`}>Open the order ticket for {symbol}</Link>
+                    <Link to={`/trade?symbol=${encodeURIComponent(symbol)}`} onClick={onTrade}>
+                      Open the order ticket for {symbol}
+                    </Link>
                   </Button>
                   <p className="mt-1 text-xs text-muted">The ticket opens for you to fill in and preview. An analysis never places an order.</p>
                 </div>

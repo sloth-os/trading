@@ -6,10 +6,12 @@ import { dec, formatMoney, formatPrice, formatQty } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Change, DataTable, EmptyState, useConfirm, useToast, type Column } from '@/ui'
 
+import { noticeFailure } from '../simulator/forms'
 import { useClosePosition, usePositions } from './api'
 import type { Position } from './types'
 
 export interface PositionsTableProps {
+  /** Null while the accounts are on their way. */
   accountId: number | null
   currency?: string
   /** Fewer columns, no sorting controls (dashboard). */
@@ -18,6 +20,20 @@ export interface PositionsTableProps {
   readOnly?: boolean
   /** Called when the user wants to trade a symbol (fills the ticket). */
   onTrade?: (symbol: string) => void
+}
+
+/** The price is without a dividend that quotes still contain. */
+function ExDividend({ position, currency }: { position: Position; currency: string }) {
+  if (position.dividend_ahead === null) return null
+  const amount = formatMoney(dec.abs(position.dividend_ahead), { currency })
+  const booked = dec.sign(position.dividend_ahead) < 0 ? `The dividend of ${amount} for the shares sold short is already charged` : `The dividend of ${amount} is already in the cash balance`
+  const reason = `${booked}, so this price is without it. Quotes contain it until the share trades without it.`
+  return (
+    <span className="block text-2xs whitespace-nowrap text-subtle" title={reason}>
+      <span aria-hidden>ex dividend</span>
+      <span className="sr-only">{reason}</span>
+    </span>
+  )
 }
 
 export function PositionsTable({ accountId, currency = 'USD', compact = false, readOnly = false, onTrade }: PositionsTableProps) {
@@ -36,7 +52,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
     if (!ok) return
     announce(close.mutateAsync(position.symbol), {
       onSuccess: (order) => toast.success('Closing order submitted', `Order #${order.id} for ${order.symbol}.`),
-      onError: (error) => toast.error(`Could not close ${position.symbol}`, error),
+      onError: noticeFailure(toast, `Could not close ${position.symbol}`, `The order that closes ${position.symbol} may have been placed. Look at the positions and the order list before you try again.`),
     })
   }
 
@@ -48,7 +64,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
         nowrap: true,
         sortValue: (row) => row.symbol,
         cell: (row) => (
-          <span className="flex items-center gap-2">
+          <span className="flex flex-wrap items-center gap-x-2">
             <Link to={`/markets/${encodeURIComponent(row.symbol)}`} className="font-medium text-accent-text hover:underline">
               {row.symbol}
             </Link>
@@ -58,8 +74,9 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
         narrow: (row) => (
           <>
             {formatQty(row.qty)}
-            {row.mark === null ? null : ` at ${formatPrice(row.mark, { currency })}`}
+            {row.mark === null ? <span title="No price available: valued at cost"> at cost</span> : ` at ${formatPrice(row.mark, { currency })}`}
             {compact ? null : <span className="block">avg. {formatPrice(row.avg_cost, { currency })}</span>}
+            <ExDividend position={row} currency={currency} />
           </>
         ),
       },
@@ -75,6 +92,7 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
             {row.mark === null ? <span title="No price available: valued at cost">—</span> : formatPrice(row.mark, { currency })}
             {/* In a card too narrow for the column of its own; the breakpoint is that of hideBelow 'lg'. */}
             {compact ? null : <span className="block text-2xs whitespace-nowrap text-subtle @min-[56rem]:hidden">avg. {formatPrice(row.avg_cost, { currency })}</span>}
+            <ExDividend position={row} currency={currency} />
           </>
         ),
       },
@@ -102,7 +120,8 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
         align: 'right',
         nowrap: true,
         cell: (row) => (
-          <span className="inline-flex gap-1">
+          // The buttons bring white space of their own.
+          <span className="-mr-1 -ml-2 inline-flex gap-1 @min-[24rem]:-mr-2">
             {onTrade ? (
               <Button size="sm" variant="ghost" onClick={() => onTrade(row.symbol)} aria-label={`Trade ${row.symbol}`}>
                 Trade
@@ -124,11 +143,11 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
   return (
     <DataTable
       caption="Positions"
-      phoneBelow={compact ? undefined : 42}
+      phoneBelow={compact ? 40 : 42}
       columns={columns}
-      rows={accountId === null ? [] : positions.data}
+      rows={positions.data}
       rowKey={(row) => row.symbol}
-      loading={positions.isPending && accountId !== null}
+      loading={positions.isPending}
       refreshing={positions.isFetching && !positions.isPending}
       error={positions.error ?? undefined}
       onRetry={() => void positions.refetch()}

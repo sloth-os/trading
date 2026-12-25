@@ -1,6 +1,7 @@
 /** One backtest, addressable by URL: progress while the job runs, then the result. */
 import { Link, useNavigate, useParams } from 'react-router'
 
+import { useMeta } from '@/app/meta'
 import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
 import { formatMoney, formatPercent } from '@/lib/format'
@@ -13,7 +14,7 @@ import { hasMetrics } from './metrics'
 import { ContributionSection, DrawdownSection, EquitySection, MetricTiles, MonthlySection, TradesSection, WarningsSection } from './ResultSections'
 import { RunProgress, RunStatusBadge } from './RunStatus'
 import { TriesCard } from './TriesCard'
-import { isActive, type Backtest, type BacktestDetail, type BacktestTrade, type EquityColumns, type Metrics, type MonthlyRow, type SymbolResult, type SymbolSeries } from './types'
+import { isActive, type Backtest, type BacktestDetail, type BacktestOrder, type BacktestTrade, type EquityColumns, type Metrics, type MonthlyRow, type SymbolResult, type SymbolSeries } from './types'
 
 const text = (value: unknown, fallback = '—'): string => (typeof value === 'string' && value !== '' ? value : typeof value === 'number' ? String(value) : fallback)
 
@@ -47,6 +48,8 @@ function ConditionsCard({ backtest }: { backtest: Backtest }) {
 function Result({ backtest }: { backtest: BacktestDetail }) {
   const summary = useArtifacts(backtest.id, ['equity', 'monthly_returns', 'per_symbol', 'warnings'])
   const detail = useArtifacts(backtest.id, ['trades', 'series'])
+  const log = useArtifacts(backtest.id, ['orders'], detail.data?.trades?.length === 0)
+  const meta = useMeta()
   const metrics = backtest.metrics as Metrics
   const config = backtest.config
   const benchmark = typeof config.benchmark === 'string' ? config.benchmark : null
@@ -61,11 +64,12 @@ function Result({ backtest }: { backtest: BacktestDetail }) {
       <MonthlySection rows={summary.data?.monthly_returns as MonthlyRow[] | null | undefined} loading={summary.isPending} error={summary.error} onRetry={retrySummary} />
       <TradesSection
         trades={detail.data?.trades as BacktestTrade[] | null | undefined}
+        orders={log.data?.orders as BacktestOrder[] | null | undefined}
         series={detail.data?.series as Record<string, SymbolSeries> | null | undefined}
         start={typeof config.start === 'string' ? config.start : null}
         end={typeof config.end === 'string' ? config.end : null}
-        syntheticPrices={config.data_mode === 'synthetic'}
-        loading={detail.isPending}
+        syntheticPrices={config.data_mode === 'synthetic' && meta.data?.data_mode !== 'synthetic'}
+        loading={detail.isPending || log.isLoading}
         error={detail.error}
         onRetry={() => void detail.refetch()}
       />
@@ -111,7 +115,7 @@ function BacktestView({ id }: { id: number }) {
     { label: 'Run again with changes', onSelect: () => void navigate(`/backtests/new?from=${data.id}`) },
     ...(data.strategy_id !== null
       ? ([
-          { label: 'Optimize parameters', onSelect: () => void navigate(`/backtests/optimizations/new?strategy=${data.strategy_id}&from=${data.id}`) },
+          { label: 'Optimize parameters', onSelect: () => void navigate(`/backtests/optimizations/new?strategy=${data.strategy_id}${data.strategy_version ? `&version=${data.strategy_version}` : ''}&from=${data.id}`) },
           { label: 'Deploy as a bot', onSelect: () => void navigate(`/bots?deploy=${data.strategy_id}${data.strategy_version ? `&version=${data.strategy_version}` : ''}`) },
         ] satisfies MenuItem[])
       : []),
@@ -140,7 +144,7 @@ function BacktestView({ id }: { id: number }) {
           <span className="flex flex-wrap items-center gap-2">
             <RunStatusBadge status={data.status} progress={data.progress} />
             {data.strategy_id !== null ? (
-              <Link to={`/strategies/${data.strategy_id}`} className="text-accent-text hover:underline">
+              <Link to={`/strategies/${data.strategy_id}${data.strategy_version ? `?version=${data.strategy_version}` : ''}`} className="text-accent-text hover:underline">
                 Strategy{data.strategy_version ? ` version ${data.strategy_version}` : ''}
               </Link>
             ) : (

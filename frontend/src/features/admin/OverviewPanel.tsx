@@ -18,7 +18,7 @@ export function OverviewPanel() {
   const jobs = Object.entries(data?.jobs ?? {}).sort(([a], [b]) => a.localeCompare(b))
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 page-lg:grid-cols-4">
         <StatTile label="Users" value={count(data?.users.total)} hint={data ? `${count(data.users.active)} active · ${counted(data.users.admins, 'administrator')} · ${count(data.users.disabled)} disabled` : undefined} loading={loading} />
         <StatTile label="Simulated accounts" value={count(data?.accounts)} hint={data ? `${counted(data.orders, 'order')} placed` : undefined} loading={loading} />
         <StatTile label="Jobs running now" value={count(data?.jobs_running_now)} hint={data ? `${counted(data.open_streams, 'open live stream')}` : undefined} loading={loading} />
@@ -29,7 +29,7 @@ export function OverviewPanel() {
           loading={loading}
         />
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 page-lg:grid-cols-2">
         <Card title="Jobs by status" description="Backtests, optimisations, analyses and agent runs since the server was installed." actions={<Link className="text-sm text-accent-text underline-offset-2 hover:underline" to="/admin/jobs">All jobs</Link>}>
           {jobs.length === 0 ? <p className="text-sm text-muted">{loading ? 'Loading…' : 'No job has run yet.'}</p> : <KeyValueList items={jobs.map(([status, total]) => ({ label: status.charAt(0).toUpperCase() + status.slice(1), value: count(total) }))} />}
         </Card>

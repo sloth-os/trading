@@ -1,7 +1,7 @@
 /** Composes the route tree from the feature registry. */
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 
-import { RouteError } from './ErrorBoundary'
+import { PageError, RouteError } from './ErrorBoundary'
 import { discoverFeatures } from './discover'
 import { buildRegistry, type FeatureModule, type Registry } from './feature'
 import { RequireAdmin, RequireAnonymous, RequireAuth, RequireTemporaryPassword } from './guards'
@@ -12,6 +12,14 @@ import { SettingsLayout } from './shell/SettingsLayout'
 function HomeRedirect({ registry }: { registry: Registry }) {
   const first = registry.nav.find((entry) => !entry.admin)
   return <Navigate to={first?.to ?? '/settings'} replace />
+}
+
+/**
+ * The pages of one level behind an error page: what stands around them, the navigation or the tabs of a section, stays. It is a
+ * route of its own, because the router goes on waiting for a page whose code cannot be loaded.
+ */
+function contained(routes: RouteObject[]): RouteObject[] {
+  return [{ errorElement: <PageError />, children: routes.map((route) => (route.children ? { ...route, children: contained(route.children) } : route)) }]
 }
 
 export function buildRoutes(features: readonly FeatureModule[]): { routes: RouteObject[]; registry: Registry } {
@@ -46,7 +54,7 @@ export function buildRoutes(features: readonly FeatureModule[]): { routes: Route
       children: [
         { element: <RequireAnonymous />, children: publicRoutes },
         { element: <RequireTemporaryPassword />, children: passwordChangeRoutes },
-        { element: <RequireAuth />, children: [{ path: '/', element: <AppShell registry={registry} />, children: shellChildren }] },
+        { element: <RequireAuth />, children: [{ path: '/', element: <AppShell registry={registry} />, children: contained(shellChildren) }] },
       ],
     },
   ]

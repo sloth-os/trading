@@ -49,6 +49,8 @@ describe('the sentences of a trial', () => {
     expect(tokensText({ ...PLAN, tokens: { per_run: 4_000, total: 260_000, basis: 'measured', measured_runs: 1 } })).toBe('About 260,000 tokens: 65 runs of 4,000, the average of 1 finished run of this agent with the same model.')
     expect(allowanceText(PLAN)).toMatch(/750,000 of today’s 1,000,000 tokens are left\. That is less than the upper bound/)
     expect(allowanceText({ ...PLAN, allowance: null })).toBeNull()
+    expect(allowanceText({ ...PLAN, allowance: { ...PLAN.allowance!, remaining: null } })).toMatch(/your allowance is not limited/)
+    expect(allowanceText({ ...PLAN, allowance: { ...PLAN.allowance!, limit: 0, used: 0, remaining: 0 } })).toMatch(/the shared models are switched off for your account/)
   })
 
   it('name the training date in words', () => {
@@ -108,14 +110,15 @@ describe('the form of a trial', () => {
   })
 })
 
-const AGENT = { id: 5, account_id: 3, name: 'Momentum', config: { universe: { mode: 'list', symbols: ['SYN-ALFA'] } } }
+const AGENT = { id: 5, account_id: 3, name: 'Momentum', provider_id: null, model: '', config: { universe: { mode: 'list', symbols: ['SYN-ALFA'] } } }
 
 describe('Repeat and compare', () => {
-  const open = (plan: () => ReturnType<typeof apiError>) => {
+  const open = (plan: () => ReturnType<typeof apiError>, start: () => ReturnType<typeof apiError> = () => ({ status: 202, body: makeTrial({ status: 'queued' }) }), { agent = AGENT as object, providers = [] as object[] } = {}) => {
     const calls = mockApi((call) => {
-      if (call.path === '/agents/5') return { body: AGENT }
+      if (call.path === '/agents/5') return { body: agent }
+      if (call.path === '/llm/providers') return { body: providers }
       if (call.path === '/agents/5/trials/plan') return plan()
-      if (call.path === '/agents/5/trials') return { status: 202, body: makeTrial({ status: 'queued' }) }
+      if (call.path === '/agents/5/trials') return start()
       return undefined
     })
     const view = renderRoutes([{ path: '/ai/agents/:agentId/trials/new', element: <NewTrialPage /> }, { path: '/ai/agents/trials/:trialId', element: <p>The trial</p> }], { path: '/ai/agents/5/trials/new' })
@@ -133,13 +136,82 @@ describe('Repeat and compare', () => {
     expect(calls.some((call) => call.path === '/agents/5/trials')).toBe(false)
     await userEvent.setup().click(screen.getByRole('button', { name: 'Start the trial' }))
     await waitFor(() => expect(view.router.state.location.pathname).toBe('/ai/agents/trials/7'))
-    expect(calls.find((call) => call.path === '/agents/5/trials')?.body).toMatchObject({ market: 'history', repetitions: 5, decide_every: 5 })
+    // The provider that the estimate names, and no other one.
+    expect(calls.find((call) => call.path === '/agents/5/trials')?.body).toMatchObject({ market: 'history', repetitions: 5, decide_every: 5, expected_provider_id: 2 })
+  })
+
+  it('does not start before it says which model gets the instructions', async () => {
+    let answer = () => {}
+    const { calls } = open(() => new Promise((resolve) => (answer = () => resolve({ body: PLAN }))) as unknown as ReturnType<typeof apiError>)
+    const start = await screen.findByRole('button', { name: 'Start the trial' })
+    await waitFor(() => expect(calls.some((call) => call.path === '/agents/5/trials/plan')).toBe(true))
+    await userEvent.click(start)
+    expect(calls.some((call) => call.path === '/agents/5/trials')).toBe(false)
+    answer()
+    expect(await screen.findByText('model-x (Shared)')).toBeInTheDocument()
+    await userEvent.click(start)
+    await waitFor(() => expect(calls.some((call) => call.path === '/agents/5/trials')).toBe(true))
+  })
+
+  it('names the new provider when the server refuses the one of the estimate', async () => {
+    let plan = PLAN
+    const { calls } = open(() => ({ body: plan }), () => apiError(409, 'provider_changed', 'By now Mine would answer, not the model provider named before. Nothing was sent.'))
+    await screen.findByText('model-x (Shared)')
+    plan = { ...PLAN, provider: { ...PLAN.provider, id: 4, name: 'Mine' } }
+    await userEvent.click(screen.getByRole('button', { name: 'Start the trial' }))
+    expect(await screen.findByText(/Nothing was sent\./)).toBeInTheDocument()
+    expect(await screen.findByText('model-x (Mine)')).toBeInTheDocument()
+    expect(calls.filter((call) => call.path === '/agents/5/trials')).toHaveLength(1)
+  })
+
+  it('says why another provider than that of the agent gets the instructions', async () => {
+    const own = { demo: false, system: false, is_default: false, default_model: 'model-x', models: [] }
+    const { calls } = open(() => ({ body: { ...PLAN, provider: { ...PLAN.provider, id: 4, name: 'Mine' } } }), undefined, {
+      agent: { ...AGENT, provider_id: 3 },
+      providers: [{ ...own, id: 3, name: 'Work endpoint', enabled: false }, { ...own, id: 4, name: 'Mine', enabled: true, is_default: true }],
+    })
+    expect(await screen.findByText(/“Work endpoint” is disabled: Mine answers instead\./)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Choose another one' })).toHaveAttribute('href', '/ai/agents/5/edit')
+    expect(await screen.findByText('model-x (Mine)')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Start the trial' }))
+    await waitFor(() => expect(calls.find((call) => call.path === '/agents/5/trials')?.body).toMatchObject({ expected_provider_id: 4 }))
+  })
+
+  it('leads to the first field that is wrong and stays usable', async () => {
+    open(() => ({ body: PLAN }))
+    const repetitions = await screen.findByLabelText('Repetitions')
+    await userEvent.clear(screen.getByLabelText(/A decision every/))
+    await userEvent.clear(repetitions)
+    await userEvent.click(screen.getByRole('button', { name: 'Start the trial' }))
+    expect(repetitions).toHaveFocus()
+    expect(repetitions).toHaveAccessibleDescription(/A whole number from 2 to 10\./)
+    expect(screen.getByRole('button', { name: 'Start the trial' })).toBeEnabled()
+  })
+
+  it('takes over a symbol that was typed and not added', async () => {
+    const { calls } = open(() => ({ body: PLAN }))
+    await userEvent.click(await screen.findByRole('radio', { name: 'Generated market' }))
+    await userEvent.type(screen.getByLabelText('Generated symbols'), 'syn-byte')
+    await screen.findByText('model-x (Shared)')
+    await userEvent.click(screen.getByRole('button', { name: 'Start the trial' }))
+    await waitFor(() => expect(calls.find((call) => call.path === '/agents/5/trials')?.body).toMatchObject({ market: 'generated', symbols: ['SYN-ALFA', 'SYN-BYTE'] }))
   })
 
   it('shows why the server would refuse it', async () => {
     open(() => apiError(422, 'too_many_runs', 'This trial takes 600 runs of the agent and at most 300 are allowed.'))
     expect(await screen.findByText('This trial cannot start')).toBeInTheDocument()
     expect(screen.getByText(/at most 300 are allowed/)).toBeInTheDocument()
+  })
+
+  it('can be asked again for an estimate that did not come, because there is no start without one', async () => {
+    let away = true
+    open(() => (away ? apiError(503, 'unavailable', 'The server is restarting.') : { body: PLAN }))
+    expect(await screen.findByText('The server is restarting.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start the trial' })).toHaveAttribute('aria-disabled', 'true')
+    away = false
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('model-x (Shared)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start the trial' })).not.toHaveAttribute('aria-disabled')
   })
 })
 

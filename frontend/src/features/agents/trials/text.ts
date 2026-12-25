@@ -50,6 +50,7 @@ export function tokensText({ tokens, runs }: TrialPlan): string {
 export function allowanceText({ allowance, tokens }: TrialPlan): string | null {
   if (allowance === null) return null
   if (allowance.remaining === null) return 'The model is shared and your allowance is not limited.'
+  if (allowance.limit === 0) return 'The model is shared, and the shared models are switched off for your account: choose a provider of your own for this agent.'
   const left = `The model is shared: ${allowance.remaining.toLocaleString('en-US')} of today’s ${allowance.limit.toLocaleString('en-US')} tokens are left.`
   if (allowance.remaining >= tokens.total) return left
   return tokens.basis === 'measured' ? `${left} That is less than the estimate: the trial would stop on the way and keep the finished repetitions.` : `${left} That is less than the upper bound: the trial stops on the way, with the finished repetitions kept, if the runs use that much.`

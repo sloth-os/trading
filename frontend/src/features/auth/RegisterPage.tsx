@@ -7,6 +7,7 @@ import { Button, Callout, ErrorState, Field, Input, SkeletonText } from '@/ui'
 
 import { AuthLayout } from './AuthLayout'
 import { describeAuthError, newPasswordHint, type FormFailure } from './errors'
+import { showMessage, useRefusedFocus } from './focus'
 import { useCountdown } from './SignInPage'
 
 const USERNAME_RULE = /^[a-z0-9][a-z0-9_.-]{1,30}[a-z0-9]$/
@@ -40,6 +41,7 @@ export function RegisterPage() {
   const [params] = useSearchParams()
   const [form, setForm] = useState<RegistrationForm>({ username: '', displayName: '', email: '', password: '', confirm: '', inviteCode: params.get('invite') ?? '' })
   const [fields, setFields] = useState<Record<string, string>>({})
+  const formElement = useRefusedFocus(fields)
   const [failure, setFailure] = useState<FormFailure | null>(null)
   const [busy, setBusy] = useState(false)
   const [blockedUntil, setBlockedUntil] = useState<number | null>(null)
@@ -49,7 +51,7 @@ export function RegisterPage() {
   const signInLink = (
     <>
       Already have an account?{' '}
-      <Link to="/sign-in" state={location.state} className="rounded-xs text-accent-text underline-offset-2 hover:underline">
+      <Link to={{ pathname: '/sign-in', search: location.search }} state={location.state} className="rounded-xs text-accent-text underline-offset-2 hover:underline">
         Sign in
       </Link>
     </>
@@ -73,7 +75,7 @@ export function RegisterPage() {
     return (
       <AuthLayout title="Create an account" aside={signInLink}>
         <Callout tone="info" title="Registration is closed">
-          This server does not accept new accounts. Ask its administrator to create one for you.
+          This server does not accept new accounts. Its administrator can change that.
         </Callout>
       </AuthLayout>
     )
@@ -82,17 +84,13 @@ export function RegisterPage() {
   const inviteRequired = meta.data.registration_mode === 'invite'
   const passwordMinLength = meta.data.password_min_length
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || wait > 0) return
     const errors = validateRegistration(form, { passwordMinLength, inviteRequired })
     setFields(errors)
     setFailure(null)
-    const firstInvalid = Object.keys(errors)[0]
-    if (firstInvalid) {
-      event.currentTarget.querySelector<HTMLInputElement>(`[name="${firstInvalid}"]`)?.focus()
-      return
-    }
+    if (Object.keys(errors).length > 0) return
     setBusy(true)
     try {
       await register({
@@ -114,12 +112,7 @@ export function RegisterPage() {
 
   return (
     <AuthLayout title="Create an account" description="Accounts trade simulated money only. No real orders are ever sent." aside={signInLink}>
-      <form onSubmit={submit} noValidate className="flex flex-col gap-3" aria-label="Create an account">
-        {failure ? (
-          <Callout tone={failure.tone} title={failure.title}>
-            {failure.message}
-          </Callout>
-        ) : null}
+      <form ref={formElement} onSubmit={submit} noValidate className="flex flex-col gap-3" aria-label="Create an account">
         {inviteRequired ? (
           <Field label="Invitation code" error={fields.invite_code} required hint="This server is invitation-only.">
             <Input name="invite_code" autoComplete="off" spellCheck={false} value={form.inviteCode} onChange={set('inviteCode')} />
@@ -140,6 +133,13 @@ export function RegisterPage() {
         <Field label="Repeat password" error={fields.confirm} required>
           <Input name="confirm" type="password" autoComplete="new-password" value={form.confirm} onChange={set('confirm')} />
         </Field>
+        {failure ? (
+          <div ref={showMessage}>
+            <Callout tone={failure.tone} title={failure.title}>
+              {failure.message}
+            </Callout>
+          </div>
+        ) : null}
         <Button type="submit" variant="primary" size="lg" loading={busy} disabled={wait > 0} className="mt-1">
           {wait > 0 ? `Try again in ${wait}s` : 'Create account'}
         </Button>

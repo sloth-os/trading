@@ -4,13 +4,13 @@
  */
 import { useState } from 'react'
 
-import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { counted, formatDate } from '@/lib/format'
-import { Badge, Button, Callout, ClockIcon, DateInput, ErrorState, Field, NumberInput, PauseIcon, PlayIcon, RefreshFailed, Select, Skeleton, Time, type Tone } from '@/ui'
+import { Badge, Button, ClockIcon, DateInput, ErrorState, Field, NumberInput, PauseIcon, PlayIcon, RefreshFailed, Select, Skeleton, Time, type Tone } from '@/ui'
 
 import type { World } from '../trade/types'
 import { useWorld, useWorldClock } from './api'
+import { Failure } from './forms'
 
 export const SPEED_OPTIONS = [
   { value: '0.5', label: '1 day every 2 seconds' },
@@ -157,14 +157,9 @@ function ClockControls({ worldId, compact = false, className }: WorldClockContro
       ) : null}
       {lastStep && !failure && lastStep.at_present ? <p className="mt-2 text-xs text-muted">The world caught up with the present: the prices of a later session are not there yet.</p> : null}
       {failure ? (
-        <Callout tone="danger" title="The clock did not move" className="mt-3">
-          {errorMessage(failure)}
-          {isApiError(failure) ? (
-            <span className="mt-1 block text-xs text-muted">
-              Code: <code>{failure.code}</code>
-            </span>
-          ) : null}
-        </Callout>
+        <div className="mt-3">
+          <Failure error={failure} title="The clock did not move" unsure="The clock may have moved. Look at the simulated time above before you try again." />
+        </div>
       ) : null}
     </section>
   )

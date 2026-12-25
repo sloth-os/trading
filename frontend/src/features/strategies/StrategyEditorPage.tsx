@@ -10,10 +10,10 @@ import { useProvidePageContext } from '@/app/pageContext'
 import { isApiError } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, RefreshFailed, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
+import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, RefreshFailed, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
 
 import { AiBuilder, useAiBuilderRoute } from './AiBuilder'
-import { languageOf, useReference, useStrategy, useStrategyMutations, useValidation } from './api'
+import { languageOf, useReference, useStrategy, useStrategyMutations, useValidation, useVersions } from './api'
 import { SuggestionsProvider } from './ExpressionInput'
 import { focusSpecPath, IssuesProvider } from './fields'
 import { IssuesPanel } from './IssuesPanel'
@@ -32,30 +32,21 @@ function issuesOfError(error: unknown): Issue[] | null {
   return Array.isArray(found) ? (found as Issue[]) : null
 }
 
-interface SettingsDialogProps {
-  strategy: Strategy
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}
-
-function SettingsDialog({ strategy, open, onOpenChange }: SettingsDialogProps) {
+/**
+ * Rendered only while it is open. The fields begin with what the strategy holds then: it is read again every few
+ * seconds, which must not touch what somebody is typing.
+ */
+function SettingsDialog({ strategy, onClose }: { strategy: Strategy; onClose: () => void }) {
   const { update } = useStrategyMutations()
   const toast = useToast()
-  const whenGone = useWhenGone(open)
+  const whenGone = useWhenGone()
   const [name, setName] = useState(strategy.name)
   const [description, setDescription] = useState(strategy.description)
   const [tags, setTags] = useState(strategy.tags.join(', '))
   const [isPublic, setIsPublic] = useState(strategy.visibility === 'public')
   const [archived, setArchived] = useState(strategy.archived)
-  useEffect(() => {
-    if (!open) return
-    setName(strategy.name)
-    setDescription(strategy.description)
-    setTags(strategy.tags.join(', '))
-    setIsPublic(strategy.visibility === 'public')
-    setArchived(strategy.archived)
-  }, [open, strategy])
-  const save = () =>
+  const save = () => {
+    if (name.trim() === '' || update.isPending) return
     announce(update.mutateAsync(
       {
         id: strategy.id,
@@ -71,25 +62,33 @@ function SettingsDialog({ strategy, open, onOpenChange }: SettingsDialogProps) {
         },
       },
       {
-        onSuccess: () => onOpenChange(false),
+        onSuccess: onClose,
       },
     ), { onSuccess: () => toast.success('Strategy settings saved'), onError: whenGone((error) => toast.error('Could not save the strategy settings', error)) })
+  }
   return (
     <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
+      open
+      onOpenChange={(open) => !open && onClose()}
       title="Strategy settings"
       description="How the strategy appears in your library and whether others can see it."
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={update.isPending} disabled={name.trim() === ''} onClick={save}>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" form="strategy-settings" loading={update.isPending} disabled={name.trim() === ''}>
             Save settings
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-3">
+      <form
+        id="strategy-settings"
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          save()
+        }}
+      >
         <Field label="Library name" required>
           <Input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} />
         </Field>
@@ -102,9 +101,26 @@ function SettingsDialog({ strategy, open, onOpenChange }: SettingsDialogProps) {
         <Checkbox label="Share in the public gallery" description="Other users can read and fork the strategy. Your backtests and bots stay private." checked={isPublic} onCheckedChange={setIsPublic} />
         <Checkbox label="Archived" description="Hidden from the library unless archived strategies are shown." checked={archived} onCheckedChange={setArchived} />
         {update.error ? <ErrorState compact error={update.error} title="Could not save the settings" /> : null}
-      </div>
+      </form>
     </Dialog>
   )
+}
+
+/** What the history will say about the version that is saved next. */
+interface Origin {
+  note: string
+  source: 'user' | 'ai'
+}
+const EDITED: Origin = { note: '', source: 'user' }
+
+/** Unsaved edits that made way for another document, with what belongs to them. */
+interface Edits extends Origin {
+  /** The version they were made on; 0 when the strategy was not saved yet. */
+  version: number
+  spec: StrategySpec
+  text: string
+  /** What took their place, as the end of a sentence: "before version 2 was loaded". */
+  before: string
 }
 
 interface EditorProps {
@@ -113,9 +129,11 @@ interface EditorProps {
   initialSpec: StrategySpec
   /** Shown under the header, for example that the strategy could not be read again. */
   notice?: ReactNode
+  /** The first save of a new strategy, told before its address is opened. */
+  onCreated?: (strategyId: number) => void
 }
 
-export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
+export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: EditorProps) {
   const navigate = useNavigate()
   const toast = useToast()
   const whenGone = useWhenGone()
@@ -124,8 +142,11 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
   const [state, dispatch] = useReducer(editorReducer, initialSpec, initEditor)
   /** The saved version the editor continues from. */
   const [base, setBase] = useState<{ version: number; spec: StrategySpec }>({ version: strategy?.version ?? 0, spec: initialSpec })
-  /** Unsaved edits that made way for a newer version, until they are taken back or dropped. */
-  const [setAside, setSetAside] = useState<{ version: number; spec: StrategySpec; text: string } | null>(null)
+  /** Edits that made way for another document, until they are taken back or dropped. */
+  const [setAside, setSetAside] = useState<Edits[]>([])
+  const [origin, setOrigin] = useState(EDITED)
+  /** The version that was loaded from the history. While the editor shows just that, nothing is lost with it. */
+  const [loaded, setLoaded] = useState(initialSpec)
   /** The newer version the user chose to ignore. */
   const [ignored, setIgnored] = useState(0)
   const reference = useReference()
@@ -155,7 +176,7 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
   const dirty = state.parseError !== null || !sameSpec(state.spec, base.spec)
   const isNew = strategy === null
   // Edits that were set aside are not saved anywhere either.
-  const unsaved = dirty || setAside !== null
+  const unsaved = dirty || setAside.length > 0
   useEffect(() => {
     if (!unsaved) return
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -165,6 +186,9 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
 
   // Leaving inside the application discards the edits as surely as closing the tab does.
   const leaving = useRef(false)
+  useEffect(() => {
+    leaving.current = false
+  }, [strategy?.id])
   const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !leaving.current && currentLocation.pathname !== nextLocation.pathname)
   useEffect(() => {
     if (blocker.state !== 'blocked') return
@@ -193,10 +217,12 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
   }
 
   const [noteOpen, setNoteOpen] = useState(false)
-  const [note, setNote] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [referenceOpen, setReferenceOpen] = useState(false)
+  // A new name in the form renames the strategy. A name given in the settings stays while the form keeps its own.
+  const formName = typeof state.spec.name === 'string' ? state.spec.name.trim() : ''
+  const newName = strategy !== null && state.spec.name !== base.spec.name && formName !== strategy.name && formName !== '' && formName.length <= 100 ? formName : null
   const saving = create.isPending || update.isPending
   const saveError = create.error ?? update.error
   const onSaveError = (error: unknown) => {
@@ -206,12 +232,15 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
   }
   const save = () => {
     const spec = state.spec
+    const about = { note: origin.note.trim(), source: origin.source }
     if (isNew) {
       announce(create.mutateAsync(
-        { spec, note: note.trim() },
+        { spec, ...about },
         {
           onSuccess: (result) => {
             setBase({ version: result.version, spec })
+            setOrigin(EDITED)
+            onCreated?.(result.id)
             leaving.current = true
             void navigate(`/strategies/${result.id}`, { replace: true })
           },
@@ -220,11 +249,11 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
       ), { onSuccess: (result) => toast.success('Strategy saved', `${result.name} is in your library.`), onError: whenGone((error) => toast.error('Could not save the strategy', error)) })
     } else {
       announce(update.mutateAsync(
-        { id: strategy.id, changes: { spec: spec as Record<string, unknown>, note: note.trim() } },
+        { id: strategy.id, changes: { spec: spec as Record<string, unknown>, ...about, ...(newName ? { name: newName } : {}) } },
         {
           onSuccess: (result) => {
             setBase({ version: result.version, spec })
-            setNote('')
+            setOrigin(EDITED)
             setNoteOpen(false)
           },
           onError: onSaveError,
@@ -236,19 +265,46 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
     }
   }
 
-  // Nothing is lost either way: a loaded version leaves the edits set aside, and saving on never replaces a version.
+  // Nothing is lost whatever takes the place of the edits: they are set aside, and saving on never replaces a version.
+  const show = (spec: StrategySpec, next: Origin, before: string) => {
+    if (state.parseError !== null || ![base.spec, loaded, spec].some((kept) => sameSpec(state.spec, kept))) {
+      setSetAside((current) => [...current, { version: base.version, spec: state.spec, text: state.text, ...origin, before }])
+    }
+    change({ type: 'replace', spec })
+    setOrigin(next)
+  }
+  const drop = (edits: Edits) => setSetAside((current) => current.filter((item) => item !== edits))
+  const takeBack = (edits: Edits) => {
+    drop(edits)
+    show(edits.spec, { note: edits.note, source: edits.source }, 'other edits were taken back')
+    change({ type: 'text', text: edits.text })
+  }
   const newer = strategy !== null && strategy.version > base.version && !update.isPending ? strategy : null
   const loadNewer = (latest: Strategy) => {
-    if (dirty) setSetAside({ version: base.version, spec: state.spec, text: state.text })
     const spec = latest.spec as StrategySpec
+    show(spec, EDITED, `version ${latest.version} was loaded`)
     setBase({ version: latest.version, spec })
-    change({ type: 'replace', spec })
   }
-  const takeBack = (edits: NonNullable<typeof setAside>) => {
-    change({ type: 'replace', spec: edits.spec })
-    change({ type: 'text', text: edits.text })
-    setSetAside(null)
+  const loadVersion = (version: number, spec: StrategySpec) => {
+    show(spec, { note: `Restored version ${version}`, source: 'user' }, `version ${version} was loaded`)
+    setLoaded(spec)
+    toast.info(`Version ${version} loaded`, 'Save to make it the current version.')
   }
+
+  // The page of a backtest, an optimization or a bot leads here with the version it ran on.
+  const asked = Number(searchParams.get('version'))
+  const former = strategy !== null && Number.isInteger(asked) && asked > 0 && asked < strategy.version ? asked : null
+  const versions = useVersions(strategy?.id ?? null, { enabled: former !== null, all: true })
+  const formerSpec = versions.versions.find((version) => version.version === former)?.spec as StrategySpec | undefined
+  const forgetFormer = () =>
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current)
+        params.delete('version')
+        return params
+      },
+      { replace: true },
+    )
 
   const canSave = dirty && state.parseError === null && !saving
   const runPath = strategy ? `/backtests/new?strategy=${strategy.id}` : ''
@@ -383,31 +439,57 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
             </div>
           </Callout>
         ) : null}
-        {setAside ? (
-          <Callout tone="info" className="mb-4" title="Your unsaved edits are set aside">
-            <p>They were made on version {setAside.version}. Taking them back replaces what the editor shows now; nothing is saved until you save.</p>
+        {former !== null ? (
+          <Callout tone="info" className="mb-4" title={`The link leads to version ${former}`}>
+            <p>This editor continues from version {base.version}.</p>
+            {versions.error && !formerSpec ? <ErrorState compact error={versions.error} title={`Could not read version ${former}`} onRetry={() => void versions.refetch()} /> : null}
             <div className="mt-2 flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => takeBack(setAside)}>
-                Take my edits back
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!formerSpec}
+                loading={versions.isFetching && !formerSpec}
+                onClick={() => {
+                  if (formerSpec) loadVersion(former, formerSpec)
+                  forgetFormer()
+                }}
+              >
+                Load version {former}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSetAside(null)}>
-                Drop them
+              <Button size="sm" onClick={forgetFormer}>
+                Go on with version {base.version}
               </Button>
             </div>
           </Callout>
         ) : null}
+        {setAside.map((edits, index) => (
+          <Callout key={index} tone="info" className="mb-4" title="Your unsaved edits are set aside">
+            <p>
+              They were made {edits.version > 0 ? `on version ${edits.version}, ` : ''}before {edits.before}. Taking them back sets aside what you have edited since; nothing is saved until you save.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => takeBack(edits)}>
+                Take my edits back
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => drop(edits)}>
+                Drop them
+              </Button>
+            </div>
+          </Callout>
+        ))}
         {saveError && !issuesOfError(saveError) ? <ErrorState compact className="mb-4" error={saveError} title="Could not save the strategy" /> : null}
         {saveIssues ? (
           <Callout tone="danger" className="mb-4" title="The strategy was not saved">
             The server found {saveIssues.length === 1 ? 'a problem' : `${saveIssues.length} problems`}. They are listed under Validation.
           </Callout>
         ) : null}
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="min-w-0 xl:order-none">
+        <div className="grid items-start gap-4 page-xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="min-w-0 page-xl:order-none">
             <Tabs<View>
               aria-label="Editor views"
               value={view}
               onValueChange={setView}
+              keepMounted
               tabs={[
                 { value: 'form', label: 'Form', content: formView },
                 {
@@ -425,8 +507,7 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
                             route={aiRoute}
                             currentSpec={state.spec}
                             onAccept={(draft) => {
-                              change({ type: 'replace', spec: draft.spec })
-                              setNote('AI builder draft')
+                              show(draft.spec, { note: 'AI builder draft', source: 'ai' }, 'the AI draft was loaded')
                               setView('form')
                               toast.success('Draft loaded into the editor', 'Review it, then save to keep it.')
                             }}
@@ -438,7 +519,7 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
               ]}
             />
           </div>
-          <aside className="order-first xl:sticky xl:top-4 xl:order-none" aria-label="Validation results">
+          <aside className="order-first page-xl:sticky page-xl:top-4 page-xl:order-none" aria-label="Validation results">
             <IssuesPanel
               issues={issues}
               pending={validation.pending && saveIssues === null}
@@ -455,7 +536,7 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
           open={noteOpen}
           onOpenChange={setNoteOpen}
           title="Save a new version"
-          description={strategy ? `The current version is ${strategy.version}. Earlier versions stay available in the history.` : undefined}
+          description={strategy ? `The current version is ${strategy.version}. Earlier versions stay available in the history.${newName ? ` The strategy is renamed to “${newName}”.` : ''}` : undefined}
           footer={
             <>
               <Button onClick={() => setNoteOpen(false)}>Cancel</Button>
@@ -472,25 +553,21 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
               save()
             }}
           >
-            {counts.errors > 0 ? <Callout tone="warning">The validator reports {counts.errors === 1 ? 'an error' : `${counts.errors} errors`}; the server will refuse the version until they are fixed.</Callout> : null}
+            {counts.errors > 0 ? <Callout tone="warning">The validator reports {counts.errors === 1 ? 'an error; the server will refuse the version until it is fixed' : `${counts.errors} errors; the server will refuse the version until they are fixed`}.</Callout> : null}
             <Field label="What changed" labelAside="optional" hint="Shown in the version history.">
-              <Input value={note} maxLength={300} autoFocus onChange={(event) => setNote(event.target.value)} />
+              <Input value={origin.note} maxLength={300} autoFocus onChange={(event) => setOrigin((current) => ({ ...current, note: event.target.value }))} />
             </Field>
           </form>
         </Dialog>
         {strategy ? (
           <>
-            <SettingsDialog strategy={strategy} open={settingsOpen} onOpenChange={setSettingsOpen} />
+            {settingsOpen ? <SettingsDialog strategy={strategy} onClose={() => setSettingsOpen(false)} /> : null}
             <VersionHistory
               strategyId={strategy.id}
               currentVersion={strategy.version}
               open={historyOpen}
               onOpenChange={setHistoryOpen}
-              onLoad={(version, spec) => {
-                change({ type: 'replace', spec })
-                setNote(`Restored version ${version}`)
-                toast.info(`Version ${version} loaded`, 'Save to make it the current version.')
-              }}
+              onLoad={loadVersion}
             />
           </>
         ) : null}
@@ -501,21 +578,25 @@ export function StrategyEditor({ strategy, initialSpec, notice }: EditorProps) {
 }
 
 export function StrategyEditorPage() {
-  const params = useParams()
-  const isNew = params.strategyId === undefined || params.strategyId === 'new'
-  const id = isNew ? null : Number(params.strategyId)
+  const address = useParams().strategyId ?? 'new'
+  const isNew = address === 'new'
+  const id = isNew ? null : Number(address)
   const valid = id === null || (Number.isInteger(id) && id > 0)
   const strategy = useStrategy(valid ? id : null, { watch: true })
+  // Each strategy gets an editor of its own: the state of an editor belongs to one document. Only the first save of a new
+  // strategy leads to another address with the same editor, which may hold more than what was saved.
+  const [editor, setEditor] = useState({ address, created: '', key: 0 })
+  if (editor.address !== address) setEditor(address === editor.created ? { ...editor, address } : { address, created: '', key: editor.key + 1 })
   // The editor opens on the current version: a copy remembered from an earlier visit is refreshed first.
   const [openId, setOpenId] = useState<number | null>(null)
-  const ready = strategy.data !== undefined && (openId === id || strategy.isFetchedAfterMount || !strategy.isFetching)
+  const ready = strategy.data !== undefined && (openId === id || address === editor.created || strategy.isFetchedAfterMount || !strategy.isFetching)
   useEffect(() => {
     if (ready) setOpenId(id)
   }, [ready, id])
   useProvidePageContext({ page: 'strategy', strategyId: id ?? undefined })
 
   if (!valid) return <ErrorState error={new Error('This address does not name a strategy.')} title="Strategy not found" />
-  if (isNew) return <StrategyEditor key="new" strategy={null} initialSpec={STARTER_SPEC} />
+  if (isNew) return <StrategyEditor key={editor.key} strategy={null} initialSpec={STARTER_SPEC} onCreated={(created) => setEditor((current) => ({ ...current, created: String(created) }))} />
   if (strategy.isPending || (strategy.data && !ready)) {
     return (
       <div role="status" aria-label="Loading strategy" className="flex flex-col gap-4">
@@ -525,8 +606,10 @@ export function StrategyEditorPage() {
       </div>
     )
   }
+  if (!strategy.data && isApiError(strategy.error) && strategy.error.status === 404) {
+    return <EmptyState title="This strategy does not exist" description="It may have been deleted, or it belongs to somebody else. Strategies that others share are in the public gallery." action={<Button asChild><Link to="/strategies">Back to the strategies</Link></Button>} />
+  }
   // An editor that is open stays open when a background refresh fails: it holds the unsaved edits.
   if (!strategy.data) return <ErrorState error={strategy.error} title="Could not load the strategy" onRetry={() => void strategy.refetch()} />
-  // Remount per strategy: the editor's state belongs to one document.
-  return <StrategyEditor key={strategy.data.id} strategy={strategy.data} initialSpec={strategy.data.spec as StrategySpec} notice={<RefreshFailed queries={[strategy]} className="mb-4" />} />
+  return <StrategyEditor key={editor.key} strategy={strategy.data} initialSpec={strategy.data.spec as StrategySpec} notice={<RefreshFailed queries={[strategy]} className="mb-4" />} />
 }

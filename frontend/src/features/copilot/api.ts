@@ -1,10 +1,12 @@
 /** Copilot threads and trade proposals. */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
 import { api, unwrap } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
 import { accountKeys, createKeys } from '@/lib/query'
 import { eventStream } from '@/lib/stream/eventStream'
+
+import { LIVE_WORLD_ID } from '../trade/types'
 
 type Schemas = components['schemas']
 export type Thread = Schemas['ThreadOut']
@@ -25,17 +27,27 @@ export const proposalKeys = createKeys('proposals')
 
 let registered = false
 
-/** A proposal that is created, decided or expired anywhere (another tab, an agent run) refreshes the lists. */
+const someWait = (client: QueryClient) => client.getQueriesData<Paged<Proposal>>({ queryKey: proposalKeys.lists() }).some(([, page]) => page?.items.some((proposal) => proposal.status === 'pending'))
+
+/**
+ * A proposal that is created, decided or expired anywhere (another tab, an agent run) refreshes the lists. So does the
+ * clock of a replay world while proposals wait: a step ends the ones made before it, and the server says so when it is asked.
+ */
 export function registerCopilotStreamRules(): void {
   if (registered) return
   registered = true
   eventStream.invalidateOn('proposal', () => [proposalKeys.all])
+  eventStream.invalidateOn('world', (event, client) => (event.world_id !== LIVE_WORLD_ID && someWait(client) ? [proposalKeys.all] : []))
 }
 
+/** The newest conversations; `fetchNextPage` adds the 100 before them. */
 export function useThreads(archived: boolean, enabled = true) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: threadKeys.list({ archived }),
-    queryFn: (): Promise<Paged<Thread>> => unwrap(api.GET('/api/v1/chat/threads', { params: { query: { archived, limit: 100 } } })),
+    queryFn: ({ pageParam }): Promise<Paged<Thread>> => unwrap(api.GET('/api/v1/chat/threads', { params: { query: { archived, limit: 100, cursor: pageParam } } })),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    select: ({ pages }) => ({ items: pages.flatMap((page) => page.items) }),
     placeholderData: keepPreviousData,
     enabled,
   })

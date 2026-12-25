@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiError } from '@/lib/api/errors'
+import { ApiError, networkError } from '@/lib/api/errors'
 import type { Meta } from '@/lib/api/types'
 import type { SessionValue } from '@/lib/session'
 import { metaKeys } from '@/lib/query'
@@ -54,6 +54,12 @@ describe('new password page', () => {
     await fill(user, TEMPORARY, 'password1234')
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.getByLabelText(/^New password/)).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('says at the button, not above the fields, that the server cannot be reached', async () => {
+    const user = setup({ changePassword: vi.fn().mockRejectedValue(networkError()) })
+    await fill(user, TEMPORARY, 'my-own-password')
+    await waitFor(() => expect(screen.getByRole('form')).toHaveTextContent(/Repeat new password.*Could not reach the server.*Save new password$/))
   })
 
   it('explains a wrong and an expired temporary password', async () => {

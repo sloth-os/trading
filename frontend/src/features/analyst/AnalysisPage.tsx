@@ -2,12 +2,14 @@
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
+import { useSelection } from '@/app/selection'
 import { isApiError } from '@/lib/api'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, RefreshFailed, SkeletonText, Spinner, Time, useConfirm, useToast } from '@/ui'
 import { Markdown } from '@/ui/Markdown'
 
 import { AiPage } from '../copilot/AiNav'
+import { useSteady } from '../copilot/steady'
 import { useWorldNames, WorldName } from '../simulator/WorldName'
 import { horizonLabel, isRunning, useAnalysis, useAnalysisJob, useAnalysisMutations } from './api'
 import { DataPack } from './DataPack'
@@ -34,9 +36,12 @@ function AnalysisView({ id }: { id: number }) {
   const analysis = useAnalysis(analysisId)
   const data = analysis.data
   const running = isRunning(data)
+  // This page opens under the pointer that pressed "Analyze": a double click must not cancel what it has started.
+  const steady = useSteady(running, true)
   const job = useAnalysisJob(data?.job_id ?? null, running)
   const { remove, cancel } = useAnalysisMutations()
   const replay = useWorldNames().isReplay(data?.world_id)
+  const selection = useSelection()
   useProvidePageContext({ page: 'Analysis', symbol: data?.symbol })
 
   if (analysisId === null || (isApiError(analysis.error) && analysis.error.status === 404)) {
@@ -68,10 +73,19 @@ function AnalysisView({ id }: { id: number }) {
   const usage = data.usage as Record<string, unknown>
   const progress = Math.round(Math.min(1, Math.max(0, job.data?.progress ?? (data.status === 'running' ? 0.1 : 0))) * 100)
 
+  /** The ticket and the form of the analyst work in the selected world: they open in the one of this report. */
+  const selectWorld = () => {
+    if (selection.worldId !== data.world_id && selection.worlds.some((world) => world.id === data.world_id)) selection.setWorld(data.world_id)
+  }
+
   const onDelete = async () => {
     const ok = await confirm({ title: `Delete the ${data.symbol} analysis?`, description: 'The report, its signal and its data pack are deleted, and it no longer counts in the scorecard.', confirmLabel: 'Delete analysis', tone: 'danger' })
     if (!ok) return
     announce(remove.mutateAsync(data.id, { onSuccess: () => void navigate('/ai/analyst') }), { onSuccess: () => toast.success('Analysis deleted'), onError: (error) => toast.error('Could not delete the analysis', error) })
+  }
+
+  const onCancel = () => {
+    if (steady && data.job_id !== null) announce(cancel.mutateAsync(data.job_id), { onSuccess: () => toast.info('Cancel requested'), onError: (error) => toast.error('Could not cancel the analysis', error) })
   }
 
   return (
@@ -92,7 +106,9 @@ function AnalysisView({ id }: { id: number }) {
         actions={
           <>
             <Button asChild>
-              <Link to={`/ai/analyst?symbol=${encodeURIComponent(data.symbol)}`}>Analyze again</Link>
+              <Link to={`/ai/analyst?symbol=${encodeURIComponent(data.symbol)}&horizon=${encodeURIComponent(data.horizon)}`} onClick={selectWorld}>
+                Analyze again
+              </Link>
             </Button>
             <Button variant="danger-ghost" onClick={() => void onDelete()} disabled={running}>
               Delete
@@ -113,7 +129,7 @@ function AnalysisView({ id }: { id: number }) {
             <p className="text-xs text-muted">You can leave this page: the report is kept and listed in the history.</p>
             {data.job_id !== null ? (
               <div>
-                <Button size="sm" onClick={() => announce(cancel.mutateAsync(data.job_id as number), { onError: (error) => toast.error('Could not cancel the analysis', error) })} loading={cancel.isPending}>
+                <Button size="sm" onClick={onCancel} loading={cancel.isPending} aria-disabled={!steady || undefined}>
                   Cancel
                 </Button>
               </div>
@@ -131,7 +147,8 @@ function AnalysisView({ id }: { id: number }) {
           {data.error || 'No report was written. The request was not rephrased or retried.'}
         </Callout>
       ) : null}
-      {signal ? <SignalCard signal={signal} symbol={data.symbol} demo={demo} /> : null}
+      {data.status === 'canceled' ? <Callout tone="info">The analysis was canceled before a report was written.</Callout> : null}
+      {signal ? <SignalCard signal={signal} symbol={data.symbol} demo={demo} onTrade={selectWorld} /> : null}
       {signal && data.outcomes && data.outcomes.length > 0 ? <OutcomesCard outcomes={data.outcomes} rating={signal.rating} symbol={data.symbol} /> : null}
       {data.report_md ? (
         <Card

@@ -1,11 +1,11 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { StaticSelectionProvider } from '@/app/selection'
-import { renderRoutes } from '@/test/render'
+import { StaticSelectionProvider, type SelectionValue } from '@/app/selection'
+import { createTestQueryClient, renderRoutes } from '@/test/render'
 
-import { makeAccount, mockApi } from '../trade/testing'
+import { makeAccount, makePosition, mockApi } from '../trade/testing'
 import type { EquityPoint } from '../trade/types'
 import { DashboardPage, dayChange } from './DashboardPage'
 
@@ -86,5 +86,116 @@ describe('range of the equity curve', () => {
     await waitFor(() => expect(asked).toEqual(['all', '1w']))
     await userEvent.click(screen.getByRole('radio', { name: /1Y|1 year/ }))
     await waitFor(() => expect(asked).toEqual(['all', '1w', '1y']))
+  })
+})
+
+describe('without an account', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function show(selection: Partial<SelectionValue>) {
+    const calls = mockApi(() => undefined)
+    renderRoutes([
+      {
+        path: '/',
+        element: (
+          <StaticSelectionProvider value={{ available: true, ...selection }}>
+            <DashboardPage />
+          </StaticSelectionProvider>
+        ),
+      },
+    ])
+    return calls
+  }
+
+  it('says that the accounts could not be loaded instead of "create one", and asks again on request', async () => {
+    const retry = vi.fn()
+    show({ error: new Error('The server is busy.'), retry })
+    expect((await screen.findByText('Could not load your accounts')).closest('[role=alert]')).toHaveTextContent('The server is busy.')
+    expect(screen.queryByText('Welcome to SlothQuant')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Create an account' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('shows placeholders, not empty lists, while the accounts are on their way', async () => {
+    const calls = show({ loading: true })
+    for (const name of ['Positions', 'Open orders', 'Recent fills']) expect(within(await screen.findByRole('table', { name })).getAllByTestId('skeleton-row').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/^(No open positions|No working orders|No fills yet|No equity history yet|Welcome to SlothQuant)$/)).not.toBeInTheDocument()
+    expect(calls.filter((call) => /^\/accounts\/\d/.test(call.path))).toEqual([])
+  })
+
+  it('leads a new user to the first one', async () => {
+    show({ worldId: 1 })
+    expect(await screen.findByText('Welcome to SlothQuant')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute('href', '/simulator/accounts')
+  })
+})
+
+describe('the positions', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('can be closed while the account takes orders, not while it stands still', async () => {
+    let still = true
+    mockApi((call) => {
+      if (call.path === '/accounts/12/positions') return { body: [makePosition()] }
+      if (call.path === '/accounts/12') return { body: makeAccount({ standstill: still ? { kind: 'real', current: 'generated', as_of_ts: null, message: 'The account trades at real prices.' } : null }) }
+      return undefined
+    })
+    const queryClient = createTestQueryClient()
+    const page = (
+      <StaticSelectionProvider value={{ available: true, worldId: 1, accountId: 12 }}>
+        <DashboardPage />
+      </StaticSelectionProvider>
+    )
+    renderRoutes([{ path: '/', element: page }], { queryClient })
+    expect(await screen.findByText('The account trades at real prices.')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'AAPL' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close AAPL position' })).not.toBeInTheDocument()
+    still = false
+    await queryClient.invalidateQueries()
+    expect(await screen.findByRole('button', { name: 'Close AAPL position' })).toBeInTheDocument()
+  })
+})
+
+describe('the card of agents and bots', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function card(automation: { kind: string; ref_id: string } | null, named: Record<string, string> = {}) {
+    mockApi((call) => {
+      if (call.path === '/accounts/12') return { body: makeAccount({ automation }) }
+      return named[call.path] ? { body: { name: named[call.path], status: 'active' } } : undefined
+    })
+    renderRoutes([
+      {
+        path: '/',
+        element: (
+          <StaticSelectionProvider value={{ available: true, worldId: 1, accountId: 12 }}>
+            <DashboardPage />
+          </StaticSelectionProvider>
+        ),
+      },
+    ])
+    const heading = await screen.findByRole('heading', { name: 'Agents and bots' })
+    return heading.closest('section') as HTMLElement
+  }
+
+  it.each([
+    { kind: 'bot', path: '/deployments/3', page: '/bots/3' },
+    { kind: 'agent', path: '/agents/3', page: '/ai/agents/3' },
+  ])('names the $kind that trades the account, and leads to its page', async ({ kind, path, page }) => {
+    const section = await card({ kind, ref_id: '3' }, { [path]: 'Night owl' })
+    expect(await within(section).findByRole('link', { name: 'Night owl' })).toHaveAttribute('href', page)
+    expect(section).toHaveTextContent(`This account is traded by the ${kind} Night owl.`)
+  })
+
+  it('leads to the page of a bot whose name cannot be read', async () => {
+    const section = await card({ kind: 'bot', ref_id: '3' })
+    expect(await within(section).findByRole('link', { name: 'bot 3' })).toHaveAttribute('href', '/bots/3')
+  })
+
+  it('promises no list of orders that it does not have', async () => {
+    const section = await card(null)
+    expect(section).toHaveTextContent('No agent or bot trades this account.')
+    expect(section).not.toHaveTextContent(/listed here/)
   })
 })

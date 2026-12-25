@@ -325,12 +325,12 @@ export function TimeSeriesChart({
         >
           <div className="mb-1 text-muted">{formatChartTime(tip.seconds, daily, timeZone)}</div>
           {entries.map(({ id, label, indexes }) => (
-            <div key={id} className="flex items-center justify-between gap-4">
-              <span className="flex items-center gap-1.5 text-muted">
-                <span className="h-0.5 w-3 rounded-full" style={{ background: colors[indexes[0] as number] }} />
-                {label}
+            <div key={id} className="flex flex-wrap items-center justify-between gap-x-4">
+              <span className="flex min-w-0 items-center gap-1.5 text-muted">
+                <span className="h-0.5 w-3 shrink-0 rounded-full" style={{ background: colors[indexes[0] as number] }} />
+                <span className="min-w-0 wrap-anywhere">{label}</span>
               </span>
-              <span className="tnum font-semibold text-fg">{tipText(indexes, tip.seconds)}</span>
+              <span className="tnum ml-auto font-semibold text-fg">{tipText(indexes, tip.seconds)}</span>
             </div>
           ))}
         </div>

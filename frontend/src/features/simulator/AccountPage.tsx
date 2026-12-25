@@ -73,7 +73,7 @@ export function AccountPage() {
           <h2 className="text-lg font-semibold break-words">{account.name}</h2>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-muted">
             {closed ? <Badge>Closed</Badge> : null}
-            <span>
+            <span className="min-w-0 wrap-anywhere">
               {account.kind === 'margin' ? 'Margin account' : 'Cash account'} in {worldName ?? 'its world'}
             </span>
             {account.competition_id !== null ? (

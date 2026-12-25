@@ -6,12 +6,13 @@ import { Badge, Callout, Card, Change, DataTable, EmptyState, NotGiven, Segmente
 
 import type { LeaderboardEntry, LeaderboardPeriod } from '../trade/types'
 import { useLeaderboard } from './api'
+import { SessionDate } from './SessionDate'
 
 const PERIODS: { value: LeaderboardPeriod; label: string; title?: string }[] = [
   { value: '1m', label: '1 month' },
   { value: '3m', label: '3 months' },
   { value: 'ytd', label: 'Year to date' },
-  { value: 'all', label: 'All', title: 'Since inception' },
+  { value: 'all', label: 'All', title: 'Since the record of an account began' },
 ]
 
 export function LeaderboardPage() {
@@ -25,24 +26,24 @@ export function LeaderboardPage() {
       header: 'Trader',
       cell: (row) => (
         <span className="flex flex-wrap items-center gap-1.5">
-          <span className="font-medium break-all">{row.trader}</span>
+          <span className="font-medium">{row.trader}</span>
           {row.is_mine ? <Badge tone="accent">You</Badge> : null}
         </span>
       ),
     },
-    { id: 'account', header: 'Account', hideBelow: 'md', cell: (row) => <span className="break-all text-muted">{row.account_name}</span> },
-    { id: 'return', header: 'Return', align: 'right', cell: (row) => <Change value={row.return_pct} kind="percent" /> },
-    { id: 'drawdown', header: 'Maximum drawdown', align: 'right', cell: (row) => <Change value={row.max_drawdown} kind="percent" /> },
+    { id: 'account', header: 'Account', hideBelow: 'md', cell: (row) => <span className="text-muted">{row.account_name}</span> },
+    { id: 'return', header: 'Return', align: 'right', cell: (row) => <Change value={row.return_pct} kind="percent" />, narrow: (row) => <>Drawdown <Change value={row.max_drawdown} kind="percent" /></> },
+    { id: 'drawdown', header: 'Maximum drawdown', align: 'right', hideBelow: 'md', cell: (row) => <Change value={row.max_drawdown} kind="percent" /> },
     { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', cell: (row) => (row.sharpe === null ? <NotGiven reason={shortHistoryReason(row.sessions) ?? MISSING_RATIO_REASON} /> : formatNumber(row.sharpe, { decimals: 2 })) },
     { id: 'sessions', header: 'Sessions', align: 'right', hideBelow: 'lg', cell: (row) => row.sessions },
     { id: 'resets', header: 'Resets', align: 'right', hideBelow: 'lg', cell: (row) => (row.reset_count > 0 ? <Badge tone="warning">{row.reset_count}</Badge> : 0) },
-    { id: 'since', header: 'Since', hideBelow: 'xl', nowrap: true, cell: (row) => <Time value={row.since_ts} format="date" /> },
+    { id: 'since', header: 'Since', hideBelow: 'xl', nowrap: true, cell: (row) => <SessionDate value={row.since_ts} /> },
   ]
   return (
     <div className="flex flex-col gap-4">
       {data && data.pending_account_ids.length > 0 ? (
         <Callout tone="info" title="Your public account is not ranked yet">
-          An account appears after {data.min_sessions} completed sessions in the selected period.
+          An account appears after {data.min_sessions} completed sessions of its record. The record begins when an account is opened in public or reset, or with the first close after it was made public.
         </Callout>
       ) : null}
       <Card
@@ -50,7 +51,7 @@ export function LeaderboardPage() {
         title="Leaderboard"
         description="Live-world accounts whose owners opted in, ranked by time-weighted return. Simulated results; not a record of real trading."
         actions={<SegmentedControl aria-label="Period" size="sm" value={period} onValueChange={setPeriod} options={PERIODS} />}
-        footer={data ? <span className="text-xs text-muted">Updated <Time value={data.generated_at} format="relative" />. Accounts need at least {data.min_sessions} sessions, and {MIN_RATIO_RETURNS} in the period for a Sharpe ratio; resets are shown.</span> : undefined}
+        footer={data ? <span className="text-xs text-muted">Updated <Time value={data.generated_at} format="relative" />. Accounts need a record of at least {data.min_sessions} sessions, and {MIN_RATIO_RETURNS} in the period for a Sharpe ratio; resets are shown.</span> : undefined}
       >
         <DataTable
           caption="Leaderboard"
@@ -61,7 +62,7 @@ export function LeaderboardPage() {
           refreshing={board.isFetching && !board.isPending}
           error={board.error ?? undefined}
           onRetry={() => void board.refetch()}
-          empty={<EmptyState title="Nobody is ranked yet" description="To take part, turn on “Show on the public leaderboard” in the settings of a live-world account. It is ranked after 5 completed sessions." />}
+          empty={<EmptyState title="Nobody is ranked yet" description="To take part, turn on “Show on the public leaderboard” in the settings of a live-world account. Its record begins with the next close, and it is ranked 5 sessions later." />}
         />
       </Card>
     </div>

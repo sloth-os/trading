@@ -74,6 +74,14 @@ describe('provider form rules', () => {
     expect(applyPreset({ ...emptyProviderForm(), name: 'Work key' }, 'openai:openai', PRESETS).name).toBe('Work key')
   })
 
+  it('keeps a typed key for the same host only', () => {
+    // Typed before anything was chosen, it is meant for what is chosen now.
+    const chosen = applyPreset({ ...emptyProviderForm(), apiKey: 'sk-1' }, 'deepseek:openai', PRESETS)
+    expect(chosen.apiKey).toBe('sk-1')
+    expect(applyPreset(chosen, 'deepseek:anthropic', PRESETS).apiKey).toBe('sk-1')
+    expect(applyPreset(chosen, 'openai:openai', PRESETS).apiKey).toBe('')
+  })
+
   it('validates name, URL and request defaults', () => {
     expect(validateProviderForm(emptyProviderForm())).toEqual({ name: 'Give the provider a name.', baseUrl: 'Enter the base URL of the endpoint.' })
     const state = { ...emptyProviderForm(), name: 'A', baseUrl: 'https://api.example.com/v1?key=1', maxOutputTokens: '5', temperature: '3' }
@@ -155,6 +163,8 @@ describe('ProviderForm', () => {
     expect(await screen.findByText('Wrong URL or model')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Use this URL' }))
     expect(screen.getByLabelText(/^Base URL/)).toHaveValue('https://llm.example.com/api/v1')
+    // The button is gone with the report; the keyboard stays with what it changed.
+    expect(screen.getByLabelText(/^Base URL/)).toHaveFocus()
   })
 
   it('keeps the stored key write-only when editing and saves without it', async () => {
@@ -198,5 +208,76 @@ describe('ProviderForm', () => {
     await user.click(screen.getByRole('button', { name: 'Save provider' }))
     expect(await screen.findByText('Give the provider a name.')).toBeInTheDocument()
     expect(calls).toHaveLength(0)
+    // The button stands below the part of the dialog that scrolls: the first field that is wrong comes into view.
+    expect(screen.getByLabelText(/^Name/)).toHaveFocus()
+  })
+
+  it('opens the request defaults when one of them is wrong', async () => {
+    renderWithProviders(<ProviderForm presets={PRESETS} provider={makeProvider({ params: { temperature: 7 } })} onSaved={vi.fn()} onCancel={vi.fn()} />)
+    const defaults = screen.getByText('Request defaults (optional)').closest('details') as HTMLDetailsElement
+    expect(defaults.open).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText('Use a number between 0 and 2.')).toBeInTheDocument()
+    expect(defaults.open).toBe(true)
+    expect(screen.getByLabelText('Temperature')).toHaveFocus()
+  })
+
+  it('shows what an endpoint answered beside the settings it was asked with, and beside no others', async () => {
+    const user = userEvent.setup()
+    let answer = () => {}
+    let wait: Promise<void> | null = null
+    const calls = mockApi(async (call) => {
+      if (call.path !== '/llm/providers/probe') return undefined
+      const { model } = call.body as { model: string }
+      if (wait) await wait
+      return { body: connection({ ok: true, model, models: ['large', 'small'] }) }
+    })
+    renderWithProviders(<ProviderForm presets={PRESETS} provider={null} onSaved={vi.fn()} onCancel={vi.fn()} />)
+    const [model, key, test] = [screen.getByRole('combobox', { name: /^Model/ }), screen.getByLabelText('API key'), () => user.click(screen.getByRole('button', { name: 'Test connection' }))]
+    await user.type(screen.getByLabelText(/^Base URL/), 'https://llm.example.com/v1')
+    await user.type(key, 'sk-first-host')
+    await user.type(model, 'large')
+    await test()
+    expect(await screen.findByText(/^Connected to large/)).toBeInTheDocument()
+    expect(document.querySelectorAll('datalist option')).toHaveLength(2)
+
+    // Another model of the same endpoint: the test says nothing about it.
+    await user.type(model, '-that-does-not-exist')
+    expect(screen.queryByText(/^Connected to/)).not.toBeInTheDocument()
+    expect(document.querySelectorAll('datalist option')).toHaveLength(2)
+
+    // The answer comes when the model is another one again.
+    wait = new Promise((resolve) => (answer = resolve))
+    await test()
+    await user.clear(model)
+    await user.type(model, 'small')
+    answer()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Test connection' })).toBeEnabled())
+    expect(screen.queryByText(/^Connected to/)).not.toBeInTheDocument()
+
+    // Another endpoint: neither its models nor the key that was typed for the first host.
+    await user.selectOptions(screen.getByLabelText('Preset'), 'anthropic:anthropic')
+    expect(document.querySelectorAll('datalist option')).toHaveLength(0)
+    expect(key).toHaveValue('')
+    await test()
+    expect(calls.at(-1)?.body).toMatchObject({ base_url: 'https://api.anthropic.com', api_key: '' })
+  })
+
+  it('says that the stored key goes when the provider moves to another host', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<ProviderForm presets={PRESETS} provider={makeProvider()} onSaved={vi.fn()} onCancel={vi.fn()} />)
+    const [url, key] = [screen.getByLabelText(/^Base URL/), screen.getByLabelText('API key')]
+    await user.click(screen.getByRole('checkbox', { name: 'Remove the stored key' }))
+    expect(key).toBeDisabled()
+    await user.clear(url)
+    await user.type(url, 'https://proxy.example.com')
+    expect(key).toHaveAccessibleDescription('The stored key belongs to the previous host and is deleted when you save: enter the key for this one.')
+    expect(key).not.toHaveAttribute('placeholder', expect.stringContaining('leave empty to keep it'))
+    expect(key).toBeEnabled()
+    expect(screen.queryByRole('checkbox', { name: 'Remove the stored key' })).not.toBeInTheDocument()
+    // The same host under another path keeps it.
+    await user.clear(url)
+    await user.type(url, 'https://api.anthropic.com:443/v1')
+    expect(key).toHaveAccessibleDescription(/A key is stored/)
   })
 })

@@ -74,6 +74,14 @@ describe('StrategyEditor', () => {
     }
   })
 
+  it('leads back to the strategies when the strategy is gone', async () => {
+    mockApi((call) => (call.path === '/strategies/4' ? apiError(404, 'strategy_not_found', 'This strategy does not exist.') : undefined))
+    renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4' })
+    expect(await screen.findByRole('link', { name: 'Back to the strategies' })).toHaveAttribute('href', '/strategies')
+    expect(screen.getByText('This strategy does not exist')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /try again/i })).not.toBeInTheDocument()
+  })
+
   it('keeps unsaved edits when the strategy cannot be read again in the background', async () => {
     let reachable = true
     mockApi((call) => {
@@ -155,6 +163,230 @@ describe('StrategyEditor', () => {
       expect(await screen.findByText('Saved as version 3')).toBeInTheDocument()
       expect(calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({ spec: { name: 'One edited' } })
       expect(screen.queryByText(/was saved elsewhere/)).not.toBeInTheDocument()
+    })
+  })
+
+  describe('puts nothing in the place of unsaved edits without a way back', () => {
+    const spec = (name: string) => ({ ...STARTER_SPEC, name, universe: ['AAPL'] })
+    /** A strategy whose second version is called "Two", an AI builder that always answers with the same draft. */
+    async function openEditor(path = '/strategies/4') {
+      const builder = { '/api/v1/ai/strategy': { post: { requestBody: { content: { 'application/json': { schema: { properties: { prompt: {} } } } } } } } }
+      const versions = [2, 1].map((version) => ({ version, note: '', source: 'user', created_at: '2026-01-02T10:00:00Z', spec: spec(version === 2 ? 'Two' : 'One') }))
+      const strategy = { id: 4, name: 'Trend', description: '', version: 2, tags: [], visibility: 'private', archived: false, tries: 0, spec: spec('Two') }
+      const calls = mockApi((call) => {
+        if (call.path === '/quant/reference') return { body: reference }
+        if (call.path.endsWith('/openapi.json')) return { body: { paths: builder } }
+        if (call.path === '/llm/providers') return { body: [{ id: 1, name: 'Demo', demo: true, system: true, enabled: true, is_default: false, default_model: 'demo', models: [] }] }
+        if (call.path === '/quant/validate') return { body: { valid: true, issues: [], normalized: null } }
+        if (call.path === '/strategies/4/versions') return { body: { items: versions, next_cursor: null } }
+        if (call.path === '/strategies' && call.method === 'POST') return { status: 201, body: { ...strategy, version: 1, spec: (call.body as { spec: object }).spec } }
+        if (call.path === '/strategies/4' && call.method === 'PATCH') return { body: { ...strategy, version: 3, spec: (call.body as { spec: object }).spec } }
+        if (call.path === '/strategies/4') return { body: strategy }
+        return undefined
+      })
+      const answer = fetch
+      const stream = [
+        ['draft', { spec: spec('Drafted'), issues: [] }],
+        ['message.end', { stop_reason: 'end_turn' }],
+      ].map(([event, data]) => `event: ${event as string}\ndata: ${JSON.stringify(data)}\n\n`)
+      vi.stubGlobal('fetch', (input: Request | string | URL, init?: RequestInit) =>
+        String(input instanceof Request ? input.url : input).endsWith('/ai/strategy') ? Promise.resolve(new Response(stream.join(''), { headers: { 'Content-Type': 'text/event-stream' } })) : answer(input, init),
+      )
+      const queryClient = createTestQueryClient()
+      const { router } = renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path, queryClient })
+      const user = userEvent.setup()
+      await screen.findByRole('tab', { name: 'AI builder' })
+      return { user, calls, strategy, queryClient, router }
+    }
+    const nameField = () => screen.getByRole('textbox', { name: 'Name' })
+    async function choose(user: UserEvent, item: string) {
+      await user.click(screen.getByRole('button', { name: 'More actions' }))
+      await user.click(await screen.findByRole('menuitem', { name: item }))
+    }
+    async function loadFirstVersion(user: UserEvent) {
+      await choose(user, 'Version history')
+      await user.click(await screen.findByRole('button', { name: 'Load version 1 into the editor' }))
+      await waitFor(() => expect(nameField()).toHaveValue('One'))
+    }
+    async function generateDraft(user: UserEvent) {
+      await user.click(screen.getByRole('tab', { name: 'AI builder' }))
+      const idea = screen.getByRole('textbox', { name: 'Idea' })
+      if ((idea as HTMLTextAreaElement).value === '') await append(user, idea, 'Buy the trend')
+      const generate = screen.getByRole('button', { name: 'Generate draft' })
+      await waitFor(() => expect(generate).toBeEnabled())
+      await user.click(generate)
+      return screen.findByRole('button', { name: 'Accept into editor' })
+    }
+    async function acceptDraft(user: UserEvent) {
+      await user.click(await generateDraft(user))
+      expect(nameField()).toHaveValue('Drafted')
+    }
+
+    it('when a version of the history is loaded', async () => {
+      const { user, calls } = await openEditor()
+      await append(user, nameField(), ' edited')
+      await loadFirstVersion(user)
+      expect(screen.getByText(/They were made on version 2, before version 1 was loaded/)).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Take my edits back' }))
+      expect(nameField()).toHaveValue('Two edited')
+      expect(screen.queryByText('Your unsaved edits are set aside')).not.toBeInTheDocument()
+      // The note about the loaded version does not stay with other edits.
+      await user.click(screen.getByRole('button', { name: 'Save new version' }))
+      await user.click(await screen.findByRole('button', { name: 'Save version' }))
+      await screen.findByText('Saved as version 3')
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({ spec: { name: 'Two edited' }, note: '', source: 'user' })
+    })
+
+    it('when an AI draft is accepted, and the history says that the draft came from the builder', async () => {
+      const { user, calls } = await openEditor()
+      await append(user, nameField(), ' edited')
+      await acceptDraft(user)
+      expect(screen.getByText(/before the AI draft was loaded/)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Save new version' }))
+      await user.click(await screen.findByRole('button', { name: 'Save version' }))
+      await screen.findByText('Saved as version 3')
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({ spec: { name: 'Drafted' }, note: 'AI builder draft', source: 'ai' })
+
+      await user.click(screen.getByRole('button', { name: 'Take my edits back' }))
+      expect(nameField()).toHaveValue('Two edited')
+    })
+
+    it('when a link names an earlier version, which is loaded on request', async () => {
+      const { user, router } = await openEditor('/strategies/4?version=1&view=form')
+      expect(screen.getByText('The link leads to version 1')).toBeInTheDocument()
+      expect(nameField()).toHaveValue('Two')
+      await append(user, nameField(), ' edited')
+      await user.click(await screen.findByRole('button', { name: 'Load version 1' }))
+      expect(nameField()).toHaveValue('One')
+      expect(screen.queryByText('The link leads to version 1')).not.toBeInTheDocument()
+      expect(router.state.location.search).toBe('?view=form')
+
+      await user.click(screen.getByRole('button', { name: 'Take my edits back' }))
+      expect(nameField()).toHaveValue('Two edited')
+    })
+
+    it('one after the other: everything that was set aside can be taken back', async () => {
+      const { user } = await openEditor()
+      await append(user, nameField(), ' edited')
+      await acceptDraft(user)
+      await append(user, nameField(), ' again')
+      await loadFirstVersion(user)
+      const setAside = () => screen.getAllByText('Your unsaved edits are set aside')
+      expect(setAside()).toHaveLength(2)
+
+      await user.click(screen.getAllByRole('button', { name: 'Take my edits back' })[0] as HTMLElement)
+      expect(nameField()).toHaveValue('Two edited')
+      expect(setAside()).toHaveLength(1)
+      // The edits in the editor make way for the others and stay at hand themselves.
+      await user.click(screen.getByRole('button', { name: 'Take my edits back' }))
+      expect(nameField()).toHaveValue('Drafted again')
+      expect(screen.getByText(/before other edits were taken back/)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Drop them' }))
+      expect(screen.queryByText('Your unsaved edits are set aside')).not.toBeInTheDocument()
+      expect(nameField()).toHaveValue('Drafted again')
+    })
+
+    it('and offers nothing back when a stored version makes way for another', async () => {
+      const { user } = await openEditor()
+      await loadFirstVersion(user)
+      await choose(user, 'Version history')
+      await user.click(await screen.findByRole('button', { name: 'Load version 2 into the editor' }))
+      await waitFor(() => expect(nameField()).toHaveValue('Two'))
+      expect(screen.queryByText('Your unsaved edits are set aside')).not.toBeInTheDocument()
+    })
+
+    it('and asks nothing when a link names the current version, or when the reader stays with it', async () => {
+      const { user, router } = await openEditor('/strategies/4?version=2')
+      expect(nameField()).toHaveValue('Two')
+      expect(screen.queryByText(/The link leads to version/)).not.toBeInTheDocument()
+
+      await act(() => router.navigate('/strategies/4?version=1'))
+      await user.click(await screen.findByRole('button', { name: 'Go on with version 2' }))
+      expect(screen.queryByText(/The link leads to version/)).not.toBeInTheDocument()
+      expect(nameField()).toHaveValue('Two')
+    })
+
+    it('keeps the idea and the draft of the AI builder while another view is open', async () => {
+      const { user } = await openEditor()
+      await generateDraft(user)
+      await user.click(screen.getByRole('tab', { name: 'Form' }))
+      await user.click(screen.getByRole('tab', { name: 'AI builder' }))
+      expect(screen.getByRole('textbox', { name: 'Idea' })).toHaveValue('Buy the trend')
+      expect(screen.getByRole('button', { name: 'Accept into editor' })).toBeInTheDocument()
+    })
+
+    it('goes on with all of it when the first save gives a new strategy its address', async () => {
+      const { user, calls } = await openEditor('/strategies/new')
+      await append(user, nameField(), ' edited')
+      await acceptDraft(user)
+      await user.click(screen.getByRole('button', { name: 'Save strategy' }))
+      expect(await screen.findByText('Version 1')).toBeInTheDocument()
+      expect(calls.find((call) => call.method === 'POST' && call.path === '/strategies')?.body).toMatchObject({ spec: { name: 'Drafted' }, source: 'ai' })
+      expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Idea' })).toHaveValue('Buy the trend')
+      expect(screen.getByText(/They were made before the AI draft was loaded/)).toBeInTheDocument()
+
+      // Leaving asks again, although the first save did not.
+      await user.click(screen.getByRole('link', { name: 'Strategies' }))
+      const question = await screen.findByRole('alertdialog', { name: 'Discard the unsaved changes?' })
+      await user.click(within(question).getByRole('button', { name: 'Keep editing' }))
+      await user.click(await screen.findByRole('button', { name: 'Take my edits back' }))
+      expect(nameField()).toHaveValue(`${STARTER_SPEC.name} edited`)
+    })
+
+    it('keeps what is typed in the settings when the strategy is read again', async () => {
+      const { user, calls, strategy, queryClient } = await openEditor()
+      await choose(user, 'Strategy settings')
+      const libraryName = await screen.findByRole('textbox', { name: /Library name/ })
+      await replaceText(user, libraryName, 'My trend')
+      strategy.tries = 1
+      await act(() => queryClient.refetchQueries({ queryKey: strategyKeys.detail(4), exact: true }))
+      expect(await screen.findByText('Tried once')).toBeInTheDocument()
+      expect(libraryName).toHaveValue('My trend')
+      const save = screen.getByRole('button', { name: 'Save settings' })
+      // The button of the form: Enter in a field presses it.
+      expect(save).toHaveProperty('form', libraryName.closest('form'))
+      await user.click(save)
+      await waitFor(() => expect(calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({ name: 'My trend' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+  })
+
+  describe('the name of a saved strategy', () => {
+    /** The strategy "My crossover" of the library, whose document is called "Crossover", with one field of the form changed. */
+    async function saveWith(field: string, text: string) {
+      const strategy = { id: 4, name: 'My crossover', description: '', version: 1, tags: [], visibility: 'private', archived: false, tries: 0, spec: { ...STARTER_SPEC, name: 'Crossover', universe: ['AAPL'] } }
+      const calls = mockApi((call) => {
+        if (call.path === '/quant/reference') return { body: reference }
+        if (call.path.endsWith('/openapi.json')) return { body: { paths: {} } }
+        if (call.path === '/quant/validate') return { body: { valid: true, issues: [], normalized: null } }
+        if (call.path === '/strategies/4') return { body: call.method === 'PATCH' ? { ...strategy, version: 2, ...(call.body as object) } : strategy }
+        return undefined
+      })
+      renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4' })
+      const user = userEvent.setup()
+      await replaceText(user, await screen.findByRole('textbox', { name: field }), text)
+      await user.click(screen.getByRole('button', { name: 'Save new version' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Save a new version' })
+      const announced = dialog.textContent
+      await user.click(within(dialog).getByRole('button', { name: 'Save version' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      return { announced, sent: calls.find((call) => call.method === 'PATCH')?.body }
+    }
+
+    it('follows the name in the form, and the dialog says so before', async () => {
+      const { announced, sent } = await saveWith('Name', 'Gold crossover')
+      expect(announced).toContain('The strategy is renamed to “Gold crossover”.')
+      expect(sent).toMatchObject({ name: 'Gold crossover', spec: { name: 'Gold crossover' } })
+      expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Gold crossover')
+    })
+
+    it('stays when only the rules change, also when the library knows it by another name', async () => {
+      const { announced, sent } = await saveWith('Description', 'Buys strength')
+      expect(announced).not.toContain('renamed')
+      expect(sent).toMatchObject({ spec: { name: 'Crossover', description: 'Buys strength' } })
+      expect(sent).not.toHaveProperty('name')
     })
   })
 

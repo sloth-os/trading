@@ -10,7 +10,11 @@ import { counted, formatMoney } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Card, CloseIcon, DateInput, EmptyState, ErrorState, Field, Input, KeyValueList, PageHeader, SegmentedControl, SkeletonText, Switch, SymbolInput, useToast } from '@/ui'
 
+import { showMessage, useKeptFocus, useRefusedFocus } from '../../auth/focus'
 import { AiPage } from '../../copilot/AiNav'
+import { answeringProvider } from '../../providers/answering'
+import { AnswerNotice } from '../../providers/AnswerNotice'
+import { useProviders } from '../../providers/api'
 import { DEMO_LABEL } from '../../providers/ProviderPicker'
 import { StrategyPicker } from '../../strategies/StrategyPicker'
 import { useAgent, type Agent } from '../api'
@@ -22,17 +26,32 @@ import { allowanceText, DEMO_TEXT, marketText, tokensText, trialName } from './t
 
 const SERVER_FIELDS: Record<string, keyof TrialFormErrors> = { start: 'start', end: 'end', sessions: 'sessions', symbols: 'symbols', decide_every: 'decideEvery', repetitions: 'repetitions', strategy_id: 'strategy' }
 
+/** What the server says about single fields of the form. */
+function serverErrors(error: unknown): TrialFormErrors {
+  const errors: TrialFormErrors = {}
+  for (const [field, message] of Object.entries(isApiError(error) ? error.fieldErrors : {})) {
+    const key = SERVER_FIELDS[field.replace(/^body\./, '')]
+    if (key) errors[key] = message
+  }
+  return errors
+}
+
 const positive = (text: string | null | undefined): number | null => {
   const value = Number(text)
   return Number.isInteger(value) && value > 0 ? value : null
 }
 
-function PlanCard({ plan, error, waiting }: { plan: TrialPlan | undefined; error: unknown; waiting: boolean }) {
+function PlanCard({ plan, error, waiting, onRetry }: { plan: TrialPlan | undefined; error: unknown; waiting: boolean; onRetry: () => void }) {
   if (error) {
     return (
       <Card title="What this will take">
         <Callout tone="danger" title="This trial cannot start">
-          {errorMessage(error, 'The estimate could not be made.')}
+          <p>{errorMessage(error, 'The estimate could not be made.')}</p>
+          {isApiError(error) && error.isValidation ? null : (
+            <Button size="sm" className="mt-2" loading={waiting} onClick={onRetry}>
+              Try again
+            </Button>
+          )}
         </Callout>
       </Card>
     )
@@ -76,8 +95,14 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
   const whenGone = useWhenGone()
   const syntheticOnly = useMeta().data?.data_mode === 'synthetic'
   const other = useTrial(sameMarketAs)
+  const providers = useProviders()
+  const answer = providers.data ? answeringProvider(providers.data, { providerId: agent.provider_id, model: agent.model }) : null
   const [state, setState] = useState<TrialFormState>(() => defaultTrialForm(agent.config.universe?.symbols ?? []))
   const [submitted, setSubmitted] = useState(false)
+  /** The fields the last attempt was refused for. */
+  const [refused, setRefused] = useState<TrialFormErrors>({})
+  const form = useRefusedFocus(refused)
+  const market = useKeptFocus<HTMLDivElement>()
   const [symbolText, setSymbolText] = useState('')
   const set = (changes: Partial<TrialFormState>) => setState((current) => ({ ...current, ...changes }))
   const found = validateTrialForm(state, sameMarketAs !== null)
@@ -85,22 +110,29 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
   // The text of the request is what is debounced, so that typing asks the server once.
   const wanted = useDebounce(valid ? JSON.stringify(toTrialInput(state, sameMarketAs)) : '', 400)
   const plan = useTrialPlan(agent.id, wanted === '' ? null : JSON.parse(wanted))
-  const refused = create.error ?? (valid ? plan.error : null)
-  const serverErrors: TrialFormErrors = {}
-  if (isApiError(refused)) {
-    for (const [field, message] of Object.entries(refused.fieldErrors)) {
-      const key = SERVER_FIELDS[field.replace(/^body\./, '')]
-      if (key) serverErrors[key] = message
-    }
-  }
-  const errors: TrialFormErrors = { ...serverErrors, ...(submitted ? found : { start: found.start && state.start ? found.start : serverErrors.start, end: found.end && state.end ? found.end : serverErrors.end }) }
+  const told = serverErrors(create.error ?? (valid ? plan.error : null))
+  const errors: TrialFormErrors = { ...told, ...(submitted ? found : { start: found.start && state.start ? found.start : told.start, end: found.end && state.end ? found.end : told.end }) }
+  const generated = state.market === 'generated'
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
     setSubmitted(true)
-    if (!valid) return
+    // A symbol that was typed and not added is one the user wants.
+    const entered = generated ? { ...state, symbols: addSymbols(state.symbols, symbolText) } : state
+    setState(entered)
+    setSymbolText('')
+    const wrong = validateTrialForm(entered, sameMarketAs !== null)
+    setRefused(wrong)
+    // Without the estimate nobody has been told which provider gets the instructions.
+    if (Object.keys(wrong).length > 0 || !plan.data) return
     announce(
-      create.mutateAsync({ agentId: agent.id, input: toTrialInput(state, sameMarketAs) }, { onSuccess: (trial) => void navigate(`/ai/agents/trials/${trial.id}${sameMarketAs === null ? '' : `?with=${sameMarketAs}`}`) }),
+      create.mutateAsync(
+        { agentId: agent.id, input: { ...toTrialInput(entered, sameMarketAs), expected_provider_id: plan.data.provider.id } },
+        {
+          onSuccess: (trial) => void navigate(`/ai/agents/trials/${trial.id}${sameMarketAs === null ? '' : `?with=${sameMarketAs}`}`),
+          onError: (error) => setRefused(serverErrors(error)),
+        },
+      ),
       { onError: whenGone((error) => toast.error('The trial could not be started', error)) },
     )
   }
@@ -108,10 +140,9 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
     set({ symbols: addSymbols(state.symbols, text) })
     setSymbolText('')
   }
-  const generated = state.market === 'generated'
 
   return (
-    <form onSubmit={submit} noValidate aria-label="Trial" className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+    <form ref={form} onSubmit={submit} noValidate aria-label="Trial" className="grid items-start gap-4 page-lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="flex flex-col gap-4">
         <Card title="Market" description={sameMarketAs === null ? 'Every repetition starts on the same day with the same cash and trades the same prices.' : undefined}>
           {sameMarketAs !== null ? (
@@ -122,7 +153,7 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
               </Link>
             </Callout>
           ) : (
-            <div className="flex flex-col gap-4">
+            <div ref={market} className="flex flex-col gap-4">
               <SegmentedControl
                 aria-label="Market"
                 value={state.market}
@@ -200,10 +231,25 @@ function TrialForm({ agent, sameMarketAs }: { agent: Agent; sameMarketAs: number
         </Card>
       </div>
       <div className="flex flex-col gap-4">
-        <PlanCard plan={valid ? plan.data : undefined} error={valid ? plan.error : null} waiting={valid && (plan.isFetching || wanted === '')} />
-        {create.error ? <Callout tone="danger">{errorMessage(create.error, 'The trial could not start.')}</Callout> : null}
+        {answer?.missed && answer.provider ? (
+          <AnswerNotice
+            providers={providers}
+            answer={answer}
+            choose={(label) => (
+              <Link to={`/ai/agents/${agent.id}/edit`} className="text-accent-text hover:underline">
+                {label}
+              </Link>
+            )}
+          />
+        ) : null}
+        <PlanCard plan={valid ? plan.data : undefined} error={valid ? plan.error : null} waiting={valid && (plan.isFetching || wanted === '')} onRetry={() => void plan.refetch()} />
+        {create.error ? (
+          <div ref={showMessage}>
+            <Callout tone="danger">{errorMessage(create.error, 'The trial could not start.')}</Callout>
+          </div>
+        ) : null}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary" loading={create.isPending} disabled={submitted && !valid}>
+          <Button type="submit" variant="primary" loading={create.isPending} aria-disabled={(valid && !plan.data) || undefined}>
             Start the trial
           </Button>
           <Button asChild>

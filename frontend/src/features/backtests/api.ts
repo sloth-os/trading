@@ -6,6 +6,8 @@ import { useEventStream } from '@/lib/hooks'
 import { createKeys } from '@/lib/query'
 
 import type { Paged } from '../strategies/types'
+import type { Bars } from '../trade/types'
+import { dayOf } from './result'
 import { isActive, type Artifacts, type Backtest, type BacktestDetail, type BacktestConfig, type RunStatus } from './types'
 
 export const backtestKeys = createKeys('backtests')
@@ -73,11 +75,21 @@ export function useArtifacts(backtestId: number | null, parts: readonly Artifact
   })
 }
 
-/** Daily bars of one symbol over the test window, for the price chart with trade markers. */
+/** The most bars of one answer. A period with more of them comes in several answers, the latest bars first. */
+const BARS_PER_ANSWER = 5000
+
+async function allBars(symbol: string, start: string | null, end: string | null): Promise<Bars['bars']> {
+  const { bars } = await unwrap(api.GET('/api/v1/market/bars', { params: { query: { symbol, timeframe: '1d', start: start ?? undefined, end: end ?? undefined } } }))
+  const first = bars[0]
+  if (!first || start === null || bars.length < BARS_PER_ANSWER || dayOf(first.t) <= start) return bars
+  return [...(await allBars(symbol, start, dayOf(first.t - 86_400))), ...bars]
+}
+
+/** Daily bars of one symbol over the whole test window, for the price chart with trade markers. */
 export function useSymbolBars(symbol: string | null, start: string | null, end: string | null, enabled = true) {
   return useQuery({
     queryKey: backtestKeys.scope('bars', symbol, start, end),
-    queryFn: async () => (await unwrap(api.GET('/api/v1/market/bars', { params: { query: { symbol: symbol as string, timeframe: '1d', start: start ?? undefined, end: end ?? undefined } } }))).bars,
+    queryFn: () => allBars(symbol as string, start, end),
     enabled: enabled && symbol !== null,
     staleTime: 10 * 60_000,
     retry: false,

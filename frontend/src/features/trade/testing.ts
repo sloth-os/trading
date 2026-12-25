@@ -39,7 +39,7 @@ export function apiError(status: number, code: string, message: string, details?
 }
 
 export function makePosition(overrides: Partial<Position> = {}): Position {
-  return { symbol: 'AAPL', qty: '10', cost_basis: '1800.00', avg_cost: '180.00', mark: '187.50', market_value: '1875.00', unrealized_pnl: '75.00', realized_pnl: '0.00', opened_ts: '2026-03-02T14:30:00Z', ...overrides }
+  return { symbol: 'AAPL', qty: '10', cost_basis: '1800.00', avg_cost: '180.00', mark: '187.50', market_value: '1875.00', unrealized_pnl: '75.00', realized_pnl: '0.00', opened_ts: '2026-03-02T14:30:00Z', dividend_ahead: null, ...overrides }
 }
 
 export function makeOrder(overrides: Partial<Order> = {}): Order {

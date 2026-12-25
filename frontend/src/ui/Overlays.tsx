@@ -49,6 +49,27 @@ function useReturnFocus(open: boolean): (event: Event) => void {
   }, [])
 }
 
+/**
+ * Start in the field a dialog is about: the one marked with `autoFocus`, else the first that takes text or a choice.
+ * `autoFocus` alone does not last in a dialog that was opened from a menu, which takes the focus back while it closes.
+ */
+function focusField(event: Event): boolean {
+  const dialog = event.currentTarget as HTMLElement
+  const fields = dialog.querySelectorAll<HTMLElement>('input:not([type=checkbox], [type=radio], [type=file]), select, textarea')
+  for (const field of [...dialog.querySelectorAll<HTMLElement>('[data-autofocus]'), ...fields]) {
+    // The number of rows of a list is not what the dialog asks for.
+    if (field.closest('nav')) continue
+    field.focus()
+    // A field that is hidden or disabled takes no focus.
+    if (document.activeElement !== field) continue
+    // The next key replaces the text of one line; a longer one is there to be continued.
+    if (field instanceof HTMLInputElement) field.select()
+    event.preventDefault()
+    return true
+  }
+  return false
+}
+
 export interface DialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -64,18 +85,25 @@ export interface DialogProps {
 
 export function Dialog({ open, onOpenChange, title, description, size = 'md', footer, modalOnly = false, children }: DialogProps) {
   const returnFocus = useReturnFocus(open)
+  const startFocus = (event: Event) => {
+    if (focusField(event) || !modalOnly) return
+    // What is shown only once must not go with the next Enter or space: no button has the focus.
+    event.preventDefault()
+    ;(event.currentTarget as HTMLElement).focus()
+  }
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
         <RDialog.Overlay className={OVERLAY} />
         <RDialog.Content
           {...(description ? {} : { 'aria-describedby': undefined })}
+          onOpenAutoFocus={startFocus}
           onCloseAutoFocus={returnFocus}
           onPointerDownOutside={modalOnly ? (event) => event.preventDefault() : undefined}
           onEscapeKeyDown={modalOnly ? (event) => event.preventDefault() : undefined}
           className={cn(
             'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col',
-            'animate-pop-in rounded-xl border border-line bg-surface shadow-lg',
+            'animate-pop-in rounded-xl border border-line bg-surface shadow-lg outline-none',
             DIALOG_SIZES[size],
           )}
         >
@@ -152,12 +180,6 @@ export function ConfirmDialog({
     event.preventDefault()
     event.stopPropagation() // the dialog can stand inside the form of a page
     void confirm()
-  }
-  const focusField = (event: Event) => {
-    const field = (event.currentTarget as HTMLElement).querySelector<HTMLInputElement>('input:not([type=checkbox], [type=radio])')
-    if (!field) return
-    event.preventDefault()
-    field.focus()
   }
 
   return (
@@ -338,7 +360,8 @@ export interface DropdownMenuProps {
   onOpenChange?: (open: boolean) => void
 }
 
-const MENU_PANEL = 'z-50 min-w-44 max-w-[min(22rem,calc(100vw-1rem))] animate-pop-in rounded-lg border border-line bg-surface p-1 shadow-md'
+const MENU_PANEL =
+  'z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-44 max-w-[min(22rem,calc(100vw-1rem))] animate-pop-in overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-md'
 const MENU_ITEM =
   'flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none select-none data-[highlighted]:bg-surface-2 data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50'
 

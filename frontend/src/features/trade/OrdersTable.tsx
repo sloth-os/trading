@@ -2,14 +2,14 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 
-import { errorMessage, isApiError } from '@/lib/api'
 import { dec, formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, RefreshFailed, SegmentedControl, SkeletonText, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
-import { useCancelAllOrders, useCancelOrder, useOrderDetail, useOrders, useReplaceOrder } from './api'
-import { needsLimit, needsStop, percentToFraction, REJECT_HINTS } from './ticket'
-import { humanizeCode, isWorking, ORDER_TYPE_LABELS, STATUS_LABELS, TIF_LABELS, type Order, type OrderLeg, type OrderReplace, type OrderStatus } from './types'
+import { Failure, noticeFailure } from '../simulator/forms'
+import { useAccountDetail, useCancelAllOrders, useCancelOrder, useOrderDetail, useOrders, useReplaceOrder } from './api'
+import { EVENT_REASONS, needsLimit, needsStop, percentToFraction, REJECT_HINTS } from './ticket'
+import { humanizeCode, isWorking, ORDER_TYPE_LABELS, STATUS_LABELS, TIF_LABELS, type Order, type OrderEvent, type OrderLeg, type OrderReplace, type OrderStatus } from './types'
 
 const STATUS_TONES: Record<OrderStatus, Tone> = {
   held: 'neutral',
@@ -69,7 +69,7 @@ function ReplaceDialog({ accountId, order, currency, onClose }: { accountId: num
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
     if (!hasChange || invalid) return
-    announce(replace.mutateAsync({ orderId: order.id, body }, { onSuccess: onClose }), { onSuccess: () => toast.success('Order replaced', `Order #${order.id} was updated.`), onError: whenGone((error) => toast.error(`Could not replace order #${order.id}`, error)) })
+    announce(replace.mutateAsync({ orderId: order.id, body }, { onSuccess: onClose }), { onSuccess: () => toast.success('Order replaced', `Order #${order.id} was updated.`), onError: whenGone(noticeFailure(toast, `Could not replace order #${order.id}`, `Order #${order.id} may have been changed. Look at the order list before you try again.`)) })
   }
 
   return (
@@ -109,16 +109,7 @@ function ReplaceDialog({ accountId, order, currency, onClose }: { accountId: num
           </Field>
         ) : null}
         {order.type === 'market' && order.qty === null ? <Callout tone="info">An order sized by amount cannot be changed. Cancel it and submit a new one.</Callout> : null}
-        {replace.error ? (
-          <Callout tone="danger" title="The order was not replaced">
-            {errorMessage(replace.error)}
-            {isApiError(replace.error) ? (
-              <span className="mt-1 block text-xs text-muted">
-                Code: <code>{replace.error.code}</code>
-              </span>
-            ) : null}
-          </Callout>
-        ) : null}
+        <Failure error={replace.error} title="The order was not replaced" unsure="The order may have been changed. Look at the order list before you try again." />
       </form>
     </Dialog>
   )
@@ -128,22 +119,58 @@ function ReplaceDialog({ accountId, order, currency, onClose }: { accountId: num
 
 const EVENT_LABELS: Record<string, string> = {
   accepted: 'Accepted',
+  activated: 'Released (entry filled)',
+  triggered: 'Stop triggered',
   fill: 'Fill',
-  partial_fill: 'Partial fill',
+  replaced: 'Replaced',
   canceled: 'Canceled',
   expired: 'Expired',
   rejected: 'Rejected',
-  replaced: 'Replaced',
-  released: 'Released (entry filled)',
-  triggered: 'Stop triggered',
-  held: 'Held until the entry fills',
 }
 
-function eventText(data: Record<string, unknown>): string {
-  return Object.entries(data)
-    .filter(([, value]) => typeof value === 'string' || typeof value === 'number')
-    .map(([key, value]) => `${humanizeCode(key).toLowerCase()} ${String(value).replaceAll('_', ' ')}`)
-    .join(' · ')
+const LEG_LABELS: Record<string, string> = { take_profit: 'Take-profit', stop_loss: 'Stop-loss', trailing_stop: 'Trailing stop-loss' }
+
+/** `Limit price $187.50 → $185.00` for every part of the order that was changed. */
+function changesText(data: OrderEvent['data'], currency: string): string {
+  const price = (value: string) => formatPrice(value, { currency, exact: true })
+  const parts: [key: string, label: string, format: (value: string) => string][] = [
+    ['qty', 'Quantity', (value) => formatQty(value)],
+    ['stop_price', 'Stop price', price],
+    ['limit_price', 'Limit price', price],
+    ['trail_amount', 'Trail', price],
+    ['trail_percent', 'Trail', (value) => formatPercent(value)],
+  ]
+  return parts
+    .flatMap(([key, label, format]) => {
+      const { from, to } = (data[key] ?? {}) as { from?: string | null; to?: string }
+      return typeof to === 'string' ? [`${label} ${typeof from === 'string' ? `${format(from)} → ` : ''}${format(to)}`] : []
+    })
+    .join(', ')
+}
+
+/** What the data of an event add to its name, in plain words. */
+function eventText({ kind, data }: OrderEvent, currency: string): string {
+  const text = (key: string) => (typeof data[key] === 'string' || typeof data[key] === 'number' ? String(data[key]) : '')
+  const price = (key: string) => formatPrice(text(key), { currency })
+  const reason = text('reason')
+  switch (kind) {
+    case 'fill': {
+      const realized = text('realized_pnl')
+      return `${formatQty(text('qty'))} at ${price('price')}${realized && !dec.isZero(realized) ? `, realized ${formatMoney(realized, { currency, sign: 'always' })}` : ''}`
+    }
+    case 'activated':
+      return `Entry price ${price('entry')}`
+    case 'replaced':
+      return reason === 'split' ? `Stock split, ratio ${text('ratio')}` : changesText(data, currency)
+    case 'rejected': {
+      const figures = text('required') ? `needed ${formatMoney(text('required'), { currency })}, available ${formatMoney(text('available'), { currency })}` : text('detail')
+      return figures ? `${humanizeCode(reason)}: ${figures}` : humanizeCode(reason)
+    }
+    default:
+      if (text('leg')) return `${LEG_LABELS[text('leg')] ?? 'Exit'} of order #${text('parent')}`
+      if (reason) return EVENT_REASONS[reason] ?? humanizeCode(reason)
+      return text('ref_price') ? `Reference price ${price('ref_price')}` : ''
+  }
 }
 
 function OrderDetailDrawer({ accountId, orderId, currency, worldTime, readOnly, onClose, onReplace, onCancel }: { accountId: number; orderId: number; currency: string; worldTime: boolean; readOnly: boolean; onClose: () => void; onReplace: (order: Order | OrderLeg) => void; onCancel: (order: Order | OrderLeg) => void }) {
@@ -205,7 +232,7 @@ function OrderDetailDrawer({ accountId, orderId, currency, worldTime, readOnly, 
                     <span className="ml-2 text-xs text-muted">
                       <Time value={event.ts} world={worldTime} />
                     </span>
-                    {eventText(event.data) ? <p className="tnum text-xs text-muted">{eventText(event.data)}</p> : null}
+                    {eventText(event, currency) ? <p className="tnum text-xs text-muted">{eventText(event, currency)}</p> : null}
                   </li>
                 ))}
               </ol>
@@ -265,6 +292,7 @@ function OrderDetailDrawer({ accountId, orderId, currency, worldTime, readOnly, 
 /* ---- List ---- */
 
 export interface OrdersTableProps {
+  /** Null while the accounts are on their way. */
   accountId: number | null
   currency?: string
   /** Times are simulated (replay world). */
@@ -299,7 +327,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
     if (!ok) return
     announce(cancel.mutateAsync(order.id), {
       onSuccess: () => toast.success('Order canceled', `Order #${order.id} for ${order.symbol}.`),
-      onError: (error) => toast.error(`Could not cancel order #${order.id}`, error),
+      onError: noticeFailure(toast, `Could not cancel order #${order.id}`, `Order #${order.id} may have been canceled. Look at the order list before you try again.`),
     })
   }
 
@@ -308,7 +336,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
     if (!ok) return
     announce(cancelAll.mutateAsync(undefined), {
       onSuccess: (result) => toast.success('Orders canceled', `${result.canceled} ${result.canceled === 1 ? 'order was' : 'orders were'} canceled.`),
-      onError: (error) => toast.error('Could not cancel the orders', error),
+      onError: noticeFailure(toast, 'Could not cancel the orders', 'The orders may have been canceled. Look at the order list before you try again.'),
     })
   }
 
@@ -333,7 +361,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
       { id: 'side', header: 'Side', hideBelow: 'md', cell: (row) => (row.side === 'buy' ? 'Buy' : 'Sell') },
       { id: 'type', header: 'Type', hideBelow: 'lg', cell: (row) => ORDER_TYPE_LABELS[row.type] + (row.parent_order_id !== null ? ' (bracket exit)' : '') },
       { id: 'size', header: 'Size', align: 'right', hideBelow: 'md', cell: (row) => sizeOf(row, currency) },
-      { id: 'filled', header: 'Filled', align: 'right', hideBelow: 'md', cell: (row) => formatQty(row.filled_qty) },
+      { id: 'filled', header: 'Filled', align: 'right', hideBelow: 'lg', cell: (row) => formatQty(row.filled_qty) },
       { id: 'price', header: 'Price', align: 'right', cell: (row) => (row.avg_fill_price !== null ? formatPrice(row.avg_fill_price, { currency }) : describeOrderPrice(row, currency)) },
       { id: 'tif', header: 'Time in force', hideBelow: 'xl', cell: (row) => TIF_LABELS[row.tif] },
       {
@@ -350,7 +378,8 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
     return compact ? all.filter((column) => !['submitted', 'filled', 'tif', 'type'].includes(column.id)) : all
   }, [currency, worldTime, compact])
 
-  const hasWorking = (orders.data?.items ?? []).some(isWorking)
+  // Of the whole account: the page in view may show none of them.
+  const working = useAccountDetail(accountId).data?.open_orders ?? (orders.data?.items ?? []).filter(isWorking).length
 
   return (
     <div className="flex flex-col">
@@ -371,7 +400,7 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
             ]}
           />
           {readOnly ? null : (
-            <Button size="sm" variant="danger-ghost" onClick={() => void cancelEverything()} disabled={!hasWorking} loading={cancelAll.isPending}>
+            <Button size="sm" variant="danger-ghost" onClick={() => void cancelEverything()} disabled={working === 0} loading={cancelAll.isPending}>
               Cancel all
             </Button>
           )}
@@ -381,9 +410,9 @@ export function OrdersTable({ accountId, currency = 'USD', worldTime = false, co
         caption={compact ? 'Open orders' : 'Orders'}
         phoneBelow={compact ? undefined : 42}
         columns={columns}
-        rows={accountId === null ? [] : orders.data?.items}
+        rows={orders.data?.items}
         rowKey={(row) => row.id}
-        loading={orders.isPending && accountId !== null}
+        loading={orders.isPending}
         refreshing={orders.isFetching && !orders.isPending}
         error={orders.error ?? undefined}
         onRetry={() => void orders.refetch()}

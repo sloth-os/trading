@@ -7,7 +7,8 @@ const BROWSER_ZONE = '__browser__'
 
 function listTimeZones(): string[] {
   try {
-    return Intl.supportedValuesOf('timeZone')
+    const names = Intl.supportedValuesOf('timeZone')
+    return names.includes('UTC') ? names : ['UTC', ...names] // Chromium leaves it out
   } catch {
     return ['UTC', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/London', 'Europe/Berlin', 'Asia/Tokyo', 'Asia/Shanghai', 'Australia/Sydney']
   }
@@ -37,7 +38,7 @@ export function AppearanceSection() {
   }, [preferences.timeZonePreference])
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid gap-4 page-lg:grid-cols-2">
       <Card title="Theme" description="Both themes are designed for long sessions; charts follow the theme.">
         <RadioGroup<ThemeChoice>
           aria-label="Theme"

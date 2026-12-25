@@ -134,6 +134,8 @@ export interface CreateStrategyInput {
   tags?: string[]
   visibility?: Visibility
   note?: string
+  /** `ai`: the document is an accepted draft of the AI builder. */
+  source?: 'user' | 'ai'
 }
 
 export function useStrategyMutations() {
@@ -149,12 +151,12 @@ export function useStrategyMutations() {
   }
   const create = useMutation({
     mutationFn: (input: CreateStrategyInput): Promise<SavedStrategy> =>
-      unwrap(api.POST('/api/v1/strategies', { body: { ...input, spec: input.spec as Body | undefined, tags: input.tags ?? [], visibility: input.visibility ?? 'private', note: input.note ?? '' } })),
+      unwrap(api.POST('/api/v1/strategies', { body: { ...input, spec: input.spec as Body | undefined, tags: input.tags ?? [], visibility: input.visibility ?? 'private', note: input.note ?? '', source: input.source ?? 'user' } })),
     onSuccess: stored,
   })
   const update = useMutation({
-    mutationFn: ({ id, changes }: { id: number; changes: Omit<StrategyPatch, 'note'> & { note?: string } }): Promise<SavedStrategy> =>
-      unwrap(api.PATCH('/api/v1/strategies/{strategy_id}', { params: { path: { strategy_id: id } }, body: { ...changes, note: changes.note ?? '' } })),
+    mutationFn: ({ id, changes }: { id: number; changes: Omit<StrategyPatch, 'note' | 'source'> & Pick<CreateStrategyInput, 'note' | 'source'> }): Promise<SavedStrategy> =>
+      unwrap(api.PATCH('/api/v1/strategies/{strategy_id}', { params: { path: { strategy_id: id } }, body: { ...changes, note: changes.note ?? '', source: changes.source ?? 'user' } })),
     onSuccess: stored,
   })
   const fork = useMutation({

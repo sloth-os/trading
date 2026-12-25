@@ -2,7 +2,7 @@
  * Add or edit a model provider. The API key field is write-only: it starts empty, the stored key is never
  * sent to the browser (only a hint of its last characters), and leaving the field empty keeps the stored key.
  */
-import { useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { errorMessage } from '@/lib/api'
@@ -10,6 +10,7 @@ import { counted } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Checkbox, Dialog, Field, Input, Select, Switch, useToast, revealInDialog } from '@/ui'
 
+import { useRefusedFocus } from '../auth/focus'
 import { useProviderMutations, type ConnectionResult, type Preset, type Protocol, type Provider, type ProviderScope } from './api'
 import { ConnectionReport } from './ConnectionReport'
 import {
@@ -19,6 +20,7 @@ import {
   emptyProviderForm,
   formFromProvider,
   isOfficialAnthropic,
+  leavesHost,
   presetKey,
   presetLabel,
   PROTOCOL_LABELS,
@@ -46,22 +48,30 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
   const { create, update, probe } = useProviderMutations(scope)
   const [state, setState] = useState<ProviderFormState>(() => (provider ? formFromProvider(provider, presets) : emptyProviderForm()))
   const [errors, setErrors] = useState<ProviderFormErrors>({})
+  const form = useRefusedFocus(errors)
+  const requestDefaults = useRef<HTMLDetailsElement>(null)
+  useLayoutEffect(() => {
+    if (requestDefaults.current && (errors.maxOutputTokens || errors.temperature)) requestDefaults.current.open = true
+  }, [errors])
   const [failure, setFailure] = useState<string | null>(null)
   const toast = useToast()
   const whenGone = useWhenGone()
-  const [result, setResult] = useState<ConnectionResult | null>(null)
-  const [models, setModels] = useState<string[]>(provider?.models ?? [])
+  // System providers are tested with a typed key here, or after saving with their stored key.
+  const probed = toProbeBody(state, provider && !system && !state.clearKey ? provider.id : null)
+  const [settings, endpoint] = [JSON.stringify(probed), JSON.stringify([probed.protocol, probed.base_url])]
+  // What an endpoint answered is shown beside the settings it was asked with, and beside no others.
+  const [report, setReport] = useState<{ settings: string; result: ConnectionResult } | null>(null)
+  const result = report?.settings === settings ? report.result : null
+  const [listed, setListed] = useState<{ endpoint: string; models: string[]; note: string | null }>({ endpoint, models: provider?.models ?? [], note: null })
+  const { models, note: discoverNote } = listed.endpoint === endpoint ? listed : { models: [], note: null }
   const [discovering, setDiscovering] = useState(false)
-  const [discoverNote, setDiscoverNote] = useState<string | null>(null)
 
-  const set = (changes: Partial<ProviderFormState>) => {
-    setState((current) => ({ ...current, ...changes }))
-    if ('baseUrl' in changes || 'protocol' in changes || 'apiKey' in changes) setResult(null)
-  }
+  const set = (changes: Partial<ProviderFormState>) => setState((current) => ({ ...current, ...changes }))
   const requestUrl = effectiveRequestUrl(state.protocol, state.baseUrl, presets)
   const official = isOfficialAnthropic(state.protocol, state.baseUrl)
   const selectedPreset = presets.find((preset) => presetKey(preset) === state.preset)
-  const keyPlaceholder = provider?.has_key ? `Stored key ${provider.api_key_hint || '…'}: leave empty to keep it` : selectedPreset?.key_hint ? `For example ${selectedPreset.key_hint}` : 'Paste the key'
+  const keyStays = provider?.has_key === true && !leavesHost(provider.base_url, state.baseUrl)
+  const keyPlaceholder = keyStays ? `Stored key ${provider.api_key_hint || '…'}: leave empty to keep it` : selectedPreset?.key_hint ? `For example ${selectedPreset.key_hint}` : 'Paste the key'
   const saving = create.isPending || update.isPending
 
   const check = (): boolean => {
@@ -72,21 +82,19 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
 
   const runProbe = (discover: boolean) => {
     setFailure(null)
-    setDiscoverNote(null)
     const found = validateProviderForm(state)
     if (found.baseUrl) {
       setErrors({ baseUrl: found.baseUrl })
       return
     }
     setDiscovering(discover)
-    // System providers are tested with a typed key here, or after saving with their stored key.
-    probe.mutate(toProbeBody(state, provider && !system ? provider.id : null), {
+    setListed({ endpoint, models, note: null })
+    probe.mutate(probed, {
       onSuccess: (outcome) => {
-        if (outcome.models.length > 0) setModels(outcome.models)
-        if (discover) {
-          setDiscoverNote(outcome.models.length > 0 ? `${counted(outcome.models.length, 'model')} found: choose from the suggestions of the model field.` : 'The endpoint did not list its models: type the model id.')
-          if (!outcome.ok && outcome.models.length === 0) setResult(outcome)
-        } else setResult(outcome)
+        const none = outcome.models.length === 0
+        const note = none ? 'The endpoint did not list its models: type the model id.' : `${counted(outcome.models.length, 'model')} found: choose from the suggestions of the model field.`
+        setListed({ endpoint, models: none ? models : outcome.models, note: discover ? note : null })
+        if (!discover || (none && !outcome.ok)) setReport({ settings, result: outcome })
       },
       onError: (error) => {
         if (error instanceof ApiError && error.fieldErrors.base_url) setErrors({ baseUrl: error.fieldErrors.base_url })
@@ -142,7 +150,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
         </>
       }
     >
-      <form id="provider-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
+      <form ref={form} id="provider-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
         <Callout tone="info" title="Prompts are sent to this endpoint">
           Everything a feature puts into a prompt (your instructions, account and position data, market data, strategy specs) is sent to the endpoint you configure here, under that provider’s terms. The key is stored encrypted on this server and is never shown again.
         </Callout>
@@ -153,7 +161,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
         ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Preset" hint="Fills the protocol and base URL of a well-known provider.">
-            <Select value={state.preset} onValueChange={(key) => setState((current) => applyPreset(current, key, presets))} options={presetOptions} />
+            <Select value={state.preset} onValueChange={(key) => set(applyPreset(state, key, presets))} options={presetOptions} />
           </Field>
           <Field label="Name" error={errors.name} required>
             <Input name="name" value={state.name} maxLength={64} autoComplete="off" onChange={(event) => set({ name: event.target.value })} />
@@ -178,10 +186,19 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
         >
           <Input name="base_url" type="url" inputMode="url" value={state.baseUrl} autoComplete="off" spellCheck={false} placeholder="https://" onChange={(event) => set({ baseUrl: event.target.value, preset: CUSTOM_PRESET })} />
         </Field>
-        <Field label="API key" hint={provider?.has_key ? `A key is stored (${provider.api_key_hint || 'hidden'}). It cannot be read back; type a new key to replace it.` : 'Stored encrypted on the server and never shown again. Local endpoints may not need one.'}>
-          <Input name="api_key" type="password" value={state.apiKey} autoComplete="off" spellCheck={false} placeholder={keyPlaceholder} disabled={state.clearKey} onChange={(event) => set({ apiKey: event.target.value })} />
+        <Field
+          label="API key"
+          hint={
+            keyStays
+              ? `A key is stored (${provider.api_key_hint || 'hidden'}). It cannot be read back; type a new key to replace it.`
+              : provider?.has_key
+                ? 'The stored key belongs to the previous host and is deleted when you save: enter the key for this one.'
+                : 'Stored encrypted on the server and never shown again. Local endpoints may not need one.'
+          }
+        >
+          <Input name="api_key" type="password" value={state.apiKey} autoComplete="off" spellCheck={false} placeholder={keyPlaceholder} disabled={keyStays && state.clearKey} onChange={(event) => set({ apiKey: event.target.value })} />
         </Field>
-        {provider?.has_key ? <Checkbox label="Remove the stored key" checked={state.clearKey} onCheckedChange={(clearKey) => set({ clearKey, apiKey: clearKey ? '' : state.apiKey })} /> : null}
+        {keyStays ? <Checkbox label="Remove the stored key" checked={state.clearKey} onCheckedChange={(clearKey) => set({ clearKey, apiKey: clearKey ? '' : state.apiKey })} /> : null}
         <Field
           label="Model"
           error={errors.model}
@@ -204,11 +221,18 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
         </Field>
         {result ? (
           <div ref={revealInDialog}>
-            <ConnectionReport result={result} onUseUrl={(url) => set({ baseUrl: url, preset: CUSTOM_PRESET })} />
+            <ConnectionReport
+              result={result}
+              onUseUrl={(url) => {
+                set({ baseUrl: url, preset: CUSTOM_PRESET })
+                // The button goes away with the report.
+                form.current?.querySelector<HTMLElement>('[name="base_url"]')?.focus()
+              }}
+            />
           </div>
         ) : null}
         <div className="flex flex-col gap-3">
-          <Switch label={system ? 'Default shared provider' : 'Use as my default provider'} description="Features use the default unless a thread, an analysis or an agent names another provider." checked={state.isDefault} onCheckedChange={(isDefault) => set({ isDefault })} />
+          <Switch label={system ? 'Default shared provider' : 'Use as my default provider'} description="Features use the default unless a conversation, an analysis or an agent names another provider." checked={state.isDefault} onCheckedChange={(isDefault) => set({ isDefault })} />
           <Switch label="Enabled" description="A disabled provider keeps its settings but is not used." checked={state.enabled} onCheckedChange={(enabled) => set({ enabled })} />
           {system ? <Switch label="Shared with every user" description="Users can use it without seeing its key; usage counts against their daily token allowance." checked={state.shared} onCheckedChange={(shared) => set({ shared })} /> : null}
           {official ? (
@@ -220,7 +244,7 @@ export function ProviderForm({ scope = 'user', presets, provider, onSaved, onCan
             />
           ) : null}
         </div>
-        <details className="rounded-md border border-line px-3 py-2">
+        <details ref={requestDefaults} className="rounded-md border border-line px-3 py-2">
           <summary className="cursor-pointer text-sm font-medium">Request defaults (optional)</summary>
           <div className="mt-3 grid gap-4 sm:grid-cols-3">
             <Field label="Output limit (tokens)" error={errors.maxOutputTokens}>

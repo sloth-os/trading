@@ -10,6 +10,7 @@ import { usePreferences } from '@/lib/preferences'
 
 import { Button } from './Button'
 import { ErrorIcon, InboxIcon, InfoIcon, RefreshIcon, SuccessIcon, WarningIcon, type IconComponent } from './icons'
+import { keepPlace } from './keepPlace'
 
 export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'
 
@@ -194,7 +195,7 @@ export interface EmptyStateProps {
 
 export function EmptyState({ title, description, icon, action, compact = false, className }: EmptyStateProps) {
   return (
-    <div className={cn('flex flex-col items-center justify-center text-center', compact ? 'gap-1.5 px-4 py-6' : 'gap-2 px-6 py-12', className)}>
+    <div className={cn('flex flex-col items-center justify-center text-center wrap-anywhere', compact ? 'gap-1.5 px-4 py-6' : 'gap-2 px-6 py-12', className)}>
       <div className="text-subtle">{icon ?? <InboxIcon size={compact ? 22 : 28} />}</div>
       <p className="text-sm font-medium text-fg">{title}</p>
       {description ? <p className="max-w-md text-sm text-muted">{description}</p> : null}
@@ -204,7 +205,7 @@ export function EmptyState({ title, description, icon, action, compact = false, 
 }
 
 export interface ErrorStateProps {
-  /** Anything thrown; an `ApiError` shows the server's message and its error code. */
+  /** Anything thrown; an `ApiError` shows the server's message, what it says about single fields, and its error code. */
   error: unknown
   /** What failed, in a few words: "Could not load orders". */
   title?: ReactNode
@@ -219,14 +220,26 @@ export function revealInDialog(node: HTMLElement | null) {
   if (node?.closest('[role=dialog], [role=alertdialog]')) node.scrollIntoView({ block: 'nearest' })
 }
 
+/** So many remarks on single fields are listed. */
+const SHOWN_REASONS = 6
+
 export function ErrorState({ error, title = 'Something went wrong', onRetry, retrying = false, compact = false, className }: ErrorStateProps) {
   const api = error instanceof ApiError ? error : null
   const message = api?.message ?? (error instanceof Error && error.message ? error.message : 'An unexpected error occurred.')
+  const reasons = api?.fieldReasons ?? []
   return (
-    <div ref={revealInDialog} role="alert" className={cn('flex flex-col items-center justify-center text-center', compact ? 'gap-1.5 px-4 py-6' : 'gap-2 px-6 py-12', className)}>
+    <div ref={revealInDialog} role="alert" className={cn('flex flex-col items-center justify-center text-center wrap-anywhere', compact ? 'gap-1.5 px-4 py-6' : 'gap-2 px-6 py-12', className)}>
       <ErrorIcon size={compact ? 22 : 28} className="text-danger" />
       <p className="text-sm font-medium text-fg">{title}</p>
       <p className="max-w-md text-sm text-muted">{message}</p>
+      {reasons.length > 0 ? (
+        <ul className="max-w-md text-sm text-fg">
+          {reasons.slice(0, SHOWN_REASONS).map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+          {reasons.length > SHOWN_REASONS ? <li className="text-muted">and {reasons.length - SHOWN_REASONS} more</li> : null}
+        </ul>
+      ) : null}
       {api ? (
         <p className="text-xs text-subtle">
           Error code: <code className="font-mono">{api.code}</code>
@@ -234,7 +247,7 @@ export function ErrorState({ error, title = 'Something went wrong', onRetry, ret
         </p>
       ) : null}
       {onRetry ? (
-        <Button className="mt-2" onClick={onRetry} loading={retrying} leftIcon={<RefreshIcon size={14} />}>
+        <Button ref={keepPlace} className="mt-2" onClick={onRetry} loading={retrying} leftIcon={<RefreshIcon size={14} />}>
           Try again
         </Button>
       ) : null}

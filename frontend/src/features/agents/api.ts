@@ -7,6 +7,7 @@ import { accountKeys, createKeys } from '@/lib/query'
 import { eventStream } from '@/lib/stream/eventStream'
 
 import { proposalKeys } from '../copilot/api'
+import { providerKeys } from '../providers/api'
 
 type Schemas = components['schemas']
 export type Agent = Schemas['AgentOut']
@@ -124,9 +125,11 @@ export function useAgentMutations() {
     },
     onSuccess: settle,
   })
+  /** `providerId` is the provider the page names: the server refuses the run when another one would answer by now. */
   const runNow = useMutation({
-    mutationFn: (id: number): Promise<AgentRun> => unwrap(api.POST('/api/v1/agents/{agent_id}/run', { params: { path: { agent_id: id } } })),
-    onSuccess: (_run, id) => void queryClient.invalidateQueries({ queryKey: agentKeys.detail(id) }),
+    mutationFn: ({ id, providerId }: { id: number; providerId: number }): Promise<AgentRun> => unwrap(api.POST('/api/v1/agents/{agent_id}/run', { params: { path: { agent_id: id } }, body: { expected_provider_id: providerId } })),
+    onSuccess: (_run, { id }) => void queryClient.invalidateQueries({ queryKey: agentKeys.detail(id) }),
+    onError: () => void queryClient.invalidateQueries({ queryKey: providerKeys.all }),
   })
   const deleteMemory = useMutation({
     mutationFn: async ({ id, memoryId }: { id: number; memoryId: number }): Promise<void> => {

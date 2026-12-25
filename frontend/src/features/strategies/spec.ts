@@ -2,6 +2,8 @@
  * Pure helpers of the strategy editor: the two-way mapping between the spec object and its JSON text,
  * JSON paths of validation issues, and small immutable updates of the spec. No React here.
  */
+import { formatPercent } from '@/lib/format'
+
 import type { IndicatorDef, Issue, Language, ParamSpec, StrategySpec } from './types'
 
 export const STARTER_SPEC: StrategySpec = {
@@ -101,6 +103,20 @@ export function sameSpec(a: StrategySpec, b: StrategySpec): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+export interface SpecChange {
+  path: string
+  /** Undefined where the document does not have the value. */
+  from: unknown
+  to: unknown
+}
+
+/** What differs between two documents, value by value. A list counts as one value, and null as a missing one. */
+export function specChanges(from: unknown, to: unknown, path = '$'): SpecChange[] {
+  const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+  if (isObject(from) && isObject(to)) return [...new Set([...Object.keys(from), ...Object.keys(to)])].flatMap((key) => specChanges(from[key], to[key], `${path}.${key}`))
+  return JSON.stringify(from ?? null) === JSON.stringify(to ?? null) ? [] : [{ path, from: from ?? undefined, to: to ?? undefined }]
+}
+
 /* ---- JSON paths ---- */
 
 /** `$.signals.long_entry` → `['signals', 'long_entry']`; `$.universe[2]` → `['universe', '2']`. */
@@ -160,6 +176,16 @@ export function pathLabel(path: string): string {
   return segments.length === 0 ? 'strategy' : segments.join(' \u203A ')
 }
 
+/** Fields that hold a fraction and are shown and typed as a percentage. */
+const FRACTION = /_pct$|^\$\.rebalance\.(max_weight|cash_buffer|drift_threshold|weights\.)/
+
+/** A value of the document as a person reads it. */
+export function valueText(path: string, value: unknown): string {
+  if (typeof value === 'number') return FRACTION.test(path) ? formatPercent(value) : String(value)
+  if (Array.isArray(value)) return value.join(', ')
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
 export function countIssues(issues: readonly Issue[]): { errors: number; warnings: number } {
   const errors = issues.filter((issue) => issue.level === 'error').length
   return { errors, warnings: issues.length - errors }
@@ -211,9 +237,24 @@ export function makeIndicator(expr: string, symbol: string): string | IndicatorD
   return symbol.trim() === '' ? expr : { symbol: symbol.trim().toUpperCase(), expr }
 }
 
+/** What the server takes for a symbol (`SYMBOL_PATTERN`). */
+const SYMBOL = /^[A-Z0-9^][A-Z0-9.\-=^]{0,31}$/
+
+export const isSymbol = (text: string): boolean => SYMBOL.test(text)
+
+/** A typed symbol in the spelling of the server: `BRK/B` is `BRK.B`, `BTC/USD` is `BTC-USD`. */
+export function cleanSymbol(text: string): string {
+  return text.trim().toUpperCase().replace(/\/(?=USD[TC]?$)/, '-').replace('/', '.')
+}
+
 export function addSymbol(universe: readonly string[], symbol: string): string[] {
-  const clean = symbol.trim().toUpperCase()
+  const clean = cleanSymbol(symbol)
   return clean === '' || universe.includes(clean) ? [...universe] : [...universe, clean]
+}
+
+/** Whether the rules open short positions, which an account has to allow. */
+export function sellsShort(spec: StrategySpec | null): boolean {
+  return spec?.mode !== 'rebalance' && Boolean(spec?.signals?.short_entry)
 }
 
 /** Parameters that declare a complete search range, for the optimizer form. */

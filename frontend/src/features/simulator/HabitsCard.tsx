@@ -2,10 +2,11 @@
 import type { ReactNode } from 'react'
 
 import { formatMoney, formatNumber, formatPercent } from '@/lib/format'
-import { Card, ErrorState, KeyValueList, NotGiven, Skeleton, Time } from '@/ui'
+import { Card, ErrorState, KeyValueList, NotGiven, Skeleton } from '@/ui'
 
 import { useHabits } from '../trade/api'
 import type { Habits } from '../trade/types'
+import { SessionDate } from './SessionDate'
 
 const held = (value: number): string => (value < 1 ? `${formatNumber(value * 24, { decimals: 1 })} hours` : `${formatNumber(value, { decimals: 1 })} days`)
 
@@ -50,7 +51,7 @@ export function HabitsCard({ accountId, currency, worldTime }: { accountId: numb
           ) : null}
           {!habits.complete && habits.since_ts !== null ? (
             <p className="mt-3 text-xs text-muted">
-              Measured from the newest {formatNumber(habits.executions, { decimals: 0 })} fills, since <Time value={habits.since_ts} format="date" world={worldTime} />.
+              Measured from the newest {formatNumber(habits.executions, { decimals: 0 })} fills, since <SessionDate value={habits.since_ts} world={worldTime} />.
             </p>
           ) : null}
         </>

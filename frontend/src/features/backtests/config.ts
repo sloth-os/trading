@@ -2,11 +2,14 @@
 import { dec, tryDecimal } from '@/lib/format'
 
 import { DEFAULT_RULES, rulesFromSettings, rulesToSettings, type RulesState } from '../simulator/rules'
+import { cleanSymbol, isSymbol } from '../strategies/spec'
 import type { StrategySpec } from '../strategies/types'
 import type { BacktestConfig } from './types'
 
 export interface RunConfigState {
   symbols: string[]
+  /** Typed into the field for one more symbol, but not added to the test. */
+  draft: string
   start: string
   /** Empty: up to the latest bar. */
   end: string
@@ -40,6 +43,7 @@ export function defaultRunConfig(spec: StrategySpec | null, options: { today?: D
   const start = new Date(Date.UTC(today.getUTCFullYear() - 3, today.getUTCMonth(), today.getUTCDate()))
   return {
     symbols: Array.isArray(spec?.universe) ? [...spec.universe] : [],
+    draft: '',
     start: isoDate(start),
     end: isoDate(today),
     initialCapital: '100000',
@@ -65,6 +69,7 @@ export function runConfigFrom(config: Record<string, unknown>, spec: StrategySpe
   const params = typeof config.params === 'object' && config.params !== null ? (config.params as Record<string, unknown>) : {}
   return {
     symbols: Array.isArray(config.symbols) ? config.symbols.map(String) : base.symbols,
+    draft: '',
     start: typeof config.start === 'string' ? config.start : base.start,
     end: typeof config.end === 'string' ? config.end : '',
     initialCapital: tryDecimal(String(config.initial_capital ?? '')) ? String(config.initial_capital) : base.initialCapital,
@@ -78,14 +83,26 @@ export function runConfigFrom(config: Record<string, unknown>, spec: StrategySpe
   }
 }
 
-export type RunConfigErrors = Partial<Record<'symbols' | 'start' | 'end' | 'initialCapital' | 'benchmark' | 'riskFreePct' | 'params', string>>
+/** Whether the test accepts short entries: the simulator's default rules do not. */
+export const allowsShort = (state: RunConfigState): boolean => state.accountKind === 'margin' && state.customRules && state.rules.allowShort
+
+export type RunConfigErrors = Partial<Record<'symbols' | 'draft' | 'start' | 'end' | 'initialCapital' | 'benchmark' | 'riskFreePct' | 'params', string>>
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
+
+/** Names a text that was added as it was typed and cannot be a symbol. */
+export function wrongSymbol(symbols: readonly string[]): string | undefined {
+  const wrong = symbols.find((symbol) => !isSymbol(symbol))
+  return wrong === undefined ? undefined : `“${wrong}” is not a symbol. Remove it, and search for the company or the fund by its name.`
+}
 
 export function validateRunConfig(state: RunConfigState, limits: RunLimits = DEFAULT_LIMITS, today: Date = new Date()): RunConfigErrors {
   const errors: RunConfigErrors = {}
   if (state.symbols.length === 0) errors.symbols = 'Add at least one symbol.'
   else if (state.symbols.length > limits.maxSymbols) errors.symbols = `At most ${limits.maxSymbols} symbols can be tested at once.`
+  else if (wrongSymbol(state.symbols)) errors.symbols = wrongSymbol(state.symbols)
+  if (state.draft.trim() !== '') errors.draft = `“${state.draft.trim()}” is not part of the test yet. Add it, or empty the field.`
+  if (state.benchmark.trim() !== '' && !isSymbol(cleanSymbol(state.benchmark))) errors.benchmark = 'Enter one symbol, such as SPY, or leave the field empty.'
   if (!DATE.test(state.start)) errors.start = 'Choose the first day of the test.'
   if (state.end !== '' && !DATE.test(state.end)) errors.end = 'Choose the last day, or leave it empty for the latest bar.'
   if (!errors.start && !errors.end) {
@@ -115,7 +132,7 @@ export function toBacktestConfig(state: RunConfigState): BacktestConfig {
     // Starting cash stays a decimal string end to end.
     initial_capital: dec.toPlainString(tryDecimal(state.initialCapital) ?? dec.decimal('100000')),
     account_kind: state.accountKind,
-    benchmark: state.benchmark.trim() === '' ? null : state.benchmark.trim().toUpperCase(),
+    benchmark: state.benchmark.trim() === '' ? null : cleanSymbol(state.benchmark),
     params,
     settings: state.customRules ? rulesToSettings(state.rules, state.accountKind) : {},
     data_mode: state.dataMode,

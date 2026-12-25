@@ -1,12 +1,15 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/render'
 
 import { Button } from './Button'
+import { Checkbox } from './Choice'
+import { Input, Select, Textarea } from './Input'
 import { ConfirmDialog, Dialog, DropdownMenu, useConfirm } from './Overlays'
+import { Pagination } from './Table'
 
 function Page() {
   const [open, setOpen] = useState<'form' | 'secret' | null>(null)
@@ -23,7 +26,7 @@ function Page() {
       />
       {open === 'form' ? (
         <Dialog open onOpenChange={() => setOpen(null)} title="Form" footer={<Button onClick={() => setOpen('secret')}>Create</Button>}>
-          <input aria-label="Name" autoFocus />
+          <Input aria-label="Name" autoFocus />
         </Dialog>
       ) : null}
       {open === 'secret' ? (
@@ -85,6 +88,91 @@ it('gives the focus back to the button of the menu a dialog was opened from', as
     await waitFor(() => expect(screen.queryByRole(role)).not.toBeInTheDocument())
     await waitFor(() => expect(actions).toHaveFocus())
   }
+})
+
+/** A dialog that opens from a button and from a menu. */
+function openFrom(how: 'button' | 'menu', dialog: (close: () => void) => ReactNode) {
+  function Opener() {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>Open</Button>
+        <DropdownMenu trigger={<Button>Actions</Button>} items={[{ label: 'Open it', onSelect: () => setOpen(true) }]} />
+        {open ? dialog(() => setOpen(false)) : null}
+      </>
+    )
+  }
+  renderWithProviders(<Opener />)
+  const user = userEvent.setup()
+  const start = async () => {
+    screen.getByRole('button', { name: how === 'button' ? 'Open' : 'Actions' }).focus()
+    await user.keyboard('{Enter}')
+    if (how === 'menu') await user.keyboard('{Enter}')
+    return within(await screen.findByRole('dialog'))
+  }
+  return { user, start }
+}
+
+it.each(['button', 'menu'] as const)('starts in the field that is marked for it when a dialog is opened from a %s', async (how) => {
+  const { user, start } = openFrom(how, (close) => (
+    <Dialog open onOpenChange={close} title="Deposit">
+      <Input aria-label="Note" />
+      <Input aria-label="Amount" autoFocus />
+    </Dialog>
+  ))
+  const dialog = await start()
+  await waitFor(() => expect(dialog.getByLabelText('Amount')).toHaveFocus())
+  await user.keyboard('500 units')
+  expect(dialog.getByLabelText('Amount')).toHaveValue('500 units')
+})
+
+it.each(['button', 'menu'] as const)('starts in the first field that can be filled in when none is marked and a dialog is opened from a %s', async (how) => {
+  const { user, start } = openFrom(how, (close) => (
+    <Dialog open onOpenChange={close} title="Settings">
+      <Checkbox checked={false} onCheckedChange={() => {}} label="Public" />
+      <Select aria-label="World" value="" onValueChange={() => {}} options={[]} disabled />
+      <Input aria-label="Name" defaultValue="Practice" />
+    </Dialog>
+  ))
+  const dialog = await start()
+  await waitFor(() => expect(dialog.getByLabelText('Name')).toHaveFocus())
+  // What is there is selected: typing replaces it.
+  await user.keyboard('Momentum')
+  expect(dialog.getByLabelText('Name')).toHaveValue('Momentum')
+})
+
+it('does not let the first key replace a text of several lines', async () => {
+  const { user, start } = openFrom('button', (close) => (
+    <Dialog open onOpenChange={close} title="Description">
+      <Textarea aria-label="Description" defaultValue="Buys strength." />
+    </Dialog>
+  ))
+  const field = (await start()).getByLabelText<HTMLTextAreaElement>('Description')
+  await waitFor(() => expect(field).toHaveFocus())
+  await user.keyboard('x')
+  expect(field.value).toContain('Buys strength.')
+})
+
+it('starts on a button when a dialog only shows a list', async () => {
+  const { start } = openFrom('menu', (close) => (
+    <Dialog open onOpenChange={close} title="Uses">
+      <Pagination hasPrevious={false} hasNext={false} onPrevious={() => {}} onNext={() => {}} pageSize={25} onPageSizeChange={() => {}} />
+    </Dialog>
+  ))
+  const dialog = await start()
+  await waitFor(() => expect(dialog.getByRole('button', { name: 'Close' })).toHaveFocus())
+})
+
+it('keeps what is shown only once when Enter is pressed again', async () => {
+  const { user, start } = openFrom('menu', (close) => (
+    <Dialog open modalOnly onOpenChange={close} title="Your token" footer={<Button onClick={close}>I have copied it</Button>}>
+      sq_123
+    </Dialog>
+  ))
+  await start()
+  await waitFor(() => expect(screen.getByRole('dialog')).toHaveFocus())
+  await user.keyboard('{Enter} ')
+  expect(screen.getByRole('dialog')).toHaveTextContent('sq_123')
 })
 
 it('lets a confirmation with a field be typed and confirmed with the keyboard alone', async () => {

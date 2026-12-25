@@ -1,8 +1,7 @@
 import { ApiError } from '@/lib/api/errors'
-import { formatDuration } from '@/lib/format'
 
 export interface FormFailure {
-  /** Shown above the form. */
+  /** About the form as a whole. */
   message: string
   /** `warning` for "wait and retry" situations (lockout, rate limit), `danger` otherwise. */
   tone: 'danger' | 'warning'
@@ -31,8 +30,8 @@ export function describeAuthError(error: unknown): FormFailure {
     return { title: 'Temporary password expired', message: error.message, tone: 'warning', fields: {}, retryAfter: null }
   }
   if (error.isRateLimited) {
-    const wait = error.retryAfter ? ` Try again in ${formatDuration(error.retryAfter * 1000)}.` : ' Wait a moment and try again.'
-    return { title: 'Too many attempts', message: `This address sent too many requests.${wait}`, tone: 'warning', fields: {}, retryAfter: error.retryAfter }
+    // Without the seconds: the button of the form counts them down, this text stays.
+    return { title: 'Too many attempts', message: 'This address sent too many requests. Wait a moment and try again.', tone: 'warning', fields: {}, retryAfter: error.retryAfter }
   }
   if (error.isValidation) {
     const fields = error.fieldErrors

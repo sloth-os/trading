@@ -1,5 +1,5 @@
 /** The form view of the strategy editor: every block of the spec as labelled controls. */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { Badge, Button, Card, Checkbox, EmptyState, IconButton, Input, PlusIcon, SegmentedControl, Select, SymbolInput, Textarea, TrashIcon, CloseIcon } from '@/ui'
 
@@ -102,9 +102,17 @@ function GeneralSection({ spec, onChange, disabled }: SectionProps) {
 
 /* ---- Universe ---- */
 
+/** The document without the fixed weight of a symbol. */
+function removeWeight(spec: StrategySpec, symbol: string): StrategySpec {
+  const weights = spec.rebalance?.weights
+  return weights && symbol in weights ? setIn(spec, 'rebalance', 'weights', removeKey(weights, symbol)) : spec
+}
+
 function UniverseSection({ spec, onChange, disabled }: SectionProps) {
   const [draft, setDraft] = useState('')
   const universe = Array.isArray(spec.universe) ? spec.universe : []
+  // The validator refuses them in every mode and with every weighting.
+  const strayWeights = Object.keys(spec.rebalance?.weights ?? {}).filter((symbol) => !universe.includes(symbol))
   const { errors, warnings } = useIssues('$.universe')
   const add = (symbol: string) => {
     onChange((current) => ({ ...current, universe: addSymbol(Array.isArray(current.universe) ? current.universe : [], symbol) }))
@@ -126,7 +134,7 @@ function UniverseSection({ spec, onChange, disabled }: SectionProps) {
                     disabled={disabled}
                     aria-label={`Remove ${symbol}`}
                     className="rounded p-0.5 text-muted hover:bg-surface hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-                    onClick={() => onChange((current) => ({ ...current, universe: (current.universe ?? []).filter((_, position) => position !== index) }))}
+                    onClick={() => onChange((current) => ({ ...removeWeight(current, symbol), universe: (current.universe ?? []).filter((_, position) => position !== index) }))}
                   >
                     <CloseIcon size={12} />
                   </button>
@@ -156,6 +164,16 @@ function UniverseSection({ spec, onChange, disabled }: SectionProps) {
           </p>
         ))}
         <WarningText issues={warnings} />
+        {strayWeights.map((symbol) => (
+          <div key={symbol} data-spec-path={joinPath('rebalance', 'weights', symbol)} className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-danger">
+              <span className="font-mono">{symbol}</span> has a fixed weight, but is not in the universe.
+            </p>
+            <Button size="sm" disabled={disabled} aria-label={`Remove the weight of ${symbol}`} onClick={() => onChange((current) => removeWeight(current, symbol))}>
+              Remove the weight
+            </Button>
+          </div>
+        ))}
       </div>
     </Card>
   )
@@ -203,7 +221,7 @@ function ParamsSection({ spec, onChange, disabled }: SectionProps) {
                   />
                 </SpecField>
                 <SpecField path={`${base}.value`} label="Value">
-                  <NumberField value={param.value} integer={integer} allowNegative disabled={disabled} onChange={(value) => patch(name, { value: value ?? 0 })} />
+                  <NumberField value={param.value} integer={integer} allowNegative disabled={disabled} onChange={(value) => patch(name, { value })} />
                 </SpecField>
                 <SpecField path={`${base}.min`} label="Minimum">
                   <NumberField value={param.min} integer={integer} allowNegative disabled={disabled} onChange={(min) => patch(name, { min })} />
@@ -323,9 +341,9 @@ function SignalsSection({ spec, onChange, disabled }: SectionProps) {
   return (
     <Card title="Entry and exit rules" description="Boolean expressions evaluated per symbol at each bar close. Leave a rule empty to not use it.">
       <BlockIssues path="$.signals" />
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-3 page-lg:grid-cols-2">
         {SIGNAL_FIELDS.map((field) => (
-          <SpecField key={field.key} path={joinPath('signals', field.key)} label={field.label} hint={field.hint} className={field.key === 'rank_by' ? 'lg:col-span-2' : undefined}>
+          <SpecField key={field.key} path={joinPath('signals', field.key)} label={field.label} hint={field.hint} className={field.key === 'rank_by' ? 'page-lg:col-span-2' : undefined}>
             <ExpressionInput value={signals[field.key] ?? ''} disabled={disabled} placeholder="Not used" onValueChange={(text) => onChange((current) => setIn(current, 'signals', field.key, text === '' ? null : text))} />
           </SpecField>
         ))}
@@ -342,7 +360,7 @@ function RebalanceSection({ spec, onChange, disabled }: SectionProps) {
   return (
     <Card title="Rebalance" description="On each rebalance bar the universe is filtered and ranked, target weights are computed and orders bring the holdings to them. Long only.">
       <BlockIssues path="$.rebalance" />
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-2 page-lg:grid-cols-4">
         <SpecField path="$.rebalance.schedule" label="Schedule">
           <Select
             value={rebalance.schedule ?? 'monthly'}
@@ -419,7 +437,7 @@ function RebalanceSection({ spec, onChange, disabled }: SectionProps) {
           {universe.length === 0 ? (
             <p className="text-sm text-muted">Add symbols to the universe to give them weights.</p>
           ) : (
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 page-md:grid-cols-4">
               {universe.map((symbol) => (
                 <SpecField key={symbol} path={joinPath('rebalance', 'weights', symbol)} label={<span className="font-mono">{symbol}</span>}>
                   <NumberField
@@ -447,11 +465,12 @@ function RebalanceSection({ spec, onChange, disabled }: SectionProps) {
 
 /* ---- Sizing and risk ---- */
 
-const SIZING_VALUE: Record<SizingMethod, { label: string; hint: string; percent: boolean }> = {
-  percent_equity: { label: 'Share of equity per position', hint: 'Each new position is sized to this share of the account equity.', percent: true },
-  fixed_notional: { label: 'Amount per position', hint: 'Each new position is bought for this amount of the account currency.', percent: false },
-  fixed_qty: { label: 'Quantity per position', hint: 'Each new position has this many shares.', percent: false },
-  risk_based: { label: 'Fallback share of equity', hint: 'Used when no stop distance is available.', percent: true },
+/** What the value of each sizing method means, its unit and the value a method begins with. */
+const SIZING_VALUE: Record<SizingMethod, { label: string; hint: string; unit: 'share' | 'amount' | 'quantity'; start: number }> = {
+  percent_equity: { label: 'Share of equity per position', hint: 'Each new position is sized to this share of the account equity.', unit: 'share', start: 0.1 },
+  fixed_notional: { label: 'Amount per position', hint: 'Each new position is bought for this amount of the account currency.', unit: 'amount', start: 10_000 },
+  fixed_qty: { label: 'Quantity per position', hint: 'Each new position has this many shares.', unit: 'quantity', start: 10 },
+  risk_based: { label: 'Fallback share of equity', hint: 'Used when no stop distance is available.', unit: 'share', start: 0.1 },
 }
 
 function SizingSection({ spec, onChange, disabled }: SectionProps) {
@@ -459,15 +478,24 @@ function SizingSection({ spec, onChange, disabled }: SectionProps) {
   const method = sizing.method ?? 'percent_equity'
   const set = (key: keyof Sizing, value: unknown) => onChange((current) => setIn(current, 'sizing', key, value))
   const meta = SIZING_VALUE[method] ?? SIZING_VALUE.percent_equity
+  // A share of 25% must not become an amount of $0.25: with another unit a method begins with its own value, or with
+  // the one it had when it was chosen before.
+  const values = useRef<Partial<Record<(typeof meta)['unit'], number>>>({})
+  const setMethod = (next: SizingMethod) => {
+    const { unit, start } = SIZING_VALUE[next]
+    values.current[meta.unit] = sizing.value
+    const value = unit === meta.unit ? sizing.value : (values.current[unit] ?? start)
+    onChange((current) => ({ ...current, sizing: { ...current.sizing, method: next, value } }))
+  }
   return (
     <Card title="Sizing" description="How large each position is and how many may be open at once.">
       <BlockIssues path="$.sizing" />
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-2 page-lg:grid-cols-4">
         <SpecField path="$.sizing.method" label="Method">
           <Select
             value={method}
             disabled={disabled}
-            onValueChange={(next) => set('method', next)}
+            onValueChange={setMethod}
             options={[
               { value: 'percent_equity', label: 'Percent of equity' },
               { value: 'fixed_notional', label: 'Fixed amount' },
@@ -477,7 +505,7 @@ function SizingSection({ spec, onChange, disabled }: SectionProps) {
           />
         </SpecField>
         <SpecField path="$.sizing.value" label={meta.label} hint={meta.hint}>
-          <NumberField percent={meta.percent} value={sizing.value ?? 0.1} disabled={disabled} onChange={(value) => set('value', value ?? undefined)} />
+          <NumberField percent={meta.unit === 'share'} value={sizing.value ?? 0.1} disabled={disabled} onChange={(value) => set('value', value ?? meta.start)} />
         </SpecField>
         {method === 'risk_based' ? (
           <SpecField path="$.sizing.risk_pct" label="Risk per trade" hint="Share of equity lost if the stop is hit; the size is this divided by the stop distance.">
@@ -510,7 +538,7 @@ function RiskSection({ spec, onChange, disabled }: SectionProps) {
   return (
     <Card title="Risk" description="Protective exits attached to every entry, and a strategy-level stop. Leave a field empty to not use it.">
       <BlockIssues path="$.risk" />
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-2 page-lg:grid-cols-4">
         {RISK_FIELDS.map((field) => (
           <SpecField key={field.key} path={joinPath('risk', field.key)} label={field.label} hint={field.hint}>
             <NumberField

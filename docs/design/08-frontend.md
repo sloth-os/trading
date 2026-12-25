@@ -52,12 +52,16 @@ account) and a form library. Internationalization is **deferred**: all interface
 * An account that stands still (`03-simulator.md` §1) says why, and of when its figures are, on the pages Dashboard, Trade and Performance
   and on those of its bot and agent. The order ticket is closed; the list of accounts still offers reset and close. The
   event `market_mode` makes all queries stale.
-* The copilot panel can be docked beside any page and receives the page's context (symbol, account, strategy).
+* The copilot panel can be docked beside any page and receives the page's context (symbol, account, strategy). In a window
+  narrower than 1280 px it covers a part of the page instead: it opens only on demand, and closes with Escape and when the page
+  changes. Beside the page it takes 384 px of its width, so a page sets out its columns by the room it has itself, not by the
+  width of the window (container `page`; `page-md:`, `page-lg:`, `page-xl:` and `page-2xl:` in place of `md:` to `2xl:`).
 * The browser tab is named after what the page shows, the most specific part first (`Spring cup · Simulator · SlothQuant`), so
   that tabs, history and bookmarks can be told apart. The headings do it themselves (`PageHeader`, `SectionNav`, `usePageTitle`).
-* On a narrow screen (below 768 px) the navigation opens as a drawer, the badges stand above the page and the copilot
-  panel covers the page: it opens only on demand and closes when the page changes. On a phone the world and account
-  selectors take a second line of the header.
+* On a narrow screen (below 768 px) the navigation opens as a drawer and the badges stand above the page. On a phone the
+  world and account selectors take a second line of the header.
+* A page that fails, or whose code cannot be loaded (connection lost, server updated), says so in its own place: the header, the
+  navigation and the tabs of its section stay. When code is missing, *Try again* loads the whole page anew.
 * A `401` does not sign the user out by itself: the client asks `GET /auth/me`, and that answer decides. A request that was under
   way while the browser signed in again carries the cookie of the replaced session; it is repeated once.
 * After signing out, the next sign-in starts on the dashboard. After a session expired, the same user returns to
@@ -121,8 +125,13 @@ event stream and stays usable; results are addressable by URL.
   through binary floats where precision matters; market data and analytics are plain numbers.
 * All times are shown in the user's time zone with the exchange time zone available on hover; world times are
   visually distinguished from wall-clock times. When the clocks of the two zones differ, the zone is named: behind a
-  single time (`22:00 GMT+1`), and once in the header of a table column (`Time (Berlin time)`, column flag `times`)
-  instead of in every row. The notice of a replay world gives both clocks. A user in the exchange's zone sees no zone.
+  single time (`22:00 GMT+1`), and once in the header of a table column (`Time (Berlin time)`, column flag `times`), in a second
+  line where the column is narrow, instead of in every row. The notice of a replay world gives both clocks. A user in the exchange's zone sees no zone.
+* A field for numbers (`NumberInput`) holds a decimal string and reads the comma too: as the decimal separator (`0,5`,
+  `1.000,50`), and as a divider of groups when it stands where one belongs (`1,000`). When the field is left, it shows the number
+  that is used.
+* A field for a symbol (`SymbolInput`) lists the matches of the text as it stands, never those of an earlier text. Enter takes the
+  marked one: the match chosen with the arrow keys, else the symbol that was typed, else the first.
 * Fields for expressions (`ExpressionInput`, on `Textarea` with `grow`) wrap and grow with their text, so a rule is never cut
   off. For the keyboard they are one-line fields: Enter inserts the suggestion or submits the form, and a pasted line
   break becomes one space, so the character position in an error message stays right. They keep the role of a textarea
@@ -133,7 +142,9 @@ event stream and stays usable; results are addressable by URL.
   (`lib/mutations.ts`), because callbacks passed to `mutate` are dropped with their component.
 * An order that got no answer (connection lost, server failure) may have been placed. Its `client_order_id` is
   remembered per account and ticket content for the browser tab, so submitting the same ticket again returns that order
-  instead of placing a second one. The id is forgotten once the server has accepted or refused the order.
+  instead of placing a second one. The id is forgotten once the server has accepted or refused the order. Any other action in the
+  simulator without an answer (closing a position, changing or canceling an order, moving cash, resetting an account, creating
+  or joining something, moving a clock) says what may have happened and where to look, and does not claim that it failed.
 * The first chart of a symbol asks with `preliminary=true` and, while the answer says `loading`, again every two seconds.
   A sentence below the title says what is still to come; the view stays where the user left it when bars are replaced or
   added. The minute line waits until the splits are checked, because the same source answers one request at a time. The
@@ -145,7 +156,8 @@ event stream and stays usable; results are addressable by URL.
 
 Rules applied to every visualization:
 
-* The form follows the job: candlesticks for price, lines for equity and benchmark on **one** shared axis
+* The form follows the job: candlesticks for price (a line where only closing prices are known, as in a backtest on generated
+  prices that a server with real prices shows), lines for equity and benchmark on **one** shared axis
   (indexed to the same starting value — never a second y-axis), an area below zero for drawdown, a single-hue
   sequential scale for the parameter heat map, a diverging scale with a neutral midpoint for monthly returns,
   stat tiles for headline numbers.
@@ -164,20 +176,25 @@ Rules applied to every visualization:
 
 Keyboard-reachable controls with visible focus, semantic landmarks and labels, colour contrast checked in both
 themes, reduced-motion respected, responsive layouts down to a phone of 360 px: no page is wider than the window, and
-no table is wider than its card (`e2e/journeys/layout.mjs` checks every page at 360, 390, 640, 820 and 1280 px in both
-themes, and that no two pages have the same title). A table measures its own card, not the screen: below 35 rem (`phoneBelow`:
-up to 45 rem for tables of many columns) it leaves out columns (`hideBelow`) and says the important ones of them in a second
-line of a cell (`narrow`), such as quantity, price and profit of a position. Only the comparison of the best parameters in and
-out of sample and the bars in an analysis scroll sideways in their card, and any table may on a screen narrower than 360 px.
+no table is wider than its card (`e2e/journeys/layout.mjs` checks every page at 360, 390, 640, 768, 820, 1280 and 1536 px in
+both themes, and at 1280, 1366 and 1536 px beside the docked copilot, in a time zone with a long name, and that no two pages
+have the same title). A table measures its own card, not the
+screen: below 35 rem (`phoneBelow`: up to 45 rem for tables of many columns) it leaves out columns (`hideBelow`) and says the
+important ones of them in a second line of a cell (`narrow`), such as quantity, price and profit of a position. When a table is
+still too wide, its longest words break, which are mostly names and addresses without a space; short words and figures stay whole.
+Only the comparison of the best parameters in and out of sample, the bars in an analysis, the data tables of the charts and the
+heat map of monthly returns scroll sideways in their card, and any table may on a screen narrower than 360 px.
 Figures that do not fit a tile are set in smaller type, never cut off. Dates are written in one way, `Jan 2, 2020`; the form
 `2020-01-02` stays with input fields, exports and the data pack of an analysis, which is shown as the model received it. Destructive or irreversible actions (account reset, world deletion, agent autonomy
-`execute`) require confirmation. An overlay gives the focus back to the control it was opened from (for a menu item: the
+`execute`) require confirmation. A dialog starts in the field it is about, also when it was opened from a menu, and a menu
+that is longer than the window scrolls. An overlay gives the focus back to the control it was opened from (for a menu item: the
 button of the menu; when the control is gone or disabled by then: the page), and a button that waits for an answer
 keeps the focus and takes no second press. At the last page of a list the focus goes on to the way back, and the other
-way round. When a change of page takes away the control that had the focus (the button of a form that led there), the focus
-goes to the content of the new page. What is shown only
-once (a token, a code, a temporary password) and long forms do not close on Escape or a click beside them. Empty states explain what to do next; errors show the server's message and
-error code.
+way round. When a change of page takes away the control that had the focus (the button of a form that led there), or follows a
+link beside the page (navigation, account menu, notices), the focus goes to the content of the new page. What is shown only
+once (a token, a code, a temporary password) and long forms do not close on Escape or a click beside them. Where something is
+shown only once, no button has the focus at first: Enter pressed twice does not close it. Empty states explain what to do next; errors show the server's message, its
+remarks on single fields and the error code.
 
 ## 7. Safety messaging
 

@@ -3,14 +3,19 @@
  * (spec, explanation, assumptions, validation issues) and accept it into the editor. Nothing is saved until
  * the user saves the strategy. The view exists only when the API offers `POST /ai/strategy`.
  */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router'
 
 import { http } from '@/lib/api/client'
 import { postStream } from '@/lib/stream/postStream'
 import { Badge, Button, Callout, Card, Checkbox, CodeBlock, ErrorState, Field, SparklesIcon, Spinner, Textarea } from '@/ui'
 import { Markdown } from '@/ui/Markdown'
 
+import { AnswerNotice } from '../providers/AnswerNotice'
+import { answeringProvider } from '../providers/answering'
+import { providerKeys, useProviders } from '../providers/api'
+import { providerLabel } from '../providers/ProviderPicker'
 import { quantKeys } from './api'
 import { pathLabel, pathSegments, specToText } from './spec'
 import type { Issue, StrategySpec } from './types'
@@ -125,10 +130,16 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
   const [stopReason, setStopReason] = useState<string | null>(null)
   const [demo, setDemo] = useState(false)
   const controller = useRef<AbortController | null>(null)
+  const queryClient = useQueryClient()
+  const providers = useProviders()
+  /** Who gets the idea: always the default provider. Null as long as it is not known who that is; then nothing is sent. */
+  const answer = providers.data ? answeringProvider(providers.data, { providerId: null, model: '' }) : null
+  const provider = answer?.provider ?? null
 
   useEffect(() => () => controller.current?.abort(), [])
 
   const generate = async () => {
+    if (!provider) return
     controller.current?.abort()
     const abort = new AbortController()
     controller.current = abort
@@ -138,7 +149,8 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
     setDraft(null)
     setError(null)
     setStopReason(null)
-    const body: Record<string, unknown> = { [route.promptField]: prompt.trim() }
+    // The provider that the page names: the request goes to no other.
+    const body: Record<string, unknown> = { [route.promptField]: prompt.trim(), provider_id: provider.id }
     if (refine && route.specField) body[route.specField] = currentSpec
     try {
       for await (const event of postStream('/ai/strategy', body, { signal: abort.signal })) {
@@ -157,6 +169,8 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
       }
     } catch (failure) {
       setError(failure)
+      // The provider that the page named may be disabled or gone by now.
+      void queryClient.invalidateQueries({ queryKey: providerKeys.all })
     } finally {
       if (controller.current === abort) {
         controller.current = null
@@ -169,7 +183,14 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Card title="Describe the idea" description="Your default model provider turns the description into a strategy document. It is a draft: review it, then accept it into the editor.">
+      <Card
+        title="Describe the idea"
+        description={
+          <>
+            <span className="wrap-anywhere">{provider ? providerLabel(provider) : 'Your default model provider'}</span> turns the description into a strategy document. It is a draft: review it, then accept it into the editor.
+          </>
+        }
+      >
         <form
           className="flex flex-col gap-3"
           onSubmit={(event) => {
@@ -181,8 +202,19 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
             <Textarea rows={4} value={prompt} maxLength={4000} placeholder="Buy large technology stocks when the 20-day average crosses above the 100-day average while the market is above its 200-day average; exit on the opposite cross; risk 8% per position." onChange={(event) => setPrompt(event.target.value)} />
           </Field>
           {route.specField ? <Checkbox label="Start from the strategy in the editor" description="The model changes the current document instead of writing a new one." checked={refine} onCheckedChange={setRefine} /> : null}
+          {answer && !provider ? (
+            <Callout tone="warning">
+              No model provider answers by default. Add one under{' '}
+              <Link to="/settings/providers" className="text-accent-text hover:underline">
+                Settings → Model providers
+              </Link>
+              , or make one of yours the default there.
+            </Callout>
+          ) : (
+            <AnswerNotice providers={providers} answer={answer} choose={() => null} />
+          )}
           <div className="flex items-center gap-2">
-            <Button type="submit" variant="primary" disabled={prompt.trim() === ''} loading={running} leftIcon={<SparklesIcon size={14} />}>
+            <Button type="submit" variant="primary" disabled={prompt.trim() === '' || !provider} loading={running} leftIcon={<SparklesIcon size={14} />}>
               Generate draft
             </Button>
             {running ? (
@@ -210,7 +242,7 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
             ) : null}
           </ol>
           {text && !draft ? <Markdown className="mt-3 text-sm">{text}</Markdown> : null}
-          {error ? <ErrorState compact className="mt-3" error={error} title="The builder could not finish" onRetry={() => void generate()} /> : null}
+          {error ? <ErrorState compact className="mt-3" error={error} title="The builder could not finish" onRetry={provider ? () => void generate() : undefined} /> : null}
           {!running && !error && !draft && stopReason ? (
             <Callout tone="warning" className="mt-3" title="No draft was produced">
               {stopReason === 'refusal' ? 'The model declined the request.' : stopReason === 'canceled' ? 'The request was stopped.' : `The model stopped (${stopReason.replace(/_/g, ' ')}).`} Change the description and try again.

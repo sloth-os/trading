@@ -7,6 +7,7 @@ import { announce } from '@/lib/mutations'
 import { Badge, Card, Change, DataTable, EmptyState, PageHeader, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
 import { AiPage } from '../../copilot/AiNav'
+import { usePageWithRows } from '../../copilot/usePageWithRows'
 import { isAtWork, useTrialMutations, useTrials, type Trial, type TrialStatus } from './api'
 import { modelName, percent, rangeText } from './text'
 
@@ -44,6 +45,7 @@ export function TrialsTable({ agentId }: { agentId?: number }) {
   const navigate = useNavigate()
   const pager = useCursorPagination(20)
   const trials = useTrials({ agentId, cursor: pager.cursor, limit: pager.limit })
+  usePageWithRows(pager, trials)
   const deleteTrial = useDeleteTrial()
   const columns: Column<Trial>[] = [
     {

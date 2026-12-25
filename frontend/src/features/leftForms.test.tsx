@@ -25,6 +25,7 @@ const READS: Record<string, MockReply> = {
   '/worlds': pageOf([makeWorld()]),
   '/accounts': pageOf([]),
   '/ai/analyses': pageOf([]),
+  '/llm/providers': { body: [{ id: 1, name: 'Demo', demo: true, system: true, enabled: true, is_default: false, default_model: 'demo', models: [] }] },
   '/strategies': pageOf([STRATEGY]),
   '/strategies/1': { body: STRATEGY },
   '/strategies/1/versions': pageOf([]),
@@ -97,8 +98,9 @@ const CASES: Case[] = [
     query: '?symbol=AAPL',
     request: 'POST /ai/analyses',
     send: async (user) => {
-      const symbol = await screen.findByRole('combobox', { name: /Symbol/ })
-      await user.click(within(symbol.closest('form') as HTMLFormElement).getByRole('button', { name: /^Analyze|^Start/ }))
+      const analyze = await screen.findByRole('button', { name: 'Analyze' })
+      await waitFor(() => expect(analyze).toBeEnabled()) // from when it is known who answers
+      await user.click(analyze)
     },
     notice: 'The analysis of AAPL could not be started',
   },

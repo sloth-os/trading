@@ -6,7 +6,7 @@ import type { components } from '@/lib/api/schema'
 import { createKeys } from '@/lib/query'
 import { eventStream } from '@/lib/stream/eventStream'
 
-import { usageKeys } from '../providers/api'
+import { providerKeys, usageKeys } from '../providers/api'
 
 type Schemas = components['schemas']
 export type Analysis = Schemas['AnalysisOut']
@@ -108,6 +108,8 @@ export function useAnalysisMutations() {
       void queryClient.invalidateQueries({ queryKey: analysisKeys.lists() })
       void queryClient.invalidateQueries({ queryKey: usageKeys.all })
     },
+    // The provider that the page named may be disabled or gone by now.
+    onError: () => void queryClient.invalidateQueries({ queryKey: providerKeys.all }),
   })
   const remove = useMutation({
     mutationFn: async (id: number): Promise<void> => {

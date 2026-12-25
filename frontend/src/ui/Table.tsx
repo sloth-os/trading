@@ -1,5 +1,5 @@
 /** Table primitives, DataTable (sorting, cursor pagination, row actions, states) and Pagination. */
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from 'react'
 
 import { cn } from '@/lib/cn'
 import { isSameClock, zoneLabel } from '@/lib/format/datetime'
@@ -51,6 +51,7 @@ export interface Column<T> {
   header: ReactNode
   /** Plain-text name when `header` is not text (used for the sort button's label). */
   headerLabel?: string
+  /** Long names need no class of their own: the table lets a word break where it would be too wide for its card otherwise. */
   cell: (row: T, index: number) => ReactNode
   align?: Align
   /** Client-side sorting: return the value to compare. Makes the column sortable. */
@@ -66,8 +67,8 @@ export interface Column<T> {
   /** Do not wrap the cell content. */
   nowrap?: boolean
   /**
-   * The cells are times of day: the header names their zone when it is not the exchange's. In the phone layout the time
-   * may stand below the date.
+   * The cells are times of day: the header names their zone when it is not the exchange's, in a second line where the
+   * column is narrow. In the phone layout the time may stand below the date.
    */
   times?: boolean
 }
@@ -206,6 +207,48 @@ function compareValues(a: unknown, b: unknown): number {
   return (a as number) < (b as number) ? -1 : 1
 }
 
+/** How many letters a word needs to be broken in a table that is too wide: the longest ones go first, short ones never. */
+const LONG_WORDS = [Infinity, 20, 12, 8]
+
+/** Allow a break anywhere in the words of `limit` and more letters, and in no others. Figures and dates have no letters and stay whole. */
+function breakWords(box: HTMLElement, limit: number): void {
+  for (const element of box.querySelectorAll('[data-long-word]')) element.removeAttribute('data-long-word')
+  if (limit === Infinity) return
+  const long = new RegExp(`(?=[^\\s-]*\\p{L})[^\\s-]{${limit},}`, 'u')
+  const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+  while (texts.nextNode()) if (long.test(texts.currentNode.nodeValue ?? '')) texts.currentNode.parentElement?.setAttribute('data-long-word', '')
+}
+
+/**
+ * One name without a place to break makes a table wider than its card, with the menu of every row out of sight. A style sheet
+ * can only let all words break or none, and a column that may break everywhere is squeezed until ordinary words are broken as
+ * well. So the rows are measured, and words break only where the table would not fit otherwise.
+ */
+function useFittingWords() {
+  const box = useRef<HTMLTableSectionElement>(null)
+  const fit = () => {
+    const card = box.current?.closest('table')?.parentElement
+    if (!box.current || !card) return
+    const fits = (limit: number) => {
+      breakWords(box.current as HTMLElement, limit)
+      return card.scrollWidth - card.clientWidth <= 1
+    }
+    // Too wide because of its figures: broken words would not help.
+    if (!LONG_WORDS.some(fits)) breakWords(box.current, 20)
+  }
+  useLayoutEffect(fit)
+  useEffect(() => {
+    const table = box.current?.closest('table')
+    if (!table?.parentElement) return
+    // The next frame: a row that gets higher while sizes are reported would be reported once more, as an error.
+    const observer = new ResizeObserver(() => requestAnimationFrame(fit))
+    observer.observe(table)
+    observer.observe(table.parentElement)
+    return () => observer.disconnect()
+  }, [])
+  return box
+}
+
 /*
  * Widths are those of the table's own container, not the screen: the same table sits in full-width and in half-width
  * cards. The class names are written out because the style sheet is made from the names it finds here.
@@ -213,6 +256,7 @@ function compareValues(a: unknown, b: unknown): number {
 const HIDE = { lg: 'hidden @min-[56rem]:table-cell', xl: 'hidden @min-[63rem]:table-cell' }
 const PHONE = {
   35: { hide: 'hidden @min-[35rem]:table-cell', only: '@min-[35rem]:hidden', nowrap: '@min-[35rem]:whitespace-nowrap' },
+  40: { hide: 'hidden @min-[40rem]:table-cell', only: '@min-[40rem]:hidden', nowrap: '@min-[40rem]:whitespace-nowrap' },
   42: { hide: 'hidden @min-[42rem]:table-cell', only: '@min-[42rem]:hidden', nowrap: '@min-[42rem]:whitespace-nowrap' },
   45: { hide: 'hidden @min-[45rem]:table-cell', only: '@min-[45rem]:hidden', nowrap: '@min-[45rem]:whitespace-nowrap' },
 }
@@ -313,7 +357,8 @@ export function DataTable<T>({
   const last = rowActions ? undefined : columns.findLast((column) => !column.hideBelow)
   const sidePad = (column?: Column<T>) => cn('px-1 @min-[22rem]:px-2', dense ? '@min-[24rem]:px-2.5' : '@min-[24rem]:px-3', column && column === first && '@max-[22rem]:pl-2', column && column === last && '@max-[22rem]:pr-2')
   const linePad = dense ? 'py-1' : 'py-2'
-  const columnCount = columns.length + (rowActions ? 1 : 0)
+
+  const body = useFittingWords()
 
   return (
     <div className={cn('@container min-w-0', className)}>
@@ -333,13 +378,13 @@ export function DataTable<T>({
                     scope="col"
                     aria-sort={sortable ? (direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none') : undefined}
                     style={column.width ? { width: column.width } : undefined}
-                    className={cn('h-8 font-medium whitespace-nowrap', sidePad(column), ALIGN[align], hide(column))}
+                    className={cn('h-8 font-medium', column.times ? 'py-1' : 'whitespace-nowrap', sidePad(column), ALIGN[align], hide(column))}
                   >
                     {sortable ? (
                       <button
                         type="button"
                         onClick={() => toggleSort(column)}
-                        className={cn('inline-flex items-center gap-1 rounded-xs font-medium hover:text-fg', align === 'right' && 'flex-row-reverse', direction && 'text-fg')}
+                        className={cn('inline-flex items-center gap-1 rounded-xs font-medium hover:text-fg', ALIGN[align], align === 'right' && 'flex-row-reverse', direction && 'text-fg')}
                       >
                         <span>{header}</span>
                         {direction === 'asc' ? <ArrowUpIcon size={12} /> : direction === 'desc' ? <ArrowDownIcon size={12} /> : <ChevronsUpDownIcon size={12} className="opacity-60" />}
@@ -358,12 +403,12 @@ export function DataTable<T>({
               ) : null}
             </tr>
           </thead>
-          <tbody className={cn(refreshing && 'opacity-60 transition-opacity delay-400')}>
+          <tbody ref={body} className={cn('[&_[data-long-word]]:wrap-anywhere [&_td_*]:[overflow-wrap:inherit]', refreshing && 'opacity-60 transition-opacity delay-400')}>
             {showSkeleton
               ? Array.from({ length: skeletonRows }, (_, rowIndex) => (
                   <tr key={`s${rowIndex}`} className="border-b border-line last:border-b-0" data-testid="skeleton-row">
-                    {Array.from({ length: columnCount }, (_, cellIndex) => (
-                      <td key={cellIndex} className={cn(sidePad(), linePad)}>
+                    {(rowActions ? [...columns, undefined] : columns).map((column, cellIndex) => (
+                      <td key={cellIndex} className={cn(sidePad(column), linePad, column && hide(column))}>
                         <Skeleton className="h-3.5" style={{ width: `${55 + ((rowIndex * 7 + cellIndex * 13) % 40)}%` }} />
                       </td>
                     ))}
@@ -397,7 +442,7 @@ export function DataTable<T>({
                         return (
                           <td key={column.id} className={cn(sidePad(column), linePad, 'align-middle', ALIGN[align], align === 'right' && 'tnum', column.nowrap && (column.times ? phone.nowrap : 'whitespace-nowrap'), hide(column))}>
                             {column.times ? <ZoneNamedContext value>{column.cell(row, index)}</ZoneNamedContext> : column.cell(row, index)}
-                            {column.narrow ? <span className={cn('block text-xs text-muted', phone.only)}>{column.narrow(row)}</span> : null}
+                            {column.narrow ? <span className={cn('block text-xs whitespace-normal text-muted', phone.only)}>{column.narrow(row)}</span> : null}
                           </td>
                         )
                       })}

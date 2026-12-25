@@ -107,7 +107,10 @@ export function validateTicket(state: TicketState): TicketErrors {
     const hasTakeProfit = state.takeProfit.trim() !== ''
     const hasStopLoss = state.stopLoss.trim() !== ''
     if (!hasTakeProfit && !hasStopLoss) errors.bracket = 'Add a take-profit or a stop-loss, or turn the bracket off.'
-    if (hasTakeProfit && !(state.takeProfitMode === 'pct' ? positive(state.takeProfit) : positive(state.takeProfit))) errors.takeProfit = 'Enter a take-profit greater than zero.'
+    if (hasTakeProfit) {
+      if (!positive(state.takeProfit)) errors.takeProfit = 'Enter a take-profit greater than zero.'
+      else if (state.takeProfitMode === 'pct' && !percentInRange(state.takeProfit)) errors.takeProfit = 'The take-profit percentage must be below 100. Give a price for a higher target.'
+    }
     if (hasStopLoss) {
       const isPercent = state.stopLossMode === 'pct' || state.stopLossMode === 'trail_pct'
       if (!positive(state.stopLoss)) errors.stopLoss = 'Enter a stop-loss greater than zero.'
@@ -156,20 +159,66 @@ export function buildOrderRequest(state: TicketState, clientOrderId?: string): O
   return request
 }
 
-/** Plain words for the machine-readable reject reasons of the simulator. Unknown codes are humanized. */
+/** Plain words for every reason to refuse an order (`RejectReason` of the simulator): what is wrong and what to do. */
 export const REJECT_HINTS: Record<string, string> = {
-  insufficient_buying_power: 'The account does not have enough buying power for this order.',
-  market_closed: 'The market is closed for this instrument.',
-  not_shortable: 'This sale would open a short position, which this account or instrument does not allow.',
-  fractional_not_allowed: 'Fractional quantities are not allowed for this account or instrument.',
+  account_closed: 'The account is closed. Choose or create another one.',
+  world_finished: 'The time of this world has come to its end. Choose or create another world.',
+  too_many_open_orders: 'The account has as many working orders as it may have. Cancel one of them first.',
+  not_tradable: 'This instrument can only be watched, like every index. Choose a share, a fund or a coin.',
+  no_market_data: 'This instrument has no price in this world at present. Choose another one.',
+  currency_mismatch: 'This instrument is quoted in another currency than that of the account. Choose another one.',
+  invalid_order: 'Bracket exits cannot be combined with “Reduce only” or with a trailing stop order. Do without one of the two.',
+  invalid_quantity: 'The size must be greater than zero, and a quantity can have at most 6 decimals (8 for a coin).',
+  fractional_not_allowed: 'Enter a whole quantity: this account or instrument does not allow fractions.',
+  invalid_price: 'A price of the order is missing or does not fit. For a purchase the take-profit must be above the entry price and the stop-loss below it, for a sale the other way round.',
+  invalid_time_in_force: 'This time in force is for market and limit orders only. Choose “Day” or “Until canceled”.',
   liquidity_guard: 'The order is too large for this instrument’s usual volume, or its price is below 1.00.',
-  unknown_symbol: 'This symbol does not exist in the selected world.',
-  invalid_price: 'A price of the order is missing or not valid.',
-  no_position: 'There is no position to reduce.',
+  insufficient_position: 'You can sell what the account holds and other sell orders do not cover yet. Selling more is a short sale, which needs a margin account with short selling enabled.',
+  not_shortable: 'This instrument cannot be sold short. You can sell what the account holds and other sell orders do not cover yet.',
+  shorting_disabled: 'Selling more than the account holds is a short sale, which needs a margin account with short selling enabled.',
+  insufficient_buying_power: 'The account does not have enough buying power for this order. Reduce the size, or cancel a working order that reserves money.',
+  insufficient_funds: 'The account does not have enough cash for this order. Reduce the size.',
+  nothing_to_reduce: 'There is no position that this order could reduce. To open or enlarge one, turn off “Reduce only”.',
+  margin_call_reduce_only: 'The account is in a margin call. Until it ends, only orders that reduce a position are accepted.',
+  notional_too_small: 'The amount is too small for any quantity. Enter a larger one.',
+  duplicate_client_order_id: 'This order has already been placed. The order list shows it.',
   competition_not_started: 'The competition has not started yet. Orders are accepted from its start.',
   competition_ended: 'The competition is over, or you have left it. Its accounts no longer trade.',
   competition_symbol_not_allowed: 'This competition is played with other instruments. Its page lists the allowed symbols.',
   competition_position_too_large: 'With this order, and the ones that still wait, the position would be larger than the rules of the competition allow. An order that only reduces a position is always possible.',
   competition_price_too_low: 'The price is below the lowest one at which the rules of the competition let you buy or sell short. A position you hold can still be sold.',
   competition_automation_not_allowed: 'The rules of this competition do not allow orders from bots or AI agents.',
+}
+
+/** Plain words for the reasons in the timeline of an order: why its stop was triggered, why it ended, or who placed it. */
+export const EVENT_REASONS: Record<string, string> = {
+  stop: 'The price reached the stop.',
+  stop_gap: 'The first price of the session was beyond the stop.',
+  stop_limit: 'The price reached the stop.',
+  stop_limit_gap: 'The first price of the session was beyond the stop.',
+  stop_limit_triggered: 'The price reached the stop. The order now waits for its limit price.',
+  trailing_stop: 'The price reached the trailing stop.',
+  trailing_gap: 'The first price of the session was beyond the trailing stop.',
+  user: 'On request.',
+  oco: 'The other exit of the bracket was filled.',
+  position_closed: 'The position was closed.',
+  parent_unfilled: 'The entry order did not fill.',
+  parent_canceled: 'The entry order was canceled.',
+  parent_expired: 'The entry order expired.',
+  expired: 'Its time in force ended.',
+  not_marketable: 'It could not be filled at once.',
+  ioc_remainder: 'The rest could not be filled at once.',
+  fok_not_fillable: 'It could not be filled completely.',
+  no_liquidity: 'Too little was traded in the market.',
+  notional_too_small: 'The amount was too small for any quantity.',
+  nothing_to_reduce: 'There was no position left to reduce.',
+  insufficient_position: 'The account did not hold enough to sell.',
+  insufficient_funds: 'The account could not pay for all of it.',
+  split: 'After a stock split less than one share of it was left.',
+  margin_liquidation: 'The simulator reduces positions to end a margin call.',
+  margin_restored: 'The margin call has ended.',
+  account_closed: 'The account was closed.',
+  automation_stopped: 'The bot or agent that placed it was stopped.',
+  competition_ended: 'The competition ended.',
+  competition_left: 'The account left the competition.',
 }

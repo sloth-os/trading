@@ -17,17 +17,14 @@ Design stance, in order of priority:
 
 ## 1. Provider resolution and quotas
 
-`resolve_provider(user, provider_id | None)`:
+Who answers is decided by the rule of `05-llm-gateway.md` §2: the provider that is named, else the user’s default, else a
+shared system provider, else the built-in **demo provider** when `SQ_DEMO_LLM_ENABLED` (default on) — a deterministic
+rule-based stand-in that exercises every feature without a key and is labelled “Demo model (not an LLM)” in the UI —,
+else `409 no_llm_provider`. Every page that sends text to a model names that provider first.
 
-1. the requested provider if the user owns it or it is a shared system provider;
-2. else the user’s default provider;
-3. else the default shared system provider;
-4. else the built-in **demo provider** when `SQ_DEMO_LLM_ENABLED` (default on) — a deterministic rule-based
-   stand-in that exercises every feature without a key and is labelled “Demo model (not an LLM)” in the UI;
-5. else `409 no_llm_provider`.
-
-Shared system providers are subject to a per-user daily token quota (`users.llm_daily_token_limit`, falling back
-to the app default); the user’s own providers are unmetered but still recorded in `llm_usage`. Administrators
+Shared system providers are subject to a per-user daily token quota: `users.llm_daily_token_limit`, where 0 means no use of
+shared providers at all (`403 shared_models_blocked`), or, when that is empty, the app default, where 0 means no limit. The
+user’s own providers are unmetered but still recorded in `llm_usage`. Administrators
 see the use of the shared providers per user (`GET /admin/llm/usage`), never that of users’ own ones. Concurrency is
 capped per user (default 2 simultaneous model requests, agents included).
 
@@ -139,7 +136,7 @@ Output schema `AnalysisSignal`: `rating` (strong_buy … strong_sell), `confiden
 Post-validation (in code): levels within a plausible band around the last price, stop/target on the correct
 side of the entry, position size within bounds; violations are recorded in `data_gaps` and the plan is dropped
 rather than “fixed”. The stored data pack is shown beside the report (“Data used”), and a link opens the
-order ticket for the symbol — an analysis never places an order by itself.
+order ticket for the symbol in the world of the analysis — an analysis never places an order by itself.
 
 ### Scorecard: how the ratings turned out
 
@@ -182,6 +179,11 @@ order ticket for the symbol — an analysis never places an order by itself.
   budget, the thread is **compacted**: one summarization call, after which requests start from the summary and
   replay no earlier turns.
 * A client disconnect cancels the upstream request; completed tool rounds stay persisted.
+* The web client keeps text that was not sent per conversation in the memory of the page (`copilot/drafts.ts`), and gives a message
+  that was not accepted back to the field.
+* A decision is made once: the buttons of a proposal take no click for half a second after the proposals on the page moved, and none while a
+  decision is under way (`copilot/steady.ts`), so that a double click never approves or rejects the next one. The same holds for buttons that
+  change their meaning in place: *Send* and *Stop*, *Start* and *Pause* of an agent, and *Cancel* of an analysis that was just requested.
 
 Single-call explanations (*explain this backtest*, *explain this order rejection*; `POST /ai/explain`) are
 **deferred**; the copilot can be asked instead.
@@ -214,6 +216,8 @@ An agent = instructions (the user’s strategy/persona in prose) + provider/mode
 6. **Failure policy**: provider errors are retried by the gateway; a failed run increments
    `consecutive_failures`; three in a row set the agent to `error` (paused) with the reason. A model refusal
    ends the run with status `refused` and no further action.
+7. **Pause and stop**: a paused agent finishes its run and keeps its orders. Stopping (and deleting) cancels the run, which ends as
+   `canceled`, and the working orders of the agent, protective ones included; positions stay.
 
 ### Schedules
 
@@ -265,7 +269,8 @@ orders, the figures and the reports of its runs. The market is history between t
   repetition that is interrupted twice ends the trial. Cancelling takes effect within seconds, also during a model
   request. A trial ends as `stopped`, with the reason and its finished repetitions, when today's allowance on a shared
   model is used up, the provider is gone, or three runs in a row fail. Disabling or deleting the user ends it.
-* **Before the start** the plan names the number of runs, the tokens (the average of this agent's finished runs with the
+* **Before the start** the plan names the model and its provider (the one that would answer a run of the agent now,
+  `05-llm-gateway.md` §2), the number of runs, the tokens (the average of this agent's finished runs with the
   same model, otherwise the budget per run as an upper bound), what is left of today's allowance, and the training date.
 
 | Setting | Default | |

@@ -117,10 +117,10 @@ export async function run(h) {
   await h.step('the administrator sees the failed sign-ins, without the names that were typed', async () => {
     const page = admin.page
     await admin.goto('/admin/audit')
-    await page.getByLabel('Filter by action').fill('user.login_failed')
+    await page.getByLabel('Filter by action').fill('failed') // a part of `user.login_failed`
     const table = page.getByRole('table', { name: 'Audit log' })
     const carl = (await admin.get('/admin/users', { q: 'carl' })).items[0]
-    await table.locator('tbody tr').filter({ hasText: `Somebody, as user ${carl.id}` }).getByText(/attempts: 5/).waitFor()
+    await table.locator('tbody tr').filter({ hasText: `Somebody, as carl (user ${carl.id})` }).getByText(/attempts: 5/).waitFor()
     await table.locator('tbody tr').filter({ hasText: 'Unknown name' }).getByText(/attempts: 1/).waitFor()
     await admin.shot('failed-sign-ins')
     check(!JSON.stringify(await admin.get('/admin/audit')).includes('a-typed-secret'), 'the audit log contains a typed name')

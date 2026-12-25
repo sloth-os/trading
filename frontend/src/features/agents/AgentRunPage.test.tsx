@@ -42,3 +42,36 @@ it('shows the state of an order in the words of the trade page', async () => {
   expect(await orders.findByText('Partially filled')).toBeInTheDocument()
   expect(orders.queryByText('new')).not.toBeInTheDocument()
 })
+
+const show = (changes: object) => {
+  mockApi((call) => (call.path === '/agents/5/runs/9' ? { body: { ...run, summary: '', usage: {}, ...changes } } : call.path === '/accounts' || call.path === '/proposals' ? { body: { items: [], next_cursor: null } } : undefined))
+  renderRoutes([{ path: '/ai/agents/:agentId/runs/:runId', element: <AgentRunPage /> }], { path: '/ai/agents/5/runs/9' })
+}
+
+it.each([
+  ['finish_run', 'The agent reported and finished'],
+  ['end', 'The model ended without a report'],
+  ['refusal', 'The model declined'],
+  ['max_tokens', 'An answer was cut off at the model’s length limit'],
+  ['step_limit', 'The step budget was used up'],
+  ['budget', 'The token budget was used up'],
+  ['deadline', 'The time limit was reached'],
+  ['cancelled', 'The run was canceled'],
+  ['error', 'The request to the model provider failed'],
+])('says in words why a run ended (%s)', async (reason, words) => {
+  show({ decision: { stopped_by: reason } })
+  expect(within((await screen.findByText('Ended because')).closest('div') as HTMLElement).getByText(words)).toBeInTheDocument()
+})
+
+it.each([
+  { status: 'canceled', error: 'The run was canceled.', title: null },
+  { status: 'skipped', error: 'The market is closed.', title: 'The run was skipped' },
+  { status: 'failed', error: 'The model endpoint failed.', title: 'The run failed' },
+])('does not call a run that was $status by another name', async ({ status, error, title }) => {
+  show({ status, error })
+  expect(await screen.findByText(error)).toBeInTheDocument()
+  if (title) expect(screen.getByText(title)).toBeInTheDocument()
+  if (status !== 'failed') expect(screen.queryByText('The run failed')).not.toBeInTheDocument()
+  // The message is the reason; no second line may say that there is none.
+  expect(screen.queryByText('Ended because')).not.toBeInTheDocument()
+})

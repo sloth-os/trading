@@ -91,6 +91,8 @@ export function useTrialMutations() {
   const create = useMutation({
     mutationFn: ({ agentId, input }: { agentId: number; input: TrialInput }): Promise<TrialDetail> => unwrap(api.POST('/api/v1/agents/{agent_id}/trials', { params: { path: { agent_id: agentId } }, body: input })),
     onSuccess: settle,
+    // Another provider than the one of the estimate may answer by now.
+    onError: () => void queryClient.invalidateQueries({ queryKey: trialKeys.scope('plan') }),
   })
   const cancel = useMutation({
     mutationFn: (id: number): Promise<TrialDetail> => unwrap(api.POST('/api/v1/agent-trials/{trial_id}/cancel', { params: { path: { trial_id: id } } })),

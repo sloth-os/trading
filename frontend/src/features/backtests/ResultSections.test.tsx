@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderWithProviders } from '@/test/render'
 
 import { mockApi } from '../trade/testing'
-import { ContributionSection, DrawdownSection, EquitySection, MetricTiles, MonthlySection, TradesSection, WarningsSection } from './ResultSections'
+import { ContributionSection, DrawdownSection, EquitySection, MetricTiles, MonthlySection, TradesSection, TradesTable, WarningsSection } from './ResultSections'
 import type { BacktestTrade, EquityColumns, SymbolSeries } from './types'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -124,6 +124,62 @@ describe('backtest result sections', () => {
     await waitFor(() => expect(calls).toHaveLength(1))
   })
 
+  describe('the price chart with the trades', () => {
+    const day = (index: number) => new Date((T0 + index * DAY) * 1000).toISOString().slice(0, 10)
+    const bar = (index: number) => ({ t: T0 + index * DAY, o: 100, h: 102, l: 99, c: 101, v: 10 })
+    const mark = (index: number, side: string, price: number) => ({ t: T0 + index * DAY, side, price, qty: 1, tag: '' })
+    /** The rows of the chart's table, oldest first: day, close and trades. */
+    const rows = async () => {
+      const [head, ...body] = within(await tableOf(/AAA with trades/)).getAllByRole('row')
+      const names = within(head as HTMLElement).getAllByRole('columnheader').map((cell) => cell.textContent)
+      return body.map((row) => ['Date', 'Close', 'Trades'].map((name) => row.children[names.indexOf(name)]?.textContent))
+    }
+    // The closes of every second day, as a long test stores them.
+    const stored: Record<string, SymbolSeries> = { AAA: { t: [T0, T0 + 2 * DAY, T0 + 4 * DAY], close: [100, 110, 120], markers: [mark(1, 'buy', 104.5), mark(4, 'sell', 119)] } }
+
+    it('loads the whole period of a long test, however many answers that takes', async () => {
+      const sessions = Array.from({ length: 11_000 }, (_, index) => bar(index))
+      const calls = mockApi((call) => (call.path === '/market/bars' ? { body: { symbol: 'AAA', timeframe: '1d', bars: sessions.filter((item) => day((item.t - T0) / DAY) <= (call.query.get('end') as string)).slice(-5000) } } : undefined))
+      renderWithProviders(<TradesSection trades={[]} series={stored} start={day(0)} end={day(10_999)} />)
+      expect(await screen.findByText('Showing the latest 500 of 11000 rows.')).toBeInTheDocument()
+      expect(calls.map((call) => [call.query.get('start'), call.query.get('end')])).toEqual([[day(0), day(10_999)], [day(0), day(5999)], [day(0), day(999)]])
+    })
+
+    it('asks once when one answer reaches back to the first day', async () => {
+      const calls = mockApi((call) => (call.path === '/market/bars' ? { body: { symbol: 'AAA', timeframe: '1d', bars: Array.from({ length: 5000 }, (_, index) => bar(index)) } } : undefined))
+      renderWithProviders(<TradesSection trades={[]} series={stored} start={day(0)} end={day(4999)} />)
+      expect(await screen.findByText('Showing the latest 500 of 5000 rows.')).toBeInTheDocument()
+      expect(calls).toHaveLength(1)
+    })
+
+    it.each([
+      { prices: 'no loaded bars', bars: [] },
+      { prices: 'loaded bars that begin after the first trade', bars: [bar(3), bar(4)] },
+    ])('marks each fill on its own day with $prices', async ({ bars }) => {
+      const calls = mockApi((call) => (call.path === '/market/bars' ? { body: { symbol: 'AAA', timeframe: '1d', bars } } : undefined))
+      renderWithProviders(<TradesSection trades={[]} series={stored} start={day(0)} end={day(4)} />)
+      await waitFor(() => expect(calls).toHaveLength(1))
+      expect(await rows()).toEqual([
+        ['Jan 2, 2024', '100.00', ''],
+        ['Jan 3, 2024', '104.50', 'B'],
+        ['Jan 4, 2024', '110.00', ''],
+        ['Jan 6, 2024', '120.00', 'S'],
+      ])
+    })
+
+    it('keeps loaded bars and gives a fill on a day without one its own price', async () => {
+      mockApi((call) => (call.path === '/market/bars' ? { body: { symbol: 'AAA', timeframe: '1d', bars: [bar(0), bar(2), bar(4)] } } : undefined))
+      renderWithProviders(<TradesSection trades={[]} series={stored} start={day(0)} end={day(4)} />)
+      await waitFor(async () => expect((await rows())[0]).toEqual(['Jan 2, 2024', '101.00', '']))
+      expect(await rows()).toEqual([
+        ['Jan 2, 2024', '101.00', ''],
+        ['Jan 3, 2024', '104.50', 'B'],
+        ['Jan 4, 2024', '101.00', ''],
+        ['Jan 6, 2024', '101.00', 'S'],
+      ])
+    })
+  })
+
   it('explains an empty trade list', () => {
     renderWithProviders(<TradesSection trades={[]} series={{}} start={null} end={null} />)
     expect(screen.getByText('No trades')).toBeInTheDocument()
@@ -146,6 +202,17 @@ describe('backtest result sections', () => {
     expect(within(rows[1] as HTMLElement).getByTitle('Given from 20 closed trades on; there are 3 so far.')).toHaveTextContent('\u2014')
     expect(rows[1]).toHaveTextContent('\u2212$500.00')
     expect(screen.getByRole('table', { name: 'Contribution to the total return per symbol' })).toHaveTextContent('+2.10%')
+  })
+
+  it.each([
+    { log: 'only refused short sales', orders: [{ id: 1, symbol: 'AAA', side: 'sell', status: 'rejected', reason: 'insufficient_position' }, { id: 2, symbol: 'AAA', side: 'sell', status: 'rejected', reason: 'insufficient_position' }], text: /^The rules sent 2 orders, and none of them was filled\. Short selling was not allowed in this test: it takes a margin account/ },
+    { log: 'one order that was given up', orders: [{ id: 1, symbol: 'AAA', side: 'buy', status: 'canceled', reason: 'notional_too_small' }], text: /^The rules sent one order, and it was not filled\. The remarks at the top of this page say why\.$/ },
+    { log: 'nothing', orders: [], text: /^The rules sent no order in this period\. Check the entry rule/ },
+    { log: 'something that could not be loaded', orders: undefined, text: /^The rules sent no order in this period, or no order was filled\./ },
+  ])('says why there are no trades when the order log holds $log', ({ orders, text }) => {
+    renderWithProviders(<TradesTable trades={[]} orders={orders} />)
+    expect(screen.getByText('No trades')).toBeInTheDocument()
+    expect(screen.getByText(text)).toBeInTheDocument()
   })
 
   it('lists the warnings of the run and always carries the survivorship note', () => {

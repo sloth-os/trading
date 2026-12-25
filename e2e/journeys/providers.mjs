@@ -388,8 +388,10 @@ export async function run(h) {
       mock.eventDelayMs = 300
       await send('A slow answer, please.')
       await messages.getByText('Scripted test', { exact: false }).waitFor()
+      await page.getByLabel('Message to the copilot').fill('Half of my next question')
       await page.getByRole('button', { name: 'Stop' }).click()
       await messages.getByText('Stopped. Completed tool calls are kept.').waitFor()
+      checkEqual(await page.getByLabel('Message to the copilot').inputValue(), 'Half of my next question', 'the message that was being typed when Stop was pressed')
       await until(() => mock.calls(from)[0].closedEarly, 'the endpoint to see the closed connection')
       mock.eventDelayMs = 0
       const stored = await ask('Never mind.')
@@ -419,11 +421,57 @@ export async function run(h) {
     await user.shot('key-rejected-in-chat')
   })
 
+  await h.step('the provider that a conversation names gets the text, and no other one: switched off, made the default, without a default', async () => {
+    const switchOff = async (name) => {
+      await settings()
+      await rowAction(name, 'Edit')
+      await dialog.getByRole('switch', { name: 'Enabled' }).click()
+      await dialog.getByRole('button', { name: 'Save changes' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      await row(name).getByText('Disabled', { exact: true }).waitFor()
+      // Saving tests the connection: that request belongs to no conversation.
+      await page.getByText(`Connection test: ${name}`).waitFor()
+    }
+    /** How many requests a question brings to the OpenAI and to the Claude endpoint. */
+    const receivers = async (question) => {
+      const from = [openai.calls().length, claude.calls().length]
+      await ask(question)
+      return [openai.calls(from[0]).length, claude.calls(from[1]).length].join()
+    }
+    await newConversation('Claude mock')
+    checkEqual(await receivers('Who are you?'), '0,1', 'requests to the provider the conversation names')
+    const conversation = new URL(page.url()).pathname
+
+    checkEqual((await provider('Claude mock')).is_default, true, 'the Claude endpoint is the default')
+    await switchOff('Claude mock')
+    await user.goto(conversation)
+    await page.getByText('“Claude mock” is disabled: the demo model answers instead.', { exact: false }).waitFor()
+    await user.shot('named-provider-disabled')
+    checkEqual(await receivers('And now?'), '0,0', 'requests while the page names the demo model')
+
+    await settings()
+    await rowAction('Open mock', 'Make default')
+    await row('Open mock').getByText('Default', { exact: true }).waitFor()
+    await user.goto(conversation)
+    await page.getByText('“Claude mock” is disabled: Open mock answers instead.', { exact: false }).waitFor()
+    checkEqual(await receivers('And with another default?'), '1,0', 'requests while the page names the new default')
+
+    // An own provider that is not the default answers only where it is chosen.
+    await settings()
+    await rowAction('Open mock', 'Stop using as default')
+    await row('Open mock').getByText('Default', { exact: true }).waitFor({ state: 'hidden' })
+    await user.goto('/ai/copilot')
+    await page.getByText('Demo output', { exact: true }).waitFor()
+    checkEqual(await receivers('And without a default?'), '0,0', 'requests while the page names the demo model')
+    await user.shot('no-default')
+  })
+
   await h.step('moving a provider to another host clears its key', async () => {
     await settings()
     await rowAction('Open mock', 'Edit')
     checkEqual(await dialog.getByLabel('API key').inputValue(), '', 'content of the key field')
     await dialog.getByLabel('Base URL').fill(`http://localhost:${elsewhere.port}/v1`)
+    await dialog.getByText('The stored key belongs to the previous host and is deleted when you save', { exact: false }).waitFor()
     // Before saving: testing the new address does not send the stored key either.
     await dialog.getByRole('button', { name: 'Test connection' }).click()
     await dialog.getByText('The key was rejected').waitFor()

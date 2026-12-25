@@ -51,6 +51,8 @@ function Steps() {
 
   const dismiss = () => {
     setDismissed(true)
+    // The button goes away with the card: the keyboard goes on in the page, not at the start of the document.
+    document.getElementById('main')?.focus({ preventScroll: true })
     announce(setFirstSteps(false), {
       onError: (error) => {
         setDismissed(false)

@@ -69,6 +69,8 @@ export interface ApplyInput {
   rank?: number
   params?: Record<string, number>
   note?: string
+  /** The rules that get the values: those that were searched, or those of the strategy's current version. */
+  base: 'searched' | 'current'
 }
 
 export function useOptimizationMutations() {
@@ -97,7 +99,7 @@ export function useOptimizationMutations() {
   /** Writes a parameter set back as a new version of the strategy (or a new strategy when it has none). */
   const apply = useMutation({
     mutationFn: (input: ApplyInput): Promise<SavedStrategy> =>
-      unwrap(api.POST('/api/v1/optimizations/{optimization_id}/apply', { params: { path: { optimization_id: input.id } }, body: { rank: input.params ? undefined : input.rank, params: input.params, note: input.note ?? '' } })),
+      unwrap(api.POST('/api/v1/optimizations/{optimization_id}/apply', { params: { path: { optimization_id: input.id } }, body: { rank: input.params ? undefined : input.rank, params: input.params, note: input.note ?? '', base: input.base } })),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: strategyKeys.all }),
   })
   return { create, cancel, remove, apply }

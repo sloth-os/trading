@@ -64,11 +64,24 @@ node e2e/mock-llm/serve.mjs openai 8931
 
 Keys are encrypted in the database and never returned; you see the last characters only. Changing the host of a provider deletes its
 key, so that a stored key cannot be sent somewhere else. An administrator can add a **shared provider** that everyone may use. It is
-metered with a daily token allowance per user (300,000 by default); your own providers are not limited by it.
+metered with a daily token allowance per user (300,000 by default), which an administrator can change for a single user, also to none at all;
+your own providers are not limited by it.
 Administrators see how many requests and tokens each user spends on the shared providers, but no text, and nothing about your own
 providers.
 
-A request uses the provider chosen for it, else your default, else a shared one, else the demo model.
+### Who answers
+
+A conversation, an analysis or an agent can name its model provider. Where none is named, and always in the strategy builder, this one answers:
+
+1. your provider that is marked as **Default**;
+2. without one, a shared provider: the one your administrator made the default, else the oldest;
+3. without that, the demo model.
+
+Any other provider of your own answers only where you choose it. The first one you add becomes your default; *Make default* in the menu of a provider
+changes that. A chosen provider that is disabled or deleted counts as not chosen: a conversation then says who answers instead, and an agent goes on with that
+provider and says so on its page, in the list of agents and before a trial.
+
+The page names the provider before anything is sent to it. If another one would answer by the time you press the button, nothing is sent, and the page says so.
 
 ## Copilot
 
@@ -81,7 +94,8 @@ orders. A proposal shows the order, the account and the model's reason. **Only y
 moves. Proposals must respect the default limits [below](#limits-of-an-agent), such as 10% of equity per order.
 
 The panel at the side of each page knows which symbol, strategy or account you are looking at. A long conversation is summarized when it grows
-large; older messages stay visible to you and are no longer sent in full.
+large; older messages stay visible to you and are no longer sent in full. What you have typed and not sent stays with its conversation until you
+reload the page.
 
 ## Analyst
 
@@ -89,7 +103,7 @@ large; older messages stay visible to you and are no longer sent in full.
 
 Writes a report about one symbol: rating, confidence, thesis, points for and against, key levels, risks and, optionally, a plan with
 entry, stop, target and size. The numbers it works from are calculated by the server and shown beside the report as *Data used*. Levels far
-away from the price or on the wrong side are removed and noted. A link opens the order ticket for the symbol; you enter the
+away from the price or on the wrong side are removed and noted. A link opens the order ticket for the symbol in the world of the report; you enter the
 order yourself, and an analysis never places one.
 
 The confidence is the model's own statement and not a measured probability. The model is told that 50% means a coin toss.
@@ -146,7 +160,7 @@ apart. Your accounts, the journal of the agent and its schedule are not touched.
 
 1. Choose the market: history between two dates, or a **generated market** that no model can know. Choose how often the agent decides (every N
    sessions) and, if you like, one of your strategies as a comparison.
-2. Read what it will take before you start: the number of runs, the tokens, and what is left of today's allowance when the model is shared. The tokens
+2. Read what it will take before you start: the model and its provider, the number of runs, the tokens, and what is left of today's allowance when the model is shared. The tokens
    are an average once this agent has finished runs with the same model; until then they are an upper bound. A trial has at most 300 runs and 260 sessions
    unless the operator changed that, and you can have one at a time.
 3. Start. You can leave the page. Cancelling keeps the repetitions that are finished.
@@ -186,7 +200,10 @@ These are checked by the server before every order. The model is told about them
 | Short selling | not allowed |
 
 Orders that reduce a position are exempt from the size and loss limits. An agent stops with an error after three failed or refused
-runs in a row. A run that is due while another one is active is skipped. Pausing an agent does not close its positions.
+runs in a row. A run that is due while another one is active is skipped.
+
+**Pause** lets a run in progress finish and leaves open orders and positions as they are. **Stop**, or deleting the agent, cancels a run in progress and
+the agent's open orders, protective stops included; the positions stay.
 
 ## What keeps a model in bounds
 
@@ -222,5 +239,5 @@ until you delete them.
 | 401 or 403 from the endpoint | wrong key, or a key without access to the model |
 | 404 from the endpoint | wrong base URL or model id; compare the request URL shown in the form |
 | Answers in text but never uses tools | the model or the server does not support tool calling; choose **Check capabilities** in the menu of the provider, which tries it |
-| "Demo AI" in every answer | no provider is configured, or the conversation still uses the demo model |
+| The demo model answers | no provider of yours is marked as the default and there is no shared one, or the demo model is chosen in the settings of the conversation |
 | The agent never trades | it may be on *propose* (look at **AI → Trade proposals**), out of schedule, or it decided so: the run shows its reasons |

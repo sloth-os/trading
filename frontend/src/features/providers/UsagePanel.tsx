@@ -56,7 +56,9 @@ export function UsagePanel() {
   const byFeature = useMemo(() => sumBy(data?.buckets ?? [], (bucket) => bucket.feature), [data])
   const byModel = useMemo(() => sumBy(data?.buckets ?? [], (bucket) => bucket.model || 'Unknown model'), [data])
   const quota = data?.quota
-  const limited = quota !== undefined && quota.limit > 0
+  // Without a remainder there is no limit; a limit of 0 keeps the user off the shared providers.
+  const limited = quota !== undefined && quota.remaining !== null
+  const blocked = limited && quota.limit === 0
 
   return (
     <Card
@@ -68,16 +70,18 @@ export function UsagePanel() {
         <ErrorState error={usage.error} onRetry={() => void usage.refetch()} compact />
       ) : (
         <div className="flex flex-col gap-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 page-lg:grid-cols-4">
             <StatTile label="Requests" value={formatNumber(totals.requests ?? 0, { decimals: 0 })} hint={`${formatNumber(totals.errors ?? 0, { decimals: 0 })} failed`} loading={usage.isPending} />
             <StatTile label="Input tokens" value={formatCompact(totals.input_tokens ?? 0)} hint={`${formatCompact(totals.cache_read_tokens ?? 0)} read from cache`} loading={usage.isPending} />
             <StatTile label="Output tokens" value={formatCompact(totals.output_tokens ?? 0)} loading={usage.isPending} />
             <StatTile
               label="Shared allowance today"
-              value={limited ? `${formatCompact(quota.used)} of ${formatCompact(quota.limit)}` : 'Unlimited'}
+              value={blocked ? 'None' : limited ? `${formatCompact(quota.used)} of ${formatCompact(quota.limit)}` : 'Unlimited'}
               loading={usage.isPending}
               hint={
-                limited ? (
+                blocked ? (
+                  'The shared models are switched off for your account. Your own providers are not metered.'
+                ) : limited ? (
                   <span className="flex flex-col gap-1">
                     <AllowanceMeter label="Share of today’s allowance on shared providers that is used" used={quota.used} limit={quota.limit} />
                     <span>
@@ -101,7 +105,7 @@ export function UsagePanel() {
             refreshing={usage.isFetching && !usage.isPending}
             emptyState="No model requests in this period."
           />
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-4 page-lg:grid-cols-2">
             <section aria-labelledby="usage-by-feature" className="flex flex-col gap-2">
               <h3 id="usage-by-feature" className="text-sm font-semibold">
                 By feature

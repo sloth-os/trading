@@ -47,7 +47,7 @@ function Spreads({ trial }: { trial: Trial }) {
   const { total_return, max_drawdown, trades, costs } = trial.spreads
   if (total_return === null || max_drawdown === null || trades === null || costs === null) return null
   return (
-    <section aria-label="Median and range of the repetitions" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <section aria-label="Median and range of the repetitions" className="grid grid-cols-2 gap-3 page-lg:grid-cols-4">
       <SpreadTile label="Return, median" spread={total_return} format={percent} />
       <SpreadTile label="Largest decline, median" spread={max_drawdown} format={percent} />
       <SpreadTile label="Trades, median" spread={trades} format={count} />

@@ -32,6 +32,8 @@ export function useProviders(scope: ProviderScope = 'user') {
   return useQuery({
     queryKey: providerKeys.list({ scope }),
     queryFn: (): Promise<Provider[]> => (scope === 'system' ? unwrap(api.GET('/api/v1/admin/llm/providers')) : unwrap(api.GET('/api/v1/llm/providers'))),
+    // The pages name the provider that gets what is written: a change in another tab shows as soon as this one is looked at.
+    staleTime: 0,
   })
 }
 

@@ -3,13 +3,14 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RequireAnonymous, RequireAuth } from '@/app/guards'
-import { ApiError } from '@/lib/api/errors'
+import { ApiError, networkError } from '@/lib/api/errors'
 import type { Meta } from '@/lib/api/types'
 import { metaKeys } from '@/lib/query'
+import type { SessionValue } from '@/lib/session'
 import { createTestQueryClient, makeUser, renderRoutes } from '@/test/render'
 
 import { describeAuthError } from './errors'
-import { validateRegistration } from './RegisterPage'
+import { RegisterPage, validateRegistration } from './RegisterPage'
 import { SignInPage } from './SignInPage'
 
 const META: Meta = {
@@ -21,17 +22,18 @@ const META: Meta = {
   features: {},
   token_scopes: ['read', 'trade', 'quant', 'ai'],
   password_min_length: 10,
+  default_starting_cash: '100000',
   disclaimers: [],
 }
 
-function setup(signIn: ReturnType<typeof vi.fn>, meta: Meta = META) {
+function setup(signIn: ReturnType<typeof vi.fn>, meta: Meta = META, path = '/sign-in', session: Partial<SessionValue> = {}) {
   const queryClient = createTestQueryClient()
   queryClient.setQueryData(metaKeys.all, meta)
   const routes = [
-    { element: <RequireAnonymous />, children: [{ path: '/sign-in', element: <SignInPage /> }] },
+    { element: <RequireAnonymous />, children: [{ path: '/sign-in', element: <SignInPage /> }, { path: '/register', element: <RegisterPage /> }] },
     { element: <RequireAuth />, children: [{ path: '/', element: <p>Start page</p> }] },
   ]
-  return renderRoutes(routes, { path: '/sign-in', queryClient, session: { status: 'anonymous', user: null, signIn: signIn as never } })
+  return renderRoutes(routes, { path, queryClient, session: { status: 'anonymous', user: null, signIn: signIn as never, ...session } })
 }
 
 describe('sign-in form', () => {
@@ -123,24 +125,59 @@ describe('sign-in form', () => {
     expect(screen.getByText(message)).toBeInTheDocument()
   })
 
-  it('blocks further attempts while rate limited', async () => {
+  it.each([
+    ['Could not reach the server. Check your connection and try again.', networkError()],
+    ['Too many attempts', new ApiError({ status: 429, code: 'rate_limited', message: 'Too many requests.', retryAfter: 42 })],
+    ['The server ran into a problem.', new ApiError({ status: 500, code: 'server_error', message: 'The server ran into a problem.' })],
+  ])('keeps a password that nobody has looked at: %s', async (text, error) => {
+    const user = userEvent.setup()
+    setup(vi.fn().mockRejectedValue(error))
+    await user.type(screen.getByLabelText(/User name/), 'alice')
+    await user.type(screen.getByLabelText(/Password/), 'the-right-password')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Password/)).toHaveValue('the-right-password')
+  })
+
+  it('blocks further attempts while rate limited, and only the button counts the seconds', async () => {
     const user = userEvent.setup()
     const signIn = vi.fn().mockRejectedValue(new ApiError({ status: 429, code: 'rate_limited', message: 'Too many requests.', retryAfter: 42 }))
     setup(signIn)
     await user.type(screen.getByLabelText(/User name/), 'alice')
     await user.type(screen.getByLabelText(/Password/), 'whatever-it-is')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
-    expect(await screen.findByText('Too many attempts')).toBeInTheDocument()
-    expect(screen.getByText(/Try again in 42s\./)).toBeInTheDocument()
+    // The text stays when the time is over: it must be true then as well.
+    expect((await screen.findByText('Too many attempts')).closest('[role=status]')).not.toHaveTextContent(/\d/)
     const button = screen.getByRole('button', { name: /Try again in \d+s/ })
     expect(button).toBeDisabled()
     expect(signIn).toHaveBeenCalledTimes(1)
   })
 
-  it('hides the registration link when registration is closed', () => {
-    setup(vi.fn(), { ...META, registration_mode: 'closed' })
+  it('keeps the code of an invitation on the way to the sign-in and back', async () => {
+    const user = userEvent.setup()
+    setup(vi.fn(), { ...META, registration_mode: 'invite' }, '/register?invite=code-of-the-class')
+    expect(screen.getByLabelText(/Invitation code/)).toHaveValue('code-of-the-class')
+    await user.click(screen.getByRole('link', { name: 'Sign in' }))
+    await user.click(await screen.findByRole('link', { name: 'Create an account' }))
+    expect(await screen.findByLabelText(/Invitation code/)).toHaveValue('code-of-the-class')
+  })
+
+  it('says at the button of the registration, not above its fields, that the server cannot be reached', async () => {
+    const user = userEvent.setup()
+    setup(vi.fn(), META, '/register', { register: vi.fn().mockRejectedValue(networkError()) })
+    await user.type(screen.getByLabelText(/User name/), 'alice')
+    await user.type(screen.getByLabelText(/^Password/), 'my-new-password')
+    await user.type(screen.getByLabelText(/Repeat password/), 'my-new-password')
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+    await waitFor(() => expect(screen.getByRole('form')).toHaveTextContent(/Repeat password.*Could not reach the server.*Create account$/))
+  })
+
+  it.each(['/sign-in', '/register'])('promises no account from the administrator while registration is closed: %s', (path) => {
+    setup(vi.fn(), { ...META, registration_mode: 'closed' }, path)
     expect(screen.queryByRole('link', { name: 'Create an account' })).not.toBeInTheDocument()
-    expect(screen.getByText(/Registration is closed on this server/)).toBeInTheDocument()
+    expect(screen.getByText(/Registration is closed/)).toBeInTheDocument()
+    expect(screen.getByText(/Its administrator can change that\.$/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Invitation code/)).not.toBeInTheDocument()
   })
 })
 

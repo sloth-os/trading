@@ -2,13 +2,13 @@
  * The signed-in frame: header (brand, symbol search, data labels, world and account, notifications, user),
  * sidebar navigation, the page, an optional docked side panel and the footer disclaimer.
  */
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { NotificationBell } from '@/features/notifications'
 import { cn } from '@/lib/cn'
 import { useLocalSetting } from '@/lib/hooks/useLocalSetting'
-import { useMediaQuery, WIDE_SCREEN } from '@/lib/hooks/useMediaQuery'
+import { ROOM_FOR_PANEL, useMediaQuery, WIDE_SCREEN } from '@/lib/hooks/useMediaQuery'
 import { useSession } from '@/lib/session'
 import { CloseIcon, Drawer, IconButton, LogoMark, MenuIcon, SkeletonText, SymbolInput } from '@/ui'
 
@@ -46,35 +46,80 @@ export function AppShell({ registry }: { registry: Registry }) {
   const { user } = useSession()
   const location = useLocation()
   const [navOpen, setNavOpen] = useState(false)
+  const frame = useRef<HTMLDivElement>(null)
   const main = useRef<HTMLElement>(null)
   const wide = useMediaQuery(WIDE_SCREEN)
-  // Beside the page the panel stays as the user left it. On a phone it covers the page, so it opens only on demand.
+  // Beside the page the panel stays as the user left it. Where there is no room for that it covers the page, so it opens only on demand.
+  const beside = useMediaQuery(ROOM_FOR_PANEL)
   const [docked, setDocked] = useLocalSetting<boolean>('sidePanel.open', false, { userId: user?.id })
   const [covering, setCovering] = useState(false)
-  const [panelOpen, setPanelOpen] = wide ? [docked, setDocked] : [covering, setCovering]
+  const [panelOpen, setPanelOpen] = beside ? [docked, setDocked] : [covering, setCovering]
   // The panel would only repeat its own full page (and cover it on a small screen).
   const panelPage = registry.sidePanel?.page
   const panel = panelPage && matchPath(`${panelPage}/*`, location.pathname) ? null : registry.sidePanel
   const Panel = panel?.component
   const PanelIcon = panel?.icon
+  const side = useRef<HTMLElement>(null)
+  const panelButton = useRef<HTMLButtonElement>(null)
+  const panelClose = useRef<HTMLButtonElement>(null)
+  /** For the controls of the panel: they go away with it, so the focus returns to the button in the header. */
+  const closePanel = () => {
+    setPanelOpen(false)
+    panelButton.current?.focus()
+  }
+
+  const inFront = covering && !beside && panel !== null
+  useEffect(() => {
+    if (!inFront) return
+    // The button that opened the panel is under it now: the keyboard goes on in the panel.
+    panelClose.current?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A menu, a dialog or a list of suggestions takes the key first.
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (side.current?.contains(document.activeElement)) panelButton.current?.focus()
+      setCovering(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [inFront])
 
   // After a navigation, start reading at the top of the new page, with nothing in front of it.
-  const shown = useRef(location.pathname)
   useEffect(() => {
     main.current?.scrollTo?.({ top: 0 })
+    setNavOpen(false)
     setCovering(false)
-    if (shown.current === location.pathname) return
-    shown.current = location.pathname
-    // The control that led here went away with its page: the keyboard goes on in the new one, not at the start of the document.
-    // Before the first key or click no control did: the address that was opened leads on by itself (`/settings`).
-    if (navigator.userActivation?.hasBeenActive === false) return
-    if (document.activeElement === document.body) main.current?.focus({ preventScroll: true })
   }, [location.pathname])
+
+  // The keyboard goes on in the new page when the control that led there went away with the old one, and after a link outside the
+  // page (in the navigation, in a menu), where the keys that scroll do nothing. Any other control that is still there keeps the focus.
+  const shown = useRef(location)
+  const outside = useRef(false)
+  useEffect(() => {
+    // What is in front of the page holds the focus: this runs again when it is closed.
+    if (shown.current === location || navOpen || inFront) return
+    // A menu gives the focus back to its button first.
+    const timer = setTimeout(() => {
+      const turned = shown.current.pathname !== location.pathname
+      const byLink = outside.current
+      shown.current = location
+      outside.current = false
+      // Before the first key or click no control led here: the address that was opened leads on by itself (`/settings`).
+      if (navigator.userActivation?.hasBeenActive === false) return
+      const active = document.activeElement
+      const gone = turned && (!active || active === document.body)
+      if (gone || (byLink && frame.current?.contains(active) && !main.current?.contains(active))) main.current?.focus({ preventScroll: true })
+    })
+    return () => clearTimeout(timer)
+  }, [location, navOpen, inFront])
+  const noteLink = (event: MouseEvent) => {
+    const link = (event.target as Element).closest('a')
+    outside.current = link !== null && !main.current?.contains(link)
+  }
 
   return (
     <SelectionProvider enabled={registry.usesSelection}>
       <PageContextProvider>
-        <div className="flex h-dvh min-h-0 flex-col bg-bg text-fg">
+        <div ref={frame} onClickCapture={noteLink} className="flex h-dvh min-h-0 flex-col bg-bg text-fg">
           <a href="#main" className="sr-only-focusable fixed top-2 left-2 z-[70] rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg">
             Skip to content
           </a>
@@ -91,6 +136,7 @@ export function AppShell({ registry }: { registry: Registry }) {
             <WorldAccountSelectors className="max-sm:order-last max-sm:w-full" />
             {panel && PanelIcon ? (
               <IconButton
+                ref={panelButton}
                 label={panelOpen ? `Close ${panel.title}` : `Open ${panel.title}`}
                 aria-pressed={panelOpen}
                 icon={<PanelIcon size={18} />}
@@ -109,7 +155,7 @@ export function AppShell({ registry }: { registry: Registry }) {
             </aside>
             <main id="main" ref={main} tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col overflow-y-auto outline-none">
               {wide ? null : <DataModeBadges className="px-4 pt-3" />}
-              <div className="mx-auto w-full max-w-[90rem] flex-1 p-4 lg:p-6">
+              <div className="@container/page mx-auto w-full max-w-[90rem] flex-1 p-4 lg:p-6">
                 <ErrorBoundary resetKey={location.key}>
                   <Outlet />
                 </ErrorBoundary>
@@ -117,10 +163,10 @@ export function AppShell({ registry }: { registry: Registry }) {
               <Footer className="mx-auto w-full max-w-[90rem] px-4 pb-4 lg:px-6" />
             </main>
             {panel && Panel && panelOpen ? (
-              <aside aria-label={panel.title} className="fixed inset-y-0 right-0 z-30 flex w-[min(24rem,100vw)] flex-col border-l border-line bg-surface shadow-lg xl:static xl:z-auto xl:w-96 xl:shrink-0 xl:shadow-none">
+              <aside ref={side} aria-label={panel.title} className="fixed inset-y-0 right-0 z-30 flex w-[min(24rem,100vw)] flex-col border-l border-line bg-surface shadow-lg xl:static xl:z-auto xl:w-96 xl:shrink-0 xl:shadow-none">
                 <div className="flex h-10 shrink-0 items-center justify-between border-b border-line pr-1 pl-3">
                   <h2 className="text-sm font-semibold">{panel.title}</h2>
-                  <IconButton label={`Close ${panel.title}`} icon={<CloseIcon size={16} />} size="sm" onClick={() => setPanelOpen(false)} />
+                  <IconButton ref={panelClose} label={`Close ${panel.title}`} icon={<CloseIcon size={16} />} size="sm" onClick={closePanel} />
                 </div>
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                   <ErrorBoundary>
@@ -131,7 +177,7 @@ export function AppShell({ registry }: { registry: Registry }) {
                         </div>
                       }
                     >
-                      <Panel onClose={() => setPanelOpen(false)} />
+                      <Panel onClose={closePanel} />
                     </Suspense>
                   </ErrorBoundary>
                 </div>

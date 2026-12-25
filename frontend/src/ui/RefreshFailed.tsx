@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn'
 import { Button } from './Button'
 import { Time } from './Display'
 import { RefreshIcon, WarningIcon } from './icons'
+import { keepPlace } from './keepPlace'
 
 export interface RefreshLineProps {
   children: ReactNode
@@ -24,7 +25,7 @@ export function RefreshLine({ children, onRetry, retrying = false, className }: 
         <span>{children}</span>
       </span>
       {onRetry ? (
-        <Button size="sm" variant="ghost" leftIcon={<RefreshIcon size={14} />} loading={retrying} onClick={onRetry}>
+        <Button ref={keepPlace} size="sm" variant="ghost" leftIcon={<RefreshIcon size={14} />} loading={retrying} onClick={onRetry}>
           Try again
         </Button>
       ) : null}

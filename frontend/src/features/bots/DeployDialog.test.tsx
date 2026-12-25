@@ -69,3 +69,65 @@ it('shows a refusal that would appear below the part in view, and names instrume
   expect(screen.getByText(/instruments of its own, such as SYN-ALFA/)).toBeVisible()
   expect(reveal.mock.contexts).toContain(screen.getByRole('alert'))
 })
+
+/** The dialog with one strategy and one account. `sent` gives the bots that were deployed. */
+function open(spec: object, account: Parameters<typeof makeAccount>[0] = {}) {
+  const strategy = { id: 1, name: 'Trend', description: '', archived: false, version: 1, current_version: 1, tags: [], created_at: '2026-03-01T09:00:00Z', updated_at: '2026-03-01T09:00:00Z', spec: { name: 'Trend', universe: ['AAPL'], ...spec } }
+  const calls = mockApi((call) => {
+    if (call.path === '/accounts') return { body: [makeAccount(account)] }
+    if (call.path === '/strategies') return { body: { items: [strategy], next_cursor: null } }
+    if (call.path === '/strategies/1') return { body: strategy }
+    if (call.path === '/deployments') return { status: 201, body: { id: 9 } }
+    return { body: { items: [], next_cursor: null } }
+  })
+  const onDeployed = vi.fn()
+  renderRoutes([{ path: '/', element: <DeployDialog open onOpenChange={() => {}} initial={{ strategyId: 1, version: null }} accountId={12} onDeployed={onDeployed} /> }])
+  return { user: userEvent.setup(), onDeployed, sent: () => calls.filter((call) => call.method === 'POST').map((call) => call.body as { name: string; symbols?: string[] }) }
+}
+
+const ready = () => waitFor(() => expect(screen.getByRole('button', { name: 'Deploy bot' })).toBeEnabled())
+
+it.each([
+  { account: 'a cash account', rules: { kind: 'cash' as const, settings: { allow_short: true } }, warned: true },
+  { account: 'a margin account that forbids it', rules: { kind: 'margin' as const, settings: { allow_short: false } }, warned: true },
+  { account: 'a margin account that allows it', rules: { kind: 'margin' as const, settings: { allow_short: true } }, warned: false },
+])('warns that short entries will be refused: $account', async ({ rules, warned }) => {
+  open({ signals: { long_entry: 'close > 0', short_entry: 'close < 0' } }, rules)
+  await ready()
+  expect(screen.queryAllByText('This strategy sells short, which the account does not allow')).toHaveLength(warned ? 1 : 0)
+})
+
+it('says nothing about short selling for a strategy that only buys', async () => {
+  open({ signals: { long_entry: 'close > 0', short_entry: null } })
+  await ready()
+  expect(screen.queryByText(/sells short/)).not.toBeInTheDocument()
+})
+
+it('is sent with Enter from its fields', async () => {
+  const { user, sent, onDeployed } = open({})
+  await ready()
+  const name = screen.getByLabelText<HTMLInputElement>(/^Bot name/)
+  await user.type(name, 'My bot')
+  // Enter presses the submit button of the form, wherever it stands on the page: a browser does, the test library does not.
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Deploy bot' })
+  expect(button.type).toBe('submit')
+  expect(button.form).toBe(name.form)
+  name.form?.requestSubmit(button)
+  await waitFor(() => expect(onDeployed).toHaveBeenCalled())
+  expect(sent()).toMatchObject([{ name: 'My bot' }])
+})
+
+it('names what cannot be a symbol, and reads BRK/B as BRK.B', async () => {
+  const { user, sent, onDeployed } = open({})
+  await ready()
+  const symbols = screen.getByLabelText(/^Symbols/)
+  await user.type(symbols, 'AAPL, S&P')
+  await user.click(screen.getByRole('button', { name: 'Deploy bot' }))
+  expect(symbols).toHaveAccessibleDescription(/“S&P” is not a symbol\./)
+  expect(sent()).toEqual([])
+  await user.clear(symbols)
+  await user.type(symbols, 'aapl, brk/b')
+  await user.click(screen.getByRole('button', { name: 'Deploy bot' }))
+  await waitFor(() => expect(onDeployed).toHaveBeenCalled())
+  expect(sent()).toMatchObject([{ symbols: ['AAPL', 'BRK.B'] }])
+})

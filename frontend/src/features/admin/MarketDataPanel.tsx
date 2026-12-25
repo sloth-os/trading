@@ -187,7 +187,7 @@ export function MarketDataPanel() {
       ) : (
         <>
           <p className="text-sm text-muted">Sources are asked in this order. After repeated failures, a rate limit or a block a source is paused for a while; resetting it ends the pause.</p>
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-4 page-lg:grid-cols-2">
             {sources.data.map((source) => (
               <SourceCard key={source.name} source={source} />
             ))}

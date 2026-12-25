@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { isRouteErrorResponse, useRouteError } from 'react-router'
+import { isRouteErrorResponse, useLocation, useNavigate, useRouteError } from 'react-router'
 
 import { Button, ErrorState } from '@/ui'
 
@@ -45,24 +45,46 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 }
 
+/** What Chrome, Firefox and Safari say when the code of a page cannot be fetched, and the build when its styles cannot. */
+const CODE_MISSING = /dynamically imported module|importing a module script|unable to preload css/i
+
+/** Everything is loaded anew then: some browsers keep a failed import, and an updated server has other files. */
+const NOT_LOADED = new Error('The connection was interrupted, or the server has been updated. Check your connection, then try again: the whole page is loaded anew.')
+
 export function PageCrash({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const reload = () => window.location.reload()
+  if (error instanceof Error && CODE_MISSING.test(error.message)) {
+    return <ErrorState error={NOT_LOADED} title="This part of the application could not be loaded" onRetry={reload} className="py-8" />
+  }
   return (
     <div className="flex flex-col items-center gap-2 py-8">
       <ErrorState error={error} title="This page ran into a problem" onRetry={onRetry} />
-      <Button variant="link" onClick={() => window.location.reload()}>
+      <Button variant="link" onClick={reload}>
         Reload the application
       </Button>
     </div>
   )
 }
 
+function useShownError(): unknown {
+  const error = useRouteError()
+  return isRouteErrorResponse(error) ? new Error(`${error.status} ${error.statusText}`) : error
+}
+
 /** `errorElement` of the router: loader and render errors that escape a page. */
 export function RouteError() {
-  const error = useRouteError()
-  const shown = isRouteErrorResponse(error) ? new Error(`${error.status} ${error.statusText}`) : error
   return (
     <main className="flex min-h-dvh items-center justify-center bg-bg p-6">
-      <PageCrash error={shown} />
+      <PageCrash error={useShownError()} />
     </main>
   )
+}
+
+/** `errorElement` of every page inside the shell: the header, the navigation and the tabs of a section stay. */
+export function PageError() {
+  const error = useShownError()
+  const navigate = useNavigate()
+  const location = useLocation()
+  // The same address once more: the page starts anew.
+  return <PageCrash error={error} onRetry={() => void navigate(location, { replace: true, state: location.state })} />
 }

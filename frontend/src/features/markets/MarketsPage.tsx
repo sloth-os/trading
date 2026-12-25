@@ -25,7 +25,7 @@ function MoverTile({ mover }: { mover: Mover }) {
   )
 }
 
-const TILE_GRID = 'grid grid-cols-2 gap-3 md:grid-cols-4'
+const TILE_GRID = 'grid grid-cols-2 gap-3 page-md:grid-cols-4'
 
 function LoadingTiles({ count }: { count: number }) {
   return Array.from({ length: count }, (_, index) => <Skeleton key={index} className="h-20" />)
@@ -59,7 +59,7 @@ export function MarketsPage() {
       <div className="mb-4 max-w-xl">
         <SymbolInput aria-label="Find a symbol" placeholder="Find a symbol or a company" controlSize="lg" value={term} onValueChange={setTerm} worldId={worldId} clearOnSelect onSelect={(hit) => navigate(`/markets/${encodeURIComponent(hit.symbol)}`)} />
       </div>
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid items-start gap-4 page-xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-4">
           <Card title="Market overview" description="Indices, broad funds and Bitcoin as of this world's clock.">
             {overview.isPending ? (

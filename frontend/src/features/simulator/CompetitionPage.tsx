@@ -8,16 +8,17 @@ import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, ConfirmDialog, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, RefreshFailed, Skeleton, Time, useToast, type MenuItem } from '@/ui'
 
 import type { Competition } from '../trade/types'
-import { useWorld } from './api'
-import { useCompetition, useCompetitionMutations, useCompetitionStandings } from './competitionApi'
+import { seesStandings, useCompetition, useCompetitionMutations, useCompetitionStandings, useCompetitionWorld } from './competitionApi'
 import { EditCompetitionDialog } from './CompetitionForms'
 import { CompetitionStandingsView } from './CompetitionStandings'
 import { competitionRules, CompetitionState, CompetitionWindow, fairness, joinState, MARKET_LABEL } from './competitionText'
+import { noticeFailure } from './forms'
 import { JoinCodeDialog } from './JoinCode'
 import { TradeButton } from './TradeButton'
 import { WorldClockControls } from './WorldClockControls'
 
-function Phase({ competition }: { competition: Competition }) {
+/** `standings`: what the reader sees below. The final ones arrive a moment after the word that the competition is over. */
+function Phase({ competition, standings }: { competition: Competition; standings: 'none' | 'preliminary' | 'final' }) {
   const live = competition.market === 'live'
   if (competition.state === 'scheduled') {
     return (
@@ -34,15 +35,16 @@ function Phase({ competition }: { competition: Competition }) {
       </Callout>
     )
   }
-  if (competition.state === 'settling') {
+  if (competition.state === 'settling' || (competition.state === 'finished' && standings === 'preliminary')) {
     return (
       <Callout tone="info" title="The competition is over">
         Orders are no longer accepted. The final standings are being made.
-        {live && ' After the closing bell this takes about 20 minutes, until the closing prices are settled. The standings below are preliminary.'}
+        {live && ' After the closing bell this takes about 20 minutes, until the closing prices are settled.'}
+        {live && standings === 'preliminary' && ' The standings below are preliminary.'}
       </Callout>
     )
   }
-  if (competition.state === 'finished') return <Callout tone="success" title="The competition is over">The standings below are final.</Callout>
+  if (competition.state === 'finished') return <Callout tone="success" title="The competition is over">{standings === 'final' ? 'The standings below are final.' : 'Orders are no longer accepted.'}</Callout>
   return null
 }
 
@@ -50,10 +52,9 @@ type DialogState = { kind: 'edit' | 'leave' | 'delete' | 'renew' } | { kind: 'co
 
 function Detail({ competition, refreshFailed }: { competition: Competition; refreshFailed: ReactNode }) {
   usePageTitle('detail', competition.name)
-  const access = competition.is_member || competition.can_manage
+  const access = seesStandings(competition)
   const replay = competition.market !== 'live'
-  const world = useWorld(access && replay ? competition.world_id : null)
-  const playing = world.data?.status === 'running'
+  const playing = useCompetitionWorld(competition).data?.status === 'running'
   // The page holds this query; here it is only asked more often while the clock plays.
   useCompetition(competition.id, playing)
   const standings = useCompetitionStandings(competition, playing)
@@ -65,6 +66,8 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
   const over = competition.state === 'settling' || competition.state === 'finished'
   const joining = joinState(competition)
   const active = competition.is_member && !competition.withdrawn && !over
+  /** Whoever leaves before the start is no member any more, and a private competition shows itself to nobody else. */
+  const goneAfterLeaving = competition.visibility === 'private' && competition.state === 'scheduled' && !competition.can_manage
   const menu: MenuItem[] = [
     ...(competition.can_manage && !over ? [{ label: 'Edit', onSelect: () => setDialog({ kind: 'edit' }) }] : []),
     ...(competition.can_manage && !over && competition.visibility === 'private' ? [{ label: 'New join code', onSelect: () => setDialog({ kind: 'renew' }) }] : []),
@@ -99,7 +102,7 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
               onClick={() =>
                 announce(join.mutateAsync(competition.id), {
                   onSuccess: () => toast.success('Joined', `Your account in ${competition.name} is open.`),
-                  onError: (error) => toast.error('Could not join', error),
+                  onError: noticeFailure(toast, 'Could not join', 'You may have joined. This page shows it once the server answers again.'),
                 })
               }
             >
@@ -116,11 +119,11 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
         </div>
       </div>
       {refreshFailed}
-      <Phase competition={competition} />
+      <Phase competition={competition} standings={!access ? 'none' : competition.state === 'finished' && standings.data?.final !== false ? 'final' : 'preliminary'} />
       {competition.withdrawn ? <Callout tone="info" title="You have withdrawn">Your account is closed. You can still follow the competition, but not join it again.</Callout> : null}
       {replay && access ? <WorldClockControls worldId={competition.world_id} /> : null}
       {access ? <CompetitionStandingsView competition={competition} query={standings} /> : <Callout tone="info">The standings are visible to those who take part.</Callout>}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 page-lg:grid-cols-2">
         <Card title="Rules" description={joining.offered ? 'Read them before you join. They are the same for every account and cannot be changed.' : 'The same for every account. They cannot be changed.'}>
           <KeyValueList items={competitionRules(competition)} />
         </Card>
@@ -161,7 +164,7 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
           title={`Leave ${competition.name}?`}
           description={
             competition.state === 'scheduled'
-              ? 'Your account in it is removed. You can join again before the start.'
+              ? `Your account in it is removed, with its bots and agents. You can join again before the start${goneAfterLeaving ? ', with the join code' : ''}.`
               : 'Working orders are canceled, your account is closed and you are listed as withdrawn. You cannot join again.'
           }
           confirmLabel="Leave"
@@ -169,7 +172,8 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
           onConfirm={async () => {
             await leave.mutateAsync(competition.id)
             toast.success('You have left the competition', competition.name)
-            setDialog(null)
+            if (goneAfterLeaving) void navigate('/simulator/competitions')
+            else setDialog(null)
           }}
         />
       ) : null}
@@ -178,7 +182,7 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
           open
           onOpenChange={(open) => !open && setDialog(null)}
           title={`Delete ${competition.name}?`}
-          description="The competition, its accounts, their orders and the standings are removed for everybody. This cannot be undone."
+          description="The competition is removed for everybody, with its accounts, their orders, bots and agents, and the standings. This cannot be undone."
           confirmLabel="Delete competition"
           tone="danger"
           onConfirm={async () => {

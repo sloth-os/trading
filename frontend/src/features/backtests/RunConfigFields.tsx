@@ -1,11 +1,10 @@
 /** The fields of a run configuration: symbols, period, capital, account kind, costs, benchmark, data. */
-import { useState } from 'react'
-
-import { Badge, Button, Checkbox, CloseIcon, DateInput, Field, Input, NumberInput, PlusIcon, SegmentedControl, Select, Switch, SymbolInput } from '@/ui'
+import { Badge, Button, Callout, Checkbox, CloseIcon, DateInput, Field, Input, NumberInput, PlusIcon, SegmentedControl, Select, Switch, SymbolInput } from '@/ui'
 
 import type { CommissionKind, RulesState } from '../simulator/rules'
+import { addSymbol, sellsShort } from '../strategies/spec'
 import type { StrategySpec } from '../strategies/types'
-import type { RunConfigErrors, RunConfigState } from './config'
+import { allowsShort, wrongSymbol, type RunConfigErrors, type RunConfigState } from './config'
 
 export interface RunConfigFieldsProps {
   state: RunConfigState
@@ -23,12 +22,10 @@ export interface RunConfigFieldsProps {
 const COMMISSION_LABEL: Record<CommissionKind, string> = { none: 'No commission', per_share: 'Per share', percent: 'Percent of order value', flat: 'Flat per order' }
 
 export function RunConfigFields({ state, onChange, errors, spec, showParams = true, syntheticOnly = false, maxDate }: RunConfigFieldsProps) {
-  const [draft, setDraft] = useState('')
-  const add = (symbol: string) => {
-    const clean = symbol.trim().toUpperCase()
-    if (clean !== '' && !state.symbols.includes(clean)) onChange({ symbols: [...state.symbols, clean] })
-    setDraft('')
-  }
+  const { draft } = state
+  const add = (symbol: string) => onChange({ symbols: addSymbol(state.symbols, symbol), draft: '' })
+  const symbolsError = errors.symbols ?? wrongSymbol(state.symbols)
+  const shorting = allowsShort(state)
   const setRules = (patch: Partial<RulesState>) => onChange({ rules: { ...state.rules, ...patch } })
   const universe = Array.isArray(spec?.universe) ? spec.universe : []
   const sameAsUniverse = universe.length === state.symbols.length && universe.every((symbol, index) => state.symbols[index] === symbol)
@@ -60,7 +57,7 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
               aria-label="Add a symbol"
               placeholder="Add a symbol"
               value={draft}
-              onValueChange={setDraft}
+              onValueChange={(text) => onChange({ draft: text })}
               onSelect={(hit) => add(hit.symbol)}
               clearOnSelect
             />
@@ -74,16 +71,18 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
             </Button>
           ) : null}
         </div>
-        {errors.symbols ? (
-          <p role="alert" className="text-xs text-danger">
-            {errors.symbols}
-          </p>
-        ) : null}
+        {[errors.draft, symbolsError].map((message, index) =>
+          message ? (
+            <p key={index} role="alert" className="text-xs text-danger">
+              {message}
+            </p>
+          ) : null,
+        )}
       </fieldset>
 
       <fieldset>
         <legend className="mb-2 text-sm font-semibold text-fg">Period and capital</legend>
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-2 page-lg:grid-cols-4">
           <Field label="Start" required error={errors.start}>
             <DateInput value={state.start} max={maxDate} onValueChange={(start) => onChange({ start })} />
           </Field>
@@ -93,7 +92,7 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
           <Field label="Starting capital" required error={errors.initialCapital}>
             <NumberInput value={state.initialCapital} maxDecimals={2} prefix="$" onValueChange={(initialCapital) => onChange({ initialCapital })} />
           </Field>
-          <Field label="Account kind" hint={state.accountKind === 'margin' ? 'Leverage and short selling are possible.' : 'No borrowing: buys are limited to cash.'}>
+          <Field label="Account kind" hint={state.accountKind === 'cash' ? 'No borrowing: buys are limited to cash.' : shorting ? 'Leverage and short selling are possible.' : 'Leverage is possible; short selling only when it is allowed under “Customize costs and rules”.'}>
             <SegmentedControl
               aria-label="Account kind"
               value={state.accountKind}
@@ -105,11 +104,19 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
             />
           </Field>
         </div>
+        {sellsShort(spec) && !shorting ? (
+          <Callout tone="warning" title="This strategy sells short, which the test does not allow" className="mt-3">
+            <p>Its short entries will be refused. Short selling takes a margin account with “Allow short selling” switched on.</p>
+            <Button type="button" size="sm" className="mt-2" onClick={() => onChange({ accountKind: 'margin', customRules: true, rules: { ...state.rules, allowShort: true } })}>
+              Allow short selling
+            </Button>
+          </Callout>
+        ) : null}
       </fieldset>
 
       <fieldset>
         <legend className="mb-2 text-sm font-semibold text-fg">Benchmark and data</legend>
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-2 page-lg:grid-cols-4">
           <Field label="Benchmark" hint="Bought and held with dividends reinvested. Empty for none." error={errors.benchmark}>
             <Input value={state.benchmark} className="font-mono uppercase" placeholder="None" onChange={(event) => onChange({ benchmark: event.target.value })} />
           </Field>
@@ -134,7 +141,7 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
         <legend className="mb-2 text-sm font-semibold text-fg">Costs and trading rules</legend>
         <Switch label="Customize costs and rules" description="Off: the simulator’s defaults (no commission, 1 basis point of slippage, fractional shares, no shorting)." checked={state.customRules} onCheckedChange={(customRules) => onChange({ customRules })} />
         {state.customRules ? (
-          <div className="mt-3 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-3 grid gap-3 md:grid-cols-2 page-lg:grid-cols-4">
             <Field label="Commission">
               <Select value={state.rules.commissionKind} onValueChange={(commissionKind) => setRules({ commissionKind })} options={(Object.keys(COMMISSION_LABEL) as CommissionKind[]).map((value) => ({ value, label: COMMISSION_LABEL[value] }))} />
             </Field>
@@ -154,10 +161,10 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
             <Field label="Spread" hint="Basis points between bid and ask.">
               <NumberInput value={state.rules.spreadBps} maxDecimals={2} suffix="bps" onValueChange={(spreadBps) => setRules({ spreadBps })} />
             </Field>
-            <div className="flex flex-col gap-2 md:col-span-2 lg:col-span-4">
+            <div className="flex flex-col gap-2 md:col-span-2 page-lg:col-span-4">
               <Checkbox label="Allow fractional shares" checked={state.rules.allowFractional} onCheckedChange={(allowFractional) => setRules({ allowFractional })} />
               <Checkbox label="Allow short selling" description={state.accountKind === 'margin' ? undefined : 'Needs a margin account.'} disabled={state.accountKind !== 'margin'} checked={state.accountKind === 'margin' && state.rules.allowShort} onCheckedChange={(allowShort) => setRules({ allowShort })} />
-              <Checkbox label="Limit fills to a share of the bar’s volume" checked={state.rules.liquidityGuard} onCheckedChange={(liquidityGuard) => setRules({ liquidityGuard })} />
+              <Checkbox label="Liquidity guard" description="Refuse orders in instruments below 1.00." checked={state.rules.liquidityGuard} onCheckedChange={(liquidityGuard) => setRules({ liquidityGuard })} />
             </div>
           </div>
         ) : null}
@@ -167,7 +174,7 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
         <fieldset>
           <legend className="mb-2 text-sm font-semibold text-fg">Parameters</legend>
           <p className="mb-2 text-xs text-muted">Leave a field empty to use the strategy’s value.</p>
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 md:grid-cols-2 page-lg:grid-cols-4">
             {params.map(([name, param]) => (
               <Field key={name} label={<span className="font-mono">{name}</span>} hint={param?.description || undefined}>
                 <NumberInput

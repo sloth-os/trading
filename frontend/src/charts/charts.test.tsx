@@ -46,6 +46,15 @@ describe('PriceChart', () => {
     expect(screen.getByRole('list', { name: 'Legend' })).toHaveTextContent('SMA(2)')
   })
 
+  it('shows one price a day where only closing prices are known', async () => {
+    const closes = [100, 104, 102].map((price, index) => ({ time: `2026-03-0${index + 2}`, open: price, high: price, low: price, close: price }))
+    render(<PriceChart title="AAPL" candles={closes} markers={[{ time: '2026-03-03', side: 'sell' }]} />)
+    const table = await openTable(/Price data for AAPL/)
+    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Date', 'Close', 'Trades'])
+    expect(within(within(table).getAllByRole('row')[2] as HTMLElement).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['104.00', 'Sell'])
+    expect(screen.getByRole('list', { name: 'Legend' })).toHaveTextContent(/^Closing price/)
+  })
+
   it('shows the prices of instruments that trade below one', async () => {
     render(<PriceChart title="SHIB-USD" candles={[{ time: '2026-03-02', open: 0.00001201, high: 0.0000126, low: 0.0000119, close: 0.00001234 }]} />)
     const table = await openTable(/Price data for SHIB-USD/)

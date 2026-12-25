@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/lib/api/errors'
 import { renderRoutes } from '@/test/render'
 
 import { mockApi } from '../trade/testing'
@@ -33,7 +34,18 @@ describe('agent form rules', () => {
     expect(validateAgentForm({ ...valid, scheduleKind: 'market_open', minutes: '400' }).minutes).toMatch(/between 0 and 389/)
     expect(validateAgentForm({ ...valid, scheduleKind: 'daily', time: '25:00' }).time).toMatch(/HH:MM/)
     expect(validateAgentForm({ ...valid, scheduleKind: 'daily', time: '14:30' })).toEqual({})
-    expect(validateAgentForm({ ...valid, everyBars: '0' }).everyBars).toBeDefined()
+    expect(validateAgentForm({ ...valid, everyBars: '0' }, true).everyBars).toBeDefined()
+  })
+
+  it('checks and sends only the schedule that is shown for the account', () => {
+    const interval = { ...valid, scheduleKind: 'interval' as const, minutes: '0', everyBars: '3' }
+    expect(validateAgentForm(interval, true)).toEqual({})
+    // The server checks the whole schedule: what is not shown must be right as well.
+    expect(toAgentConfig(interval, true).schedule).toEqual({ kind: 'after_close', minutes: 0, time: null, session_only: true, every_bars: 3 })
+    expect(toAgentConfig({ ...interval, scheduleKind: 'daily', time: '9' }, true).schedule).toMatchObject({ kind: 'after_close', time: null })
+    expect(toAgentConfig({ ...interval, minutes: '30' }, true).schedule).toMatchObject({ kind: 'interval', minutes: 30, every_bars: 3 })
+    expect(validateAgentForm({ ...valid, everyBars: 'x' })).toEqual({})
+    expect(toAgentConfig({ ...valid, everyBars: 'x' }).schedule).toMatchObject({ every_bars: 1 })
   })
 
   it('bounds the risk limits and budgets', () => {
@@ -86,6 +98,46 @@ describe('AgentForm', () => {
     expect(screen.getByText('Choose the paper account the agent trades.')).toBeInTheDocument()
     expect(screen.getByText(/Add at least one symbol/)).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
+    // The button is far below: the first field that is wrong comes into view, and the message stands where the click was.
+    expect(screen.getByLabelText(/^Name/)).toHaveFocus()
+    expect(screen.getByText('Some fields need your attention before the agent can be saved.').compareDocumentPosition(screen.getByRole('button', { name: 'Create agent' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await user.type(screen.getByLabelText(/^Name/), 'Momentum')
+    await user.selectOptions(screen.getByLabelText(/^Paper account/), '3')
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
+    expect(screen.getByLabelText('Symbols')).toHaveFocus()
+  })
+
+  it('leads to the order types when none is allowed', async () => {
+    setup({ ...valid, allowedOrderTypes: [] })
+    await userEvent.click(screen.getByRole('button', { name: 'Create agent' }))
+    expect(screen.getByRole('group', { name: 'Allowed order types' })).toHaveFocus()
+  })
+
+  it('takes over a symbol that was typed and not added', async () => {
+    const onSubmit = setup(valid)
+    await userEvent.type(screen.getByLabelText('Symbols'), 'spy')
+    await userEvent.click(screen.getByRole('button', { name: 'Create agent' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0]?.[0].config.universe.symbols).toEqual(['AAPL', 'MSFT', 'SPY'])
+    expect(within(screen.getByRole('list', { name: 'Universe symbols' })).getByText('SPY')).toBeInTheDocument()
+    expect(screen.getByLabelText('Symbols')).toHaveValue('')
+  })
+
+  it('leads to the symbols when the server does not know one', async () => {
+    setup(valid, vi.fn().mockRejectedValue(new ApiError({ status: 422, code: 'unknown_symbol', message: 'This account’s world has no data for: APPLE', details: { symbols: ['APPLE'] } })))
+    await userEvent.type(screen.getByLabelText('Symbols'), 'apple')
+    await userEvent.click(screen.getByRole('button', { name: 'Create agent' }))
+    await waitFor(() => expect(screen.getByLabelText('Symbols')).toHaveFocus())
+    expect(screen.getByLabelText('Symbols')).toHaveAccessibleDescription(/no data for: APPLE/)
+  })
+
+  it('keeps the keyboard in the list of symbols when one is removed', async () => {
+    setup(valid)
+    screen.getByRole('button', { name: 'Remove AAPL' }).focus()
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove MSFT' })).toHaveFocus())
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByLabelText('Symbols')).toHaveFocus())
   })
 
   it('explains the default of every risk limit', () => {

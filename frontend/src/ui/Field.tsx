@@ -73,14 +73,17 @@ export function Field({ label, hint, error, required = false, labelAside, hideLa
 
 export interface ControlAria {
   id?: string
+  autoFocus?: boolean
   'aria-describedby'?: string
   'aria-invalid'?: boolean | 'true' | 'false' | 'grammar' | 'spelling'
   required?: boolean
 }
 
 /** Merge the surrounding Field's wiring into a control's own props (explicit props win). */
-export function useFieldControl<T extends ControlAria>(props: T): T {
+export function useFieldControl<T extends ControlAria>(own: T): T {
   const field = useContext(FieldContext)
+  // React does not write `autoFocus` into the page: a dialog finds the field it starts in by this mark.
+  const props = own.autoFocus ? { ...own, 'data-autofocus': true } : own
   if (!field) return props
   return {
     ...props,

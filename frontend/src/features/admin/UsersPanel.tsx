@@ -6,10 +6,12 @@ import { counted, formatCompact } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, SearchIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
+import { DoneButton } from '../auth/DoneButton'
 import { ConfirmWithPassword } from '../auth/PasswordAgain'
 import { useAdminUsers, useUserMutations, type AdminUser, type PasswordReset } from './api'
 
 function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; defaultLimit: number | null; onClose: () => void }) {
+  const standard = defaultLimit === null ? '' : ` (${defaultLimit === 0 ? 'no limit' : defaultLimit.toLocaleString('en-US')})`
   const { update } = useUserMutations()
   const toast = useToast()
   const [text, setText] = useState(user.llm_daily_token_limit === null ? '' : String(user.llm_daily_token_limit))
@@ -46,7 +48,7 @@ function LimitDialog({ user, defaultLimit, onClose }: { user: AdminUser; default
       }
     >
       <form id="user-limit" onSubmit={submit} noValidate>
-        <Field label="Tokens per day" error={error} hint={`Empty uses the server default${defaultLimit !== null ? ` (${defaultLimit.toLocaleString('en-US')})` : ''}. 0 blocks shared providers for this user.`}>
+        <Field label="Tokens per day" error={error} hint={`Empty uses the server default${standard}. 0 blocks shared providers for this user.`}>
           <Input inputMode="numeric" value={text} autoFocus onChange={(event) => setText(event.target.value)} />
         </Field>
       </form>
@@ -64,11 +66,7 @@ function TemporaryPasswordDialog({ user, reset, onClose }: { user: AdminUser; re
         if (!open) onClose()
       }}
       title={`Temporary password of ${user.username}`}
-      footer={
-        <Button variant="primary" onClick={onClose}>
-          Done
-        </Button>
-      }
+      footer={<DoneButton onDone={onClose} />}
     >
       <div className="flex flex-col gap-3">
         <Callout tone="warning" title="Copy the password now">
@@ -156,11 +154,12 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
             {row.username}
             {row.id === me?.id ? <Badge tone="accent">You</Badge> : null}
           </p>
-          <p className="text-xs wrap-anywhere text-muted">{[row.display_name, row.email].filter(Boolean).join(' · ') || 'No display name'}</p>
+          <p className="text-xs text-muted">{[row.display_name, row.email].filter(Boolean).join(' · ') || 'No display name'}</p>
         </div>
       ),
+      narrow: (row) => (row.role === 'admin' ? 'Administrator' : null),
     },
-    { id: 'role', header: 'Role', cell: (row) => <Badge tone={row.role === 'admin' ? 'info' : 'neutral'}>{row.role === 'admin' ? 'Administrator' : 'User'}</Badge> },
+    { id: 'role', header: 'Role', hideBelow: 'md', cell: (row) => <Badge tone={row.role === 'admin' ? 'info' : 'neutral'}>{row.role === 'admin' ? 'Administrator' : 'User'}</Badge> },
     {
       id: 'status',
       header: 'Status',
@@ -178,7 +177,7 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
         </span>
       ),
     },
-    { id: 'limit', header: 'Daily tokens (shared)', align: 'right', hideBelow: 'md', cell: (row) => (row.llm_daily_token_limit === null ? <span className="text-muted">Default</span> : formatCompact(row.llm_daily_token_limit)) },
+    { id: 'limit', header: 'Daily tokens (shared)', align: 'right', hideBelow: 'md', cell: (row) => (row.llm_daily_token_limit === null ? <span className="text-muted">Default</span> : row.llm_daily_token_limit === 0 ? 'None' : formatCompact(row.llm_daily_token_limit)) },
     { id: 'created', header: 'Joined', hideBelow: 'lg', nowrap: true, cell: (row) => <Time value={row.created_at} format="date" /> },
     { id: 'login', header: 'Last sign-in', hideBelow: 'md', nowrap: true, cell: (row) => (row.last_login_at ? <Time value={row.last_login_at} format="relative" /> : <span className="text-muted">Never</span>) },
   ]

@@ -6,6 +6,7 @@ import { Badge, Card, DataTable, EmptyState, Input, Select, Time, useCursorPagin
 import { useDebounce } from '@/lib/hooks'
 
 import { useAdminJobs, type AdminJob, type JobStatus } from './api'
+import { UserName } from './UserName'
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All statuses' },
@@ -31,6 +32,8 @@ export function jobDuration(job: Pick<AdminJob, 'started_at' | 'finished_at'>, n
   return Number.isNaN(start) || Number.isNaN(end) ? null : Math.max(0, end - start)
 }
 
+const owner = (job: AdminJob) => (job.user_id === null ? <span className="text-muted">System</span> : <UserName id={job.user_id} name={job.username} />)
+
 export function JobsPanel() {
   const [status, setStatus] = useState<(typeof STATUS_OPTIONS)[number]['value']>('all')
   const [kindText, setKindText] = useState('')
@@ -54,8 +57,9 @@ export function JobsPanel() {
           ) : null}
         </div>
       ),
+      narrow: owner,
     },
-    { id: 'user', header: 'User', hideBelow: 'md', cell: (row) => (row.user_id === null ? <span className="text-muted">System</span> : `User ${row.user_id}`) },
+    { id: 'user', header: 'User', hideBelow: 'md', cell: owner },
     {
       id: 'status',
       header: 'Status',
@@ -66,7 +70,7 @@ export function JobsPanel() {
             {row.status === 'running' ? ` ${Math.round(row.progress * 100)}%` : ''}
           </Badge>
           {row.cancel_requested && row.status === 'running' ? <span className="text-xs text-muted">Stopping…</span> : null}
-          {row.error ? <span className="max-w-80 text-xs break-words text-danger">{row.error}</span> : row.message && row.status !== 'done' ? <span className="max-w-80 text-xs break-words text-muted">{row.message}</span> : null}
+          {row.error ? <span className="max-w-80 text-xs text-danger">{row.error}</span> : row.message && row.status !== 'done' ? <span className="max-w-80 text-xs text-muted">{row.message}</span> : null}
         </div>
       ),
     },

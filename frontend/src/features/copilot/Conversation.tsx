@@ -4,19 +4,24 @@
  * with the first message.
  */
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
 
 import { useSelection } from '@/app/selection'
 import { counted, formatNumber } from '@/lib/format'
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useUser } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, CloseIcon, Dialog, ErrorState, IconButton, RefreshFailed, SettingsIcon, SkeletonText, SparklesIcon, Spinner, Switch, Textarea, useToast } from '@/ui'
 
-import { useProviders } from '../providers/api'
-import { DEMO_LABEL, ProviderPicker, providerLabel, resolveDefaultProvider, type ProviderChoice } from '../providers/ProviderPicker'
-import { createThread, threadKeys, useProposals, useThread, useThreadMutations, type Proposal, type ThreadContext, type TradePermission } from './api'
+import { answeringProvider } from '../providers/answering'
+import { AnswerNotice } from '../providers/AnswerNotice'
+import { providerKeys, useProviders } from '../providers/api'
+import { DEMO_LABEL, ProviderPicker, providerLabel } from '../providers/ProviderPicker'
+import { createThread, threadKeys, useProposals, useThread, useThreadMutations, type Proposal, type ThreadContext } from './api'
+import { draftKey, moveDraft, putBack, readDraft, settingsOf, useDraft, writeDraft, type ConversationSettings } from './drafts'
+import { useSteady } from './steady'
 import { historyEntries, isTurnActive, stageLabel } from './stream'
 import { TurnView } from './TurnView'
 import { useCopilotTurn } from './useCopilotTurn'
@@ -25,20 +30,15 @@ export const MAX_MESSAGE_CHARS = 8000
 
 export interface ConversationProps {
   threadId: number | null
-  /** Called when the first message created the thread. */
+  /** Called when the server has the first message of a new conversation. */
   onThreadCreated: (threadId: number) => void
+  /** Called to go on in a new conversation, because this one was deleted. */
+  onThreadGone: () => void
   /** What the page beside a docked panel is about. */
   page?: { name?: string; symbol?: string; strategyId?: number }
   compact?: boolean
   className?: string
 }
-
-interface Draft {
-  choice: ProviderChoice
-  permission: TradePermission
-}
-
-const NEW_DRAFT: Draft = { choice: { providerId: null, model: '' }, permission: 'propose' }
 
 function Chip({ label, value, onRemove }: { label: string; value: string; onRemove?: () => void }) {
   return (
@@ -57,8 +57,8 @@ function Chip({ label, value, onRemove }: { label: string; value: string; onRemo
 }
 
 /** Mounted only while open, so it always starts from the current settings. */
-function SettingsDialog({ onOpenChange, draft, onSave, saving }: { onOpenChange: (open: boolean) => void; draft: Draft; onSave: (draft: Draft) => void; saving: boolean }) {
-  const [value, setValue] = useState(draft)
+function SettingsDialog({ onOpenChange, settings, onSave, saving }: { onOpenChange: (open: boolean) => void; settings: ConversationSettings; onSave: (settings: ConversationSettings) => void; saving: boolean }) {
+  const [value, setValue] = useState(settings)
   return (
     <Dialog
       open
@@ -87,9 +87,9 @@ function SettingsDialog({ onOpenChange, draft, onSave, saving }: { onOpenChange:
   )
 }
 
-export function Conversation({ threadId: openThreadId, onThreadCreated, page, compact = false, className }: ConversationProps) {
+export function Conversation({ threadId: openThreadId, onThreadCreated, onThreadGone, page, compact = false, className }: ConversationProps) {
   /**
-   * The thread this component created with the first message. The parent learns about it through
+   * The thread this component created for the first message. The parent learns about it through
    * `onThreadCreated` and passes it back as `threadId` a little later (a navigation); until then the
    * conversation already belongs to it, so the turn that is starting is not mistaken for another thread's.
    */
@@ -100,25 +100,39 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
   }, [openThreadId, adopted])
   const queryClient = useQueryClient()
   const toast = useToast()
+  const user = useUser()
   const selection = useSelection()
   const thread = useThread(threadId)
   const providers = useProviders()
-  const { update } = useThreadMutations()
+  const { update, remove } = useThreadMutations()
   const turn = useCopilotTurn()
   const proposals = useProposals({ status: 'all', limit: 100 }, threadId !== null)
-  const [text, setText] = useState('')
-  const [draft, setDraft] = useState<Draft>(NEW_DRAFT)
+  const key = draftKey(user.id, threadId)
+  const draft = useDraft(key)
+  const { text } = draft
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [failure, setFailure] = useState<string | null>(null)
+  /** The message that was not sent last, by the conversation it is in. */
+  const [refused, setRefused] = useState<{ key: string; reason: string } | null>(null)
   /** The last stored message when the live turn started: the history is shown up to here until it catches up. */
   const [baseSeq, setBaseSeq] = useState<number | null>(null)
   const [dismissed, setDismissed] = useState<{ symbol?: string; strategyId?: number }>({})
   const scroller = useRef<HTMLDivElement | null>(null)
   const content = useRef<HTMLDivElement | null>(null)
+  const field = useRef<HTMLTextAreaElement | null>(null)
   /** Whether the end stays in view, and where the reader was last: only a reader scrolls up. */
   const stick = useRef(true)
   const lastTop = useRef(0)
+  /** The conversation that was started here last. */
+  const started = useRef<number | null>(null)
+  /** What is open now, for a message on its way: undefined when the page was left. */
+  const open = useRef<number | null | undefined>(undefined)
+  useEffect(() => {
+    open.current = openThreadId
+    return () => {
+      open.current = undefined
+    }
+  }, [openThreadId])
 
   const active = isTurnActive(turn.state)
   const liveHere = turn.pending !== null && turn.pending.threadId === threadId
@@ -128,9 +142,16 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
   const pendingThread = turn.pending?.threadId ?? null
   useEffect(() => {
     if (pendingThread !== null && pendingThread !== threadId) reset()
-    setFailure(null)
-    setDismissed({})
   }, [threadId, pendingThread, reset])
+  // What was taken out of the context stays out for the whole conversation, also when its first message stored it.
+  useEffect(() => {
+    if (openThreadId === null || openThreadId !== started.current) setDismissed({})
+  }, [openThreadId])
+  // It opens at its end, wherever the reader was in the one before.
+  useLayoutEffect(() => {
+    stick.current = true
+    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
+  }, [threadId])
 
   const detail = thread.data
   const messages = detail?.messages
@@ -147,12 +168,12 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
     return map
   }, [proposals.data])
 
-  const stored: Draft = detail ? { choice: { providerId: detail.provider_id, model: detail.model }, permission: detail.trade_permission } : draft
-  const providerList = providers.data ?? []
-  const answering = turn.state.provider && showLive ? turn.state.provider : (() => {
-    const chosen = stored.choice.providerId === null ? resolveDefaultProvider(providerList) : providerList.find((provider) => provider.id === stored.choice.providerId)
-    return chosen ? { id: chosen.id, name: providerLabel(chosen), demo: chosen.demo } : null
-  })()
+  /** Null while a stored conversation is loading: who answers in it is not known yet. */
+  const settings: ConversationSettings | null = detail ? settingsOf(detail) : openThreadId === null ? draft.settings : null
+  /** Who gets the next message. Null as long as that is not known: then nothing is sent. */
+  const answer = settings && providers.data ? answeringProvider(providers.data, settings.choice) : null
+  const live = showLive ? turn.state.provider : null
+  const answering = live ?? (answer?.provider ? { name: providerLabel(answer.provider), demo: answer.provider.demo } : null)
 
   const symbol = page?.symbol ?? detail?.context.symbol ?? undefined
   const strategyId = page?.strategyId ?? detail?.context.strategy_id ?? undefined
@@ -178,36 +199,95 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
   }, [])
 
   const archived = detail?.archived === true
+  const notFound = isApiError(thread.error) && thread.error.status === 404
   const tooLong = text.length > MAX_MESSAGE_CHARS
-  // Until the selection is known, a message would go to the live market without an account.
-  const busy = active || creating || selection.loading
-  const canSend = text.trim().length > 0 && !tooLong && !busy && !archived
+  const steady = useSteady(refused)
+  // Until the selection is known, a message would go to the live market without an account. A refused message is
+  // back in the field at once: the second click of a double click must not send it again.
+  const ready = !active && !creating && !selection.loading && !archived && !notFound && steady && Boolean(answer?.provider)
+  const canSend = ready && text.trim().length > 0 && !tooLong
+
+  // What started a new conversation may be gone or disabled now: the keyboard goes on in the field.
+  const shownThread = useRef(threadId)
+  useEffect(() => {
+    if (shownThread.current === threadId) return
+    shownThread.current = threadId
+    const focused = document.activeElement
+    if (threadId === null && (focused === document.body || focused?.matches(':disabled'))) field.current?.focus()
+  }, [threadId])
+
+  /** The conversation goes on without the button that was pressed: the keyboard goes to the field. */
+  const focusField = (event: { detail: number }) => {
+    if (event.detail === 0) field.current?.focus()
+  }
 
   const send = async (message: string) => {
-    const body = message.trim()
-    if (!body || busy) return
-    setFailure(null)
+    const provider = answer?.provider
+    if (!message.trim() || !ready || !provider || !settings) return
+    setRefused(null)
     let id = threadId
     if (id === null) {
       setCreating(true)
       try {
-        const created = await createThread({ context, provider_id: draft.choice.providerId, model: draft.choice.model, trade_permission: draft.permission })
-        id = created.id
-        setAdopted(created.id)
-        void queryClient.invalidateQueries({ queryKey: threadKeys.lists() })
-        onThreadCreated(created.id)
+        // A choice that does not count is not stored: the page has said who answers instead.
+        const choice = answer?.missed ? { providerId: null, model: '' } : settings.choice
+        id = (await createThread({ context, provider_id: choice.providerId, model: choice.model, trade_permission: settings.permission })).id
       } catch (error) {
-        setFailure(errorMessage(error, 'The conversation could not be started.'))
+        setRefused({ key, reason: errorMessage(error, 'The conversation could not be started.') })
         return
       } finally {
         setCreating(false)
       }
+      if (open.current !== null) {
+        // The page was left, or another conversation opened: the message stays in the field.
+        remove.mutate(id)
+        return
+      }
+      started.current = id
+      setAdopted(id)
     }
+    const created = threadId === null ? id : null
+    const target = draftKey(user.id, id)
     // What was typed while the conversation was being created belongs to the next message.
-    setText((current) => (current.startsWith(message) ? current.slice(message.length) : current))
-    setBaseSeq(threadId === null ? 0 : lastSeq)
+    const written = readDraft(key).text
+    const fromField = written.startsWith(message)
+    const left = fromField ? written.slice(message.length) : written
+    if (created !== null) moveDraft(key, target, left, settings)
+    else writeDraft(key, { text: left })
+    setBaseSeq(created !== null ? 0 : lastSeq)
     stick.current = true
-    await turn.send(id, body, context)
+    const refusal = await turn.send(id, message.trim(), {
+      context,
+      expectedProviderId: provider.id,
+      onTaken: () => {
+        if (created === null) return
+        void queryClient.invalidateQueries({ queryKey: threadKeys.lists() })
+        onThreadCreated(created)
+      },
+    })
+    if (!refusal) return
+    // Nobody got the message: it goes back into the field, in front of what was typed since. When the conversation is
+    // gone, or was made only for this message, that is the field of a new one.
+    const gone = refusal.code === 'thread_not_found'
+    const home = gone || created !== null ? draftKey(user.id, null) : target
+    const typedSince = readDraft(target).text
+    const back = fromField ? putBack(message, typedSince) : typedSince
+    if (home === target) writeDraft(home, { text: back })
+    else moveDraft(target, home, back, settings)
+    setRefused({ key: home, reason: gone ? 'The conversation was deleted in the meantime. Your message is in the field of a new one.' : refusal.message })
+    if (created !== null) {
+      setAdopted(null)
+      remove.mutate(created)
+    } else {
+      void queryClient.invalidateQueries({ queryKey: threadKeys.all })
+      if (gone && open.current === threadId) onThreadGone()
+    }
+    void queryClient.invalidateQueries({ queryKey: providerKeys.all })
+  }
+  /** Leave a conversation that was deleted; what was written in it goes along. */
+  const startNew = () => {
+    moveDraft(key, draftKey(user.id, null), text, settings)
+    onThreadGone()
   }
 
   const onSubmit = (event: FormEvent) => {
@@ -217,13 +297,13 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      if (canSend) void send(text)
+      if (canSend && !event.repeat) void send(text)
     }
   }
 
-  const saveSettings = (next: Draft) => {
+  const saveSettings = (next: ConversationSettings) => {
     if (threadId === null) {
-      setDraft(next)
+      writeDraft(key, { settings: next })
       setSettingsOpen(false)
       return
     }
@@ -233,7 +313,6 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
 
   const suggestions = [`What is the price of ${context.symbol ?? 'AAPL'}?`, 'How is my account doing?', `Buy 10 ${context.symbol ?? 'AAPL'}`]
   const empty = entries.length === 0 && !showLive
-  const notFound = isApiError(thread.error) && thread.error.status === 404
 
   return (
     <section aria-label="Copilot conversation" className={cn('flex min-h-0 flex-1 flex-col', className)}>
@@ -242,8 +321,8 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
           AI-generated
         </Badge>
         {answering?.demo ? <Badge tone="warning">Demo output</Badge> : null}
-        <span className="min-w-0 truncate text-xs text-muted">{answering ? (answering.demo ? DEMO_LABEL : `Answers come from ${answering.name}${turn.state.servedModel && showLive ? ` (served by ${turn.state.servedModel})` : ''}`) : 'No model provider is configured'}</span>
-        <IconButton label="Conversation settings" icon={<SettingsIcon size={16} />} size="sm" variant="ghost" className="ml-auto" onClick={() => setSettingsOpen(true)} />
+        <span className="min-w-0 truncate text-xs text-muted">{answering ? (answering.demo ? DEMO_LABEL : `Answers come from ${answering.name}${turn.state.servedModel && showLive ? ` (served by ${turn.state.servedModel})` : ''}`) : answer ? 'No model provider answers' : ''}</span>
+        <IconButton label="Conversation settings" icon={<SettingsIcon size={16} />} size="sm" variant="ghost" className="ml-auto" disabled={settings === null} onClick={() => setSettingsOpen(true)} />
       </div>
 
       <div
@@ -258,6 +337,10 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
           else if (scrollTop < lastTop.current) stick.current = false
           lastTop.current = scrollTop
         }}
+        // Whoever opens a tool call wants to read it: the view does not jump to the end below it.
+        onClickCapture={(event) => {
+          if ((event.target as Element).closest('summary')) stick.current = false
+        }}
         className={cn('flex min-h-32 flex-1 flex-col overflow-y-auto', compact ? 'p-3' : 'p-4')}
       >
         <div ref={content} className="flex shrink-0 grow flex-col gap-4">
@@ -266,7 +349,10 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
           ) : thread.error && (!detail || notFound) && !showLive ? (
             notFound ? (
               <Callout tone="warning" title="This conversation does not exist">
-                It may have been deleted. Start a new one.
+                <p>It may have been deleted.</p>
+                <Button size="sm" className="mt-2" onClick={startNew}>
+                  Start a new one
+                </Button>
               </Callout>
             ) : (
               <ErrorState error={thread.error} onRetry={() => void thread.refetch()} compact />
@@ -278,7 +364,15 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
               <p className="text-xs text-muted">The copilot looks things up with the platform’s tools, which you can inspect, and can prepare trades as proposals for you to approve. It is not investment advice.</p>
               <div className="flex flex-wrap justify-center gap-2">
                 {suggestions.map((suggestion) => (
-                  <Button key={suggestion} size="sm" onClick={() => void send(suggestion)} disabled={busy}>
+                  <Button
+                    key={suggestion}
+                    size="sm"
+                    onClick={(event) => {
+                      focusField(event)
+                      void send(suggestion)
+                    }}
+                    disabled={!ready}
+                  >
                     {suggestion}
                   </Button>
                 ))}
@@ -331,37 +425,59 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
       </p>
 
       <form onSubmit={onSubmit} className={cn('flex flex-col gap-2 border-t border-line', compact ? 'p-3' : 'p-4')}>
-        {failure ? <Callout tone="danger">{failure}</Callout> : null}
+        {refused?.key === key ? (
+          <Callout tone="danger" title="The message was not sent">
+            {refused.reason}
+          </Callout>
+        ) : null}
         {archived ? <Callout tone="info">This conversation is archived. Restore it to continue.</Callout> : null}
+        {archived ? null : (
+          <AnswerNotice
+            providers={providers}
+            answer={answer}
+            choose={(label) => (
+              <Button variant="link" className="font-normal" onClick={() => setSettingsOpen(true)}>
+                {label}
+              </Button>
+            )}
+          />
+        )}
         <div className="flex flex-wrap items-center gap-1.5" aria-label="Context sent with your message">
           <span className="text-xs text-muted">Context:</span>
           {selection.world ? <Chip label={selection.isReplay ? 'Replay world' : 'World'} value={selection.world.name} /> : null}
           {selection.account ? <Chip label="Account" value={selection.account.name} /> : <span className="text-xs text-muted">no account selected</span>}
           {context.symbol ? <Chip label="Symbol" value={context.symbol} onRemove={() => setDismissed((current) => ({ ...current, symbol: context.symbol ?? undefined }))} /> : null}
           {context.strategy_id ? <Chip label="Strategy" value={`#${context.strategy_id}`} onRemove={() => setDismissed((current) => ({ ...current, strategyId: context.strategy_id ?? undefined }))} /> : null}
-          <Chip label="Trades" value={stored.permission === 'propose' ? 'proposals only' : 'off'} />
+          {settings ? <Chip label="Trades" value={settings.permission === 'propose' ? 'proposals only' : 'off'} /> : null}
         </div>
         <div className="flex items-end gap-2">
           <Textarea
+            ref={field}
             aria-label="Message to the copilot"
             aria-invalid={tooLong || undefined}
             rows={compact ? 2 : 3}
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => writeDraft(key, { text: event.target.value })}
             onKeyDown={onKeyDown}
             placeholder="Ask a question. Enter sends, Shift+Enter starts a new line."
-            disabled={archived}
+            disabled={archived || notFound}
             className="min-h-0 flex-1 resize-none"
           />
+          {/* Side by side: no button turns into the other one while somebody is about to press it. */}
           {active ? (
-            <Button type="button" variant="danger" onClick={turn.stop}>
+            <Button
+              variant="danger"
+              onClick={(event) => {
+                focusField(event)
+                turn.stop()
+              }}
+            >
               Stop
             </Button>
-          ) : (
-            <Button type="submit" variant="primary" disabled={!canSend} loading={creating}>
-              Send
-            </Button>
-          )}
+          ) : null}
+          <Button type="submit" variant="primary" disabled={!canSend} loading={creating} onClick={focusField}>
+            Send
+          </Button>
         </div>
         {tooLong ? (
           <p className="text-xs text-danger" role="alert">
@@ -378,7 +494,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, page, co
           </p>
         ) : null}
       </form>
-      {settingsOpen ? <SettingsDialog onOpenChange={setSettingsOpen} draft={stored} onSave={saveSettings} saving={update.isPending} /> : null}
+      {settingsOpen && settings ? <SettingsDialog onOpenChange={setSettingsOpen} settings={settings} onSave={saveSettings} saving={update.isPending} /> : null}
     </section>
   )
 }

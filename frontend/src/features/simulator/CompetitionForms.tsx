@@ -10,8 +10,8 @@ import { percentToFraction } from '../trade/ticket'
 import type { Competition, CompetitionCreate, CompetitionUpdate } from '../trade/types'
 import { useCompetitionMutations } from './competitionApi'
 import { fairness } from './competitionText'
-import { Failure, FormDialog, RulesFields } from './forms'
-import { DEFAULT_RULES, rulesToSettings, type RulesState } from './rules'
+import { Failure, FormDialog, noticeFailure, RulesFields, StartingCashField, startingCashError } from './forms'
+import { DEFAULT_RULES, rulesErrors, rulesToSettings, type RulesState } from './rules'
 
 type RankBy = NonNullable<CompetitionCreate['rank_by']>
 
@@ -70,8 +70,11 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
   const maxPositionError = maxPosition.trim() !== '' && !(Number(maxPosition) >= 5 && Number(maxPosition) <= 100) ? 'Between 5 and 100 percent.' : undefined
   const minTradesError = minTrades.trim() !== '' && Number(minTrades) > 100 ? 'At most 100.' : undefined
   const minPriceError = minPrice.trim() !== '' && !(Number(minPrice) > 0 && Number(minPrice) <= 10_000) ? 'Above 0 and at most 10,000.' : undefined
-  const allowed = !maxPositionError && !minTradesError && !minPriceError
+  const errors = showRules ? rulesErrors(rules, kind ?? 'cash') : {}
+  const allowed = !maxPositionError && !minTradesError && !minPriceError && !startingCashError(startingCash) && Object.keys(errors).length === 0
   const complete = allowed && name.trim() !== '' && (live ? startAt !== '' && endAt !== '' : start !== '' && end !== '')
+
+  const unsure = `The competition may have been created. Look at the list of competitions before you try again.${visibility === 'private' ? ' On its page you can make a new join code.' : ''}`
 
   const submit = () => {
     const listed = parseSymbols(symbols)
@@ -99,7 +102,7 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
         toast.success('Competition created', competition.name)
         if (competition.join_code) whenGone(() => toast.toast({ tone: 'warning', title: 'You had closed the form', description: `So its join code was not shown. Make a new one on the page of “${competition.name}”.` }))(competition)
       },
-      onError: whenGone((error) => toast.error('Could not create the competition', error)),
+      onError: whenGone(noticeFailure(toast, 'Could not create the competition', unsure)),
     })
   }
 
@@ -168,9 +171,7 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
             ]}
           />
         </Field>
-        <Field label="Starting cash" labelAside="optional" hint="Leave empty for the installation's default.">
-          <NumberInput value={startingCash} onValueChange={setStartingCash} maxDecimals={2} min="0" numeric placeholder="100000.00" />
-        </Field>
+        <StartingCashField value={startingCash} onValueChange={setStartingCash} />
       </div>
       <Field label="Allowed symbols" labelAside="optional" hint="Up to 50, separated by commas or spaces. Leave empty to allow every instrument of the market.">
         <Input value={symbols} onChange={(event) => setSymbols(event.target.value)} autoComplete="off" spellCheck={false} placeholder={market === 'generated' ? 'SYN-ALFA, SYN-BYTE' : 'AAPL, MSFT, SPY'} />
@@ -202,9 +203,9 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
         </Field>
       </div>
       <Switch checked={showRules} onCheckedChange={setShowRules} label="Customize trading rules" description="Commission, slippage, margin and shorting. The defaults are used otherwise." />
-      {showRules ? <RulesFields rules={rules} kind={kind ?? 'cash'} currency="USD" guardAlwaysOn={live} onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} /> : null}
+      {showRules ? <RulesFields rules={rules} errors={errors} kind={kind ?? 'cash'} currency="USD" guardAlwaysOn={live} onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} /> : null}
       {live ? <Callout tone="info">The liquidity guard is always on in live competitions: orders above 10% of the average daily volume and instruments below 1.00 are refused.</Callout> : null}
-      <Failure error={create.error} title="The competition was not created" />
+      <Failure error={create.error} title="The competition was not created" unsure={unsure} />
     </FormDialog>
   )
 }
@@ -232,7 +233,7 @@ export function EditCompetitionDialog({ competition, onClose }: { competition: C
   }
 
   return (
-    <FormDialog title={`Edit ${competition.name}`} description={windowOpen ? 'The window can move until the competition starts. The rules are fixed.' : 'The rules and the window are fixed.'} formId="edit-competition" submitLabel="Save" pending={update.isPending} disabled={!name.trim() || (windowOpen && (!startAt || !endAt))} onClose={onClose} onSubmit={submit}>
+    <FormDialog title={`Edit ${competition.name}`} description={windowOpen ? 'The window can move until the competition starts. The rules are fixed.' : 'The rules and the window are fixed.'} formId="edit-competition" submitLabel="Save" pending={update.isPending} disabled={!name.trim() || (windowOpen && (!startAt || !endAt))} onClose={onClose} onSubmit={submit} modalOnly>
       <Field label="Name" required>
         <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={100} autoFocus />
       </Field>

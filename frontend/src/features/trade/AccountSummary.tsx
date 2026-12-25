@@ -7,6 +7,7 @@ import { useAccountDetail } from './api'
 import { StandstillNotice } from './StandstillNotice'
 
 export interface AccountSummaryProps {
+  /** Null while the accounts are on their way. */
   accountId: number | null
   /** Change of equity since the previous close (from the equity curve); replaces the since-inception figure. */
   dayChange?: { amount: number; ratio: number | null } | null
@@ -18,14 +19,14 @@ export interface AccountSummaryProps {
 export function AccountSummary({ accountId, dayChange, narrow = false, className }: AccountSummaryProps) {
   const detail = useAccountDetail(accountId)
   const account = detail.data
-  const loading = detail.isPending && accountId !== null
+  const loading = detail.isPending
   const currency = account?.currency ?? 'USD'
   const closed = account?.status === 'closed'
   if (detail.error && !account) return <ErrorState error={detail.error} title="Could not load the account" onRetry={() => void detail.refetch()} compact className={className} />
   return (
     <div className={className}>
       <StandstillNotice standstill={closed ? null : account?.standstill} competitionId={account?.competition_id} worldKind={account?.world_kind} className="mb-3" />
-      <div className={cn('grid grid-cols-2 gap-3', narrow ? '2xl:grid-cols-4' : 'lg:grid-cols-4')}>
+      <div className={cn('grid grid-cols-2 gap-3', narrow ? 'page-2xl:grid-cols-4' : 'page-lg:grid-cols-4')}>
         <StatTile
           label="Equity"
           loading={loading}

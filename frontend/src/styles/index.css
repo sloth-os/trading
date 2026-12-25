@@ -3,6 +3,13 @@
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
+/* For the columns of a page: its own width, which is less than the window's while the side panel is docked beside it.
+   Without the panel they begin where md, lg, xl and 2xl do, also with a scroll bar that takes room. */
+@custom-variant page-md (@container page (width >= 41rem));
+@custom-variant page-lg (@container page (width >= 46rem));
+@custom-variant page-xl (@container page (width >= 60rem));
+@custom-variant page-2xl (@container page (width >= 78rem));
+
 /* Map the design tokens to utilities: bg-surface, text-muted, border-line, text-up, fill-chart-1 ... */
 @theme inline {
   --color-*: initial;
@@ -130,6 +137,8 @@
     line-height: 1.25rem;
     background: var(--sq-bg);
     color: var(--sq-fg);
+    /* A name without a place to break goes on in the next line instead of beyond the edge. */
+    overflow-wrap: break-word;
   }
   #root {
     min-height: 100dvh;

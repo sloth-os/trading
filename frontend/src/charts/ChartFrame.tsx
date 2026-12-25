@@ -67,18 +67,18 @@ export function Legend({ items, className }: { items: readonly LegendItem[]; cla
   return (
     <ul aria-label="Legend" className={cn('flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted', className)}>
       {items.map((item) => (
-        <li key={item.id} className="flex items-center gap-1.5">
+        <li key={item.id} className="flex min-w-0 items-center gap-1.5">
           {item.mark === 'candle' ? (
-            <span aria-hidden="true" className="flex gap-0.5">
+            <span aria-hidden="true" className="flex shrink-0 gap-0.5">
               <span className="h-2.5 w-1.5 rounded-[1px]" style={{ background: item.color }} />
               <span className="h-2.5 w-1.5 rounded-[1px]" style={{ background: item.color2 ?? item.color }} />
             </span>
           ) : item.mark === 'rect' ? (
-            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[2px]" style={{ background: item.color }} />
+            <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-[2px]" style={{ background: item.color }} />
           ) : (
-            <span aria-hidden="true" className={cn('w-4 rounded-full', item.mark === 'thin' ? 'h-px' : 'h-0.5')} style={{ background: item.color }} />
+            <span aria-hidden="true" className={cn('w-4 shrink-0 rounded-full', item.mark === 'thin' ? 'h-px' : 'h-0.5')} style={{ background: item.color }} />
           )}
-          <span>{item.label}</span>
+          <span className="min-w-0 wrap-anywhere">{item.label}</span>
         </li>
       ))}
     </ul>
@@ -203,7 +203,7 @@ export function ChartFrame({
       ) : (
         <>
           {forceTable && forceTableReason ? <p className="text-xs text-muted">{forceTableReason}</p> : null}
-          <div hidden={showTable} aria-hidden={plotAccessible ? undefined : true} className={cn('relative min-w-0', refreshing && 'opacity-60 transition-opacity')}>
+          <div hidden={showTable} aria-hidden={plotAccessible ? undefined : true} className={cn('@container relative min-w-0', refreshing && 'opacity-60 transition-opacity')}>
             {children}
           </div>
           {showTable ? <ChartDataTable table={table} id={tableId} /> : null}

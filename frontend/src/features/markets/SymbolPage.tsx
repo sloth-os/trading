@@ -17,8 +17,11 @@ import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptySta
 import { humanizeCode, type Bars, type Fundamentals, type IndicatorResult, type Quote } from '../trade/types'
 import { useBars, useFundamentals, useIndicators, useInstrument, useIntraday, useNews, useQuote, useWatchlistMutations, useWatchlists, type IndicatorExpression } from './api'
 
+/** The most daily bars the server gives for one chart. */
+const MAX_BARS = 5000
 /** Bars to load for a chart range (daily bars; the chart windows them itself). */
-const BARS_FOR_RANGE: Record<string, number> = { '1M': 400, '3M': 400, '6M': 400, '1Y': 400, '5Y': 1400, ALL: 5000 }
+const BARS_FOR_RANGE: Record<string, number> = { '1M': 400, '3M': 400, '6M': 400, '1Y': 400, '5Y': 1400, ALL: MAX_BARS }
+const RANGES = DEFAULT_RANGES.map((range) => (range.key === 'ALL' ? { ...range, title: `All available data, at most ${formatNumber(MAX_BARS, { decimals: 0 })} bars` } : range))
 const MAX_INDICATORS = 4
 const DEFAULT_INDICATORS: IndicatorExpression[] = [
   { name: 'SMA 20', expr: 'sma(close, 20)' },
@@ -51,6 +54,17 @@ export function onPriceScale(points: readonly { time: number; value: number }[],
   return (distances[Math.floor(distances.length / 2)] as number) < 0.35
 }
 
+/** Each indicator under a name of its own: expressions can begin alike, and the legend tells the lines apart by name only. */
+function withOwnNames(expressions: readonly IndicatorExpression[]): IndicatorExpression[] {
+  const named: IndicatorExpression[] = []
+  for (const item of expressions) {
+    let name = item.name
+    for (let number = 2; named.some((other) => other.name.toLowerCase() === name.toLowerCase()); number += 1) name = `${item.name.slice(0, 28)} (${number})`
+    named.push({ ...item, name })
+  }
+  return named
+}
+
 function IndicatorEditor({ expressions, results, error, onChange }: { expressions: readonly IndicatorExpression[]; results: readonly IndicatorResult[] | undefined; error: unknown; onChange: (next: IndicatorExpression[]) => void }) {
   const [name, setName] = useState('')
   const [expr, setExpr] = useState('')
@@ -60,7 +74,7 @@ function IndicatorEditor({ expressions, results, error, onChange }: { expression
     event.preventDefault()
     const text = expr.trim()
     if (!text || full || duplicate) return
-    onChange([...expressions, { name: name.trim() || text.slice(0, 32), expr: text }])
+    onChange(withOwnNames([...expressions, { name: name.trim() || text.slice(0, 32), expr: text }]))
     setName('')
     setExpr('')
   }
@@ -76,7 +90,7 @@ function IndicatorEditor({ expressions, results, error, onChange }: { expression
               Add preset
             </Button>
           }
-          items={available.map((preset) => ({ label: preset.name, hint: preset.expr, onSelect: () => onChange([...expressions, preset]) }))}
+          items={available.map((preset) => ({ label: preset.name, hint: preset.expr, onSelect: () => onChange(withOwnNames([...expressions, preset])) }))}
         />
       }
     >
@@ -87,7 +101,7 @@ function IndicatorEditor({ expressions, results, error, onChange }: { expression
             const result = results?.find((candidate) => candidate.name === item.name)
             return (
               <li key={item.name} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-                <span className="font-medium">{item.name}</span>
+                <span className="min-w-0 font-medium wrap-anywhere">{item.name}</span>
                 <code className="rounded-sm bg-surface-2 px-1 text-xs break-all">{item.expr}</code>
                 <IconButton size="sm" label={`Remove indicator ${item.name}`} icon={<CloseIcon size={14} />} onClick={() => onChange(expressions.filter((other) => other.name !== item.name))} className="ml-auto" />
                 {result && !result.ok ? (
@@ -291,11 +305,12 @@ function SessionChart({ symbol, worldId, currency, ready }: { symbol: string; wo
   )
 }
 
-/** What is still to come for the daily chart, in one sentence. */
+/** What is still to come for the daily chart, or missing in it, in one sentence. */
 function historyNote(bars: Bars | undefined, pending: boolean): string {
   if (!bars) return pending ? 'Loading the price history…' : ''
   if (bars.preliminary) return bars.loading ? 'Preliminary: splits are still being checked.' : 'Preliminary: the splits could not be checked, so prices before a split may be too high.'
-  return bars.loading ? 'Loading older bars…' : ''
+  if (bars.loading) return 'Loading older bars…'
+  return bars.bars.length >= MAX_BARS ? `These are the latest ${formatNumber(MAX_BARS, { decimals: 0 })} bars; older ones are not shown.` : ''
 }
 
 function WatchlistMenu({ symbol }: { symbol: string }) {
@@ -334,13 +349,14 @@ export function SymbolPage() {
   const { user } = useSession()
   const [rangeKey, setRangeKey] = useState('6M')
   const [stored, setStored] = useLocalSetting<IndicatorExpression[]>('markets.indicators', DEFAULT_INDICATORS, { userId: user?.id, validate: isExpressionList })
+  const expressions = useMemo(() => withOwnNames(stored), [stored])
   const limit = BARS_FOR_RANGE[rangeKey] ?? 400
 
   const instrument = useInstrument(symbol, worldId)
   const quoteQuery = useQuote(symbol, worldId)
   const quote = quoteQuery.quote
   const bars = useBars(symbol, worldId, limit)
-  const indicators = useIndicators(symbol, worldId, stored, limit)
+  const indicators = useIndicators(symbol, worldId, expressions, limit)
   // An index is a number of points, not an amount of money.
   const currency = symbol.startsWith('^') ? null : (instrument.data?.currency ?? 'USD')
 
@@ -451,7 +467,7 @@ export function SymbolPage() {
       </div>
 
       <RefreshFailed queries={[instrument, quoteQuery, bars, indicators]} className="mb-4" />
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid items-start gap-4 page-xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-4">
           <PriceChart
             key={`${worldId} ${symbol}`}
@@ -464,7 +480,7 @@ export function SymbolPage() {
             }
             candles={candles}
             overlays={overlays}
-            ranges={DEFAULT_RANGES}
+            ranges={RANGES}
             range={rangeKey}
             onRangeChange={(range) => setRangeKey(range.key)}
             loading={bars.isPending}
@@ -484,7 +500,7 @@ export function SymbolPage() {
               formatValue={(value) => formatNumber(value, { decimals: 2 })}
             />
           ))}
-          <IndicatorEditor expressions={stored} results={indicators.data?.series} error={indicators.data ? null : indicators.error} onChange={(next) => setStored(next)} />
+          <IndicatorEditor expressions={expressions} results={indicators.data?.series} error={indicators.data ? null : indicators.error} onChange={(next) => setStored(next)} />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           <QuotePanel quote={quote} loading={quoteQuery.isPending} error={quoteQuery.error} currency={currency} replay={isReplay} onRetry={() => void quoteQuery.refetch()} />

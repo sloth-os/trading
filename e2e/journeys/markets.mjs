@@ -160,6 +160,46 @@ export async function run(h) {
     await page.getByRole('heading', { level: 1, name: new RegExp(symbol) }).waitFor()
   })
 
+  await h.step('the figures of four indicators leave the chart of a phone free', async () => {
+    const window = page.viewportSize()
+    await page.setViewportSize({ width: 360, height: 740 })
+    // Two expressions that begin alike, beside the two averages every chart begins with.
+    for (const days of [20, 50]) {
+      await page.getByRole('textbox', { name: 'Expression' }).fill(`sma(close, 20) * (1 + 2 * stdev(close, ${days}) / sma(close, ${days}))`)
+      await page.getByRole('button', { name: 'Add indicator' }).click()
+    }
+    const readout = page.getByTestId('price-chart-readout')
+    await until(async () => (await readout.locator('> span.inline-flex').count()) === 4, 'the values of four indicators')
+    const height = async (part) => (await part.boundingBox()).height
+    const [figures, chart] = [await height(readout), await height(page.getByTestId('price-chart-canvas'))]
+    check(figures < chart / 4, `the figures are ${figures} px high in a chart of ${chart} px`)
+    await user.shot('symbol-phone')
+    await user.checkLayout('the symbol page on a phone')
+    await page.setViewportSize(window)
+  })
+
+  await h.step('names without a place to break fit a phone', async () => {
+    const window = page.viewportSize()
+    await page.setViewportSize({ width: 360, height: 740 })
+    const indicator = 'W'.repeat(32)
+    await page.getByRole('button', { name: /^Remove indicator/ }).last().click()
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill(indicator)
+    await page.getByRole('textbox', { name: 'Expression' }).fill('ema(close, 5)')
+    await page.getByRole('button', { name: 'Add indicator' }).click()
+    await page.getByRole('list', { name: 'Legend' }).getByText(indicator).waitFor()
+    await user.checkLayout('the symbol page with a long name of an indicator')
+
+    const watchlist = 'symbols_that_were_strong_at_the_beginning_of_a_year_of_replay'
+    const [list] = await user.list('/watchlists')
+    await user.call('PATCH', `/watchlists/${list.id}`, { name: watchlist })
+    for (const path of ['/markets', '/']) {
+      await user.goto(path)
+      await page.getByText(watchlist, { exact: true }).waitFor()
+      await user.checkLayout(`${path} with a long name of a watchlist`)
+    }
+    await page.setViewportSize(window)
+  })
+
   await h.step('the administrator sees the market data sources and resets one', async () => {
     await user.goto('/admin/market-data')
     const sources = await user.get('/admin/market/providers')

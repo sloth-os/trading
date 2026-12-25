@@ -22,7 +22,7 @@ const READY_TIMEOUT_MS = 90_000
 const STOP_TIMEOUT_MS = 20_000
 /** Variables of the surrounding machine that must never reach the server under test. */
 const FOREIGN_ENV = /^(ANTHROPIC_|OPENAI_|CLAUDE_|SQ_)/
-/** Tables that set many figures side by side: on a phone or tablet they scroll inside their card. */
+/** Tables that set many figures side by side: on a phone or tablet, and beside the docked copilot, they scroll inside their card. */
 const SCROLLING_TABLES = ['In-sample and out-of-sample results of the top candidates', 'Recent bars']
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -503,7 +503,8 @@ export class Actor {
       for (const table of document.querySelectorAll('table')) {
         const by = wider(table.parentElement)
         const caption = table.caption?.textContent
-        if (table.checkVisibility() && by > 1 && (window.innerWidth >= 1280 || !scrolling.includes(caption))) found.push(`table "${caption}" by ${by} px`)
+        const roomy = (document.querySelector('main')?.clientWidth ?? 0) >= 1000 // as on a desktop screen without a docked panel
+        if (table.checkVisibility() && by > 1 && (roomy || !scrolling.includes(caption))) found.push(`table "${caption}" by ${by} px`)
       }
       return found
     }, SCROLLING_TABLES)
@@ -543,9 +544,9 @@ export class Harness {
     return this.server.baseUrl
   }
 
-  /** A new browser context (its own cookies) with one page; `name` labels its problems. */
-  async actor(name, { colorScheme = 'light', viewport = { width: 1360, height: 900 } } = {}) {
-    const context = await this.browser.newContext({ viewport, colorScheme, baseURL: this.baseUrl })
+  /** A new browser context (its own cookies) with one page; `name` labels its problems. Without `timezoneId` it has the zone of the machine. */
+  async actor(name, { colorScheme = 'light', viewport = { width: 1360, height: 900 }, timezoneId } = {}) {
+    const context = await this.browser.newContext({ viewport, colorScheme, timezoneId, baseURL: this.baseUrl })
     context.setDefaultTimeout(15_000)
     this.contexts.push(context)
     const page = await context.newPage()

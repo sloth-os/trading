@@ -227,7 +227,7 @@ export async function run(h) {
     await openTab('Fills')
     const row = page.getByRole('table', { name: 'Fills' }).getByRole('row', { name: new RegExp(SYMBOL) })
     await row.getByText(money(fill.price), { exact: true }).waitFor()
-    await row.getByText('$1.00', { exact: true }).waitFor()
+    await row.getByText('fee $1.00', { exact: true }).waitFor()
     await trader.shot('fills')
     await trader.checkLayout('fills')
 

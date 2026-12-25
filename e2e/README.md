@@ -39,12 +39,12 @@ Settings of the calling shell (`SQ_*` and keys of model providers) are not passe
 | `trading` | replay world, account, charts, every order type, remarks in the ticket and the switch for them, play and pause, fills and the cash ledger to the cent, habits |
 | `competition` | an organizer, two members and an outsider on a generated market: join code, the rules before joining, order refusals before the start, beyond the largest position and after the end, a member with too few trades, the clock moves for the organizer only, standings against the accounts' equity, final standings after a restart |
 | `isolation` | two users: pages, every route with an id, event stream; the opt-in leaderboard |
-| `markets` | the screener checked against bars, a watchlist from its result, market data sources in the administration |
+| `markets` | the screener checked against bars, a watchlist from its result, four indicators and names without a place to break on a phone, market data sources in the administration |
 | `quant` | a strategy from a template, form and JSON view, versions, gallery, backtest, optimization and walk-forward pages against the API, the count of tries, bots |
 | `consistency` | a backtest and a bot in a replay world make the same trades and end with the same equity (API only, several minutes) |
 | `ai` | the AI features on the demo model: copilot, trade proposals, stopping an answer, analyst, its scorecard in a replay world, strategy builder, trading agents in a replay world, usage |
 | `providers` | model providers on both wire protocols against mock servers: keys, connection test, capabilities, request shapes, retries, degradation, refusals, cut streams, egress guard |
-| `layout` | every navigation page and the main detail pages at 360, 390, 640, 820 and 1280 px, light and dark: nothing wider than the window, no table wider than its card, no overlapping header controls, no console error, no two pages with the same title |
+| `layout` | every navigation page and the main detail pages with long names and large figures, in a time zone with a long name, at 360, 390, 640, 768, 820, 1280 and 1536 px, light and dark, and at 1280, 1366 and 1536 px beside the docked copilot: nothing wider than the window, no table wider than its card, no overlapping header controls, no console error, no two pages with the same title; menus longer than the window scroll |
 | `restart` | sessions, worlds, accounts, working orders and the replay clock survive a restart; the orders still fill |
 
 ## Writing a journey

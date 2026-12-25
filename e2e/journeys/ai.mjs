@@ -161,6 +161,32 @@ export async function run(h) {
     })
   })
 
+  await h.step('a double click approves one order, not also the next one that moves up under the pointer', async () => {
+    for (const symbol of ['SYN-CHIP', 'SYN-BANK']) await ask(`Buy 3 ${symbol}`)
+    const before = (await orders(replayAccount)).map((order) => order.id)
+    await user.goto('/ai/proposals')
+    const approve = page.getByRole('article', { name: /^Trade proposal/ }).first().getByRole('button', { name: 'Approve and submit order' })
+    await until(async () => (await approve.getAttribute('aria-disabled')) === null, 'the button to take clicks')
+    const { x, y, width, height } = await approve.boundingBox()
+    await page.mouse.click(x + width / 2, y + height / 2)
+    // The pause of a slow double click: long enough for the next card to be there.
+    await page.waitForTimeout(250)
+    await page.mouse.click(x + width / 2, y + height / 2, { clickCount: 2 })
+    await page.getByText('Proposal approved').first().waitFor()
+    const placed = (await orders(replayAccount)).filter((order) => !before.includes(order.id))
+    checkEqual(placed.length, 1, 'orders of the double click')
+    const [waiting, ...more] = await pendingProposals()
+    check(waiting && more.length === 0, 'the other proposal does not wait any more')
+    await user.shot('one-of-two-approved')
+    // The later steps find the account as it was.
+    await user.call('DELETE', `/accounts/${replayAccount.id}/orders/${placed[0].id}`)
+    await proposalCard(waiting.id).getByRole('button', { name: 'Reject' }).click()
+    await page.getByText('Nothing waits for your decision').waitFor()
+    await user.goto('/ai/copilot')
+    await page.getByRole('list', { name: 'Conversations' }).getByRole('link').first().click()
+    await page.waitForURL(/\/ai\/copilot\/\d+$/)
+  })
+
   await h.step('an oversized order is refused by the risk limits, not proposed', async () => {
     // The account could pay for it, but it is more than a tenth of its equity.
     const stored = await ask(`Buy 200 ${SYMBOL}`)

@@ -18,10 +18,10 @@ const COLUMNS: Column<SharedUsageRow>[] = [
     cell: (row) => (
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-1.5 font-medium">
-          <span className="break-all">{row.username}</span>
+          {row.username}
           {row.status === 'disabled' ? <Badge tone="warning">Disabled</Badge> : null}
         </p>
-        {row.display_name && row.display_name !== row.username ? <p className="text-xs break-words text-muted">{row.display_name}</p> : null}
+        {row.display_name && row.display_name !== row.username ? <p className="text-xs text-muted">{row.display_name}</p> : null}
       </div>
     ),
   },
@@ -40,7 +40,10 @@ const COLUMNS: Column<SharedUsageRow>[] = [
           <AllowanceMeter label={`Share of today’s allowance that ${row.username} has used`} used={row.tokens_today} limit={row.daily_limit} />
         </div>
       ) : (
-        <span className="text-xs whitespace-nowrap">{`${formatCompact(row.tokens_today)}, unlimited`}</span>
+        <div className="text-xs whitespace-nowrap">
+          <p>{formatCompact(row.tokens_today)}</p>
+          <p className="text-muted">{row.blocked ? 'Switched off' : 'No limit'}</p>
+        </div>
       ),
   },
 ]
@@ -66,7 +69,7 @@ export function SharedUsagePanel() {
       flush
     >
       {usage.error && !usage.data ? null : (
-        <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 p-4 sm:grid-cols-2 page-lg:grid-cols-4">
           <StatTile label="Users" value={count(usage.data?.users ?? 0)} loading={usage.isPending} />
           <StatTile label="Requests" value={count(totals?.requests ?? 0)} hint={`${count(totals?.failed_requests ?? 0)} failed`} loading={usage.isPending} />
           <StatTile label="Tokens" value={formatCompact(totals?.total_tokens ?? 0)} hint={`${formatCompact(totals?.input_tokens ?? 0)} in · ${formatCompact(totals?.output_tokens ?? 0)} out`} loading={usage.isPending} />

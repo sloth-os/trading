@@ -58,12 +58,13 @@ export function NotificationBell() {
         <Popover.Content align="end" sideOffset={6} collisionPadding={8} aria-label="Notifications" className="z-50 flex max-h-[min(32rem,calc(100dvh-5rem))] w-[min(24rem,calc(100vw-1rem))] animate-pop-in flex-col rounded-lg border border-line bg-surface shadow-md">
           <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
             <h2 className="text-sm font-semibold">Notifications</h2>
+            {/* Not `disabled`, which would drop the focus of whoever has just pressed it. */}
             <Button
               size="sm"
               variant="ghost"
-              disabled={count === 0}
+              aria-disabled={count === 0 || undefined}
               loading={markRead.isPending}
-              onClick={() => announce(markRead.mutateAsync(undefined), { onError: (error) => toast.error('Could not mark notifications as read', error) })}
+              onClick={count === 0 ? undefined : () => announce(markRead.mutateAsync(undefined), { onError: (error) => toast.error('Could not mark notifications as read', error) })}
             >
               Mark all as read
             </Button>

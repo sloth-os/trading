@@ -9,12 +9,13 @@ const STATUS: Record<Analysis['status'], { label: string; tone: Tone }> = {
   done: { label: 'Done', tone: 'success' },
   failed: { label: 'Failed', tone: 'danger' },
   refused: { label: 'Declined by the model', tone: 'warning' },
+  canceled: { label: 'Canceled', tone: 'neutral' },
 }
 
 export function AnalysisStatusBadge({ status }: { status: Analysis['status'] }) {
   const info = STATUS[status] ?? { label: status, tone: 'neutral' as const }
   return (
-    <Badge tone={info.tone} icon={status === 'done' || status === 'failed' || status === 'refused'}>
+    <Badge tone={info.tone} icon={status !== 'queued' && status !== 'running'}>
       {info.label}
     </Badge>
   )

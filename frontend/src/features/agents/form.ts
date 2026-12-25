@@ -159,7 +159,17 @@ function inRange(text: string, minExclusive: number, max: number): boolean {
   return text.trim() !== '' && Number.isFinite(value) && value > minExclusive && value <= max
 }
 
-export function validateAgentForm(state: AgentFormState): AgentFormErrors {
+/** One of the two schedules is shown: bars for an account of a replay, a time of the day or an interval for any other. */
+function scheduleErrors(state: AgentFormState, replay: boolean): AgentFormErrors {
+  if (replay) return wholeNumber(state.everyBars, 1, 60) ? {} : { everyBars: 'Use a whole number of bars between 1 and 60.' }
+  if (state.scheduleKind === 'interval' && !wholeNumber(state.minutes, MIN_INTERVAL_MINUTES, 1440)) return { minutes: `An interval is a whole number of minutes, at least ${MIN_INTERVAL_MINUTES}.` }
+  if ((state.scheduleKind === 'market_open' || state.scheduleKind === 'market_close') && !wholeNumber(state.minutes, 0, 389)) return { minutes: 'Use a whole number of minutes between 0 and 389.' }
+  if (state.scheduleKind === 'daily' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(state.time)) return { time: 'Enter a time as HH:MM in UTC, for example 14:30.' }
+  return {}
+}
+
+/** What is wrong with the fields that the form shows; `replay` says that the account is in a replay world. */
+export function validateAgentForm(state: AgentFormState, replay = false): AgentFormErrors {
   const errors: AgentFormErrors = {}
   const name = state.name.trim()
   if (!name) errors.name = 'Give the agent a name.'
@@ -170,10 +180,7 @@ export function validateAgentForm(state: AgentFormState): AgentFormErrors {
     if (state.symbols.length === 0) errors.symbols = 'Add at least one symbol, or let the agent trade any symbol of its world.'
     else if (state.symbols.length > MAX_UNIVERSE) errors.symbols = `A universe can have at most ${MAX_UNIVERSE} symbols.`
   }
-  if (state.scheduleKind === 'interval' && !wholeNumber(state.minutes, MIN_INTERVAL_MINUTES, 1440)) errors.minutes = `An interval is a whole number of minutes, at least ${MIN_INTERVAL_MINUTES}.`
-  if ((state.scheduleKind === 'market_open' || state.scheduleKind === 'market_close') && !wholeNumber(state.minutes, 0, 389)) errors.minutes = 'Use a whole number of minutes between 0 and 389.'
-  if (state.scheduleKind === 'daily' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(state.time)) errors.time = 'Enter a time as HH:MM in UTC, for example 14:30.'
-  if (!wholeNumber(state.everyBars, 1, 60)) errors.everyBars = 'Use a whole number of bars between 1 and 60.'
+  Object.assign(errors, scheduleErrors(state, replay))
   if (!wholeNumber(state.maxSteps, 1, 30)) errors.maxSteps = 'Use a whole number between 1 and 30.'
   if (!wholeNumber(state.maxTokensPerRun, 1000, 2_000_000)) errors.maxTokensPerRun = 'Use a whole number between 1,000 and 2,000,000.'
   if (!wholeNumber(state.maxSeconds, 10, 600)) errors.maxSeconds = 'Use a whole number of seconds between 10 and 600.'
@@ -189,11 +196,19 @@ export function validateAgentForm(state: AgentFormState): AgentFormErrors {
   return errors
 }
 
-export function toAgentConfig(state: AgentFormState): AgentConfig {
-  const usesMinutes = state.scheduleKind === 'interval' || state.scheduleKind === 'market_open' || state.scheduleKind === 'market_close'
+/** The schedule that the form does not show for this account is stored as well: a wrong value in it goes back to its default. */
+function toSchedule(state: AgentFormState, replay: boolean): AgentConfig['schedule'] {
+  const hidden = scheduleErrors(state, !replay)
+  const defaults = defaultAgentForm()
+  const { scheduleKind, minutes, time, sessionOnly } = hidden.minutes || hidden.time ? defaults : state
+  const usesMinutes = scheduleKind === 'interval' || scheduleKind === 'market_open' || scheduleKind === 'market_close'
+  return { kind: scheduleKind, minutes: usesMinutes ? Number(minutes) : 0, time: scheduleKind === 'daily' ? time : null, session_only: sessionOnly, every_bars: Number(hidden.everyBars ? defaults.everyBars : state.everyBars) }
+}
+
+export function toAgentConfig(state: AgentFormState, replay = false): AgentConfig {
   return {
     universe: { mode: state.universeMode, symbols: state.universeMode === 'list' ? state.symbols : state.symbols.slice(0, MAX_UNIVERSE) },
-    schedule: { kind: state.scheduleKind, minutes: usesMinutes ? Number(state.minutes) : 0, time: state.scheduleKind === 'daily' ? state.time : null, session_only: state.sessionOnly, every_bars: Number(state.everyBars) },
+    schedule: toSchedule(state, replay),
     autonomy: state.autonomy,
     budgets: { max_steps: Number(state.maxSteps), max_tokens_per_run: Number(state.maxTokensPerRun), max_seconds: Number(state.maxSeconds) },
     risk: {
@@ -210,8 +225,8 @@ export function toAgentConfig(state: AgentFormState): AgentConfig {
   }
 }
 
-export function toAgentInput(state: AgentFormState): AgentInput {
-  return { name: state.name.trim(), account_id: state.accountId as number, instructions: state.instructions.trim(), provider_id: state.providerId, model: state.model.trim(), config: toAgentConfig(state) }
+export function toAgentInput(state: AgentFormState, replay = false): AgentInput {
+  return { name: state.name.trim(), account_id: state.accountId as number, instructions: state.instructions.trim(), provider_id: state.providerId, model: state.model.trim(), config: toAgentConfig(state, replay) }
 }
 
 /** Adds symbols typed or pasted as "AAPL, msft  spy": upper-cased, de-duplicated, order kept. */

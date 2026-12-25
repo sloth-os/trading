@@ -106,11 +106,14 @@ export function ProvidersPanel({ scope = 'user' }: { scope?: ProviderScope }) {
     })
   }
   const makeDefault = (provider: Provider, isDefault: boolean) =>
-    announce(update.mutateAsync({ id: provider.id, changes: { is_default: isDefault } }), { onSuccess: () => toast.success(isDefault ? `${provider.name} is now the default` : `${provider.name} is no longer the default`), onError: (error) => toast.error('Could not change the default', error) })
+    announce(update.mutateAsync({ id: provider.id, changes: { is_default: isDefault } }), {
+      onSuccess: () => toast.success(isDefault ? `${provider.name} is now the default` : `${provider.name} is no longer the default`, isDefault && !provider.enabled ? 'It is disabled: another provider answers until you enable it.' : undefined),
+      onError: (error) => toast.error('Could not change the default', error),
+    })
   const onDelete = async (provider: Provider) => {
     const ok = await confirm({
       title: `Delete “${provider.name}”?`,
-      description: 'The stored key is erased. Threads and agents that name this provider fall back to the default provider.',
+      description: `The stored key is erased. Conversations and agents that name this provider are then answered by ${system ? 'the default provider of their user' : 'your default provider'}, or without one by a shared provider or the built-in demo.`,
       confirmLabel: 'Delete provider',
       tone: 'danger',
     })
@@ -179,7 +182,7 @@ export function ProvidersPanel({ scope = 'user' }: { scope?: ProviderScope }) {
         description={
           system
             ? 'Endpoints configured for everyone. Users can use them, never read them, and their use is metered against the daily token allowance.'
-            : 'The endpoints AI features call. Without one of your own, features use a shared provider or the built-in demo.'
+            : 'The endpoints AI features call. Where none is chosen, your default answers; without one, a shared provider or the built-in demo does.'
         }
         actions={
           <Button variant="primary" leftIcon={<PlusIcon size={14} />} onClick={() => setEditing('new')} disabled={presets.isPending}>

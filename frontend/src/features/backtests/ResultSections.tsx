@@ -7,8 +7,8 @@ import { Badge, Callout, Card, Change, DataTable, EmptyState, KeyValueList, NotG
 
 import { useSymbolBars } from './api'
 import { DIRECTIONAL, formatMetric, HEADLINE_METRICS, METRIC_GROUPS, metricOf, tooShortFor, type MetricDefinition } from './metrics'
-import { closeCandles, dayOf, drawdownSeries, equitySeries, exitReasonLabel, monthlyGrid, MONTHS, overlaySeries, splitWarnings, tradeMarkers } from './result'
-import type { BacktestTrade, EquityColumns, Metrics, MonthlyRow, SymbolResult, SymbolSeries } from './types'
+import { dayOf, drawdownSeries, equitySeries, exitReasonLabel, monthlyGrid, MONTHS, noTradesReason, overlaySeries, splitWarnings, tradeCandles, tradeMarkers } from './result'
+import type { BacktestOrder, BacktestTrade, EquityColumns, Metrics, MonthlyRow, SymbolResult, SymbolSeries } from './types'
 
 /* ---- Metrics ---- */
 
@@ -35,13 +35,13 @@ function MetricValue({ metric, metrics, currency }: { metric: MetricDefinition; 
 export function MetricTiles({ metrics, currency = 'USD' }: { metrics: Metrics; currency?: string }) {
   return (
     <section aria-label="Key metrics" className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 page-md:grid-cols-4">
         {HEADLINE_METRICS.map((key) => {
           const metric = metricOf(key)
           return <StatTile key={key} label={<MetricLabel metric={metric} />} value={<MetricValue metric={metric} metrics={metrics} currency={currency} />} hint={tooShortFor(key, metrics)} />
         })}
       </div>
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="grid gap-3 page-lg:grid-cols-2">
         {METRIC_GROUPS.map((group) => (
           <Card key={group.id} title={group.title}>
             <KeyValueList
@@ -146,7 +146,7 @@ export function MonthlySection({ rows, loading, error, onRetry }: { rows: readon
 
 const TRADES_PER_PAGE = 25
 
-export function TradesTable({ trades, currency = 'USD', loading, error, onRetry, onSelectSymbol }: { trades: readonly BacktestTrade[] | null | undefined; currency?: string; loading?: boolean; error?: unknown; onRetry?: () => void; onSelectSymbol?: (symbol: string) => void }) {
+export function TradesTable({ trades, orders, currency = 'USD', loading, error, onRetry, onSelectSymbol }: { trades: readonly BacktestTrade[] | null | undefined; orders?: readonly BacktestOrder[] | null; currency?: string; loading?: boolean; error?: unknown; onRetry?: () => void; onSelectSymbol?: (symbol: string) => void }) {
   const [sort, setSort] = useState<SortState | null>({ columnId: 'entry', direction: 'asc' })
   const [page, setPage] = useState(0)
   const columns: Column<BacktestTrade>[] = [
@@ -216,7 +216,7 @@ export function TradesTable({ trades, currency = 'USD', loading, error, onRetry,
         setPage(0)
       }}
       dense
-      empty={<EmptyState compact title="No trades" description="The rules never triggered an entry in this period. Check the entry rule, the period and the warm-up of the indicators." />}
+      empty={<EmptyState compact title="No trades" description={noTradesReason(orders)} />}
       pagination={sorted.length > TRADES_PER_PAGE ? { hasPrevious: current > 0, hasNext: current < pages - 1, onPrevious: () => setPage(current - 1), onNext: () => setPage(current + 1), page: current + 1, count: visible.length } : undefined}
     />
   )
@@ -224,6 +224,8 @@ export function TradesTable({ trades, currency = 'USD', loading, error, onRetry,
 
 export interface TradesSectionProps {
   trades: readonly BacktestTrade[] | null | undefined
+  /** The order log of a test without trades: it tells why there are none. */
+  orders?: readonly BacktestOrder[] | null
   series: Record<string, SymbolSeries> | null | undefined
   /** First and last day of the test, for loading the candles. */
   start: string | null
@@ -237,17 +239,13 @@ export interface TradesSectionProps {
 }
 
 /** The trade list beside the price chart of one symbol with its fills marked and the plotted indicators. */
-export function TradesSection({ trades, series, start, end, syntheticPrices = false, currency = 'USD', loading, error, onRetry }: TradesSectionProps) {
+export function TradesSection({ trades, orders, series, start, end, syntheticPrices = false, currency = 'USD', loading, error, onRetry }: TradesSectionProps) {
   const symbols = useMemo(() => Object.keys(series ?? {}), [series])
   const [chosen, setChosen] = useState<string | null>(null)
   const symbol = chosen !== null && symbols.includes(chosen) ? chosen : (symbols[0] ?? null)
   const stored = symbol && series ? series[symbol] : undefined
   const bars = useSymbolBars(symbol, start, end, !loading && !syntheticPrices && symbol !== null)
-  const candles = useMemo<Candle[]>(() => {
-    const loaded = (bars.data ?? []).map((bar) => ({ time: typeof bar.t === 'number' ? dayOf(bar.t) : String(bar.t).slice(0, 10), open: bar.o, high: bar.h, low: bar.l, close: bar.c, volume: bar.v }))
-    // Without bars (the symbol is gone, the provider is down) the stored closes still draw the price.
-    return loaded.length > 0 ? loaded : closeCandles(stored)
-  }, [bars.data, stored])
+  const candles = useMemo<Candle[]>(() => tradeCandles((bars.data ?? []).map((bar) => ({ time: dayOf(bar.t), open: bar.o, high: bar.h, low: bar.l, close: bar.c, volume: bar.v })), stored), [bars.data, stored])
   const markers = useMemo(() => tradeMarkers(stored), [stored])
   const overlays = useMemo(() => overlaySeries(stored), [stored])
   return (
@@ -275,7 +273,7 @@ export function TradesSection({ trades, series, start, end, syntheticPrices = fa
         />
       ) : null}
       <Card title="Trades" description="Round trips: every entry with the exit that closed it." flush>
-        <TradesTable trades={trades} currency={currency} loading={loading} error={error} onRetry={onRetry} onSelectSymbol={symbols.length > 1 ? setChosen : undefined} />
+        <TradesTable trades={trades} orders={orders} currency={currency} loading={loading} error={error} onRetry={onRetry} onSelectSymbol={symbols.length > 1 ? setChosen : undefined} />
       </Card>
     </section>
   )
@@ -297,7 +295,7 @@ export function ContributionSection({ rows, currency = 'USD', loading, error, on
   ]
   return (
     <Card title="Contribution per symbol" description="Each symbol’s profit or loss as a share of the starting capital.">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="grid gap-4 page-lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <BarList
           caption="Contribution to the total return per symbol"
           signed

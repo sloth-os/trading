@@ -5,6 +5,8 @@ import { useMeta } from '@/app/meta'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, NumberInput, PlusIcon, Select, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
+import { DoneButton } from '../auth/DoneButton'
+import { useKeptFocus } from '../auth/focus'
 import { useInviteMutations, useInvites, useInviteUses, type CreatedInvite, type Invite, type InviteUse } from './api'
 
 /** The most accounts one invitation can be for (a rule of the server). */
@@ -70,9 +72,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
       description={created ? undefined : 'With an invitation people can register while registration is by invitation.'}
       footer={
         created ? (
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
+          <DoneButton onDone={onClose} />
         ) : (
           <>
             <Button onClick={onClose}>Cancel</Button>
@@ -172,6 +172,7 @@ export function InvitesPanel() {
   const toast = useToast()
   const [creating, setCreating] = useState(false)
   const [shown, setShown] = useState<Invite | null>(null)
+  const list = useKeptFocus<HTMLDivElement>()
 
   const onRevoke = async (invite: Invite) => {
     const ok = await confirm({ title: 'Revoke this invitation?', description: invite.note ? `“${invite.note}” can no longer be used to register.` : 'The code can no longer be used to register.', confirmLabel: 'Revoke invitation', tone: 'danger' })
@@ -180,15 +181,20 @@ export function InvitesPanel() {
   }
 
   const columns: Column<Invite>[] = [
-    { id: 'note', header: 'Note', cell: (row) => (row.note ? row.note : <span className="text-muted">No note</span>) },
+    {
+      id: 'note',
+      header: 'Note',
+      cell: (row) => row.note || <span className="text-muted">No note</span>,
+      narrow: (row) => (row.expires_at ? <>Expires <Time value={row.expires_at} /></> : 'Never expires'),
+    },
     { id: 'state', header: 'State', cell: stateBadge },
     { id: 'uses', header: 'Used', align: 'right', nowrap: true, cell: (row) => `${row.uses} of ${row.max_uses}` },
     { id: 'created', header: 'Created', nowrap: true, hideBelow: 'md', cell: (row) => <Time value={row.created_at} format="date" /> },
-    { id: 'expires', header: 'Expires', nowrap: true, times: true, cell: (row) => (row.expires_at ? <Time value={row.expires_at} /> : <span className="text-muted">Never</span>) },
+    { id: 'expires', header: 'Expires', nowrap: true, times: true, hideBelow: 'md', cell: (row) => (row.expires_at ? <Time value={row.expires_at} /> : <span className="text-muted">Never</span>) },
   ]
 
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={list} className="flex flex-col gap-4">
       {meta.data && meta.data.registration_mode !== 'invite' ? (
         <Callout tone="info" title={meta.data.registration_mode === 'open' ? 'Registration is open' : 'Registration is closed'}>
           {meta.data.registration_mode === 'open' ? 'Anyone who reaches this server can register without a code.' : 'Nobody can register, with or without a code.'} Invitations are needed only when registration is by invitation; change the mode under Registration and limits.

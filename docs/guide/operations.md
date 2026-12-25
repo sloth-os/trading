@@ -32,14 +32,28 @@ from a TLS address, for the whole host and without a domain. So:
 
 Administrators see **Admin** in the navigation: users (role, status, token allowance, password reset), invites, *Registration and limits* (settings that can
 change while the server runs), shared model providers with their use per user, the state of the market-data sources and the kind of the prices,
-the job queue and the audit log.
+the job queue and the audit log. The filters of the last two take a part of a name, such as `login` or `backtest`.
+
+A value that you change under *Registration and limits* counts at once and **wins over the configuration of the server**, also after a restart: with *Open* chosen
+there, `SQ_REGISTRATION_MODE=invite` has no effect. The page marks such a setting and names the value of the installation. Set it back to that value, and the setting follows the
+configuration again. When the server starts, its log names the settings that win.
 
 Disabling a user signs them out and ends their work in progress at once: jobs, agent runs, copilot answers and
 strategy builds. Their data is kept, their bots and agents rest and go on when you enable the user again.
 
+## Shared models and their cost
+
+A shared provider (**Admin → Model providers**) can be used by everybody and is paid for by you. Tokens on it count against a daily allowance per user, which starts again at
+midnight UTC. Users' own providers and the demo model are never counted.
+
+| Where | Empty | 0 | Another number |
+|---|---|---|---|
+| *Registration and limits → Daily token allowance on shared providers*, for everybody (`SQ_LLM_DEFAULT_DAILY_TOKEN_LIMIT`) | not possible | **no limit** | tokens per user and day |
+| *Users*, menu of a row, *Set daily token allowance*, for one person | the value for everybody | **no use of shared providers at all** | tokens of this user per day |
+
 ## Inviting people
 
-With `SQ_REGISTRATION_MODE=invite` (or *Registration and limits*) nobody registers without a code. **Admin → Invites → New invitation**
+With *By invitation* under *Registration and limits*, or `SQ_REGISTRATION_MODE=invite` as long as nothing else is chosen there, nobody registers without a code. **Admin → Invites → New invitation**
 makes one: say for how many accounts it is good (1 to 500) and for how long. The code and a link that fills it in are shown only once. For a class or a team
 make one invitation for all of them and hand out the same link. The list shows how many accounts were made with each invitation, and *Who used it* in
 the menu of its row names them. Revoking an invitation stops further registrations; accounts that exist stay.
@@ -53,7 +67,7 @@ There is no reset by e-mail: users ask you. Make sure that the request really co
 3. Pass it on in a way nobody else can read. After signing in with it, the user can do nothing but choose a new password.
 
 The reset also ends a lock after failed sign-ins. All sessions of the user end and their API tokens are revoked, so scripts need new
-tokens. Accounts, strategies, bots and agents are not touched and keep running. The audit log records who reset which user.
+tokens. Accounts, strategies, bots and agents are not touched and keep running. The audit log records who reset which user, with the names of both.
 An answer of a model that is just being written runs to its end.
 
 You change your own password under **Settings → Password and sessions**. If you forgot it, another administrator can reset it. If there is no other
@@ -80,7 +94,7 @@ New passwords are compared with a list of common ones on the server, not with co
 five minutes altogether, and 120 registrations per hour. Successful sign-ins do not count towards the 30, and registrations with an
 invitation not towards the 120. Whoever is over a limit reads *Too many requests* and can try again a little later.
 
-**Admin → Audit log** shows the attempts: filter by `user.login_failed`. One entry counts the attempts on one account from one address in a quarter
+**Admin → Audit log** shows the attempts: filter by `login_failed`. One entry counts the attempts on one account from one address in a quarter
 of an hour. Many entries with *Unknown name* or many accounts from few addresses mean that somebody is trying names and passwords; block the addresses at the
 proxy. A name that does not exist is not stored, because people sometimes type their password there. Wrong passwords of signed-in users
 are `user.password_refused`. Refused requests are also in the server's log, as lines that begin with `refused`.
@@ -89,7 +103,8 @@ are `user.password_refused`. Refused requests are also in the server's log, as l
 
 Once a day the server deletes audit entries older than 365 days, notifications read more than 180 days ago and headlines that no source has listed for 90 days.
 Change this with `SQ_RETENTION_AUDIT_DAYS`, `SQ_RETENTION_NOTIFICATIONS_DAYS` and `SQ_RETENTION_NEWS_DAYS`; `0` keeps them. Audit entries contain
-network addresses: keep them only as long as you need them.
+network addresses: keep them only as long as you need them. When somebody deletes their account, the entry of the deletion keeps the user name,
+and what administrators did to the account still shows it. What the user did, and failed sign-ins to the account, stay without a name.
 
 The values that an account in the live market gets every five minutes are deleted after 30 days, except in competitions of up to two weeks. The value
 at each close stays for good. There is no setting for this.

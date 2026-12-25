@@ -34,9 +34,11 @@ valuations, backtests and the AI features never use preliminary bars.
 While Nasdaq does not answer, symbol pages of the live world have no sector, description, annual statements or headlines
 and say so. Everything else on them comes from a second source.
 
-Playing speed is 0.1 to 50 sessions per second; one step command advances at most 260 sessions. The clock never moves backwards.
+Playing speed is 0.1 to 50 sessions per second; one step command advances at most 260 sessions. *Run to date* plays every session up to that
+day and none after it, so on a weekend it ends with the Friday before. The clock never moves backwards.
 The notice at the top gives the time in New York and, if your clock shows another time, yours as well; the pages below use yours. If you
-want another try, create another world: with the same start the same prices come back.
+want another try, create another world: with the same start the same prices come back. Deleting a world deletes everything in it: its
+accounts, the closed ones as well, with their orders, bots and agents.
 
 **Nothing in a replay world can see the future.** The server filters every bar, quote, screen and AI tool by the
 world's clock. News later than the clock is left out, and present-day key figures are withheld because they would give the
@@ -44,8 +46,9 @@ ending away.
 
 ## Accounts
 
-An account is `cash` or `margin` and starts with between $1 and $1 billion of simulated money ($100,000 unless you change it).
-Its rules can be edited later:
+An account is `cash` or `margin` and starts with between $1 and $1 billion of simulated money. If you leave the field empty, it gets the
+default of the server, which the form names: $100,000, unless the administrator has chosen another amount.
+Its rules can be edited later: under *Simulator > Accounts*, *Settings and rules* in the menu at the end of its row.
 
 | Rule | Default |
 |---|---|
@@ -55,15 +58,23 @@ Its rules can be edited later:
 | Fractional quantities | allowed |
 | Short selling | off; margin accounts only |
 | Initial margin | 50% |
+| Maintenance margin | 25% of long and 30% of short positions |
 | Interest on borrowed cash, fee for borrowed shares | 8% and 1% per year |
-| Limit orders fill when the price | touches the limit; or must trade *through* it |
+| On daily bars, limit orders fill when the price | touches the limit; or must trade *through* it |
 | Share of a bar's volume an order may take | unlimited |
+| Open orders at a time, bracket exits included | 200 |
 | Liquidity guard | off; always on for public accounts |
+
+The slippage for crypto, the share of a bar's volume, the number of open orders and the cap on a commission per share are set
+[through the API](api.md), in the `settings` of the account. The form keeps them as they are.
 
 You can deposit and withdraw simulated cash, reset an account to a fresh start, or close it. A reset deletes its orders,
 executions and performance history. Closing keeps them: it cancels the open orders and freezes the books, but does not
 sell the positions. At most one automation, a bot or an agent, runs on an account at a time. You can always trade by
 hand beside it.
+
+When a deposit or a withdrawal gets no answer, the cash may have been moved all the same. The form then shows the balance from before and the
+one of now: compare them before you send it again.
 
 ## Orders
 
@@ -87,6 +98,10 @@ A market order can be given as an amount of money instead of a quantity. A **bra
 both to an entry: they wait until the entry fills, and when one of them fills the other is cancelled. A **reduce-only** order can shrink
 a position and never open or reverse one.
 
+The ticket shows a preview before you send the order: the expected price, the value, the commission and what is left of the buying power. A
+limit or stop-limit order counts at its limit, a stop order at its stop, a trailing stop at the level it has now. When the stop is
+already reached, the preview says so: a stop or trailing stop then executes at the next price, and the estimate uses the present one.
+
 An order that cannot be accepted is refused with its reason and stored as *rejected*. The most common ones:
 
 | Reason | What to do |
@@ -95,6 +110,8 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 | `insufficient_position` | you are selling more than you hold, or other sell orders already cover the shares |
 | `shorting_disabled`, `not_shortable` | use a margin account with short selling enabled, or another instrument |
 | `fractional_not_allowed` | use a whole quantity |
+| `invalid_price` | a price is missing, or an exit of the bracket is on the wrong side of the entry price: the target belongs where the trade gains, the protective stop where it loses |
+| `nothing_to_reduce` | there is no position that a reduce-only order could shrink; turn off *Reduce only* to open one |
 | `liquidity_guard` | the price is below $1, or the order exceeds 10% of the average daily volume of 20 days |
 | `margin_call_reduce_only` | the account is in a margin call; only orders that reduce risk are accepted |
 | `competition_not_started`, `competition_ended`, `competition_symbol_not_allowed`, `competition_automation_not_allowed`, `competition_position_too_large`, `competition_price_too_low` | the account belongs to a [competition](#competitions), whose rules decide |
@@ -274,7 +291,7 @@ while nobody else has played.
 
 ### Take part
 
-Join a public competition from the list, or enter a code with *Join with a code*. You see the rules before you join. *Trade* selects your account and opens the trading page. Orders
+Join a public competition from the list, or enter a code with *Join with a code*. You see all its rules before you join, with the exact costs, margins and limits. *Trade* selects your account and opens the trading page. Orders
 are accepted from the start to the end. The account cannot be funded, reset or changed.
 
 If there is a largest position, the ticket names the largest quantity you can still order. Orders that wait count as if they were filled. An order beyond the

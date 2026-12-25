@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router'
 
 import { useMeta } from '@/app/meta'
+import { isApiError } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { Button, Callout, Field, Input, useToast } from '@/ui'
 
@@ -62,7 +63,9 @@ export function SignInPage() {
       setFailure(described)
       setFields(described.fields)
       setBlockedUntil(described.retryAfter ? Date.now() + described.retryAfter * 1000 : null)
-      setPassword('')
+      // Refused, or this account is paused for so long that somebody else may sign in meanwhile. Without a connection
+      // and in the few seconds after too many attempts nobody has looked at the password: it stays.
+      if (isApiError(error) && (error.status === 401 || error.status === 403)) setPassword('')
       passwordInput.current?.focus()
     } finally {
       setBusy(false)
@@ -78,12 +81,12 @@ export function SignInPage() {
           {canRegister ? (
             <p>
               New here?{' '}
-              <Link to="/register" state={location.state} className="rounded-xs text-accent-text underline-offset-2 hover:underline">
+              <Link to={{ pathname: '/register', search: location.search }} state={location.state} className="rounded-xs text-accent-text underline-offset-2 hover:underline">
                 Create an account
               </Link>
             </p>
           ) : meta.data ? (
-            <p>Registration is closed on this server. Ask its administrator for an account.</p>
+            <p>Registration is closed on this server. Its administrator can change that.</p>
           ) : null}
           <p>Forgot your password? Ask the administrator of this server for a temporary one.</p>
         </div>

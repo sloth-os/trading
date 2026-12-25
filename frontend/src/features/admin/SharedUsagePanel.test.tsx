@@ -11,7 +11,7 @@ import { SharedUsagePanel } from './SharedUsagePanel'
 afterEach(() => vi.unstubAllGlobals())
 
 function makeRow(overrides: Partial<SharedUsageRow> = {}): SharedUsageRow {
-  return { user_id: 2, username: 'bob', display_name: 'Bob', status: 'active', requests: 12, failed_requests: 1, input_tokens: 40000, output_tokens: 2000, total_tokens: 42000, tokens_today: 5000, daily_limit: 20000, ...overrides }
+  return { user_id: 2, username: 'bob', display_name: 'Bob', status: 'active', requests: 12, failed_requests: 1, input_tokens: 40000, output_tokens: 2000, total_tokens: 42000, tokens_today: 5000, daily_limit: 20000, blocked: false, ...overrides }
 }
 
 function makeReport(items: SharedUsageRow[], overrides: Partial<SharedUsage> = {}): SharedUsage {
@@ -36,7 +36,7 @@ function renderPanel(handler: (call: MockCall) => MockReply) {
 
 describe('use of the shared providers', () => {
   it('shows the total and one row per user with today’s use of the allowance', async () => {
-    renderPanel((call) => (call.path === '/admin/llm/usage' ? { body: makeReport([makeRow(), makeRow({ user_id: 3, username: 'eve', status: 'disabled', daily_limit: 0 })]) } : undefined))
+    renderPanel((call) => (call.path === '/admin/llm/usage' ? { body: makeReport([makeRow(), makeRow({ user_id: 3, username: 'eve', status: 'disabled', daily_limit: 0 }), makeRow({ user_id: 4, username: 'dan', daily_limit: 0, blocked: true })]) } : undefined))
     const bob = (await screen.findByText('bob')).closest('tr') as HTMLElement
     expect(within(bob).getByText('42,000')).toBeInTheDocument()
     const meter = within(bob).getByRole('meter', { name: /bob has used/ })
@@ -44,8 +44,11 @@ describe('use of the shared providers', () => {
     expect(meter).toHaveAttribute('aria-valuemax', '20000')
     const eve = screen.getByText('eve').closest('tr') as HTMLElement
     expect(within(eve).getByText('Disabled')).toBeInTheDocument()
-    expect(within(eve).getByText(/unlimited/)).toBeInTheDocument()
+    expect(within(eve).getByText('5K')).toBeInTheDocument()
     expect(within(eve).queryByRole('meter')).toBeNull()
+    // An allowance of 0 is no limit when it is the server's and no use at all when it is the user's own.
+    expect(within(eve).getByText('No limit')).toBeInTheDocument()
+    expect(within(screen.getByText('dan').closest('tr') as HTMLElement).getByText('Switched off')).toBeInTheDocument()
     expect(screen.getByText('7 failed')).toBeInTheDocument()
   })
 

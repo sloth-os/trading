@@ -7,6 +7,7 @@ import { Badge, Callout, Card, Change, DataTable, EmptyState, NotGiven, Time, ty
 
 import type { Competition, CompetitionStanding, CompetitionStandings } from '../trade/types'
 import type { useCompetitionStandings } from './competitionApi'
+import { sessionDay } from './SessionDate'
 
 /** What each line is recognized by from one answer to the next: the answers carry no identifiers of others. */
 function lineKeys(standings: CompetitionStandings | undefined): string[] {
@@ -49,7 +50,8 @@ function useSlots(keys: readonly string[]): Readonly<Record<string, number>> {
 /** Lines are drawn by day; when an account has several points on one day, by time of day. */
 export function standingsSeries(standings: CompetitionStandings, slots: Readonly<Record<string, number>> = {}): TimeSeries[] {
   const keys = lineKeys(standings)
-  const daily = standings.lines.every((line) => new Set(line.points.map((point) => point.ts.slice(0, 10))).size === line.points.length)
+  const days = standings.lines.map((line) => line.points.map((point) => sessionDay(point.ts)))
+  const daily = days.every((line) => new Set(line).size === line.length)
   return standings.lines.flatMap((line, index) => {
     const key = keys[index] ?? String(index)
     const entry = standings.entries[line.entry]
@@ -58,7 +60,7 @@ export function standingsSeries(standings: CompetitionStandings, slots: Readonly
       id: key,
       slot: slots[key],
       name: `${entry.rank === null ? '' : `${entry.rank}. `}${entry.name}${entry.is_me ? ' (you)' : ''}`,
-      data: line.points.map((point) => ({ time: daily ? point.ts.slice(0, 10) : Math.floor(Date.parse(point.ts) / 1000), value: point.equity })),
+      data: line.points.map((point, at) => ({ time: (daily && days[index]?.[at]) || Math.floor(Date.parse(point.ts) / 1000), value: point.equity })),
     }
   })
 }
@@ -82,7 +84,7 @@ export function CompetitionStandingsView({ competition, query }: { competition: 
       header: 'Member',
       cell: (row) => (
         <span className="flex flex-wrap items-center gap-1.5">
-          <span className="font-medium wrap-anywhere">{row.name}</span>
+          <span className="font-medium">{row.name}</span>
           {row.is_me ? <Badge tone="accent">You</Badge> : null}
           {row.withdrawn ? <Badge>Withdrawn</Badge> : null}
           {row.unranked === 'too_few_trades' ? <span className="text-xs text-muted">{missingTrades(row.trades_missing)}</span> : null}

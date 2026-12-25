@@ -3,8 +3,10 @@ import { useState, type FormEvent } from 'react'
 import { ApiError } from '@/lib/api/errors'
 import { TOKEN_SCOPES, type ApiToken, type CreatedApiToken, type TokenScope } from '@/lib/api/types'
 import { announce, useWhenGone } from '@/lib/mutations'
-import { Badge, Button, Callout, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, Field, Input, KeyIcon, PlusIcon, Select, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
+import { Badge, Button, Callout, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, Field, Input, KeyIcon, PlusIcon, Select, Time, TrashIcon, revealInDialog, useConfirm, useToast, type Column } from '@/ui'
 
+import { DoneButton } from '../auth/DoneButton'
+import { useKeptFocus, useRefusedFocus } from '../auth/focus'
 import { PasswordAgainField, passwordProblem } from '../auth/PasswordAgain'
 import { useCreateToken, useRevokeToken, useTokens } from './api'
 
@@ -43,10 +45,11 @@ const COLUMNS: Column<ApiToken>[] = [
     sortValue: (row) => row.name,
     cell: (row) => (
       <div className="min-w-0">
-        <p className="font-medium break-words text-fg">{row.name}</p>
+        <p className="font-medium text-fg">{row.name}</p>
         <p className="font-mono text-xs text-muted">{row.prefix}…</p>
       </div>
     ),
+    narrow: (row) => (row.last_used_at ? <>Used <Time value={row.last_used_at} format="relative" /></> : 'Never used'),
   },
   {
     id: 'scopes',
@@ -60,7 +63,7 @@ const COLUMNS: Column<ApiToken>[] = [
     ),
   },
   { id: 'created', header: 'Created', hideBelow: 'md', nowrap: true, sortValue: (row) => row.created_at, cell: (row) => <Time value={row.created_at} format="date" /> },
-  { id: 'used', header: 'Last used', nowrap: true, sortValue: (row) => row.last_used_at, cell: (row) => (row.last_used_at ? <Time value={row.last_used_at} format="relative" /> : <span className="text-muted">Never</span>) },
+  { id: 'used', header: 'Last used', hideBelow: 'md', nowrap: true, sortValue: (row) => row.last_used_at, cell: (row) => (row.last_used_at ? <Time value={row.last_used_at} format="relative" /> : <span className="text-muted">Never</span>) },
   { id: 'expires', header: 'Expires', nowrap: true, sortValue: (row) => row.expires_at, cell: (row) => <Expires at={row.expires_at} /> },
 ]
 
@@ -73,6 +76,7 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
   const [expiry, setExpiry] = useState<Expiry>('90')
   const [password, setPassword] = useState('')
   const [fields, setFields] = useState<Record<string, string>>({})
+  const form = useRefusedFocus(fields)
   const [failure, setFailure] = useState<string | null>(null)
 
   const close = (next: boolean) => {
@@ -132,8 +136,12 @@ function CreateTokenDialog({ open, onOpenChange, onCreated }: { open: boolean; o
         </>
       }
     >
-      <form id="create-token-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
-        {failure ? <Callout tone="danger">{failure}</Callout> : null}
+      <form ref={form} id="create-token-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
+        {failure ? (
+          <div ref={revealInDialog}>
+            <Callout tone="danger">{failure}</Callout>
+          </div>
+        ) : null}
         <Field label="Name" error={fields.name} required hint="For example the script or machine that will use it.">
           <Input name="name" maxLength={64} autoComplete="off" autoFocus value={name} onChange={(event) => setName(event.target.value)} />
         </Field>
@@ -181,11 +189,7 @@ function SecretDialog({ token, onClose }: { token: CreatedApiToken | null; onClo
       modalOnly
       title="Copy your new token"
       description={token ? `“${token.name}” was created.` : undefined}
-      footer={
-        <Button variant="primary" onClick={onClose}>
-          I have copied it
-        </Button>
-      }
+      footer={<DoneButton onDone={onClose}>I have copied it</DoneButton>}
     >
       {token ? (
         <div className="flex flex-col gap-3">
@@ -209,6 +213,7 @@ export function TokensSection() {
   const toast = useToast()
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<CreatedApiToken | null>(null)
+  const list = useKeptFocus<HTMLDivElement>()
 
   const onRevoke = async (token: ApiToken) => {
     const ok = await confirm({
@@ -225,7 +230,7 @@ export function TokensSection() {
   }
 
   return (
-    <>
+    <div ref={list}>
       <Card
         title="API tokens"
         description="Personal tokens for your own scripts. Everything the web client does is available through the same HTTP API."
@@ -261,6 +266,6 @@ export function TokensSection() {
       </Card>
       <CreateTokenDialog open={creating} onOpenChange={setCreating} onCreated={setCreated} />
       <SecretDialog token={created} onClose={() => setCreated(null)} />
-    </>
+    </div>
   )
 }

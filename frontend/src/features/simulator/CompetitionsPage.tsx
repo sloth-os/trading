@@ -26,7 +26,7 @@ export function CompetitionsPage() {
       header: 'Competition',
       cell: (row) => (
         <span className="flex flex-wrap items-center gap-1.5">
-          <Link to={`/simulator/competitions/${row.id}`} className="rounded-sm font-medium break-words text-accent-text hover:underline">
+          <Link to={`/simulator/competitions/${row.id}`} className="rounded-sm font-medium text-accent-text hover:underline">
             {row.name}
           </Link>
           {row.is_member ? <Badge tone="accent">{row.withdrawn ? 'Withdrawn' : 'Taking part'}</Badge> : null}
@@ -38,8 +38,8 @@ export function CompetitionsPage() {
     { id: 'state', header: 'Status', cell: (row) => <CompetitionState state={row.state} /> },
     { id: 'market', header: 'Market', hideBelow: 'md', cell: (row) => MARKET_LABEL[row.market] },
     { id: 'window', header: 'Window', hideBelow: 'lg', times: true, cell: (row) => <CompetitionWindow competition={row} /> },
-    { id: 'members', header: 'Members', align: 'right', cell: (row) => `${row.members} of ${row.max_members}` },
-    { id: 'organizer', header: 'Organized by', hideBelow: 'xl', cell: (row) => <span className="break-all text-muted">{row.organizer ?? 'A deleted user'}</span> },
+    { id: 'members', header: 'Members', align: 'right', nowrap: true, cell: (row) => `${row.members} of ${row.max_members}` },
+    { id: 'organizer', header: 'Organized by', hideBelow: 'xl', cell: (row) => <span className="text-muted">{row.organizer ?? 'A deleted user'}</span> },
   ]
 
   return (

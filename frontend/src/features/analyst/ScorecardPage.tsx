@@ -14,12 +14,14 @@ import { RatingBadge } from './SignalCard'
 type RatingRow = Scorecard['summary']['ratings'][number]
 
 const count = (value: number) => formatNumber(value, { decimals: 0 })
+/** A header that takes two lines where the table would be wider than a phone otherwise. */
+const inTwoLines = (header: string) => <span className="whitespace-normal">{header}</span>
 
 function Tiles({ card }: { card: Scorecard }) {
   const { measured, symbols, direction } = card.summary
   const reason = tooFew(direction.count, card.minimum)
   return (
-    <section aria-label="Key figures" className="grid grid-cols-2 gap-3 md:grid-cols-4">
+    <section aria-label="Key figures" className="grid grid-cols-2 gap-3 page-md:grid-cols-4">
       <StatTile label="Analyses measured" value={count(measured)} hint={`of ${count(card.analyses)} finished`} />
       <StatTile label="Distinct symbols" value={count(symbols)} hint="among those measured" />
       <StatTile label="Direction was right" value={direction.right_share === null ? <NotGiven reason={reason} /> : share(direction.right_share)} hint={direction.right_share === null ? `${count(direction.right)} of ${count(direction.count)}. ${reason}` : `${count(direction.right)} of ${count(direction.count)}; “hold” names no direction`} />
@@ -36,10 +38,10 @@ function RatingsTable({ card }: { card: Scorecard }) {
   const columns: Column<RatingRow>[] = [
     { id: 'rating', header: 'Rating', cell: (row) => <RatingBadge rating={row.rating} /> },
     { id: 'count', header: 'Number', align: 'right', cell: (row) => count(row.count) },
-    { id: 'median', header: 'Median return', align: 'right', cell: (row) => (row.median_return === null ? <NotGiven reason={tooFew(row.count, card.minimum)} /> : <Change value={row.median_return} kind="percent" />) },
+    { id: 'median', header: inTwoLines('Median return'), align: 'right', cell: (row) => (row.median_return === null ? <NotGiven reason={tooFew(row.count, card.minimum)} /> : <Change value={row.median_return} kind="percent" />) },
     {
       id: 'beat',
-      header: 'Beat the benchmark',
+      header: inTwoLines('Beat the benchmark'),
       align: 'right',
       cell: (row) => (
         <>

@@ -9,7 +9,6 @@
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { ApiError } from '@/lib/api/errors'
 import type { AccountSummary, WorldSummary } from '@/lib/api/types'
 import { useLocalSetting } from '@/lib/hooks/useLocalSetting'
 import { accountList, worldList } from '@/lib/lists'
@@ -18,8 +17,12 @@ import { useSession } from '@/lib/session'
 export interface SelectionValue {
   /** False while the simulator API is not there (or the user is signed out). */
   available: boolean
+  /** The worlds or the accounts are on their way: "no account" is not known yet. */
   loading: boolean
-  error: ApiError | null
+  /** Why the worlds or the accounts are missing. Null while they are asked for, and while an earlier answer is there. */
+  error: Error | null
+  /** Ask again for the list that is missing. */
+  retry: () => void
   worlds: readonly WorldSummary[]
   /** Accounts of the selected world. */
   accounts: readonly AccountSummary[]
@@ -51,6 +54,7 @@ const EMPTY: SelectionValue = {
   available: false,
   loading: false,
   error: null,
+  retry: () => {},
   worlds: [],
   accounts: [],
   world: null,
@@ -88,14 +92,12 @@ export function SelectionProvider({ children, enabled = true }: { children: Reac
     ...worldList(),
     enabled: userId !== null,
     staleTime: 30_000,
-    retry: false,
   })
   const hasWorlds = Array.isArray(worldsQuery.data)
   const accountsQuery = useQuery({
     ...accountList(),
     enabled: userId !== null && hasWorlds,
     staleTime: 30_000,
-    retry: false,
   })
 
   const worlds = worldsQuery.data ?? null
@@ -130,13 +132,17 @@ export function SelectionProvider({ children, enabled = true }: { children: Reac
 
   const setWorld = useCallback((worldId: number) => setStored({ worldId, accountId: null }), [setStored])
   const setAccount = useCallback((accountId: number) => setStored({ worldId: resolvedWorldId, accountId }), [setStored, resolvedWorldId])
+  const { refetch: askForWorlds } = worldsQuery
+  const { refetch: askForAccounts } = accountsQuery
+  const retry = useCallback(() => void (hasWorlds ? askForAccounts() : askForWorlds()), [hasWorlds, askForAccounts, askForWorlds])
+  const error = (worlds === null ? worldsQuery.error : null) ?? (allAccounts === null ? accountsQuery.error : null)
 
-  const value = useMemo<SelectionValue>(() => {
-    const failure = worldsQuery.error ?? accountsQuery.error
-    return {
+  const value = useMemo<SelectionValue>(
+    () => ({
       available: userId !== null && worlds !== null,
       loading: userId !== null && (worldsQuery.isPending || (hasWorlds && accountsQuery.isPending)),
-      error: failure instanceof ApiError ? failure : null,
+      error,
+      retry,
       worlds: worlds ?? [],
       accounts: resolved.accounts,
       world: resolved.world,
@@ -146,8 +152,9 @@ export function SelectionProvider({ children, enabled = true }: { children: Reac
       isReplay: resolved.world !== null && resolved.world.kind !== 'live',
       setWorld,
       setAccount,
-    }
-  }, [userId, worlds, hasWorlds, worldsQuery.isPending, worldsQuery.error, accountsQuery.isPending, accountsQuery.error, resolved, resolvedWorldId, resolvedAccountId, setWorld, setAccount])
+    }),
+    [userId, worlds, hasWorlds, worldsQuery.isPending, accountsQuery.isPending, error, retry, resolved, resolvedWorldId, resolvedAccountId, setWorld, setAccount],
+  )
 
   return <SelectionContext.Provider value={value}>{children}</SelectionContext.Provider>
 }

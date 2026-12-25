@@ -8,6 +8,7 @@ import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Dialog, ErrorState, Field, Input, NumberInput, Select, Switch, revealInDialog, useToast } from '@/ui'
 
 import { useAccounts, useWorlds } from '../simulator/api'
+import { cleanSymbol, isSymbol, sellsShort } from '../strategies/spec'
 import { StrategyPicker, usePickedSpec, type PickedStrategy } from '../strategies/StrategyPicker'
 import { useDeploymentMutations } from './api'
 import type { Deployment } from './types'
@@ -22,9 +23,9 @@ export interface DeployDialogProps {
   onDeployed: (deployment: Deployment) => void
 }
 
-/** `"aapl, msft"` → `['AAPL', 'MSFT']`. */
+/** `"aapl, brk/b"` → `['AAPL', 'BRK.B']`. */
 export function parseSymbols(text: string): string[] {
-  return [...new Set(text.split(/[\s,;]+/).map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))]
+  return [...new Set(text.split(/[\s,;]+/).map(cleanSymbol).filter(Boolean))]
 }
 
 export function DeployDialog({ open, onOpenChange, initial, accountId, onDeployed }: DeployDialogProps) {
@@ -70,13 +71,14 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
   const generated = (worlds.data ?? []).find((world) => world.id === chosen?.world_id)?.data_mode === 'synthetic'
   const universe = Array.isArray(spec?.universe) ? spec.universe : []
   const overrides = parseSymbols(symbols)
+  const wrongSymbol = overrides.find((symbol) => !isSymbol(symbol))
   // Only what the chosen version declares: values typed for a strategy picked before are not on screen.
   const typedParams = Object.entries(params).filter(([key, text]) => text.trim() !== '' && spec?.params?.[key] !== undefined)
   const badParam = typedParams.some(([, text]) => !tryDecimal(text))
   const errors = {
     strategy: picked.strategyId === null ? 'Choose the strategy to deploy.' : undefined,
     account: account === '' ? 'Choose the account the bot trades on.' : undefined,
-    symbols: overrides.length > 50 ? 'At most 50 symbols.' : undefined,
+    symbols: wrongSymbol !== undefined ? `“${wrongSymbol}” is not a symbol. Enter symbols, such as AAPL, MSFT, separated by commas.` : overrides.length > 50 ? 'At most 50 symbols.' : undefined,
     params: badParam ? 'Parameter values must be numbers.' : undefined,
   }
   const invalid = Object.values(errors).some(Boolean)
@@ -102,13 +104,14 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" loading={create.isPending} disabled={loading} onClick={submit}>
+          <Button type="submit" form="deploy-bot" variant="primary" loading={create.isPending} disabled={loading}>
             Deploy bot
           </Button>
         </>
       }
     >
       <form
+        id="deploy-bot"
         className="flex flex-col gap-3"
         noValidate
         onSubmit={(event) => {
@@ -133,7 +136,11 @@ export function DeployDialog({ open, onOpenChange, initial, accountId, onDeploye
         >
           <Select value={account} placeholder={accounts.isPending ? 'Loading…' : 'Choose an account'} options={accountOptions} onValueChange={setAccount} />
         </Field>
-        {chosen && chosen.kind === 'cash' ? <Callout tone="info">A cash account cannot sell short or borrow: short entries of the strategy will be refused.</Callout> : null}
+        {chosen && sellsShort(spec) && !(chosen.kind === 'margin' && chosen.settings.allow_short === true) ? (
+          <Callout tone="warning" title="This strategy sells short, which the account does not allow">
+            Its short entries will be refused. Short selling takes a margin account with “Allow short selling” switched on in its trading rules.
+          </Callout>
+        ) : null}
         <Field label="Bot name" labelAside="optional" hint="Defaults to the strategy’s name.">
           <Input value={name} maxLength={100} placeholder={strategyName ?? ''} onChange={(event) => setName(event.target.value)} />
         </Field>

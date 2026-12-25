@@ -44,6 +44,16 @@ export interface BacktestTrade {
   open?: boolean
 }
 
+/** An order of the log: `reason` is the code of a refusal or a cancellation. */
+export interface BacktestOrder {
+  id: number
+  symbol: string
+  side: string
+  status: string
+  tag?: string
+  reason?: string
+}
+
 export interface SymbolResult {
   symbol: string
   trades: number

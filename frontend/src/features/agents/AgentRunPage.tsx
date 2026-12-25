@@ -17,7 +17,7 @@ import { useAccounts } from '../simulator/api'
 import { WorldName } from '../simulator/WorldName'
 import { useOrderDetail } from '../trade/api'
 import { OrderStatusBadge } from '../trade/OrdersTable'
-import { useAgent, useAgentRun, type AgentRunDetail } from './api'
+import { useAgent, useAgentRun, type AgentRunDetail, type RunStatus } from './api'
 import { RunStatusBadge, TRIGGERS } from './Status'
 import { TrainingBadge, trainingText } from './training'
 
@@ -50,17 +50,25 @@ export function parseDecision(raw: unknown): Decision {
   }
 }
 
+/** `finish_run`, or one of the server's reasons to end a turn (`LoopStop`). */
 const STOPPED_BY: Record<string, string> = {
   finish_run: 'The agent reported and finished',
-  end_turn: 'The model ended without a report',
-  max_steps: 'The step budget was used up',
-  step_limit: 'The step budget was used up',
-  token_budget: 'The token budget was used up',
-  budget: 'The token budget was used up',
-  timeout: 'The time limit was reached',
+  end: 'The model ended without a report',
   refusal: 'The model declined',
-  drawdown: 'The drawdown stop paused the agent',
-  canceled: 'The run was canceled',
+  max_tokens: 'An answer was cut off at the model’s length limit',
+  step_limit: 'The step budget was used up',
+  budget: 'The token budget was used up',
+  deadline: 'The time limit was reached',
+  cancelled: 'The run was canceled',
+  suspended: 'The run waited for an answer that nobody could give',
+  error: 'The request to the model provider failed',
+}
+
+/** How the stored message of a run that did not end well is shown. That of a canceled run says it all itself. */
+const PROBLEM: Partial<Record<RunStatus, { tone: 'danger' | 'warning' | 'info'; title?: string }>> = {
+  refused: { tone: 'warning', title: 'The model declined' },
+  skipped: { tone: 'warning', title: 'The run was skipped' },
+  canceled: { tone: 'info' },
 }
 
 /** The transcript rows in the copilot's message shape, so the same view renders both. */
@@ -181,6 +189,7 @@ export function AgentRunPage() {
   const runProposals: Proposal[] = (proposals.data?.items ?? []).filter((proposal) => proposal.source_id === reference || decision.proposalIds.includes(proposal.id))
   const tokens = (value: unknown) => (typeof value === 'number' ? value.toLocaleString('en-US') : '0')
   const demo = answeredByDemo(usage)
+  const problem = PROBLEM[data.status] ?? { tone: 'danger' as const, title: 'The run failed' }
 
   return (
     <AiPage>
@@ -207,11 +216,11 @@ export function AgentRunPage() {
         </Callout>
       ) : null}
       {data.error ? (
-        <Callout tone={data.status === 'refused' ? 'warning' : 'danger'} title={data.status === 'refused' ? 'The model declined' : data.status === 'skipped' ? 'The run was skipped' : 'The run failed'}>
+        <Callout tone={problem.tone} title={problem.title}>
           {data.error}
         </Callout>
       ) : null}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="grid gap-4 page-lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card
           title={
             <span className="flex flex-wrap items-center gap-2">
@@ -270,7 +279,8 @@ export function AgentRunPage() {
               ...(text(usage.model) ? [{ label: 'Model', value: demo ? 'Demo model (not an LLM)' : text(usage.model) }] : []),
               ...(data.training ? [{ label: 'Training date', value: <TrainingBadge training={data.training} />, hint: trainingText(data.training) }] : []),
               { label: 'Steps', value: data.steps },
-              { label: 'Ended because', value: decision.stoppedBy ? (STOPPED_BY[decision.stoppedBy] ?? decision.stoppedBy.replace(/_/g, ' ')) : 'Not recorded' },
+              // A run that is working has none yet, and the message above names it for one that never got to the model.
+              ...(decision.stoppedBy ? [{ label: 'Ended because', value: STOPPED_BY[decision.stoppedBy] ?? decision.stoppedBy.replace(/_/g, ' ') }] : []),
               { label: 'Stated confidence', value: decision.confidence === null ? 'Not stated' : formatPercent(decision.confidence, { decimals: 0 }) },
               { label: 'Tokens', value: `${tokens(usage.input_tokens)} in, ${tokens(usage.output_tokens)} out${usage.estimated === true ? ' (estimated)' : ''}` },
             ]}
@@ -290,7 +300,7 @@ export function AgentRunPage() {
               </ul>
             ) : null}
             {runProposals.length > 0 ? (
-              <ul aria-label="Proposals of this run" className="grid gap-3 lg:grid-cols-2">
+              <ul aria-label="Proposals of this run" className="grid gap-3 page-lg:grid-cols-2">
                 {runProposals.map((proposal) => (
                   <li key={proposal.id}>
                     <ProposalCard proposal={proposal} />

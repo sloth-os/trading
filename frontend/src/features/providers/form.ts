@@ -49,12 +49,16 @@ export function emptyProviderForm(): ProviderFormState {
   return { preset: CUSTOM_PRESET, name: '', protocol: 'openai', baseUrl: '', apiKey: '', clearKey: false, model: '', trainingUntil: '', isDefault: false, enabled: true, shared: true, serverFallbacks: true, maxOutputTokens: '', effort: '', temperature: '' }
 }
 
-/** Choosing a preset fills protocol, base URL and (when still empty or a preset's name) the name. */
+/**
+ * Choosing a preset fills protocol, base URL and (when still empty or a preset's name) the name. A key that was typed
+ * for another host is dropped: the next connection test would send it to this one.
+ */
 export function applyPreset(state: ProviderFormState, key: string, presets: readonly Preset[]): ProviderFormState {
   const preset = presets.find((candidate) => presetKey(candidate) === key)
   if (!preset) return { ...state, preset: CUSTOM_PRESET }
   const nameIsPreset = state.name === '' || presets.some((candidate) => candidate.name === state.name)
-  return { ...state, preset: key, protocol: preset.protocol === 'anthropic' ? 'anthropic' : 'openai', baseUrl: preset.base_url, name: nameIsPreset ? preset.name : state.name }
+  const apiKey = leavesHost(state.baseUrl, preset.base_url) ? '' : state.apiKey
+  return { ...state, preset: key, protocol: preset.protocol === 'anthropic' ? 'anthropic' : 'openai', baseUrl: preset.base_url, name: nameIsPreset ? preset.name : state.name, apiKey }
 }
 
 function flag(provider: Provider, name: string): unknown {
@@ -101,6 +105,20 @@ function parseBaseUrl(text: string): ParsedUrl | null {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
   if (!url.hostname || url.username || url.password || url.search || url.hash) return null
   return { origin: `${url.protocol}//${url.host.toLowerCase()}`, path: url.pathname.replace(/\/+$/, '') }
+}
+
+/** Host and port, to which the server binds a stored key; null while the URL is incomplete. */
+function keyHost(text: string): string | null {
+  const parsed = parseBaseUrl(text)
+  if (!parsed) return null
+  const url = new URL(parsed.origin)
+  return `${url.hostname}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`
+}
+
+/** Whether a key for the first URL is none for the second one; an incomplete first URL has no host to leave. */
+export function leavesHost(from: string, to: string): boolean {
+  const host = keyHost(from)
+  return host !== null && host !== keyHost(to)
 }
 
 function stripSuffix(path: string, suffix: string): [string, boolean] {

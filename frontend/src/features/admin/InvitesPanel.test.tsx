@@ -51,6 +51,38 @@ it('makes one code for a class and shows who used it', async () => {
   expect(calls.find((call) => call.method === 'POST')?.body).toEqual({ note: '', expires_in_hours: 168, max_uses: 30 })
 })
 
+it('does not lose the code to the second click on "Create invitation"', async () => {
+  mockApi((call) => (call.method === 'POST' ? { status: 201, body: { ...invite({ id: 2 }), code: 'code-of-the-class' } } : { body: { items: [], next_cursor: null } }))
+  renderRoutes([{ path: '/', element: <InvitesPanel /> }], { session: { user: makeUser({ role: 'admin' }) } })
+  const user = userEvent.setup()
+  await user.click((await screen.findAllByRole('button', { name: 'New invitation' }))[0] as HTMLElement)
+  await user.click(await screen.findByRole('button', { name: 'Create invitation' }))
+  // "Done" comes up in the same place.
+  await user.click(await screen.findByRole('button', { name: 'Done' }))
+  expect(screen.getByDisplayValue('code-of-the-class')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
+it('keeps the keyboard at its place in the list when an invitation is revoked', async () => {
+  let revoked = false
+  mockApi((call) => {
+    if (call.method === 'DELETE') revoked = true
+    return { body: { items: [invite({ id: 3, note: 'first', uses: 0 }), invite({ id: 2, note: 'second', uses: 0, state: revoked ? 'revoked' : 'active' }), invite({ id: 1, note: 'third', uses: 0 })], next_cursor: null } }
+  })
+  renderRoutes([{ path: '/', element: <InvitesPanel /> }], { session: { user: makeUser({ role: 'admin' }) } })
+  const user = userEvent.setup()
+  ;(await screen.findByRole('button', { name: 'Actions: second' })).focus()
+  await user.keyboard('{Enter}')
+  await screen.findByRole('menuitem', { name: 'Revoke' })
+  await user.keyboard('{Enter}')
+  ;(await screen.findByRole('button', { name: 'Revoke invitation' })).focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Actions: second' })).not.toBeInTheDocument())
+  expect(screen.getByRole('button', { name: 'Actions: third' })).toHaveFocus()
+})
+
 it('says so when an invitation was created after its dialog had been closed', async () => {
   let answer: (reply: MockReply) => void = () => {}
   mockApi((call) => (call.method === 'POST' ? new Promise<MockReply>((resolve) => { answer = resolve }) : { body: { items: [], next_cursor: null } }))

@@ -9,7 +9,11 @@ import { Badge, Button, Callout, Card, DataTable, EmptyState, ErrorState, KeyVal
 
 import { AiPage } from '../copilot/AiNav'
 import { useProposals } from '../copilot/api'
-import { providerLabel, resolveDefaultProvider } from '../providers/ProviderPicker'
+import { useSteady } from '../copilot/steady'
+import { usePageWithRows } from '../copilot/usePageWithRows'
+import { answeringProvider } from '../providers/answering'
+import { AnswerNotice } from '../providers/AnswerNotice'
+import { answerInWords } from '../providers/ProviderPicker'
 import { useProviders } from '../providers/api'
 import { useAccounts } from '../simulator/api'
 import { WorldName } from '../simulator/WorldName'
@@ -66,6 +70,7 @@ function RunsTab({ agent, replay }: { agent: Agent; replay: boolean }) {
 function JournalTab({ agent, replay }: { agent: Agent; replay: boolean }) {
   const pager = useCursorPagination(20)
   const memories = useAgentMemories(agent.id, { cursor: pager.cursor, limit: pager.limit })
+  usePageWithRows(pager, memories)
   const { deleteMemory } = useAgentMutations()
   const confirm = useConfirm()
   const toast = useToast()
@@ -117,6 +122,8 @@ function AgentView({ id }: { id: number }) {
   const providers = useProviders()
   const pending = useProposals({ status: 'pending', limit: 100 }, agentId !== null)
   const { lifecycle, runNow, remove } = useAgentMutations()
+  // Start and Pause stand in the same place: the second click of a double click must not undo the first.
+  const steady = useSteady(agent.data?.status, true)
   useProvidePageContext({ page: 'Trading agent', accountId: agent.data?.account_id })
 
   if (agentId === null || (isApiError(agent.error) && agent.error.status === 404)) {
@@ -149,25 +156,29 @@ function AgentView({ id }: { id: number }) {
   const { config } = data
   const risk: Partial<NonNullable<typeof config.risk>> = config.risk ?? {}
   const waiting = (pending.data?.items ?? []).filter((proposal) => proposal.source_id.startsWith(`agent:${data.id}:`)).length
-  const provider = data.provider_id === null ? resolveDefaultProvider(providers.data ?? []) : (providers.data ?? []).find((item) => item.id === data.provider_id)
+  /** Who gets the instructions. Null as long as that is not known. */
+  const answer = providers.data ? answeringProvider(providers.data, { providerId: data.provider_id, model: data.model }) : null
+  const provider = answer?.provider
   const execute = config.autonomy === 'execute'
 
-  const act = (action: 'start' | 'pause' | 'stop', done: string) => announce(lifecycle.mutateAsync({ id: data.id, action }), { onSuccess: () => toast.success(done), onError: (error) => toast.error(`Could not ${action} the agent`, error) })
+  const act = (action: 'start' | 'pause' | 'stop', done: string) =>
+    announce(lifecycle.mutateAsync({ id: data.id, action }), { onSuccess: () => toast.success(done), onError: (error) => toast.error(`Could not ${action} the agent`, error) })
   const onStart = async () => {
+    if (!steady) return
     const question = startConfirmation(data)
     if (question && !(await confirm(question))) return
     act('start', `${data.name} started`)
   }
   const onStop = async () => {
-    const ok = await confirm({ title: `Stop “${data.name}”?`, description: 'The agent stops scheduling runs and frees its account for another automation. A run in flight finishes. Open orders stay open.', confirmLabel: 'Stop agent', tone: 'danger' })
+    const ok = await confirm({ title: `Stop “${data.name}”?`, description: 'The agent runs no more, and its account is free for another automation. A run in flight is canceled, and so are the agent’s open orders, protective stops included. Positions stay.', confirmLabel: 'Stop agent', tone: 'danger' })
     if (ok) act('stop', `${data.name} stopped`)
   }
   const onDelete = async () => {
-    const ok = await confirm({ title: `Delete “${data.name}”?`, description: 'The agent, its runs, transcripts and journal are deleted. Orders it placed stay in the account’s history.', confirmLabel: 'Delete agent', tone: 'danger' })
+    const ok = await confirm({ title: `Delete “${data.name}”?`, description: 'The agent, its runs, transcripts and journal are deleted. Its open orders are canceled, protective stops included. Positions stay, and so do its orders in the account’s history.', confirmLabel: 'Delete agent', tone: 'danger' })
     if (!ok) return
     announce(remove.mutateAsync(data.id, { onSuccess: () => void navigate('/ai/agents') }), { onSuccess: () => toast.success('Agent deleted'), onError: (error) => toast.error('Could not delete the agent', error) })
   }
-  const onRunNow = () => announce(runNow.mutateAsync(data.id, { onSuccess: (run) => void navigate(`/ai/agents/${data.id}/runs/${run.id}`) }), { onError: (error) => toast.error('The agent could not run', error) })
+  const onRunNow = (providerId: number) => announce(runNow.mutateAsync({ id: data.id, providerId }, { onSuccess: (run) => void navigate(`/ai/agents/${data.id}/runs/${run.id}`) }), { onError: (error) => toast.error('The agent could not run', error) })
 
   return (
     <AiPage>
@@ -184,15 +195,15 @@ function AgentView({ id }: { id: number }) {
         actions={
           <>
             {data.status === 'active' ? (
-              <Button leftIcon={<PauseIcon size={14} />} onClick={() => act('pause', `${data.name} paused`)} loading={lifecycle.isPending}>
+              <Button leftIcon={<PauseIcon size={14} />} onClick={() => steady && act('pause', `${data.name} paused`)} loading={lifecycle.isPending} aria-disabled={!steady || undefined}>
                 Pause
               </Button>
             ) : (
-              <Button variant="primary" leftIcon={<PlayIcon size={14} />} onClick={() => void onStart()} loading={lifecycle.isPending}>
+              <Button variant="primary" leftIcon={<PlayIcon size={14} />} onClick={() => void onStart()} loading={lifecycle.isPending} aria-disabled={!steady || undefined}>
                 Start
               </Button>
             )}
-            <Button onClick={onRunNow} loading={runNow.isPending}>
+            <Button onClick={() => provider && onRunNow(provider.id)} loading={runNow.isPending} disabled={!provider}>
               Run now
             </Button>
             <Button asChild>
@@ -208,7 +219,16 @@ function AgentView({ id }: { id: number }) {
           </>
         }
       />
-      <RefreshFailed queries={[agent, accounts]} />
+      <RefreshFailed queries={[agent, accounts, providers]} />
+      <AnswerNotice
+        providers={providers}
+        answer={answer}
+        choose={(label) => (
+          <Link to={`/ai/agents/${data.id}/edit`} className="text-accent-text hover:underline">
+            {label}
+          </Link>
+        )}
+      />
       <StandstillNotice standstill={account?.standstill} competitionId={account?.competition_id} worldKind={account?.world_kind} />
       {data.error ? (
         <Callout tone={data.status === 'error' ? 'danger' : 'warning'} title={data.status === 'error' ? 'The agent paused itself' : 'Last problem'}>
@@ -228,7 +248,7 @@ function AgentView({ id }: { id: number }) {
           {data.training ? `${trainingText(data.training)} ` : ''}This is one run: the same agent can end quite differently the next time. <Link to={`/ai/agents/${data.id}/trials/new`} className="text-accent-text hover:underline">Repeat it</Link> to see by how much, and compare it with holding the benchmark.
         </Callout>
       ) : null}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 page-lg:grid-cols-2">
         <Card title="Status">
           <KeyValueList
             items={[
@@ -236,7 +256,7 @@ function AgentView({ id }: { id: number }) {
               { label: 'Last run', value: data.last_run_at ? <Time value={data.last_run_at} format="relative" /> : 'Never' },
               { label: 'Account', value: account ? <Link to={`/simulator/accounts/${account.id}`} className="text-accent-text hover:underline">{account.name}</Link> : `Account ${data.account_id}` },
               ...(account ? [{ label: 'World', value: <WorldName worldId={account.world_id} /> }] : []),
-              { label: 'Model', value: provider ? `${providerLabel(provider)}${data.model ? `, ${data.model}` : ''}` : 'Default provider' },
+              { label: 'Model', value: answer ? answerInWords(answer, data.model) : providers.isError ? 'Not known' : 'Loading…' },
               ...(data.training ? [{ label: 'Training date', value: <TrainingBadge training={data.training} /> }] : []),
               { label: 'Universe', value: config.universe?.mode === 'any' ? 'Any symbol of its world' : (config.universe?.symbols ?? []).join(', ') || 'Empty' },
               { label: 'Budgets per run', value: `${counted(config.budgets?.max_steps ?? 12, 'step')}, ${(config.budgets?.max_tokens_per_run ?? 200000).toLocaleString('en-US')} tokens, ${counted(config.budgets?.max_seconds ?? 180, 'second')}` },

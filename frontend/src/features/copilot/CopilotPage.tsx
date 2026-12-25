@@ -6,8 +6,9 @@ import { useProvidePageContext } from '@/app/pageContext'
 import { cn } from '@/lib/cn'
 import { usePageTitle } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
-import { Button, Dialog, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, MoreIcon, PlusIcon, SegmentedControl, SkeletonText, Time, useConfirm, useToast } from '@/ui'
+import { Button, Dialog, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, MoreIcon, PlusIcon, RefreshFailed, SegmentedControl, SkeletonText, Time, useConfirm, useToast } from '@/ui'
 
+import { useKeptFocus } from '../auth/focus'
 import { AiPage } from './AiNav'
 import { useThread, useThreadMutations, useThreads, type Thread } from './api'
 import { Conversation } from './Conversation'
@@ -61,6 +62,7 @@ export function ThreadList({ activeId, onNavigate }: { activeId: number | null; 
   const threads = useThreads(archived)
   const { update, remove } = useThreadMutations()
   const [renaming, setRenaming] = useState<Thread | null>(null)
+  const area = useKeptFocus<HTMLDivElement>()
 
   const onDelete = async (thread: Thread) => {
     const ok = await confirm({ title: `Delete “${threadTitle(thread)}”?`, description: 'The conversation and its messages are deleted. Trade proposals it created stay in the proposals list.', confirmLabel: 'Delete conversation', tone: 'danger' })
@@ -73,7 +75,7 @@ export function ThreadList({ activeId, onNavigate }: { activeId: number | null; 
   const setArchivedState = (thread: Thread, value: boolean) => announce(update.mutateAsync({ id: thread.id, changes: { archived: value } }), { onSuccess: () => toast.success(value ? 'Conversation archived' : 'Conversation restored'), onError: (error) => toast.error('Could not change the conversation', error) })
 
   return (
-    <div className="flex min-h-0 flex-col gap-2">
+    <div ref={area} className="flex min-h-0 flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="primary" size="sm" leftIcon={<PlusIcon size={14} />} asChild>
           <Link to="/ai/copilot" onClick={onNavigate}>
@@ -84,7 +86,7 @@ export function ThreadList({ activeId, onNavigate }: { activeId: number | null; 
       </div>
       {threads.isPending ? (
         <SkeletonText lines={5} />
-      ) : threads.error ? (
+      ) : !threads.data ? (
         <ErrorState error={threads.error} onRetry={() => void threads.refetch()} compact />
       ) : threads.data.items.length === 0 ? (
         <EmptyState compact title={archived ? 'No archived conversations' : 'No conversations yet'} description={archived ? undefined : 'Send a message to start one.'} />
@@ -109,8 +111,16 @@ export function ThreadList({ activeId, onNavigate }: { activeId: number | null; 
               />
             </li>
           ))}
+          {threads.hasNextPage ? (
+            <li className="p-1">
+              <Button size="sm" className="w-full" loading={threads.isFetchingNextPage} onClick={() => void threads.fetchNextPage()}>
+                Show older ones
+              </Button>
+            </li>
+          ) : null}
         </ul>
       )}
+      <RefreshFailed queries={[threads]} />
       {renaming ? <RenameDialog thread={renaming} onClose={() => setRenaming(null)} /> : null}
     </div>
   )
@@ -133,7 +143,7 @@ export function CopilotPage() {
           <ThreadList activeId={threadId} />
         </aside>
         <div className="flex h-[calc(100dvh-15rem)] min-h-[26rem] flex-col overflow-hidden rounded-lg border border-line bg-surface">
-          <Conversation threadId={threadId} onThreadCreated={(id) => void navigate(`/ai/copilot/${id}`, { replace: true })} />
+          <Conversation threadId={threadId} onThreadCreated={(id) => void navigate(`/ai/copilot/${id}`, { replace: true })} onThreadGone={() => void navigate('/ai/copilot', { replace: true })} />
         </div>
       </div>
     </AiPage>

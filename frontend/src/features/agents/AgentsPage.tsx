@@ -7,6 +7,9 @@ import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Time, useConfirm, useToast, type Column } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
+import { answeringProvider } from '../providers/answering'
+import { answerInWords, missedChoice } from '../providers/ProviderPicker'
+import { useProviders } from '../providers/api'
 import { useAccounts } from '../simulator/api'
 import { useAgentMutations, useAgents, type Agent } from './api'
 import { describeSchedule, startConfirmation } from './form'
@@ -18,6 +21,7 @@ export function AgentsPage() {
   const confirm = useConfirm()
   const agents = useAgents()
   const accounts = useAccounts(true)
+  const { data: providers } = useProviders()
   const { lifecycle, runNow } = useAgentMutations()
   const accountOf = useMemo(() => new Map((accounts.data ?? []).map((account) => [account.id, account])), [accounts.data])
   useProvidePageContext({ page: 'Trading agents' })
@@ -31,18 +35,28 @@ export function AgentsPage() {
     act(row, 'start')
   }
 
+  /** Who gets the instructions of an agent. Null as long as that is not known. */
+  const answerFor = (row: Agent) => (providers ? answeringProvider(providers, { providerId: row.provider_id, model: row.model }) : null)
+  const run = (row: Agent, providerId: number) =>
+    announce(runNow.mutateAsync({ id: row.id, providerId }, { onSuccess: (started) => void navigate(`/ai/agents/${row.id}/runs/${started.id}`) }), { onError: (error) => toast.error('The agent could not run', error) })
+
   const columns: Column<Agent>[] = [
     {
       id: 'name',
       header: 'Agent',
-      cell: (row) => (
-        <div className="min-w-0">
-          <Link to={`/ai/agents/${row.id}`} className="font-medium text-accent-text hover:underline">
-            {row.name}
-          </Link>
-          {row.error ? <p className="line-clamp-1 max-w-md text-xs text-danger">{row.error}</p> : null}
-        </div>
-      ),
+      cell: (row) => {
+        const answer = answerFor(row)
+        const missed = answer && missedChoice(answer)
+        return (
+          <div className="min-w-0">
+            <Link to={`/ai/agents/${row.id}`} className="font-medium text-accent-text hover:underline">
+              {row.name}
+            </Link>
+            {answer ? <p className={missed ? 'max-w-md text-xs text-warning' : 'max-w-md text-xs text-muted'}>{missed ?? answerInWords(answer, row.model)}</p> : null}
+            {row.error ? <p className="line-clamp-1 max-w-md text-xs text-danger">{row.error}</p> : null}
+          </div>
+        )
+      },
     },
     { id: 'status', header: 'Status', cell: (row) => <AgentStatusBadge status={row.status} /> },
     { id: 'autonomy', header: 'Autonomy', cell: (row) => <Badge tone={row.config.autonomy === 'execute' ? 'warning' : 'neutral'}>{AUTONOMY[row.config.autonomy ?? 'propose']?.label ?? row.config.autonomy}</Badge> },
@@ -89,12 +103,15 @@ export function AgentsPage() {
               }
             />
           }
-          rowActions={(row) => [
-            { label: 'Open', onSelect: () => void navigate(`/ai/agents/${row.id}`) },
-            row.status === 'active' ? { label: 'Pause', onSelect: () => act(row, 'pause') } : { label: 'Start', onSelect: () => void start(row) },
-            { label: 'Run now', onSelect: () => announce(runNow.mutateAsync(row.id, { onSuccess: (run) => void navigate(`/ai/agents/${row.id}/runs/${run.id}`) }), { onError: (error) => toast.error('The agent could not run', error) }) },
-            { label: 'Edit', onSelect: () => void navigate(`/ai/agents/${row.id}/edit`) },
-          ]}
+          rowActions={(row) => {
+            const provider = answerFor(row)?.provider
+            return [
+              { label: 'Open', onSelect: () => void navigate(`/ai/agents/${row.id}`) },
+              row.status === 'active' ? { label: 'Pause', onSelect: () => act(row, 'pause') } : { label: 'Start', onSelect: () => void start(row) },
+              { label: 'Run now', disabled: !provider, onSelect: () => provider && run(row, provider.id) },
+              { label: 'Edit', onSelect: () => void navigate(`/ai/agents/${row.id}/edit`) },
+            ]
+          }}
         />
       </Card>
     </AiPage>

@@ -4,14 +4,17 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useSelection } from '@/app/selection'
 import { announce } from '@/lib/mutations'
-import { Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, useToast, type Column } from '@/ui'
+import { Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Select, useCursorPagination, useToast, type Column } from '@/ui'
 
+import { usePageWithRows } from '../copilot/usePageWithRows'
 import { useAccounts } from '../simulator/api'
 import { useDeploymentMutations, useDeployments } from './api'
 import { BarDay, BotStatusBadge } from './BotStatus'
 import { DeployDialog } from './DeployDialog'
 import { RemoveBotDialog } from './RemoveBotDialog'
-import type { Deployment } from './types'
+import { symbolsOf, type Deployment, type DeploymentStatus } from './types'
+
+type Filter = 'all' | DeploymentStatus
 
 function positiveInt(text: string | null): number | null {
   const value = Number(text)
@@ -27,7 +30,10 @@ export function BotsPage() {
   const deployVersion = positiveInt(searchParams.get('version'))
   const [deployOpen, setDeployOpen] = useState(deployStrategy !== null)
   const [removing, setRemoving] = useState<Deployment | null>(null)
-  const deployments = useDeployments()
+  const [filter, setFilter] = useState<Filter>('all')
+  const pager = useCursorPagination(25)
+  const deployments = useDeployments({ status: filter === 'all' ? undefined : filter, cursor: pager.cursor, limit: pager.limit })
+  usePageWithRows(pager, deployments)
   const accounts = useAccounts(true)
   const { update, runNow } = useDeploymentMutations()
   const accountName = useMemo(() => new Map((accounts.data ?? []).map((account) => [account.id, account.name])), [accounts.data])
@@ -65,7 +71,7 @@ export function BotsPage() {
       hideBelow: 'md',
       cell: (row) =>
         row.strategy_id !== null ? (
-          <Link to={`/strategies/${row.strategy_id}`} className="text-accent-text hover:underline">
+          <Link to={`/strategies/${row.strategy_id}${row.strategy_version ? `?version=${row.strategy_version}` : ''}`} className="text-accent-text hover:underline">
             {typeof row.spec.name === 'string' ? row.spec.name : 'Strategy'}
             {row.strategy_version ? ` v${row.strategy_version}` : ''}
           </Link>
@@ -73,7 +79,7 @@ export function BotsPage() {
           <span className="text-muted">{typeof row.spec.name === 'string' ? row.spec.name : 'Deleted'}</span>
         ),
     },
-    { id: 'symbols', header: 'Symbols', align: 'right', hideBelow: 'lg', cell: (row) => <span title={row.symbols.join(', ')}>{row.symbols.length}</span> },
+    { id: 'symbols', header: 'Symbols', align: 'right', hideBelow: 'lg', cell: (row) => <span title={symbolsOf(row).join(', ')}>{symbolsOf(row).length}</span> },
     { id: 'last', header: 'Last evaluated bar', hideBelow: 'lg', nowrap: true, cell: (row) => (row.last_run_ts ? <BarDay value={row.last_run_ts} /> : <span className="text-muted">Never</span>) },
   ]
 
@@ -88,6 +94,23 @@ export function BotsPage() {
           </Button>
         }
       />
+      <div className="mb-3 w-44">
+        <Select
+          aria-label="Filter by status"
+          value={filter}
+          onValueChange={(next) => {
+            setFilter(next)
+            pager.reset()
+          }}
+          options={[
+            { value: 'all', label: 'All statuses' },
+            { value: 'active', label: 'Active' },
+            { value: 'paused', label: 'Paused' },
+            { value: 'error', label: 'Error' },
+            { value: 'stopped', label: 'Stopped' },
+          ]}
+        />
+      </div>
       <Card flush>
         <DataTable
           caption="Bots"
@@ -98,16 +121,21 @@ export function BotsPage() {
           refreshing={deployments.isFetching && !deployments.isPending}
           error={deployments.error}
           onRetry={() => void deployments.refetch()}
+          pagination={pager.bind(deployments.data, deployments.isFetching)}
           empty={
-            <EmptyState
-              title="No bots yet"
-              description="Backtest a strategy first; when the evidence holds up, deploy it on a paper account in a replay world or the live world."
-              action={
-                <Button variant="primary" onClick={() => setDeployOpen(true)}>
-                  Deploy a bot
-                </Button>
-              }
-            />
+            filter !== 'all' ? (
+              <EmptyState compact title="No bot has this status" />
+            ) : (
+              <EmptyState
+                title="No bots yet"
+                description="Backtest a strategy first; when the evidence holds up, deploy it on a paper account in a replay world or the live world."
+                action={
+                  <Button variant="primary" onClick={() => setDeployOpen(true)}>
+                    Deploy a bot
+                  </Button>
+                }
+              />
+            )
           }
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/bots/${row.id}`) },

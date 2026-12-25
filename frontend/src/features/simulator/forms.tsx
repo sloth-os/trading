@@ -1,21 +1,40 @@
-/** Form parts shared by the simulator's dialogs: the frame, the trading rules and the reason a request failed. */
+/** Form parts shared by the simulator's dialogs: the frame, the starting cash, the trading rules and the reason a request failed. */
 import type { FormEvent, ReactNode } from 'react'
 
+import { useMeta } from '@/app/meta'
 import { errorMessage, isApiError } from '@/lib/api'
-import { Button, Callout, Checkbox, Dialog, Field, NumberInput, Select, revealInDialog } from '@/ui'
+import { dec, formatMoney, tryDecimal } from '@/lib/format'
+import { Button, Callout, Checkbox, Dialog, Field, NumberInput, Select, revealInDialog, type useToast } from '@/ui'
 
-import type { CommissionKind, RulesState } from './rules'
+import { isUnanswered } from '../trade/unanswered'
+import { takesMinimum, type CommissionKind, type RulesErrors, type RulesState } from './rules'
 
-export function Failure({ error, title }: { error: unknown; title: string }) {
+const NO_ANSWER = 'No answer from the simulator'
+
+/** The checks of the request itself do not name the field in their reason: `starting_cash` → `Starting cash: …`. */
+function fieldReason(code: string, field: string, message: string): string {
+  if (code !== 'validation_failed' || field === '_') return message
+  const words = field.replace(/[._]/g, ' ')
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}: ${message}`
+}
+
+/**
+ * Why a request failed. A request without an answer may have been carried out all the same: `unsure` says what may have
+ * happened and where to look before trying again. Without it, trying again does no harm.
+ */
+export function Failure({ error, title, unsure }: { error: unknown; title: string; unsure?: string }) {
   if (!error) return null
-  const fields = isApiError(error) ? Object.entries(error.fieldErrors) : []
+  const unanswered = isUnanswered(error)
+  const fields = isApiError(error) ? Object.entries(error.fieldErrors).map(([field, message]) => fieldReason(error.code, field, message)) : []
   return (
     <div ref={revealInDialog}>
-      <Callout tone="danger" title={title}>
-        {fields.length > 0 ? (
+      <Callout tone="danger" title={unanswered ? NO_ANSWER : title}>
+        {unanswered && unsure ? (
+          unsure
+        ) : fields.length > 0 ? (
           <ul className="list-disc pl-4">
-            {fields.map(([field, message]) => (
-              <li key={field}>{message}</li>
+            {fields.map((reason) => (
+              <li key={reason}>{reason}</li>
             ))}
           </ul>
         ) : (
@@ -31,6 +50,28 @@ export function Failure({ error, title }: { error: unknown; title: string }) {
   )
 }
 
+/** The same in a notice, for a dialog that is gone when the request fails. */
+export function noticeFailure(toast: ReturnType<typeof useToast>, title: string, unsure: string): (error: unknown) => void {
+  return (error) => void (isUnanswered(error) ? toast.toast({ tone: 'danger', title: NO_ANSWER, description: unsure }) : toast.error(title, error))
+}
+
+const MAX_CASH = 1_000_000_000
+
+/** What is wrong with the cash an account is to start with. An empty field stands for the default. */
+export function startingCashError(value: string): string | undefined {
+  return value.trim() !== '' && !(Number(value) >= 1 && Number(value) <= MAX_CASH) ? 'Between $1 and $1 billion.' : undefined
+}
+
+/** The starting cash of a new account or competition, with what it is when the field stays empty. */
+export function StartingCashField({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) {
+  const standard = tryDecimal(useMeta().data?.default_starting_cash)
+  return (
+    <Field label="Starting cash" labelAside="optional" error={startingCashError(value)} hint={standard ? `Leave empty to start with ${formatMoney(standard)}.` : "Leave empty for the installation's default."}>
+      <NumberInput value={value} onValueChange={onValueChange} maxDecimals={2} min="0" numeric placeholder={standard ? dec.toFixed(standard, 2) : undefined} />
+    </Field>
+  )
+}
+
 const COMMISSION_OPTIONS: { value: CommissionKind; label: string }[] = [
   { value: 'none', label: 'No commission' },
   { value: 'per_share', label: 'Per share' },
@@ -38,7 +79,7 @@ const COMMISSION_OPTIONS: { value: CommissionKind; label: string }[] = [
   { value: 'flat', label: 'Flat fee per order' },
 ]
 
-export function RulesFields({ rules, kind, currency, guardAlwaysOn = false, onChange }: { rules: RulesState; kind: 'cash' | 'margin'; currency: string; /** The liquidity guard cannot be turned off here. */ guardAlwaysOn?: boolean; onChange: (patch: Partial<RulesState>) => void }) {
+export function RulesFields({ rules, errors, kind, currency, guardAlwaysOn = false, onChange }: { rules: RulesState; errors: RulesErrors; kind: 'cash' | 'margin'; currency: string; /** The liquidity guard cannot be turned off here. */ guardAlwaysOn?: boolean; onChange: (patch: Partial<RulesState>) => void }) {
   return (
     <fieldset className="flex flex-col gap-3 rounded-md border border-line p-3">
       <legend className="px-1 text-xs font-medium text-muted">Trading rules</legend>
@@ -47,22 +88,22 @@ export function RulesFields({ rules, kind, currency, guardAlwaysOn = false, onCh
           <Select value={rules.commissionKind} onValueChange={(commissionKind) => onChange({ commissionKind })} options={COMMISSION_OPTIONS} />
         </Field>
         {rules.commissionKind !== 'none' ? (
-          <>
-            <Field label={rules.commissionKind === 'percent' ? 'Commission rate' : rules.commissionKind === 'per_share' ? 'Commission per share' : 'Fee per order'} hint={rules.commissionKind === 'percent' ? 'At most 5%.' : undefined}>
-              <NumberInput value={rules.commissionRate} onValueChange={(commissionRate) => onChange({ commissionRate })} maxDecimals={4} min="0" numeric suffix={rules.commissionKind === 'percent' ? '%' : currency} />
-            </Field>
-            <Field label="Minimum commission per order">
-              <NumberInput value={rules.commissionMinimum} onValueChange={(commissionMinimum) => onChange({ commissionMinimum })} maxDecimals={2} min="0" numeric suffix={currency} />
-            </Field>
-          </>
+          <Field label={rules.commissionKind === 'percent' ? 'Commission rate' : rules.commissionKind === 'per_share' ? 'Commission per share' : 'Fee per order'} error={errors.commissionRate} hint={rules.commissionKind === 'percent' ? 'At most 5%.' : undefined}>
+            <NumberInput value={rules.commissionRate} onValueChange={(commissionRate) => onChange({ commissionRate })} maxDecimals={4} min="0" numeric suffix={rules.commissionKind === 'percent' ? '%' : currency} />
+          </Field>
         ) : null}
-        <Field label="Slippage" hint="Basis points against you on every fill (1 bp = 0.01%).">
+        {takesMinimum(rules.commissionKind) ? (
+          <Field label="Minimum commission per order" error={errors.commissionMinimum}>
+            <NumberInput value={rules.commissionMinimum} onValueChange={(commissionMinimum) => onChange({ commissionMinimum })} maxDecimals={2} min="0" numeric suffix={currency} />
+          </Field>
+        ) : null}
+        <Field label="Slippage" error={errors.slippageBps} hint="Basis points against you on market and stop orders (1 bp = 0.01%).">
           <NumberInput value={rules.slippageBps} onValueChange={(slippageBps) => onChange({ slippageBps })} maxDecimals={2} min="0" max="500" numeric suffix="bps" />
         </Field>
-        <Field label="Spread" hint="Simulated bid-ask spread in basis points.">
+        <Field label="Spread" error={errors.spreadBps} hint="Basis points on each side of a live price that comes without a bid and an ask.">
           <NumberInput value={rules.spreadBps} onValueChange={(spreadBps) => onChange({ spreadBps })} maxDecimals={2} min="0" max="500" numeric suffix="bps" />
         </Field>
-        <Field label="Limit orders fill when the price">
+        <Field label="Limit orders fill when the price" hint="On daily prices. A live quote fills a limit order when it reaches the limit.">
           <Select
             value={rules.limitFill}
             onValueChange={(limitFill) => onChange({ limitFill })}
@@ -79,19 +120,19 @@ export function RulesFields({ rules, kind, currency, guardAlwaysOn = false, onCh
         <>
           <Checkbox checked={rules.allowShort} onCheckedChange={(allowShort) => onChange({ allowShort })} label="Allow short selling" description="Selling more than you hold opens a short position and pays a borrow fee." />
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Initial margin" hint="50% means up to 2× leverage.">
+            <Field label="Initial margin" error={errors.initialMargin} hint="50% means up to 2× leverage.">
               <NumberInput value={rules.initialMargin} onValueChange={(initialMargin) => onChange({ initialMargin })} maxDecimals={2} min="10" max="100" numeric suffix="%" />
             </Field>
-            <Field label="Maintenance margin, long">
+            <Field label="Maintenance margin, long" error={errors.maintenanceLong}>
               <NumberInput value={rules.maintenanceLong} onValueChange={(maintenanceLong) => onChange({ maintenanceLong })} maxDecimals={2} min="5" max="100" numeric suffix="%" />
             </Field>
-            <Field label="Maintenance margin, short">
+            <Field label="Maintenance margin, short" error={errors.maintenanceShort}>
               <NumberInput value={rules.maintenanceShort} onValueChange={(maintenanceShort) => onChange({ maintenanceShort })} maxDecimals={2} min="5" max="100" numeric suffix="%" />
             </Field>
-            <Field label="Margin interest per year">
+            <Field label="Margin interest per year" error={errors.marginRate}>
               <NumberInput value={rules.marginRate} onValueChange={(marginRate) => onChange({ marginRate })} maxDecimals={2} min="0" max="100" numeric suffix="%" />
             </Field>
-            <Field label="Borrow fee per year">
+            <Field label="Borrow fee per year" error={errors.borrowRate}>
               <NumberInput value={rules.borrowRate} onValueChange={(borrowRate) => onChange({ borrowRate })} maxDecimals={2} min="0" max="100" numeric suffix="%" />
             </Field>
           </div>
@@ -101,7 +142,8 @@ export function RulesFields({ rules, kind, currency, guardAlwaysOn = false, onCh
   )
 }
 
-export function FormDialog({ title, description, formId, submitLabel, pending, disabled, onClose, onSubmit, size, tone, children }: { title: string; description?: ReactNode; formId: string; submitLabel: string; pending: boolean; disabled?: boolean; onClose: () => void; onSubmit: () => void; size?: 'sm' | 'md' | 'lg'; tone?: 'danger'; children: ReactNode }) {
+/** `modalOnly`: what was typed is not thrown away by a click beside the form or by Escape, which holds for every long form. */
+export function FormDialog({ title, description, formId, submitLabel, pending, disabled, onClose, onSubmit, size, modalOnly = size === 'lg', tone, children }: { title: string; description?: ReactNode; formId: string; submitLabel: string; pending: boolean; disabled?: boolean; onClose: () => void; onSubmit: () => void; size?: 'sm' | 'md' | 'lg'; modalOnly?: boolean; tone?: 'danger'; children: ReactNode }) {
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (!disabled) onSubmit()
@@ -109,8 +151,7 @@ export function FormDialog({ title, description, formId, submitLabel, pending, d
   return (
     <Dialog
       open
-      // A long form is not thrown away by a click beside it.
-      modalOnly={size === 'lg'}
+      modalOnly={modalOnly}
       onOpenChange={(open) => !open && onClose()}
       title={title}
       description={description}

@@ -60,7 +60,8 @@ export function NewOptimizationPage() {
   }, [spec, picked, fromId, defaults.benchmark])
 
   const today = new Date().toISOString().slice(0, 10)
-  const configErrors = validateRunConfig(config, defaults.limits)
+  // A symbol that is still being typed holds up the start, but not the count of the windows.
+  const { draft: pendingSymbol, ...configErrors } = validateRunConfig(config, defaults.limits)
   const searchErrors = validateSearch(search)
   const strategyError = picked.strategyId === null ? 'Choose the strategy to optimize.' : undefined
   const invalid = Object.keys(configErrors).length > 0 || Object.keys(searchErrors).length > 0 || strategyError !== undefined
@@ -85,7 +86,7 @@ export function NewOptimizationPage() {
   const submit = () => {
     setSubmitted(true)
     const input = request()
-    if (input === null) return
+    if (input === null || pendingSymbol) return
     announce(create.mutateAsync({ ...input, name: name.trim() }, { onSuccess: (optimization) => void navigate(`/backtests/optimizations/${optimization.id}`) }), {
       onError: whenGone((error) => toast.error('The optimization could not be started', error)),
     })
@@ -173,7 +174,7 @@ export function NewOptimizationPage() {
         </Card>
 
         <Card title="Search">
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 page-lg:grid-cols-3">
             <Field label="Objective" hint="What the search maximizes on the data it may see.">
               <Select value={search.objective} onValueChange={(objective) => setSearch((current) => ({ ...current, objective }))} options={(Object.keys(OBJECTIVES) as Objective[]).map((value) => ({ value, label: OBJECTIVES[value] }))} />
             </Field>
@@ -209,9 +210,9 @@ export function NewOptimizationPage() {
         />
 
         <Card title="Test conditions">
-          <RunConfigFields state={config} onChange={(patch) => setConfig((current) => ({ ...current, ...patch }))} errors={submitted ? configErrors : {}} spec={spec} showParams={false} syntheticOnly={defaults.syntheticOnly} maxDate={today} />
+          <RunConfigFields state={config} onChange={(patch) => setConfig((current) => ({ ...current, ...patch }))} errors={submitted ? { ...configErrors, draft: pendingSymbol } : {}} spec={spec} showParams={false} syntheticOnly={defaults.syntheticOnly} maxDate={today} />
         </Card>
-        {submitted && invalid ? <Callout tone="danger">Some fields need attention before the optimization can start.</Callout> : null}
+        {submitted && (invalid || pendingSymbol) ? <Callout tone="danger">Some fields need attention before the optimization can start.</Callout> : null}
         {create.error ? <ErrorState compact error={create.error} title="The optimization could not be started" /> : null}
         <div className="flex items-center gap-2">
           <Button type="submit" variant="primary" loading={create.isPending} disabled={specLoading} leftIcon={<PlayIcon size={14} />}>

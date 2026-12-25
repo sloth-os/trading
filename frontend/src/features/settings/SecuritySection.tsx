@@ -9,12 +9,23 @@ import { useSession } from '@/lib/session'
 import { Badge, Button, Callout, Card, Checkbox, DataTable, EmptyState, Field, Input, Time, TrashIcon, useConfirm, useToast, type Column } from '@/ui'
 
 import { newPasswordHint } from '../auth/errors'
+import { showMessage, useKeptFocus, useRefusedFocus } from '../auth/focus'
 import { sessionsKey, tokensKey, useRevokeSession, useSessions } from './api'
+
+/** The first that matches: most browsers also name Chrome or Safari, and on iOS they have marks of their own. */
+const BROWSERS: readonly [mark: RegExp, name: string][] = [
+  [/Edg(iOS|A)?\//, 'Edge'],
+  [/(OPR|OPT)\//, 'Opera'],
+  [/SamsungBrowser\//, 'Samsung Internet'],
+  [/(Firefox|FxiOS)\//, 'Firefox'],
+  [/(Chrome|CriOS)\//, 'Chrome'],
+  [/Safari\//, 'Safari'],
+]
 
 /** A short, readable name for a user-agent string. Display only. */
 export function describeUserAgent(userAgent: string): string {
   if (!userAgent) return 'Unknown device'
-  const browser = /Edg\//.test(userAgent) ? 'Edge' : /Firefox\//.test(userAgent) ? 'Firefox' : /Chrome\//.test(userAgent) ? 'Chrome' : /Safari\//.test(userAgent) ? 'Safari' : null
+  const browser = BROWSERS.find(([mark]) => mark.test(userAgent))?.[1] ?? null
   const system = /Windows/.test(userAgent) ? 'Windows' : /Android/.test(userAgent) ? 'Android' : /iPhone|iPad/.test(userAgent) ? 'iOS' : /Mac OS X/.test(userAgent) ? 'macOS' : /Linux/.test(userAgent) ? 'Linux' : null
   if (browser && system) return `${browser} on ${system}`
   return browser ?? system ?? (userAgent.length > 40 ? `${userAgent.slice(0, 40)}…` : userAgent)
@@ -31,6 +42,7 @@ function PasswordCard() {
   const [confirm, setConfirm] = useState('')
   const [endTokens, setEndTokens] = useState(true)
   const [fields, setFields] = useState<Record<string, string>>({})
+  const form = useRefusedFocus(fields)
   const [failure, setFailure] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -69,8 +81,7 @@ function PasswordCard() {
 
   return (
     <Card title="Password" description="Changing your password signs out every other session.">
-      <form onSubmit={submit} noValidate className="flex max-w-md flex-col gap-3" aria-label="Change password">
-        {failure ? <Callout tone="danger">{failure}</Callout> : null}
+      <form ref={form} onSubmit={submit} noValidate className="flex max-w-md flex-col gap-3" aria-label="Change password">
         <Field label="Current password" error={fields.current_password} required>
           <Input name="current_password" type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
         </Field>
@@ -86,6 +97,11 @@ function PasswordCard() {
           checked={endTokens}
           onCheckedChange={(checked) => setEndTokens(checked === true)}
         />
+        {failure ? (
+          <div ref={showMessage}>
+            <Callout tone="danger">{failure}</Callout>
+          </div>
+        ) : null}
         <div>
           <Button type="submit" variant="primary" loading={busy}>
             Change password
@@ -120,6 +136,7 @@ function SessionsCard() {
   const revoke = useRevokeSession()
   const confirm = useConfirm()
   const toast = useToast()
+  const list = useKeptFocus<HTMLDivElement>()
 
   const onRevoke = async (session: AuthSession) => {
     const ok = await confirm({
@@ -137,21 +154,23 @@ function SessionsCard() {
 
   return (
     <Card title="Sessions" description="Browsers that are signed in to your account. Sign out any you do not recognize, then change your password." flush>
-      <DataTable
-        caption="Sessions"
-        columns={SESSION_COLUMNS}
-        rows={sessions.data}
-        rowKey={(row) => row.id}
-        loading={sessions.isPending}
-        refreshing={sessions.isFetching && !sessions.isPending}
-        error={sessions.error}
-        onRetry={() => void sessions.refetch()}
-        defaultSort={{ columnId: 'seen', direction: 'desc' }}
-        rowLabel={(row) => describeUserAgent(row.user_agent)}
-        rowActions={(row) => (row.current ? [] : [{ label: 'Sign out session', icon: <TrashIcon size={14} />, tone: 'danger', onSelect: () => void onRevoke(row) }])}
-        empty={<EmptyState compact title="No sessions" />}
-        skeletonRows={2}
-      />
+      <div ref={list}>
+        <DataTable
+          caption="Sessions"
+          columns={SESSION_COLUMNS}
+          rows={sessions.data}
+          rowKey={(row) => row.id}
+          loading={sessions.isPending}
+          refreshing={sessions.isFetching && !sessions.isPending}
+          error={sessions.error}
+          onRetry={() => void sessions.refetch()}
+          defaultSort={{ columnId: 'seen', direction: 'desc' }}
+          rowLabel={(row) => describeUserAgent(row.user_agent)}
+          rowActions={(row) => (row.current ? [] : [{ label: 'Sign out session', icon: <TrashIcon size={14} />, tone: 'danger', onSelect: () => void onRevoke(row) }])}
+          empty={<EmptyState compact title="No sessions" />}
+          skeletonRows={2}
+        />
+      </div>
     </Card>
   )
 }

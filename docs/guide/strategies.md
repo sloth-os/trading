@@ -106,9 +106,11 @@ skipped.
 
 The timeframe is `1d`; strategies run on daily bars only. The editor validates while you type: unknown fields, unknown names, wrong types and
 impossible windows are reported with the place of the error. **Every save creates a new version**; backtests and bots
-refer to the version they were started with, so an edit never changes a running bot. A strategy you make public
+refer to the version they were started with, so an edit never changes a running bot. A new name in the form renames the strategy
+with the save. A strategy you make public
 appears in the gallery, where others can read and fork it. When a newer version is saved elsewhere while the editor is open (another
 tab, the copilot, the optimizer), the editor says so: load that version, or go on with yours, which is then saved as the next one.
+Whatever you load into the editor, a version or an AI draft, sets your unsaved edits aside, and you can take them back.
 
 ## Expression language
 
@@ -262,11 +264,13 @@ therefore differ. TA-Lib gives an RSI of 50 where this one is undefined because 
 
 Choose a period of up to 30 years, a starting capital, the account kind and the costs, and run. The simulation uses the
 same matching engine as paper trading ([simulator guide](simulator.md)): the same order rules, commissions, slippage, margin
-and dividends. Bars before the start date are loaded to warm the indicators up.
+and dividends. Bars before the start date are loaded to warm the indicators up. A strategy that sells short needs the
+account kind *Margin* with short selling allowed. The form points it out; without it the short entries are refused, and the report says so.
 
 A run is reproducible: the same version, configuration and data give the same result. The report shows the equity
 curve against a benchmark (buy and hold with reinvested dividends), drawdowns, monthly returns, every trade with its
-exit reason, results per symbol, the order log and warnings.
+exit reason, results per symbol and warnings. The API also returns every order and fill behind it
+(`GET /backtests/{id}/artifacts?parts=orders,fills`).
 
 **Read the warnings.** The most important ones cannot be removed by better code:
 
@@ -330,7 +334,9 @@ The best of many tries looks good **even when no rule has any merit**. The repor
 
 Each time you look at the held-out result and change something, it becomes a little less out-of-sample. Decide what
 you test before you test it, prefer few parameters and broad plateaus, and let a bot run in a world the strategy has not
-seen. Applying a parameter set creates a new version of the strategy; nothing is changed automatically.
+seen. Applying a parameter set creates a new version of the strategy; nothing is changed automatically. If you have changed the
+strategy since the search, you choose whether the values go into its present rules or into the rules that were searched. The latter
+leaves out what you have changed since, and the dialog lists it.
 
 ### Skill or luck
 
@@ -405,7 +411,7 @@ A bot runs one strategy version on one paper account.
 - It counts the value of the account at the closing prices of the bar, like a backtest. Deposits and withdrawals do not
   count as gains or losses, and a reset of the account also resets what the strategy remembers.
 - An account has at most one automation at a time, a bot or an agent. Pausing or stopping the bot frees the account; it
-  does not close positions.
+  does not close positions, and you can start the bot again.
 - Every run is recorded with the rules that fired, the orders and any refusal. Bot orders pass the same checks as yours.
 - After three failed runs in a row the bot stops with the status `error` and you get a notification.
 

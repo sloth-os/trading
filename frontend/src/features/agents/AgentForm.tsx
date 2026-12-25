@@ -3,13 +3,14 @@
  * the autonomy level "execute" needs an explicit confirmation, because the agent then places orders
  * without asking.
  */
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 
 import { ApiError } from '@/lib/api/errors'
 import { counted, formatNumber } from '@/lib/format'
 import { errorMessage } from '@/lib/api'
 import { Button, Callout, Card, Checkbox, CloseIcon, ConfirmDialog, Field, Input, RadioGroup, Select, Switch, SymbolInput, Textarea } from '@/ui'
 
+import { showMessage, useKeptFocus, useRefusedFocus } from '../auth/focus'
 import { ProviderPicker } from '../providers/ProviderPicker'
 import { useAccounts, useWorlds } from '../simulator/api'
 import type { AgentInput } from './api'
@@ -31,10 +32,13 @@ const RISK_FIELDS: readonly RiskField[] = ['maxOrderPct', 'maxPositionPct', 'max
 const SERVER_FIELDS: Record<string, keyof AgentFormErrors> = { name: 'name', account_id: 'accountId', instructions: 'instructions', 'config.universe.symbols': 'symbols', 'config.universe': 'symbols', 'config.schedule': 'minutes', 'config.schedule.minutes': 'minutes', 'config.schedule.time': 'time' }
 
 export function AgentForm({ initial, editing = false, submitLabel, submitting = false, onSubmit, onCancel }: AgentFormProps) {
+  const id = useId()
   const accounts = useAccounts()
   const worlds = useWorlds()
   const [state, setState] = useState<AgentFormState>(initial)
   const [errors, setErrors] = useState<AgentFormErrors>({})
+  const form = useRefusedFocus(errors)
+  const universe = useKeptFocus<HTMLDivElement>()
   const [failure, setFailure] = useState<string | null>(null)
   const [symbolText, setSymbolText] = useState('')
   const [confirmExecute, setConfirmExecute] = useState(false)
@@ -53,14 +57,18 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setFailure(null)
-    const found = validateAgentForm(state)
+    // A symbol that was typed and not added is one the user wants.
+    const entered = { ...state, symbols: addSymbols(state.symbols, symbolText) }
+    setState(entered)
+    setSymbolText('')
+    const found = validateAgentForm(entered, replay)
     setErrors(found)
     if (Object.keys(found).length > 0) {
       setFailure('Some fields need your attention before the agent can be saved.')
       return
     }
     try {
-      await onSubmit(toAgentInput(state))
+      await onSubmit(toAgentInput(entered, replay))
     } catch (error) {
       if (error instanceof ApiError && error.isValidation) {
         const mapped: AgentFormErrors = {}
@@ -68,18 +76,17 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
           const key = SERVER_FIELDS[field.replace(/^body\./, '')]
           if (key) mapped[key] = message
         }
+        if (error.code === 'unknown_symbol') mapped.symbols = error.message
         if (Object.keys(mapped).length > 0) setErrors(mapped)
       }
-      setFailure(error instanceof ApiError ? `${error.message} (${error.code})` : errorMessage(error, 'The agent could not be saved.'))
+      setFailure(errorMessage(error, 'The agent could not be saved.'))
     }
   }
 
   const scheduleInfo = SCHEDULE_KINDS.find((kind) => kind.value === state.scheduleKind)
 
   return (
-    <form onSubmit={(event) => void submit(event)} noValidate className="flex flex-col gap-4" aria-label="Agent">
-      {failure ? <Callout tone="danger">{failure}</Callout> : null}
-
+    <form ref={form} onSubmit={(event) => void submit(event)} noValidate className="flex flex-col gap-4" aria-label="Agent">
       <Card title="Agent" description="An agent is a model that reviews one paper account on a schedule and acts on your written instructions.">
         <div className="flex flex-col gap-4">
           <div className="grid gap-4 md:grid-cols-2">
@@ -104,7 +111,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
       </Card>
 
       <Card title="Universe" description="What the agent may trade. Orders outside the universe are rejected by the server, whatever the model was told.">
-        <div className="flex flex-col gap-4">
+        <div ref={universe} className="flex flex-col gap-4">
           <RadioGroup<'list' | 'any'>
             aria-label="Universe"
             value={state.universeMode}
@@ -211,7 +218,7 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
 
       <Card title="Risk limits" description="Hard limits enforced by the server before every order of this agent. The model cannot change them; a blocked order is reported back to it so it can adapt.">
         <div className="flex flex-col gap-4">
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 page-xl:grid-cols-3">
             {RISK_FIELDS.map((field) => {
               const help = RISK_HELP[field]
               return (
@@ -221,14 +228,16 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
               )
             })}
           </div>
-          <fieldset className="flex flex-col gap-2">
+          <fieldset tabIndex={-1} aria-invalid={errors.allowedOrderTypes ? true : undefined} aria-describedby={`${id}-order-types`} className="flex flex-col gap-2">
             <legend className="mb-1 text-xs font-medium text-fg">Allowed order types</legend>
             <div className="flex flex-wrap gap-x-5 gap-y-2">
               {ORDER_TYPES.map((type) => (
                 <Checkbox key={type.value} label={type.label} checked={state.allowedOrderTypes.includes(type.value)} onCheckedChange={(checked) => set({ allowedOrderTypes: checked ? [...state.allowedOrderTypes, type.value] : state.allowedOrderTypes.filter((item) => item !== type.value) })} />
               ))}
             </div>
-            {errors.allowedOrderTypes ? <p className="text-xs text-danger">{errors.allowedOrderTypes}</p> : <p className="text-xs text-muted">Default: all order types.</p>}
+            <p id={`${id}-order-types`} className={errors.allowedOrderTypes ? 'text-xs text-danger' : 'text-xs text-muted'}>
+              {errors.allowedOrderTypes ?? 'Default: all order types.'}
+            </p>
           </fieldset>
           <Switch label="Allow short selling" description="Off by default: a sell may not exceed the position the account holds. The account’s own shorting and margin rules apply as well." checked={state.allowShort} onCheckedChange={(allowShort) => set({ allowShort })} />
         </div>
@@ -251,6 +260,11 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
         </div>
       </Card>
 
+      {failure ? (
+        <div ref={showMessage}>
+          <Callout tone="danger">{failure}</Callout>
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" loading={submitting}>
           {submitLabel}

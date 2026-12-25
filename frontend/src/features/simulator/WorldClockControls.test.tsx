@@ -101,6 +101,25 @@ describe('WorldClockControls', () => {
     expect(calls.find((call) => call.path === '/worlds/2/run-to')?.body).toEqual({ date: '2024-03-01' })
   })
 
+  it('does not claim that the clock stood still when the answer to a step is lost, and shows the time of now', async () => {
+    const world = makeWorld()
+    const calls = worldServer(world, (call) => {
+      if (call.path !== '/worlds/2/step') return undefined
+      Object.assign(world, { now_ts: '2024-01-04T21:00:00Z', last_session: '2024-01-04' })
+      throw new TypeError('Failed to fetch')
+    })
+    renderWithProviders(<WorldClockControls worldId={2} />)
+    const user = userEvent.setup()
+    const region = await screen.findByRole('region', { name: 'Clock of Time machine' })
+    expect(region).toHaveTextContent('Jan 3, 2024')
+    await user.click(screen.getByRole('button', { name: 'Step 1 day' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('No answer from the simulator')
+    expect(alert).toHaveTextContent('The clock may have moved. Look at the simulated time above before you try again.')
+    expect(region).toHaveTextContent('Jan 4, 2024')
+    expect(calls.filter((call) => call.path === '/worlds/2/step')).toHaveLength(1)
+  })
+
   it('has no controls for the live world, a finished world or a world owned by someone else', async () => {
     const liveCalls = worldServer(makeWorld({ kind: 'live', name: 'Live market' }))
     const live = renderWithProviders(<WorldClockControls worldId={2} />)

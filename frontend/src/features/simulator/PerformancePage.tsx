@@ -5,16 +5,17 @@ import { Link } from 'react-router'
 import { useSelection } from '@/app/selection'
 import { TimeSeriesChart, type SeriesPoint, type TimeSeries } from '@/charts'
 import { fewTradesReason, formatMoney, formatNumber, formatPercent, MISSING_RATIO_REASON, shortHistoryReason } from '@/lib/format'
-import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, NotGiven, RefreshFailed, StatTile, Time } from '@/ui'
+import { Button, Callout, Card, Change, EmptyState, ErrorState, KeyValueList, NotGiven, RefreshFailed, StatTile } from '@/ui'
 
 import { useAccountDetail, usePerformance } from '../trade/api'
 import { StandstillNotice } from '../trade/StandstillNotice'
 import type { Performance } from '../trade/types'
 import { HabitsCard } from './HabitsCard'
+import { SessionDate, sessionDay } from './SessionDate'
 
 /** Curves are growth factors (1.0 at the start): both lines are indexed to 100 on one shared axis. */
 export function performanceSeries(report: Performance, accountName: string): TimeSeries[] {
-  const times = report.timestamps.map((ts) => ts.slice(0, 10))
+  const times = report.timestamps.map(sessionDay)
   const toPoints = (curve: readonly number[]): SeriesPoint[] => curve.map((value, index) => ({ time: times[index] ?? '', value: value * 100 })).filter((point) => point.time !== '' && Number.isFinite(point.value))
   const series: TimeSeries[] = [{ id: 'account', name: accountName, data: toPoints(report.curve) }]
   if (report.benchmark && report.benchmark.curve.length > 0) series.push({ id: 'benchmark', name: `Benchmark (${report.benchmark.symbol})`, data: toPoints(report.benchmark.curve) })
@@ -26,7 +27,7 @@ export function drawdownSeries(report: Performance): SeriesPoint[] {
   let peak = -Infinity
   return report.curve.map((value, index) => {
     peak = Math.max(peak, value)
-    return { time: (report.timestamps[index] ?? '').slice(0, 10), value: peak > 0 ? value / peak - 1 : 0 }
+    return { time: sessionDay(report.timestamps[index]), value: peak > 0 ? value / peak - 1 : 0 }
   })
 }
 
@@ -67,7 +68,7 @@ export function PerformanceReport({ accountId, name, worldName, worldTime }: Per
             <span className="font-medium text-fg">{name}</span> in {worldName ?? 'its world'}
             {data?.start_ts ? (
               <>
-                , from <Time value={data.start_ts} format="date" world={worldTime} /> to <Time value={data.end_ts} format="date" world={worldTime} />
+                , from <SessionDate value={data.start_ts} world={worldTime} /> to <SessionDate value={data.end_ts} world={worldTime} />
               </>
             ) : null}
             . Returns are time-weighted: deposits and withdrawals do not count as performance.
@@ -81,7 +82,7 @@ export function PerformanceReport({ accountId, name, worldName, worldTime }: Per
           {closed ? 'The account was closed before there were two.' : worldTime ? 'Step the world forward to build a track record.' : 'Figures appear after the next market close.'}
         </Callout>
       ) : null}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 page-lg:grid-cols-4">
         <StatTile
           label="Total return"
           loading={pending}
@@ -166,8 +167,15 @@ export function PerformanceReport({ accountId, name, worldName, worldTime }: Per
 }
 
 export function PerformancePage() {
-  const { accountId, account, world, isReplay, loading } = useSelection()
+  const { accountId, account, world, isReplay, loading, error, retry } = useSelection()
   const detail = useAccountDetail(accountId).data
+  if (error) {
+    return (
+      <Card>
+        <ErrorState error={error} title="Could not load your accounts" onRetry={retry} />
+      </Card>
+    )
+  }
   if (accountId === null && !loading) {
     return (
       <Card>

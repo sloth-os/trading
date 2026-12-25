@@ -134,6 +134,16 @@ describe('FirstSteps', () => {
     expect(screen.getByText('Could not hide the first steps')).toBeInTheDocument()
   })
 
+  it('leaves the keyboard in the page when it is dismissed', async () => {
+    mockApi(answers())
+    renderRoutes([{ path: '/', element: <main id="main" tabIndex={-1}><FirstSteps /></main> }], { path: '/', preferences: { firstSteps: true, setFirstSteps } })
+    await list()
+    screen.getByRole('button', { name: 'Dismiss the first steps' }).focus()
+    await userEvent.setup().keyboard('{Enter}')
+    expect(screen.queryByRole('list', { name: 'First steps' })).not.toBeInTheDocument()
+    expect(screen.getByRole('main')).toHaveFocus()
+  })
+
   it('asks the server nothing once it is over', () => {
     const calls = mockApi(answers())
     show(false)

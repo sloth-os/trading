@@ -1,5 +1,5 @@
 /** Building blocks of the strategy form: issue lookup by JSON path, labelled fields and number inputs. */
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 
 import { dec, tryDecimal } from '@/lib/format'
 import { Field, NumberInput, WarningIcon, type NumberInputProps } from '@/ui'
@@ -117,23 +117,25 @@ export interface NumberFieldProps extends Omit<NumberInputProps, 'value' | 'onVa
 }
 
 /**
- * A number of the spec (an analytic value, not ledger money). The typed text is kept while it means the
- * same number, so "0." or "1.50" are not rewritten under the cursor.
+ * A number of the spec (an analytic value, not ledger money). While somebody types, the field shows what was typed,
+ * also when it is empty or no number yet ("-", "."). Once it is left, it shows the number the spec holds, or the
+ * default in its place.
  */
-export function NumberField({ value, onChange, integer = false, percent = false, suffix, ...rest }: NumberFieldProps) {
-  const [text, setText] = useState(() => numberToText(value, percent))
-  useEffect(() => {
-    setText((current) => (textToNumber(current, percent) === (value ?? null) ? current : numberToText(value, percent)))
-  }, [value, percent])
+export function NumberField({ value, onChange, integer = false, percent = false, suffix, onBlur, ...rest }: NumberFieldProps) {
+  const [typed, setTyped] = useState<string | null>(null)
   return (
     <NumberInput
       {...rest}
-      value={text}
+      value={typed ?? numberToText(value, percent)}
       maxDecimals={integer ? 0 : 8}
       suffix={suffix ?? (percent ? '%' : undefined)}
       onValueChange={(next) => {
-        setText(next)
+        setTyped(next)
         onChange(textToNumber(next, percent))
+      }}
+      onBlur={(event) => {
+        setTyped(null)
+        onBlur?.(event)
       }}
     />
   )

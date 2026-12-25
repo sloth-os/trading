@@ -7,11 +7,17 @@ import { formatMoney } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, Checkbox, ConfirmDialog, DataTable, EmptyState, Field, Input, NumberInput, PlusIcon, SegmentedControl, Select, Switch, useToast, type Column } from '@/ui'
 
-import type { Account, World } from '../trade/types'
+import type { Account, AccountUpdate, World } from '../trade/types'
 import { useAccountMutations, useAccountValues, useWorlds } from './api'
-import { Failure, FormDialog, RulesFields } from './forms'
-import { DEFAULT_RULES, rulesFromSettings, rulesToSettings, type RulesState } from './rules'
+import { Failure, FormDialog, noticeFailure, RulesFields, StartingCashField, startingCashError } from './forms'
+import { changedSettings, DEFAULT_RULES, rulesErrors, rulesFromSettings, rulesToSettings, type RulesState } from './rules'
 import { useSelect } from './useSelect'
+
+const GUARDED = 'Your display name, the account name and its returns become visible to other users. The liquidity guard always applies. While the account holds shares, cash can be moved only when the exchanges are open.'
+/** What is said when an account with a past is made public. */
+const RECORD_BEGINS = `${GUARDED} The record begins with the next close: what the account did before does not count.`
+const MAYBE_CREATED = 'The account may have been created. Look at the list of accounts before you try again.'
+const MAYBE_RESET = 'The account may have been reset. Look at the list of accounts before you try again.'
 
 function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { worlds: readonly World[]; defaultWorldId: number | null; onClose: () => void; onCreated: (account: Account) => void }) {
   const { create } = useAccountMutations()
@@ -26,6 +32,8 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
   const whenGone = useWhenGone()
   const world = worlds.find((item) => String(item.id) === worldId)
   const live = world?.kind === 'live'
+  const errors = showRules ? rulesErrors(rules, kind) : {}
+  const valid = name.trim() !== '' && !startingCashError(startingCash) && Object.keys(errors).length === 0
 
   const submit = () =>
     announce(create.mutateAsync(
@@ -40,11 +48,11 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
       { onSuccess: onCreated },
     ), {
       onSuccess: (account) => toast.success('Account created', `${account.name} is ready with ${formatMoney(account.cash, { currency: account.currency })}.`),
-      onError: whenGone((error) => toast.error('Could not create the account', error)),
+      onError: whenGone(noticeFailure(toast, 'Could not create the account', MAYBE_CREATED)),
     })
 
   return (
-    <FormDialog title="New paper account" description="An account holds simulated cash in one world. Nothing here involves real money." formId="create-account" submitLabel="Create account" pending={create.isPending} disabled={!name.trim()} onClose={onClose} onSubmit={submit} size="lg">
+    <FormDialog title="New paper account" description="An account holds simulated cash in one world. Nothing here involves real money." formId="create-account" submitLabel="Create account" pending={create.isPending} disabled={!valid} onClose={onClose} onSubmit={submit} size="lg">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name" required>
           <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={60} autoFocus placeholder="Practice account" />
@@ -62,19 +70,17 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
             ]}
           />
         </Field>
-        <Field label="Starting cash" labelAside="optional" hint="Leave empty for the installation's default.">
-          <NumberInput value={startingCash} onValueChange={setStartingCash} maxDecimals={2} min="0" numeric placeholder="100000.00" />
-        </Field>
+        <StartingCashField value={startingCash} onValueChange={setStartingCash} />
       </div>
       <p className="text-xs text-muted">
         {kind === 'cash'
           ? 'Cash account: you can only spend the cash you have; no short selling.'
           : 'Margin account: buying power up to the initial margin rate, optional short selling, margin calls and forced liquidation. No settlement delay and no intraday margin rule are simulated.'}
       </p>
-      {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description="Your display name, the account name and its returns become visible to other users. The liquidity guard always applies." /> : null}
+      {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description={GUARDED} /> : null}
       <Switch checked={showRules} onCheckedChange={setShowRules} label="Customize trading rules" description="Commission, slippage, margin and shorting. The defaults are used otherwise." />
-      {showRules ? <RulesFields rules={rules} kind={kind} currency="USD" onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} /> : null}
-      <Failure error={create.error} title="The account was not created" />
+      {showRules ? <RulesFields rules={rules} errors={errors} kind={kind} currency="USD" guardAlwaysOn={live && isPublic} onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} /> : null}
+      <Failure error={create.error} title="The account was not created" unsure={MAYBE_CREATED} />
     </FormDialog>
   )
 }
@@ -85,15 +91,19 @@ function SettingsDialog({ account, live, onClose }: { account: Account; live: bo
   const whenGone = useWhenGone()
   const [name, setName] = useState(account.name)
   const [isPublic, setIsPublic] = useState(account.is_public)
-  const [rules, setRules] = useState<RulesState>(() => rulesFromSettings(account.settings))
+  const [saved] = useState<RulesState>(() => rulesFromSettings(account.settings))
+  const [rules, setRules] = useState(saved)
   const fixed = account.competition_id !== null
-  const submit = () =>
-    announce(update.mutateAsync(
-      { accountId: account.id, body: { name: name.trim(), ...(fixed ? {} : { settings: rulesToSettings(rules, account.kind), is_public: live ? isPublic : undefined }) } },
-      { onSuccess: onClose },
-    ), { onSuccess: () => toast.success('Account settings saved'), onError: whenGone((error) => toast.error('Could not save the account settings', error)) })
+  const errors = rulesErrors(rules, account.kind)
+  const submit = () => {
+    const settings = changedSettings(saved, rules, account.kind)
+    const body: AccountUpdate = { name: name.trim() }
+    if (Object.keys(settings).length > 0) body.settings = settings
+    if (isPublic !== account.is_public) body.is_public = isPublic
+    announce(update.mutateAsync({ accountId: account.id, body }, { onSuccess: onClose }), { onSuccess: () => toast.success('Account settings saved'), onError: whenGone((error) => toast.error('Could not save the account settings', error)) })
+  }
   return (
-    <FormDialog title={`Settings of ${account.name}`} description="New rules apply to orders submitted from now on." formId="account-settings" submitLabel="Save settings" pending={update.isPending} disabled={!name.trim()} onClose={onClose} onSubmit={submit} size="lg">
+    <FormDialog title={`Settings of ${account.name}`} description="New rules apply to orders submitted from now on." formId="account-settings" submitLabel="Save settings" pending={update.isPending} disabled={!name.trim() || Object.keys(errors).length > 0} onClose={onClose} onSubmit={submit} size="lg">
       <Field label="Name" required>
         <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={60} />
       </Field>
@@ -101,8 +111,8 @@ function SettingsDialog({ account, live, onClose }: { account: Account; live: bo
         <Callout tone="info">The rules of a competition account are the same for everybody and cannot be changed. To give it up, leave the competition.</Callout>
       ) : (
         <>
-          {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description="Your display name, the account name and its returns become visible to other users." /> : null}
-          <RulesFields rules={rules} kind={account.kind} currency={account.currency} onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} />
+          {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description={account.is_public ? GUARDED : RECORD_BEGINS} /> : null}
+          <RulesFields rules={rules} errors={errors} kind={account.kind} currency={account.currency} guardAlwaysOn={isPublic} onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} />
         </>
       )}
       <Failure error={update.error} title="The settings were not saved" />
@@ -110,22 +120,30 @@ function SettingsDialog({ account, live, onClose }: { account: Account; live: bo
   )
 }
 
-function CashDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+/** `readable`: whether the balance of `account` could be asked for at the last attempt. */
+function CashDialog({ account, readable, onClose }: { account: Account; readable: boolean; onClose: () => void }) {
   const { cash } = useAccountMutations()
   const toast = useToast()
   const whenGone = useWhenGone()
   const [action, setAction] = useState<'deposit' | 'withdraw'>('deposit')
   const [amount, setAmount] = useState('')
   const [memo, setMemo] = useState('')
-  const submit = () =>
+  const [before, setBefore] = useState(account.cash)
+  const money = (value: string) => formatMoney(value, { currency: account.currency })
+  const unsure = readable
+    ? `The cash may have been moved: it was ${money(before)} before and is ${money(account.cash)} now. Check this before you try again.`
+    : 'The cash may have been moved, and the balance cannot be read at the moment. Check it before you try again.'
+  const submit = () => {
+    setBefore(account.cash)
     announce(cash.mutateAsync({ accountId: account.id, action, amount, memo: memo.trim() }, { onSuccess: onClose }), {
       onSuccess: (updated) => toast.success(action === 'deposit' ? 'Cash deposited' : 'Cash withdrawn', `Cash is now ${formatMoney(updated.cash, { currency: updated.currency })}.`),
-      onError: whenGone((error) => toast.error(action === 'deposit' ? 'Could not deposit the cash' : 'Could not withdraw the cash', error)),
+      onError: whenGone(noticeFailure(toast, action === 'deposit' ? 'Could not deposit the cash' : 'Could not withdraw the cash', `The cash of ${account.name} may have been moved. Check the balance before you try again.`)),
     })
+  }
   return (
     <FormDialog
       title={`Deposit or withdraw: ${account.name}`}
-      description={`Virtual cash. Current cash: ${formatMoney(account.cash, { currency: account.currency })}. Returns are measured net of these flows.`}
+      description={`Virtual cash. Current cash: ${money(account.cash)}. Returns are measured net of these flows.`}
       formId="account-cash"
       submitLabel={action === 'deposit' ? 'Deposit' : 'Withdraw'}
       pending={cash.isPending}
@@ -149,7 +167,7 @@ function CashDialog({ account, onClose }: { account: Account; onClose: () => voi
       <Field label="Memo" labelAside="optional">
         <Input value={memo} onChange={(event) => setMemo(event.target.value)} maxLength={200} />
       </Field>
-      <Failure error={cash.error} title="The cash was not moved" />
+      <Failure error={cash.error} title="The cash was not moved" unsure={unsure} />
     </FormDialog>
   )
 }
@@ -162,14 +180,14 @@ function ResetDialog({ account, onClose }: { account: Account; onClose: () => vo
   const submit = () =>
     announce(reset.mutateAsync({ accountId: account.id, startingCash: startingCash.trim() || null }, { onSuccess: onClose }), {
       onSuccess: () => toast.success('Account reset', `${account.name} starts over.`),
-      onError: whenGone((error) => toast.error('Could not reset the account', error)),
+      onError: whenGone(noticeFailure(toast, 'Could not reset the account', MAYBE_RESET)),
     })
   return (
-    <FormDialog title={`Reset ${account.name}?`} description="The account starts again with its starting cash. Its positions, orders, executions, cash movements and performance history are deleted. The reset is counted and shown on the leaderboard. This cannot be undone. To keep the record, close the account and open a new one." formId="account-reset" submitLabel="Reset account" pending={reset.isPending} onClose={onClose} onSubmit={submit} tone="danger">
-      <Field label="Starting cash" labelAside="optional" hint={`Leave empty to start again with ${formatMoney(account.starting_cash, { currency: account.currency })}.`}>
+    <FormDialog title={`Reset ${account.name}?`} description="The account starts again with its starting cash. Its positions, orders, executions, cash movements and performance history are deleted. The reset is counted and shown on the leaderboard. This cannot be undone. To keep the record, close the account and open a new one." formId="account-reset" submitLabel="Reset account" pending={reset.isPending} disabled={startingCashError(startingCash) !== undefined} onClose={onClose} onSubmit={submit} tone="danger">
+      <Field label="Starting cash" labelAside="optional" error={startingCashError(startingCash)} hint={`Leave empty to start again with ${formatMoney(account.starting_cash, { currency: account.currency })}.`}>
         <NumberInput value={startingCash} onValueChange={setStartingCash} maxDecimals={2} min="0" numeric suffix={account.currency} />
       </Field>
-      <Failure error={reset.error} title="The account was not reset" />
+      <Failure error={reset.error} title="The account was not reset" unsure={MAYBE_RESET} />
     </FormDialog>
   )
 }
@@ -292,7 +310,7 @@ export function AccountsPage() {
         />
       ) : null}
       {dialog?.kind === 'settings' ? <SettingsDialog account={dialog.account} live={dialog.account.world_kind === 'live'} onClose={() => setDialog(null)} /> : null}
-      {dialog?.kind === 'cash' ? <CashDialog account={dialog.account} onClose={() => setDialog(null)} /> : null}
+      {dialog?.kind === 'cash' ? <CashDialog account={accounts.data?.find((row) => row.id === dialog.account.id) ?? dialog.account} readable={!accounts.isError} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === 'reset' ? <ResetDialog account={dialog.account} onClose={() => setDialog(null)} /> : null}
       {dialog?.kind === 'close' ? (
         <ConfirmDialog

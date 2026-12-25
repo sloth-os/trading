@@ -1,5 +1,5 @@
 /** The AI analyst: request a report for a symbol and horizon, and the history of reports. */
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
@@ -9,8 +9,13 @@ import { formatPercent } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Card, DataTable, EmptyState, Field, PageHeader, RadioGroup, SymbolInput, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
+import { showMessage, useRefusedFocus } from '../auth/focus'
 import { AiPage } from '../copilot/AiNav'
-import { ProviderPicker, type ProviderChoice } from '../providers/ProviderPicker'
+import { usePageWithRows } from '../copilot/usePageWithRows'
+import { AnswerNotice } from '../providers/AnswerNotice'
+import { answeringProvider } from '../providers/answering'
+import { useProviders } from '../providers/api'
+import { answerInWords, ProviderPicker, type ProviderChoice } from '../providers/ProviderPicker'
 import { useWorldNames } from '../simulator/WorldName'
 import { HORIZONS, horizonLabel, useAnalyses, useAnalysisMutations, type Analysis, type Horizon } from './api'
 import { parseSignal } from './signal'
@@ -24,14 +29,19 @@ export function AnalystPage() {
   const selection = useSelection()
   const [searchParams] = useSearchParams()
   const [symbol, setSymbol] = useState((searchParams.get('symbol') ?? '').toUpperCase())
-  const [horizon, setHorizon] = useState<Horizon>('swing')
+  const [horizon, setHorizon] = useState<Horizon>(() => (Object.keys(HORIZONS) as Horizon[]).find((key) => key === searchParams.get('horizon')) ?? 'swing')
+  const providers = useProviders()
   const [choice, setChoice] = useState<ProviderChoice>({ providerId: null, model: '' })
-  const [symbolError, setSymbolError] = useState<string | null>(null)
+  const answer = providers.data ? answeringProvider(providers.data, choice) : null
+  const modelPart = useRef<HTMLDetailsElement>(null)
+  const [errors, setErrors] = useState<{ symbol?: string }>({})
+  const form = useRefusedFocus(errors)
   const [failure, setFailure] = useState<string | null>(null)
   const whenGone = useWhenGone()
   const worlds = useWorldNames()
   const pager = useCursorPagination(25)
   const analyses = useAnalyses({ cursor: pager.cursor, limit: pager.limit })
+  usePageWithRows(pager, analyses)
   const { create, remove } = useAnalysisMutations()
   useProvidePageContext({ page: 'Analyst', symbol: symbol || undefined })
 
@@ -40,17 +50,25 @@ export function AnalystPage() {
     setFailure(null)
     const wanted = symbol.trim().toUpperCase()
     if (!wanted) {
-      setSymbolError('Choose a symbol to analyze.')
+      setErrors({ symbol: 'Choose a symbol to analyze.' })
       return
     }
-    setSymbolError(null)
+    setErrors({})
+    if (!answer?.provider) return
     announce(
       create.mutateAsync(
-        { symbol: wanted, horizon, world_id: selection.worldId ?? 1, provider_id: choice.providerId, model: choice.model },
+        // The provider that the page names, also when it is the default one: the request goes to no other.
+        { symbol: wanted, horizon, world_id: selection.worldId ?? 1, provider_id: answer.provider.id, model: answer.chosen && !answer.missed ? choice.model : '' },
         { onSuccess: (analysis) => void navigate(`/ai/analyst/${analysis.id}`), onError: (error) => setFailure(errorMessage(error, 'The analysis could not be started.')) },
       ),
       { onError: whenGone((error) => toast.error(`The analysis of ${wanted} could not be started`, error)) },
     )
+  }
+
+  const chooseModel = () => {
+    if (!modelPart.current) return
+    modelPart.current.open = true
+    modelPart.current.querySelector('select')?.focus()
   }
 
   const onDelete = async (row: Analysis) => {
@@ -68,6 +86,7 @@ export function AnalystPage() {
           {row.symbol}
         </Link>
       ),
+      narrow: (row) => <Time value={row.created_at} format="relative" />,
     },
     { id: 'horizon', header: 'Horizon', hideBelow: 'md', cell: (row) => horizonLabel(row.horizon) },
     {
@@ -92,7 +111,7 @@ export function AnalystPage() {
     { id: 'model', header: 'Model', hideBelow: 'lg', cell: (row) => <span className="font-mono text-xs">{row.model || 'Default'}</span> },
     { id: 'as_of', header: 'Data as of', hideBelow: 'lg', nowrap: true, times: true, cell: (row) => <Time value={row.as_of} world={worlds.isReplay(row.world_id)} /> },
     { id: 'world', header: 'World', hideBelow: 'lg', cell: (row) => worlds.name(row.world_id) },
-    { id: 'created', header: 'Requested', nowrap: true, cell: (row) => <Time value={row.created_at} format="relative" /> },
+    { id: 'created', header: 'Requested', hideBelow: 'md', nowrap: true, cell: (row) => <Time value={row.created_at} format="relative" /> },
   ]
 
   return (
@@ -107,10 +126,9 @@ export function AnalystPage() {
         }
       />
       <Card title="Request a report">
-        <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-          {failure ? <Callout tone="danger">{failure}</Callout> : null}
+        <form ref={form} onSubmit={submit} noValidate className="flex flex-col gap-4">
           <div className="grid gap-4 md:grid-cols-[minmax(0,16rem)_1fr]">
-            <Field label="Symbol" error={symbolError} required hint={selection.world ? `Data of ${selection.world.name}${selection.isReplay ? ', up to its simulated time' : ''}.` : undefined}>
+            <Field label="Symbol" error={errors.symbol} required hint={selection.world ? `Data of ${selection.world.name}${selection.isReplay ? ', up to its simulated time' : ''}.` : undefined}>
               <SymbolInput value={symbol} onValueChange={(value) => setSymbol(value.toUpperCase())} onSelect={(hit) => setSymbol(hit.symbol)} worldId={selection.worldId} allowFreeText placeholder="Search a symbol" />
             </Field>
             <fieldset className="flex flex-col gap-1.5">
@@ -118,14 +136,31 @@ export function AnalystPage() {
               <RadioGroup<Horizon> aria-label="Horizon" orientation="horizontal" value={horizon} onValueChange={setHorizon} options={(Object.keys(HORIZONS) as Horizon[]).map((key) => ({ value: key, label: HORIZONS[key].label, description: HORIZONS[key].meaning }))} />
             </fieldset>
           </div>
-          <details className="rounded-md border border-line px-3 py-2">
-            <summary className="cursor-pointer text-sm font-medium">Model</summary>
+          <details ref={modelPart} className="rounded-md border border-line px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium">
+              Model{answer ? ': ' : ''}
+              <span className="font-normal break-words">{answer ? answerInWords(answer, choice.model) : ''}</span>
+            </summary>
             <div className="mt-3">
               <ProviderPicker value={choice} onChange={setChoice} />
             </div>
           </details>
+          <AnswerNotice
+            providers={providers}
+            answer={answer}
+            choose={(label) => (
+              <Button variant="link" onClick={chooseModel}>
+                {label}
+              </Button>
+            )}
+          />
+          {failure ? (
+            <div ref={showMessage}>
+              <Callout tone="danger">{failure}</Callout>
+            </div>
+          ) : null}
           <div>
-            <Button type="submit" variant="primary" loading={create.isPending}>
+            <Button type="submit" variant="primary" loading={create.isPending} disabled={!answer?.provider}>
               Analyze
             </Button>
           </div>

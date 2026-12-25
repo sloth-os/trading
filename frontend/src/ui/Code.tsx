@@ -5,7 +5,7 @@ import { cn } from '@/lib/cn'
 import { Button, type ButtonProps } from './Button'
 import { CheckIcon, CopyIcon } from './icons'
 
-async function copyText(text: string): Promise<boolean> {
+async function copyText(text: string, button: HTMLElement): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
@@ -14,19 +14,23 @@ async function copyText(text: string): Promise<boolean> {
   } catch {
     // fall through to the selection-based copy
   }
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  // An open dialog takes the focus back from everything outside of it: there the field has to stand inside.
+  ;(button.closest('[role=dialog], [role=alertdialog]') ?? document.body).appendChild(area)
   try {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    document.body.appendChild(area)
+    area.focus({ preventScroll: true })
     area.select()
-    const ok = document.execCommand('copy')
-    area.remove()
-    return ok
+    // `execCommand` reports success also when nothing was selected.
+    return document.activeElement === area && document.execCommand('copy')
   } catch {
     return false
+  } finally {
+    area.remove()
+    button.focus()
   }
 }
 
@@ -43,18 +47,18 @@ export function CopyButton({ text, label = 'Copy', copiedLabel = 'Copied', iconO
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), [])
-  const onClick = async () => {
-    const ok = await copyText(text)
+  const onClick = async (button: HTMLElement) => {
+    const ok = await copyText(text, button)
     setState(ok ? 'copied' : 'failed')
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => setState('idle'), 2000)
   }
   const shown = state === 'copied' ? copiedLabel : state === 'failed' ? 'Copy failed: select the text instead' : label
   return (
-    <Button size={size} onClick={() => void onClick()} leftIcon={state === 'copied' ? <CheckIcon size={14} /> : <CopyIcon size={14} />} aria-label={iconOnly ? shown : undefined} {...rest}>
+    <Button size={size} onClick={(event) => void onClick(event.currentTarget)} leftIcon={state === 'copied' ? <CheckIcon size={14} /> : <CopyIcon size={14} />} aria-label={iconOnly ? shown : undefined} {...rest}>
       {iconOnly ? null : shown}
       <span role="status" className="sr-only">
-        {state === 'copied' ? copiedLabel : ''}
+        {state === 'idle' ? '' : shown}
       </span>
     </Button>
   )

@@ -7,6 +7,7 @@ import { Button, Callout, Field, Input, useToast } from '@/ui'
 
 import { AuthLayout } from './AuthLayout'
 import { describeAuthError, newPasswordHint, type FormFailure } from './errors'
+import { showMessage, useRefusedFocus } from './focus'
 import { useCountdown } from './SignInPage'
 
 export interface NewPasswordForm {
@@ -33,23 +34,20 @@ export function NewPasswordPage() {
   const minLength = meta.data?.password_min_length ?? 10
   const [form, setForm] = useState<NewPasswordForm>({ current: '', next: '', confirm: '' })
   const [fields, setFields] = useState<Record<string, string>>({})
+  const formElement = useRefusedFocus(fields)
   const [failure, setFailure] = useState<FormFailure | null>(null)
   const [busy, setBusy] = useState(false)
   const [blockedUntil, setBlockedUntil] = useState<number | null>(null)
   const wait = useCountdown(blockedUntil)
   const set = (key: keyof NewPasswordForm) => (event: { target: { value: string } }) => setForm((current) => ({ ...current, [key]: event.target.value }))
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || wait > 0) return
     const errors = validateNewPassword(form, minLength)
     setFields(errors)
     setFailure(null)
-    const firstInvalid = Object.keys(errors)[0]
-    if (firstInvalid) {
-      event.currentTarget.querySelector<HTMLInputElement>(`[name="${firstInvalid}"]`)?.focus()
-      return
-    }
+    if (Object.keys(errors).length > 0) return
     setBusy(true)
     try {
       // On success the route guard takes over and opens the start page.
@@ -79,12 +77,7 @@ export function NewPasswordPage() {
         </Button>
       }
     >
-      <form onSubmit={submit} noValidate className="flex flex-col gap-3" aria-label="Choose a new password">
-        {failure ? (
-          <Callout tone={failure.tone} title={failure.title}>
-            {failure.message}
-          </Callout>
-        ) : null}
+      <form ref={formElement} onSubmit={submit} noValidate className="flex flex-col gap-3" aria-label="Choose a new password">
         <Field label="Temporary password" error={fields.current_password} required>
           <Input name="current_password" type="password" autoComplete="current-password" autoFocus value={form.current} onChange={set('current')} />
         </Field>
@@ -94,6 +87,13 @@ export function NewPasswordPage() {
         <Field label="Repeat new password" error={fields.confirm} required>
           <Input name="confirm" type="password" autoComplete="new-password" value={form.confirm} onChange={set('confirm')} />
         </Field>
+        {failure ? (
+          <div ref={showMessage}>
+            <Callout tone={failure.tone} title={failure.title}>
+              {failure.message}
+            </Callout>
+          </div>
+        ) : null}
         <Button type="submit" variant="primary" size="lg" loading={busy} disabled={wait > 0} className="mt-1">
           {wait > 0 ? `Try again in ${wait}s` : 'Save new password'}
         </Button>

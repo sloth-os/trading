@@ -1,0 +1,101 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { renderRoutes } from '@/test/render'
+
+import { NewOptimizationPage } from '../optimizations/NewOptimizationPage'
+import { mockApi } from '../trade/testing'
+import { NewBacktestPage } from './NewBacktestPage'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const LONG = { name: 'Trend', mode: 'signals', universe: ['SYN-ALFA'], params: { fast: { value: 10, type: 'int', min: 5, max: 20, step: 5 } }, signals: { long_entry: 'close > sma(close, fast)' } }
+const SHORT = { ...LONG, signals: { short_entry: 'close < sma(close, fast)' } }
+
+const FORMS = [
+  { form: 'backtest', page: <NewBacktestPage />, run: 'Run backtest', path: '/backtests' },
+  { form: 'optimization', page: <NewOptimizationPage />, run: 'Run optimization', path: '/optimizations' },
+]
+
+/** Opens a run form with its strategy chosen. `sent` gives the configuration of the test that was started. */
+async function openForm({ page, path }: (typeof FORMS)[number], spec: object = LONG) {
+  const strategy = { id: 3, name: 'Trend', description: '', archived: false, version: 1, current_version: 1, tags: [], spec, created_at: '2026-03-01T09:00:00Z', updated_at: '2026-03-01T09:00:00Z' }
+  const calls = mockApi((call) => {
+    if (call.path === '/quant/reference') return { body: { limits: {}, language: {} } }
+    if (call.path === '/meta') return { body: { data_mode: 'market' } }
+    if (call.path === '/strategies') return { body: { items: [strategy], next_cursor: null } }
+    if (call.path === '/strategies/3') return { body: strategy }
+    if (call.path === '/market/search') return { body: [] }
+    if (call.method === 'POST' && call.path === path) return { status: 202, body: { id: 9 } }
+    return { body: { items: [], next_cursor: null } }
+  })
+  renderRoutes([{ path: '/', element: page }, { path: '*', element: <p>The run has started</p> }], { path: '/?strategy=3' })
+  expect(await within(await screen.findByRole('list', { name: 'Symbols to test' })).findByText('SYN-ALFA')).toBeVisible()
+  const started = () => calls.filter((call) => call.method === 'POST' && call.path === path).map((call) => (call.body as { config: Record<string, unknown> }).config)
+  const sent = () => started().map((config) => (config.backtest ?? config) as Record<string, unknown>)
+  return { user: userEvent.setup(), sent }
+}
+
+describe.each(FORMS)('the form of a new $form', (form) => {
+  const run = () => screen.getByRole('button', { name: form.run })
+
+  it('does not start without a symbol that was typed, but not added', async () => {
+    const { user, sent } = await openForm(form)
+    const field = screen.getByRole('combobox', { name: 'Add a symbol' })
+    await user.type(field, 'syn-watt')
+    await user.click(run())
+    expect(screen.getByText('“syn-watt” is not part of the test yet. Add it, or empty the field.')).toBeVisible()
+    expect(sent()).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(field).toHaveValue('')
+    await user.click(run())
+    await screen.findByText('The run has started')
+    expect(sent()).toMatchObject([{ symbols: ['SYN-ALFA', 'SYN-WATT'] }])
+  })
+
+  it('names what cannot be a symbol, and reads BRK/B and BTC/USD as the server does', async () => {
+    const { user, sent } = await openForm(form)
+    const field = screen.getByRole('combobox', { name: 'Add a symbol' })
+    for (const text of ['S&P 500', 'brk/b', 'btc/usd']) {
+      await user.type(field, text)
+      await user.click(screen.getByRole('button', { name: 'Add' }))
+    }
+    expect(screen.getByText(/^“S&P 500” is not a symbol\. Remove it/)).toBeVisible()
+    const benchmark = screen.getByRole('textbox', { name: 'Benchmark' })
+    await user.clear(benchmark)
+    await user.type(benchmark, 'S&P 500')
+    await user.click(run())
+    expect(benchmark).toHaveAccessibleDescription(/^Enter one symbol, such as SPY, or leave the field empty\./)
+    expect(sent()).toEqual([])
+
+    await user.click(screen.getByRole('button', { name: 'Remove S&P 500' }))
+    expect(screen.queryByText(/is not a symbol/)).not.toBeInTheDocument()
+    await user.clear(benchmark)
+    await user.type(benchmark, 'brk/b')
+    await user.click(run())
+    await screen.findByText('The run has started')
+    expect(sent()).toMatchObject([{ symbols: ['SYN-ALFA', 'BRK.B', 'BTC-USD'], benchmark: 'BRK.B' }])
+  })
+
+  it('says that the short entries of a strategy would be refused, and allows them with one click', async () => {
+    const { user, sent } = await openForm(form, SHORT)
+    const notice = () => screen.queryByText('This strategy sells short, which the test does not allow')
+    expect(notice()).toBeVisible()
+    await user.click(screen.getByRole('radio', { name: 'Margin' }))
+    expect(screen.getByText(/^Leverage is possible; short selling only when it is allowed/)).toBeVisible()
+    expect(notice()).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Allow short selling' }))
+    expect(notice()).not.toBeInTheDocument()
+    expect(screen.getByText('Leverage and short selling are possible.')).toBeVisible()
+    expect(screen.getByRole('checkbox', { name: /^Allow short selling/ })).toBeChecked()
+    await user.click(run())
+    await screen.findByText('The run has started')
+    await waitFor(() => expect(sent()).toMatchObject([{ account_kind: 'margin', settings: { allow_short: true } }]))
+  })
+
+  it('says nothing about short selling for a strategy that only buys', async () => {
+    await openForm(form)
+    expect(screen.queryByText(/sells short/)).not.toBeInTheDocument()
+  })
+})
