@@ -280,6 +280,11 @@ class MarketData(Protocol):
         splits, so that amount x split-adjusted position is the cash that was paid."""
         ...
 
+    async def refresh_actions(self, symbol: str, *, since: datetime) -> bool:
+        """Ask for the corporate actions of ``symbol`` again unless the sources have told them after ``since``: some
+        tell a split or a dividend on its ex-date only. ``False`` when they do not answer."""
+        ...
+
     async def confirm_split(self, split: ActionData, *, since: datetime) -> ActionData | None:
         """The split of this ex-date as it is known now, ``None`` when it has been put off or given up. One that was
         only announced is asked for again unless its calendar has answered after ``since``."""

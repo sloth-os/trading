@@ -326,7 +326,8 @@ If you leave before the start, your account is removed and you can join again. I
 ### The end
 
 When the last session is over, or the end of a live competition has come, bots and agents stop, open orders are canceled, every account is valued at the
-closing prices and closed, and the standings are final. A live competition that ends while the market is open is settled at once, at the prices of that moment.
+closing prices and closed, and the standings are final. A live competition that ends while the market is open is settled at the prices of that moment, as soon as the sources have told
+the splits and dividends of the day; with many different shares that takes a few minutes.
 One that ends at the closing bell is settled about twenty minutes later: the closing auction and its corrections come after the bell, and the official closing
 prices are the ones you can look up anywhere. Coins, which trade on, count at their price of the end. Until the settlement the page says *Closing*. If the server was off,
 it is done at the next start with the closing prices of the session of the end. You get a notification that leads to

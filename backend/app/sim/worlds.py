@@ -10,6 +10,7 @@ data behind the world clock.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
 from collections import defaultdict
@@ -28,6 +29,7 @@ from app.db.models.identity import User
 from app.db.models.sim import Account, Competition, World
 from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
+from app.marketdata.mode import MODE_SYNTHETIC
 from app.marketdata.types import CALENDAR_24X7, CALENDAR_XNYS, QuoteData
 from app.sim.deps import SimDeps
 from app.sim.hidden import world_visible
@@ -168,6 +170,16 @@ def _unsplit(settings: Mapping[str, Any]) -> dict[int, dict[str, float]]:
     return dict(waiting)
 
 
+def _due(settings: Mapping[str, Any], now: datetime) -> dict[str, list[SplitBasis]]:
+    """By symbol, the announced splits that no books carry although trading on the new basis has begun. The next pass
+    of the live cycle books them."""
+    due: defaultdict[str, list[SplitBasis]] = defaultdict(list)
+    for item in settings.get(SPLITS_DUE_KEY, []):
+        if "accounts" not in item and (since := datetime.fromisoformat(item["from"])) <= now:
+            due[item["symbol"]].append(SplitBasis(since, item["ratio"]))
+    return dict(due)
+
+
 def split_booked(settings: Mapping[str, Any], symbol: str, ex_date: date, account_id: int) -> dict[str, Any]:
     """The live world's settings once the split that waits on some accounts is on the books of ``account_id``."""
 
@@ -222,6 +234,8 @@ class WorldView:
     split_bases: Mapping[str, Sequence[SplitBasis]] = field(default_factory=dict)
     #: The accounts whose books do not carry all of them yet, with the ratio that is missing by symbol.
     unsplit: Mapping[int, Mapping[str, float]] = field(default_factory=dict)
+    #: By symbol, the ratio of the splits that are missing on all books, for the moment until they are booked.
+    due: Mapping[str, float] = field(default_factory=dict)
     #: Set on views made for a reader (:meth:`WorldService.view`, :meth:`WorldService.list`).
     competition: WorldCompetition | None = None
     #: Secret seed of a generated market that exists in this world only.
@@ -248,14 +262,19 @@ class WorldView:
         """
         return self.kind == "replay" and self.data_mode == "synthetic"
 
+    def missing(self, account_id: int) -> dict[str, float]:
+        """By symbol, how many shares take the place of one on the books of the account by the splits that they lack."""
+        own = self.unsplit.get(account_id, {})
+        return {symbol: own.get(symbol, 1.0) * self.due.get(symbol, 1.0) for symbol in own.keys() | self.due.keys()}
+
     def basis(self, account_id: int, symbols: Iterable[str]) -> dict[str, tuple[Sequence[SplitBasis], float]]:
         """What the prices of ``symbols`` on the books of the account depend on besides the market."""
-        missing = self.unsplit.get(account_id, {})
+        missing = self.missing(account_id)
         return {symbol: (self.split_bases.get(symbol, ()), missing.get(symbol, 1.0)) for symbol in symbols}
 
     def on_books(self, account_id: int, marks: Mapping[str, Decimal]) -> dict[str, Decimal]:
         """``marks`` on the basis of the books of the account: per old share while a split waits on it."""
-        missing = self.unsplit.get(account_id, {})
+        missing = self.missing(account_id)
         return {
             symbol: price if symbol not in missing else to_price(float(price) * missing[symbol]) or price
             for symbol, price in marks.items()
@@ -319,13 +338,18 @@ def build_view(
         "market_seed": world.market_seed,
     }
     if world.kind == "live":
+        # At generated prices nothing is split, and what is held at real ones stands still.
+        due = {} if market_data.mode == MODE_SYNTHETIC else _due(world.settings, now)
+        bases = split_bases(world.settings)
+        bases |= {symbol: functools.reduce(with_basis, items, bases.get(symbol, ())) for symbol, items in due.items()}
         return WorldView(
             now=now,
             last_session=calendar.last_completed_session(now),
             status="running",
             phase="idle",
-            split_bases=split_bases(world.settings),
+            split_bases=bases,
             unsplit=_unsplit(world.settings),
+            due={symbol: math.prod(item.ratio for item in items) for symbol, items in due.items()},
             **common,
         )
     if world.cursor_ts is None:

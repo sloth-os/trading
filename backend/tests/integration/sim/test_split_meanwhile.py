@@ -29,23 +29,37 @@ NEXT_OPEN = datetime(2024, 12, 3, 14, 31, tzinfo=UTC)
 NEXT_CLOSED = datetime(2024, 12, 3, 21, 21, tzinfo=UTC)
 
 
-async def before_the_split(h: Harness, *, accounts: int = 1, **fields: Any) -> list[int]:
-    """Accounts of 10,000 with 90 shares each, a few seconds before the split of the shares takes effect."""
+async def shares_listed(h: Harness, ratio: float) -> None:
     await listed(h)
     await listed(h, "BBB")
     h.market.set_quote("AAA", 100.0, open=100.0)
     h.market.set_quote("BBB", 1.0, open=1.0)
     h.market.closes_after = timedelta(minutes=20)
-    h.market.add_action("AAA", date(2024, 12, 3), "split", 2.0)
+    h.market.add_action("AAA", date(2024, 12, 3), "split", ratio)
+
+
+async def holders(h: Harness, accounts: int = 1, **fields: Any) -> list[int]:
+    """Accounts of 10,000 with 90 shares each."""
     opened = [(await open_account(h, h.alice, LIVE, cash="10000", **fields)).account.id for _ in range(accounts)]
     await h.sim.live.tick()
     for account in opened:
         await bought(h, account, 90)
+    return opened
+
+
+async def night(h: Harness) -> None:
+    """The time passes until a few seconds before the split of the shares takes effect."""
     h.clock.set(CLOSED)
     h.market.set_quote("AAA", 100.0, ts=datetime(2024, 12, 2, 21, 0, tzinfo=UTC))
     await h.sim.live.tick()
     h.clock.set(PRE_MARKET - timedelta(seconds=10))
     assert (await h.sim.live.tick()).splits == 0
+
+
+async def before_the_split(h: Harness, *, accounts: int = 1, ratio: float = 2.0, **fields: Any) -> list[int]:
+    await shares_listed(h, ratio)
+    opened = await holders(h, accounts, **fields)
+    await night(h)
     return opened
 
 
@@ -139,6 +153,57 @@ async def test_no_order_is_taken_while_the_split_waits_for_the_account(
     [order] = [row for row in (await h.sim.orders.list(h.alice, account))[0] if row.id == protected]
     assert (order.qty, order.stop_price) == (D(180), D(40))
     await h.sim.orders.close_position(h.alice, account, "AAA")
+
+
+@pytest.mark.parametrize("ratio", [2.0, 0.1])
+@pytest.mark.parametrize("traded", [False, True], ids=["at 4 a.m.", "after the opening"])
+async def test_the_moment_between_the_first_new_price_and_the_booking(h: Harness, ratio: float, traded: bool) -> None:
+    """A few seconds pass each morning between 4 a.m. and the tick that books the split: the last price is still one of
+    the evening before. A server that starts later that day answers requests before its first tick."""
+    [account] = await before_the_split(h, ratio=ratio, kind="margin", settings={"allow_short": True})
+    h.clock.set(PRE_MARKET)
+    if traded:
+        h.clock.set(NEXT_OPEN)
+        h.market.set_quote("AAA", 100.0 / ratio, open=100.0 / ratio)
+    detail = await h.sim.accounts.detail(h.alice, account)
+    assert (detail.positions[0].qty, detail.valuation.equity) == (D(90), D(10_000))
+    everything = OrderRequest("AAA", Side.SELL, OrderType.MARKET, qty=D(90))
+    for refused in (
+        h.sim.orders.submit(h.alice, account, everything),
+        h.sim.orders.close_position(h.alice, account, "AAA"),
+    ):
+        with pytest.raises(OrderRejected) as rejected:
+            await refused
+        assert rejected.value.code == "split_pending"
+    with pytest.raises(AppError) as too_much:
+        await h.sim.accounts.withdraw(h.alice, account, D(10_001))
+    assert too_much.value.code == "insufficient_funds"
+    await h.sim.accounts.deposit(h.alice, account, D(90_000))
+    h.clock.advance(5)
+    assert (await h.sim.live.tick()).splits == 1
+    detail = await h.sim.accounts.detail(h.alice, account)
+    assert (detail.positions[0].qty, detail.valuation.equity) == (D(90 * ratio), D(100_000))
+    h.clock.set(NEXT_CLOSED)
+    h.market.set_quote("AAA", 100.0 / ratio, ts=datetime(2024, 12, 3, 21, 0, tzinfo=UTC))
+    await h.sim.live.tick()
+    report = await h.sim.accounts.performance(h.alice, account)
+    assert report.metrics.total_return == pytest.approx(0.0, abs=1e-9)
+
+
+async def test_a_split_does_not_touch_shares_at_generated_prices(h: Harness) -> None:
+    """The server has changed over to generated prices since the split was announced."""
+    await shares_listed(h, 2.0)
+    h.market.mode = "synthetic"
+    [invented] = await holders(h)
+    h.market.mode = "live"
+    await holders(h)
+    await night(h)
+    h.market.mode = "synthetic"
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    detail = await h.sim.accounts.detail(h.alice, invented)
+    assert (detail.positions[0].qty, detail.valuation.equity) == (D(90), D(10_000))
+    await h.sim.orders.submit(h.alice, invented, market_buy(1))
 
 
 async def test_the_pages_while_one_account_after_the_other_is_adjusted(

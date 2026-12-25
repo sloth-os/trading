@@ -38,6 +38,7 @@ __all__ = [
     "has_ended",
     "has_started",
     "order_limit",
+    "outdated_at_end",
     "prices_at_end",
     "reducing_only",
     "refusal",
@@ -54,6 +55,7 @@ RankBy = Literal["return", "excess_return"]
 
 #: Entry of ``competitions.rules`` from the end of a live competition on: ``{symbol: price}``.
 _AT_END: Final = "at_end"
+_AT_END_BASIS: Final = "at_end_basis"
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,10 +134,27 @@ def prices_at_end(rules: Mapping[str, Any], closing: Mapping[str, str] | None) -
     return {symbol: Decimal(price) for symbol, price in found.items()}
 
 
-def with_prices_at_end(rules: Mapping[str, Any], prices: Mapping[str, Decimal]) -> dict[str, Any]:
+def with_prices_at_end(
+    rules: Mapping[str, Any], prices: Mapping[str, Decimal], basis: Mapping[str, datetime]
+) -> dict[str, Any]:
     """The document ``rules`` with ``prices`` noted, the first ones after the end. The later ones are none of the
-    competition's."""
-    return {**rules, _AT_END: {**{symbol: str(price) for symbol, price in prices.items()}, **rules.get(_AT_END, {})}}
+    competition's, except for those that :func:`outdated_at_end` names. ``basis`` tells since when the latest split
+    before the end has been in effect, by symbol, as far as it is known now."""
+    outdated = outdated_at_end(rules, basis)
+    kept = {symbol: price for symbol, price in rules.get(_AT_END, {}).items() if symbol not in outdated}
+    at_end = {symbol: str(price) for symbol, price in prices.items()} | kept
+    known = {symbol: basis[symbol].isoformat() for symbol in at_end if symbol in basis}
+    return {**rules, _AT_END: at_end, _AT_END_BASIS: known}
+
+
+def outdated_at_end(rules: Mapping[str, Any], basis: Mapping[str, datetime]) -> set[str]:
+    """The symbols whose noted price is perhaps that of an old share: a split before the end has come to light since."""
+    known = rules.get(_AT_END_BASIS, {})
+    return {
+        symbol
+        for symbol in rules.get(_AT_END, {})
+        if known.get(symbol) != (basis[symbol].isoformat() if symbol in basis else None)
+    }
 
 
 def automation_allowed(competition: Competition, source: str) -> bool:

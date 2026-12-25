@@ -67,6 +67,10 @@ class FakeMarketData:
         self._instruments: dict[str, InstrumentRef] = {}
         self._bars: dict[str, dict[date, OHLCV]] = {}
         self._actions: dict[str, list[ActionData]] = {}
+        #: What the sources tell when they are asked again (:meth:`refresh_actions`), and not before.
+        self.untold: dict[str, list[ActionData]] = {}
+        #: Symbols whose corporate actions no source tells at present.
+        self.actions_unknown: set[str] = set()
         self._news: list[NewsData] = []
         self._upstream: dict[str, dict[str, Any]] = {}
         self._quotes: dict[str, QuoteData] = {}
@@ -351,6 +355,13 @@ class FakeMarketData:
             ),
             key=lambda action: action.ex_date,
         )
+
+    async def refresh_actions(self, symbol: str, *, since: datetime) -> bool:
+        if symbol in self.actions_unknown:
+            return False
+        for action in self.untold.pop(symbol, []):
+            self.add_action(symbol, action.ex_date, action.kind, action.value)
+        return True
 
     async def confirm_split(self, split: ActionData, *, since: datetime) -> ActionData | None:
         return split

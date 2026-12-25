@@ -82,7 +82,7 @@ class Simulator:
         self.automation = AutomationService(self._deps)
         self.replay = ReplayService(self._deps, self.worlds, self.automation)
         self.live = LiveCycle(self._deps, self.automation)
-        self.competitions = CompetitionService(self._deps, self.replay, self.automation)
+        self.competitions = CompetitionService(self._deps, self.replay, self.automation, self.live)
         self.orders.on_live_order = self.live.kick
         #: Set by :meth:`follow_mode`; without it the mode of the market data is fixed.
         self.price_kinds: PriceKinds | None = None
@@ -150,6 +150,7 @@ class Simulator:
             return
         self._started = False
         await self.live.stop()
+        await self.competitions.clock.stop()
         await self.replay.stop()
 
 

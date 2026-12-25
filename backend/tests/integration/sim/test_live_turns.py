@@ -71,6 +71,32 @@ async def test_more_users_than_symbols_in_a_round_take_turns(h: Harness) -> None
     assert fills == 10
 
 
+async def test_nobody_loses_a_turn_to_others_who_trade_the_same_symbols(h: Harness) -> None:
+    """Eight users with one symbol each, two of whom order in every round. Alice has the symbols of these two and one of
+    her own."""
+    symbols = await priced(h, [*(f"ZZ{number}" for number in range(8)), "RARE"])
+
+    async def patient(user_id: int, account: int, symbol: str) -> None:
+        order = OrderRequest(symbol, Side.BUY, OrderType.LIMIT, qty=D(1), limit_price=D(2), tif=TimeInForce.GTC)
+        await h.sim.orders.submit(user_id, account, order)
+
+    accounts = {}
+    for symbol in symbols[:8]:
+        user_id = await make_user(h.db, f"user-{symbol.lower()}")
+        accounts[symbol] = (user_id, (await open_account(h, user_id, LIVE)).account.id)
+        await patient(*accounts[symbol], symbol)
+    alice = (await open_account(h, h.alice, LIVE)).account.id
+    for symbol in ("ZZ6", "ZZ7", "RARE"):
+        await patient(h.alice, alice, symbol)
+    asked = []
+    for _ in range(12):
+        for symbol in ("ZZ6", "ZZ7"):
+            await patient(*accounts[symbol], symbol)
+        asked += await rounds(h, 1)
+    counts = {symbol: sum(symbol in round_ for round_ in asked) for symbol in symbols}
+    assert min(counts.values()) >= 4, counts
+
+
 async def test_a_quote_that_the_poller_has_fetched_counts(h: Harness) -> None:
     symbols = await priced(h, [f"ZZ{number}" for number in range(9)])
     account = (await open_account(h, h.alice, LIVE)).account.id

@@ -65,6 +65,7 @@ from app.sim.deps import SimDeps
 from app.sim.events import quote_event
 from app.sim.mapping import (
     PUBLIC_SINCE_KEY,
+    RECORD_FROM_KEY,
     PaidAhead,
     Persisted,
     effects_empty,
@@ -133,8 +134,9 @@ class _Hot:
     users: dict[int, int] = field(default_factory=dict)  # account id -> user id
     working: dict[int, set[str]] = field(default_factory=dict)
     holdings: dict[int, set[str]] = field(default_factory=dict)
-    #: Latest acceptance time among the working orders of a symbol.
+    #: Latest acceptance time among the working orders of a symbol, and of a user in a symbol.
     newest_order: dict[str, datetime] = field(default_factory=dict)
+    newest_own: dict[tuple[int | None, str], datetime] = field(default_factory=dict)
     #: Accounts with a working order that has reached its expiry.
     expiring: set[int] = field(default_factory=set)
     calendars: dict[str, str] = field(default_factory=dict)
@@ -185,6 +187,8 @@ class LiveCycle:
         self._absent = False
         #: When a tick last asked for each of the hot symbols.
         self._asked: dict[str, datetime] = {}
+        #: When each user last had a turn: a tick asked for a symbol because of them.
+        self._turns: dict[int, datetime] = {}
         self._holders: dict[str, frozenset[int]] = {}
         self._subscribers: dict[str, dict[int | None, datetime]] = {}
         self._listening = False
@@ -351,8 +355,9 @@ class LiveCycle:
             for account_id, user_id, symbol, submitted_ts, expires_ts in orders:
                 hot.users[account_id] = user_id
                 hot.working.setdefault(account_id, set()).add(symbol)
-                if symbol not in hot.newest_order or submitted_ts > hot.newest_order[symbol]:
-                    hot.newest_order[symbol] = submitted_ts
+                hot.newest_order[symbol] = max(submitted_ts, hot.newest_order.get(symbol, _NEVER))
+                own = (user_id, symbol)
+                hot.newest_own[own] = max(submitted_ts, hot.newest_own.get(own, _NEVER))
                 if expires_ts is not None and expires_ts <= now:
                     hot.expiring.add(account_id)
             positions = await session.execute(
@@ -380,6 +385,9 @@ class LiveCycle:
         for by_account in (hot.working, hot.holdings):
             for account_id, symbols in by_account.items():
                 own.setdefault(hot.users[account_id], {}).update(dict.fromkeys(sorted(symbols)))
+        limit = max(1, self._deps.settings().market_max_hot_symbols)
+        # Who had a turn longest ago comes first.
+        own = dict(sorted(own.items(), key=lambda item: self._turns.get(item[0], _NEVER)))
         holders: dict[str, set[int]] = {}
         for user_id, needed in own.items():
             for symbol in needed:
@@ -387,16 +395,22 @@ class LiveCycle:
         self._holders = {symbol: frozenset(users) for symbol, users in holders.items()}
         shown = sorted(self._subscribed(now) - holders.keys())
 
-        def asked(symbol: str) -> datetime:
-            """When it was last asked for. A new order waits as if that had never happened."""
+        def asked(symbol: str, user_id: int | None = None) -> datetime:
+            """When it was last asked for. A new order waits as if that had never happened, but not for the others who
+            need the symbol: they would lose their turns to it."""
             last = self._asked.get(symbol, _NEVER)
-            return last if last >= hot.newest_order.get(symbol, _NEVER) else _NEVER
+            return last if last >= hot.newest_own.get((user_id, symbol), _NEVER) else _NEVER
 
-        queues = [sorted(needed, key=asked) for needed in own.values()]
-        queues.sort(key=lambda queue: max(self._asked.get(symbol, _NEVER) for symbol in queue))
-        turns = itertools.chain(*itertools.zip_longest(*queues), sorted(shown, key=asked))
-        wanted = list(dict.fromkeys(symbol for symbol in turns if symbol is not None))
-        limit = max(1, self._deps.settings().market_max_hot_symbols)
+        queues = [sorted(own[user_id], key=lambda symbol: asked(symbol, user_id)) for user_id in own]
+        chosen: dict[str, None] = {}
+        for round_ in itertools.zip_longest(*queues):
+            for user_id, symbol in zip(own, round_, strict=True):
+                if symbol is not None:
+                    if len(chosen) < limit:
+                        self._turns[user_id] = now
+                    chosen[symbol] = None
+        self._turns = {user_id: turn for user_id, turn in self._turns.items() if user_id in own}
+        wanted = [*chosen, *sorted(shown, key=asked)]
         asking, others = wanted[:limit], wanted[limit:]
         self._asked = {symbol: self._asked[symbol] for symbol in others if symbol in self._asked}
         self._asked |= dict.fromkeys(asking, now)
@@ -928,7 +942,7 @@ class LiveCycle:
             datetime.fromisoformat(public_since), [priced.get(symbol, now) for symbol in state.positions], close_ts
         ):
             following = corporate.new_basis_from(calendar, calendar.next_session(day))
-            account.settings = {**account.settings, PUBLIC_SINCE_KEY: following.isoformat()}
+            account.settings = {**account.settings, RECORD_FROM_KEY: following.isoformat()}
         # Fractions of a share that a later split has turned into cash were still shares at this close.
         cashed: list[SplitMark] = []
         if made_up:
@@ -1039,6 +1053,26 @@ class LiveCycle:
             if action in self._pending_splits:
                 self._pending_splits.remove(action)
         return applied
+
+    async def unbooked(self, splits: Iterable[ActionData]) -> set[str]:
+        """The symbols of those ``splits``, all of them in effect, that no books have been adjusted for. The next tick
+        does it. On which accounts a split still waits then is told by :attr:`WorldView.unsplit`."""
+        settings = await self._world_settings()
+        booked = set(settings.get(_SPLITS_DONE_KEY, []))
+        booked |= {
+            corporate.action_key(item["symbol"], date.fromisoformat(item["ex_date"]))
+            for item in settings.get(SPLITS_DUE_KEY, [])
+            if "accounts" in item
+        }
+        missing = [
+            split
+            for split in splits
+            if split.value != 1 and corporate.action_key(split.symbol, split.ex_date) not in booked
+        ]
+        for split in missing:
+            if split not in self._pending_splits:
+                self._on_split(split)
+        return {split.symbol for split in missing}
 
     def _unsplit(self, account_id: int) -> set[str]:
         """Symbols whose due split is missing on the books of the account."""

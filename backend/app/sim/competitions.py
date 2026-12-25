@@ -43,6 +43,7 @@ from app.sim.competition_clock import CompetitionClock
 from app.sim.competition_rules import CompetitionRules, RankBy, has_ended, has_started, prices_at_end
 from app.sim.deps import SimDeps
 from app.sim.events import account_event
+from app.sim.live import LiveCycle
 from app.sim.mapping import load_state, persist
 from app.sim.price_kind import Standstill, competition_kind, standstill
 from app.sim.replay import ReplayService
@@ -247,11 +248,11 @@ class _Kept:
 
 
 class CompetitionService:
-    def __init__(self, deps: SimDeps, replay: ReplayService, automation: AutomationService) -> None:
+    def __init__(self, deps: SimDeps, replay: ReplayService, automation: AutomationService, live: LiveCycle) -> None:
         self._deps = deps
         self._replay = replay
         self._automation = automation
-        self.clock = CompetitionClock(deps, automation)
+        self.clock = CompetitionClock(deps, automation, live)
         replay.on_competition_step = self.clock.follow_world
         self._cache: dict[int, _Kept] = {}
         self._generation = 0

@@ -29,7 +29,7 @@ from app.engine import book
 from app.engine.types import RejectReason, Side
 from app.marketdata.mode import MODE_SYNTHETIC
 from app.marketdata.symbols import is_synthetic_symbol
-from app.sim.mapping import PUBLIC_SINCE_KEY, RECORDS_KEY, LoadedAccount
+from app.sim.mapping import PUBLIC_SINCE_KEY, RECORD_FROM_KEY, RECORDS_KEY, LoadedAccount
 
 __all__ = [
     "LEAST_BASE",
@@ -115,6 +115,6 @@ def records_of(settings: Mapping[str, Any]) -> int:
 def with_new_record(settings: Mapping[str, Any], *, since: datetime | None = None) -> dict[str, Any]:
     """The document ``settings`` of an account whose record begins once more: at the first close after ``since``, or
     without it at the opening or reset."""
-    others = {key: value for key, value in settings.items() if key != PUBLIC_SINCE_KEY}
+    others = {key: value for key, value in settings.items() if key not in (PUBLIC_SINCE_KEY, RECORD_FROM_KEY)}
     begins = {} if since is None else {PUBLIC_SINCE_KEY: since.isoformat()}
     return {**others, **begins, RECORDS_KEY: records_of(settings) + 1}

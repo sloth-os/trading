@@ -155,7 +155,8 @@ _CHART_INTEREST_TTL: Final = 30.0
 _BAR_RETRY_SLOW_TTL: Final = 6 * 3600.0
 #: Daily bars that are missing for more sessions than this are not late: the instrument stopped trading.
 _LATE_SESSIONS: Final = 3
-_ACTIONS_TTL: Final = timedelta(hours=24)
+#: Less than a day, so that every close asks again: some sources tell a split or a dividend on its ex-date only.
+_ACTIONS_TTL: Final = timedelta(hours=20)
 _ACTIONS_LOOKAHEAD: Final = timedelta(days=60)
 #: A source that delivered the whole history of an instrument is asked for the time since then only.
 _ACTIONS_OVERLAP: Final = timedelta(days=30)
@@ -191,6 +192,8 @@ _EXTENDED_HOURS_TTL: Final = 60.0
 _CLOSED_TTL: Final = 300.0
 #: The poller renews every price it watches well within this time, also while its sources are slow.
 _OLD_QUOTE_TTL: Final = 300.0
+#: Hardly any split changes the price by less than this.
+_SPLIT_STEP: Final = 0.1
 #: A page is shown a quote up to this many times older than it may be while the next one is fetched.
 _MEANWHILE: Final = 4
 _QUOTE_INTEREST_TTL: Final = 120.0
@@ -301,6 +304,12 @@ def compare_overlap(stored: BarData, fresh: BarData) -> OverlapCheck:
         return OverlapCheck(VERDICT_MISMATCH)
     ex_date = epoch_to_date(int(stored.ts[in_stored[rewritten]])) if rewritten < len(same) else None
     return OverlapCheck(VERDICT_SPLIT, ratio=snap_ratio(ratio, precision=blur), ex_date=ex_date)
+
+
+def _may_hide_a_split(bars: BarData, quote: QuoteData | None) -> bool:
+    """Whether a change between two closes, or from the last one to ``quote``, is large enough for a split."""
+    prices = bars.close if quote is None else np.append(bars.close, quote.price)
+    return bool(np.any(np.abs(np.diff(np.log(prices))) > math.log(1 + _SPLIT_STEP)))
 
 
 def adjust_for_splits(bars: BarData, splits: Iterable[ActionData]) -> BarData:
@@ -2284,6 +2293,11 @@ class MarketDataService:
     async def avg_daily_volume(self, symbol: str, *, end: date | None = None, window: int = 20) -> float | None:
         if window <= 0:
             return None
+        if end is None:
+            # The older history of a new symbol takes a while, and the first order in it does not need that.
+            chart = await self.chart_bars(symbol, limit=window)
+            if not chart.preliminary or not _may_hide_a_split(chart.bars, self.cached_quote(symbol)):
+                return None if chart.bars.is_empty else float(chart.bars.volume.mean())
         bars = await self.bars(symbol, end=end, limit=window)
         return None if bars.is_empty else float(bars.volume.mean())
 
@@ -2901,8 +2915,13 @@ class MarketDataService:
             return "", None
         return str(mark["source"]), datetime.fromisoformat(mark["checked_at"])
 
-    async def _refresh_actions(self, instrument: InstrumentRef, *, splits_since: datetime | None = None) -> bool:
-        """Makes sure the stored actions are current (and the split history not older than
+    async def refresh_actions(self, symbol: str, *, since: datetime) -> bool:
+        return await self._refresh_actions(await self.resolve(symbol), since=since)
+
+    async def _refresh_actions(
+        self, instrument: InstrumentRef, *, since: datetime | None = None, splits_since: datetime | None = None
+    ) -> bool:
+        """Makes sure the stored actions are current (not older than ``since``, and the split history not older than
         ``splits_since``); False when the sources could not be asked. An index has no corporate actions."""
         if instrument.asset_class == "index":
             return True
@@ -2912,7 +2931,7 @@ class MarketDataService:
             checked = series.actions_checked_at
         elif (asked := self._actions_asked.get(instrument.id)) and asked[0] == self._mode_for(instrument.symbol):
             checked = asked[1]
-        if checked is not None and self._now() - checked < _ACTIONS_TTL:
+        if checked is not None and self._now() - checked < _ACTIONS_TTL and (since is None or checked >= since):
             history_checked = self._history_mark(instrument, _SPLIT_HISTORY)[1]
             if splits_since is None or (history_checked is not None and history_checked >= splits_since):
                 return True

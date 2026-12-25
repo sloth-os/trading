@@ -283,6 +283,35 @@ async def test_a_chart_shows_the_newest_page_then_the_checked_one_then_everythin
     assert not service._newest.has((await service.resolve("AAPL")).id)
 
 
+async def test_the_average_volume_needs_the_newest_page_only(clock: FakeClock, build: Build) -> None:
+    paged = Paged(clock)
+    service = build([paged], mode="live")
+    paged.let("newest")
+    async with asyncio.timeout(30):
+        first = await service.avg_daily_volume("AAPL")
+    assert "older" not in dict(paged.log)
+    paged.let("newest splits", "older", "splits")
+    await wait_until(lambda: not service.loading(["AAPL"], history=True))
+    assert (
+        first
+        == await service.avg_daily_volume("AAPL")
+        == pytest.approx((await service.bars("AAPL")).volume[-20:].mean())
+    )
+
+
+async def test_the_average_volume_waits_when_the_page_may_hide_a_split(clock: FakeClock, build: Build) -> None:
+    """Three quarters of the days are from before a split, in old shares."""
+    paged = Paged(clock, ex_date=date(2026, 12, 10))
+    service = build([paged], mode="live")
+    paged.let("newest")
+    volume = asyncio.create_task(service.avg_daily_volume("AAPL"))
+    await wait_until(lambda: len(paged.log) == 2)
+    await settle(50)
+    assert not volume.done()
+    paged.let("newest splits", "older", "splits")
+    assert await volume == pytest.approx((await service.bars("AAPL")).volume[-20:].mean())
+
+
 async def test_a_chart_that_joins_a_queued_download_makes_its_request_urgent(clock: FakeClock, build: Build) -> None:
     """The first request of a download asks for its priority again while it waits for its turn."""
     seen: list[str] = []

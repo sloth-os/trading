@@ -206,8 +206,8 @@ prices before March 2007.
 
 **Not verified:** no feature has been used with a real language model: the adapters were tested against mock servers that follow the documented
 protocols, and how far repeated runs of a real agent lie apart is unknown. The CI workflow has not run on GitHub; its commands have been run by hand. At real
-prices the simulator has been followed over one trading day so far (23 December 2026: orders, margin, bots, agents, two competitions). Nasdaq did not answer on that day; its
-adapter is tested with recorded answers.
+prices the simulator has been followed over two trading days so far (23 December 2026 and the short session of the 24th: orders, margin, bots, agents, two competitions).
+Nasdaq did not answer on these days; its adapter is tested with recorded answers.
 
 What a single feature cannot do is said in its guide.
 

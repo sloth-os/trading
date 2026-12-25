@@ -20,11 +20,11 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import dropwhile
-from typing import Final
+from typing import Any, Final
 
 from sqlalchemy import select, true
 
@@ -34,7 +34,7 @@ from app.db.models import User
 from app.db.models.sim import LIVE_WORLD_ID, Account, EquitySnapshot
 from app.db.session import Database
 from app.sim.leaderboard_rules import LEAST_BASE, records_of
-from app.sim.mapping import PUBLIC_SINCE_KEY
+from app.sim.mapping import PUBLIC_SINCE_KEY, RECORD_FROM_KEY
 from app.sim.price_kind import trades_at
 from app.sim.snapshots import KIND_EOD, PERFORMANCE_KINDS, compute_metrics, session_returns
 
@@ -154,11 +154,13 @@ def standing(
     )
 
 
-def _record(points: list[SnapshotPoint], public_since: str | None) -> list[SnapshotPoint]:
-    """What counts of the snapshots of an account that was made public at ``public_since`` (``None``: always was)."""
-    if public_since is None:
+def _record(points: list[SnapshotPoint], settings: Mapping[str, Any]) -> list[SnapshotPoint]:
+    """What counts of the snapshots of an account with the document ``settings``: all of them, unless it was put on the
+    leaderboard later than it was opened."""
+    begins = settings.get(RECORD_FROM_KEY, settings.get(PUBLIC_SINCE_KEY))
+    if begins is None:
         return points
-    since = datetime.fromisoformat(public_since)
+    since = datetime.fromisoformat(begins)
     return list(
         dropwhile(lambda point: point.kind != KIND_EOD or point.ts < since or point.equity < LEAST_BASE, points)
     )
@@ -276,7 +278,7 @@ class Leaderboard:
         ranked: list[tuple[AccountStanding, Account]] = []
         pending: list[tuple[int, int]] = []
         for account in accounts:
-            record = _record(points[account.id], account.settings.get(PUBLIC_SINCE_KEY))
+            record = _record(points[account.id], account.settings)
             result = standing(record, start, risk_free_rate=risk_free_rate)
             if result is None:
                 pending.append((account.id, account.user_id))

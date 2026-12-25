@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -60,11 +61,13 @@ from app.sim.competition_rules import (
     CompetitionRules,
     has_ended,
     has_started,
+    outdated_at_end,
     prices_at_end,
     with_prices_at_end,
 )
 from app.sim.corporate import (
     ACTION_LOOKBACK,
+    action_key,
     actions_between,
     new_basis_from,
     on_basis_of_books,
@@ -74,6 +77,7 @@ from app.sim.corporate import (
 from app.sim.deps import Notifier, SimDeps
 from app.sim.events import publish_world
 from app.sim.guard import KeyedLocks
+from app.sim.live import LiveCycle
 from app.sim.mapping import LOWEST_PRICE, automation_claim, load_state, persist
 from app.sim.market_view import WorldMarket
 from app.sim.price_kind import Standstill, competition_kind, standstill
@@ -88,6 +92,8 @@ log = logging.getLogger(__name__)
 #: How long the last sessions and closing prices of a live competition are waited for. They are there twenty minutes
 #: after the close, and a source that does not have the daily bar then is asked again a quarter of an hour later.
 _PATIENCE: Final = timedelta(minutes=45)
+#: How long the settlement waits for the splits and dividends of the last day before it lets the live cycle go on.
+_ANSWERS_AT_ONCE: Final = 2.0
 
 
 class _NotReady(Exception):
@@ -118,9 +124,10 @@ async def _latest(market: WorldMarket, symbols: Sequence[str], ends_at: datetime
 
 
 class CompetitionClock:
-    def __init__(self, deps: SimDeps, automation: AutomationService) -> None:
+    def __init__(self, deps: SimDeps, automation: AutomationService, live: LiveCycle) -> None:
         self._deps = deps
         self._automation = automation
+        self._live = live
         #: One lock per competition: its members, its start and its end change under it. It is taken after the
         #: step lock of a world and before the locks of an automation, a world's clock and an account.
         self.locks = KeyedLocks()
@@ -130,11 +137,21 @@ class CompetitionClock:
         self._waits_since: dict[int, datetime] = {}
         #: What the log has told last of the settlements that wait.
         self._waits_for: dict[int, str] = {}
+        #: Asks the sources for the splits and dividends of the last day of a competition, and tells the symbols that
+        #: none of them answers for.
+        self._asking: dict[int, asyncio.Task[list[str]]] = {}
         #: Counts the changes of standings that no clock shows (see :class:`CompetitionService`).
         self.changes: dict[int, int] = {}
 
     def changed(self, competition_id: int) -> None:
         self.changes[competition_id] = self.changes.get(competition_id, 0) + 1
+
+    async def stop(self) -> None:
+        tasks = list(self._asking.values())
+        self._asking.clear()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     # ------------------------------------------------------------------ following the clocks
 
@@ -307,8 +324,7 @@ class CompetitionClock:
         if stored is None:
             return
         row, world, standings, users = stored
-        self._waits_since.pop(competition.id, None)
-        self._waits_for.pop(competition.id, None)
+        self._stop_waiting(competition.id)
         self.changed(competition.id)
         if view.is_replay:
             publish_world(deps, world, users)
@@ -329,14 +345,9 @@ class CompetitionClock:
         """The dividends up to the session of the end. The close before it has booked those that were known by then, and
         some sources tell a dividend on its ex-date only."""
         market_data = self._deps.market_data
-        members = [account.id for account in accounts]
         day = session_of(market_data.calendar(view.calendar), ends_at)
         start = day - ACTION_LOOKBACK
-        async with self._deps.db.read_session() as session:
-            held = await session.scalars(select(Position.symbol).where(Position.account_id.in_(members)).distinct())
-            traded = select(Fill.symbol).where(Fill.account_id.in_(members), Fill.ts >= day_start(start)).distinct()
-            symbols = {*held, *await session.scalars(traded)}
-        actions, ex_from = await actions_between(market_data, start, day, symbols)
+        actions, ex_from = await actions_between(market_data, start, day, await self._traded(accounts, start))
         unbooked = {key for key, effective in ex_from.items() if effective >= ends_at}
         today = {
             symbol: view.now.astimezone(market_data.calendar_for(await market_data.resolve(symbol)).tz).date()
@@ -347,6 +358,63 @@ class CompetitionClock:
             actions=on_basis_of_books(actions, unbooked, today),
             ex_from=ex_from,
             in_effect=splits_in_effect(actions, ex_from, unbooked),
+        )
+
+    async def _traded(self, accounts: Sequence[Account], since: date) -> set[str]:
+        """What ``accounts`` hold, and what they have traded since the day ``since``."""
+        members = [account.id for account in accounts]
+        async with self._deps.db.read_session() as session:
+            held = select(Position.symbol).where(Position.account_id.in_(members))
+            traded = select(Fill.symbol).where(Fill.account_id.in_(members), Fill.ts >= day_start(since))
+            return set(await session.scalars(held.union(traded)))
+
+    async def _ask_again(
+        self, competition: Competition, accounts: Sequence[Account], view: WorldView, ends_at: datetime
+    ) -> None:
+        """Have the sources asked for splits and dividends after the end, because some tell them on the ex-date only.
+        At their pace that takes minutes for many shares, and the live cycle waits for every settlement: it goes on in
+        the background."""
+        day = session_of(self._deps.market_data.calendar(view.calendar), ends_at)
+        symbols = await self._traded(accounts, day - ACTION_LOOKBACK)
+
+        async def ask() -> list[str]:
+            silent = []
+            for symbol in sorted(symbols):
+                try:
+                    answered = await self._deps.market_data.refresh_actions(symbol, since=ends_at)
+                except AppError as exc:
+                    log.warning("corporate actions of %s are unavailable: %s", symbol, exc.code)
+                    answered = False
+                if not answered:
+                    silent.append(symbol)
+            return silent
+
+        task = self._asking.get(competition.id)
+        if task is None:
+            task = self._asking[competition.id] = asyncio.create_task(ask(), name="competition-actions")
+            await asyncio.wait({task}, timeout=_ANSWERS_AT_ONCE)
+        if not task.done():
+            raise _NotReady("the sources are asked for the splits and dividends of the last day")
+        if task.exception() is not None or task.result():
+            del self._asking[competition.id]  # the next pass asks again
+        silent = task.result()
+        if silent and self._patient(competition.id, silent):
+            raise _NotReady(f"the splits and dividends of {', '.join(silent)} are not known")
+
+    async def _unbooked_splits(self, accounts: Sequence[Account], view: WorldView, ends_at: datetime) -> set[str]:
+        """The symbols with a split that took effect before the end and is on no books yet, because nobody had told it.
+        The next pass of the live cycle books it."""
+        market_data = self._deps.market_data
+        calendar = market_data.calendar(view.calendar)
+        day = session_of(calendar, ends_at)
+        start = day - ACTION_LOOKBACK
+        # New shares trade before the session opens: an end at night may be on the ex-date already.
+        upto = calendar.next_session(day)
+        actions, ex_from = await actions_between(market_data, start, upto, await self._traded(accounts, start))
+        return await self._live.unbooked(
+            action
+            for action in itertools.chain.from_iterable(actions.values())
+            if action.kind == "split" and ex_from[action_key(action.symbol, action.ex_date)] < ends_at
         )
 
     async def _freeze(
@@ -407,6 +475,7 @@ class CompetitionClock:
             if unsplit := view.unsplit.keys() & {account.id for account in accounts}:
                 raise _NotReady(f"a split is missing on the books of {len(unsplit)} accounts")
             competition, end = await self._note_present(competition, view, symbols, ends_at)
+            await self._ask_again(competition, accounts, view, ends_at)
             last = deps.market_data.calendar(view.calendar).last_completed_session(ends_at)
             behind = sum(
                 last is not None and account.last_bar_ts is not None and account.last_bar_ts < day_start(last)
@@ -421,6 +490,8 @@ class CompetitionClock:
                 if self._patient(competition.id, [market.benchmark_symbol]):
                     raise _NotReady("the closing price of the benchmark is missing")
                 log.warning("competition %s ends without a certain price of the benchmark", competition.id)
+            if unbooked := await self._unbooked_splits(accounts, view, ends_at):
+                raise _NotReady(f"a split of {', '.join(sorted(unbooked))} is missing on the books")
         else:
             prices = await market.marks(symbols)
             end = await mark_at(market, ends_at)
@@ -444,8 +515,13 @@ class CompetitionClock:
     def forget(self, competition_id: int) -> None:
         """Drop what is in memory about a deleted competition."""
         self.changes.pop(competition_id, None)
+        self._stop_waiting(competition_id)
+
+    def _stop_waiting(self, competition_id: int) -> None:
         self._waits_since.pop(competition_id, None)
         self._waits_for.pop(competition_id, None)
+        if (asking := self._asking.pop(competition_id, None)) is not None:
+            asking.cancel()
 
     async def _note_present(
         self, competition: Competition, view: WorldView, symbols: list[str], ends_at: datetime
@@ -453,7 +529,13 @@ class CompetitionClock:
         """Store what the end needs of the present, whatever else is waited for: the prices of what trades on and, as
         soon as it is certain, where the benchmark stood. Returns the row, and the benchmark as it is known."""
         market = market_for(self._deps, view)
-        known = prices_at_end(competition.rules, None)
+        basis = {
+            symbol: max(before)
+            for symbol, splits in view.split_bases.items()
+            if (before := [split.since for split in splits if split.since < ends_at])
+        }
+        outdated = outdated_at_end(competition.rules, basis)
+        known = prices_at_end(competition.rules, None).keys() - outdated
         noted_mark = noted(competition, "end")
         mark = noted_mark or await mark_at(market, ends_at)
         moving = [
@@ -465,10 +547,10 @@ class CompetitionClock:
         ]
         prices = await _latest(market, moving, ends_at)
         fresh = mark if noted_mark is None and mark is not None and mark.certain else None
-        if prices or fresh is not None:
+        if prices or outdated or fresh is not None:
             async with self._deps.db.write_session() as session:
                 competition = await self._unsettled(session, competition.id)
-                competition.rules = with_prices_at_end(competition.rules, prices)
+                competition.rules = with_prices_at_end(competition.rules, prices, basis)
                 if fresh is not None:
                     competition.rules = with_note(competition.rules, fresh, "end")
             self.changed(competition.id)

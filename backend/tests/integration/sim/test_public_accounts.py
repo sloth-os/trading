@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -85,6 +86,49 @@ async def test_what_is_not_traded_any_more_does_not_keep_a_record_from_beginning
         await close(h, day, 100.0)
     [entry] = (await ranking(h)).entries
     assert entry.standing.since_ts == datetime(2024, 12, 18, 21, 0, tzinfo=UTC)
+
+
+async def test_shares_that_never_trade_on_the_same_day_do_not_keep_a_record_from_beginning(h: Harness) -> None:
+    """Two funds that trade every other day. After two sessions both have traded since the publication."""
+    thin = ["THINA", "THINB"]
+    account = (await open_account(h, h.alice, LIVE)).account.id
+    for symbol in thin:
+        await listed(h, symbol)
+        h.market.set_quote(symbol, 100.0, open=100.0)
+        await bought(h, account, 10, symbol)
+        h.market.set_quote(symbol, 100.0, open=100.0, ts=h.clock.now)
+    h.clock.advance(600)
+    await publish(h, account)
+    for number, day in enumerate(WEEKS):
+        traded = datetime(day.year, day.month, day.day, 17, tzinfo=UTC)
+        h.market.set_quote(thin[number % 2], 100.0, open=100.0, ts=traded)
+        await close(h, day, 100.0)
+    [entry] = (await ranking(h)).entries
+    assert entry.standing.since_ts == datetime(2024, 12, 3, 21, 0, tzinfo=UTC)
+    await publish(h, account, False)
+    await publish(h, account)
+    assert ((await ranking(h)).entries, (await ranking(h)).pending) == ((), ((account, h.alice),))
+
+
+@pytest.mark.parametrize("held", [COIN, "AAA"])
+async def test_a_record_begins_on_a_server_that_is_off_at_every_close(h: Harness, held: str) -> None:
+    """A class in Europe switches it off at six in the evening and on in the forenoon, when New York trades again: all
+    closes come from the daily bars. A bar does not tell when a share was traded last, but coins are until their day
+    ends."""
+    account = (await open_account(h, h.alice, LIVE)).account.id
+    await bought(h, account, 10, held)
+    await publish(h, account)
+    h.market.set_bars(COIN, MONDAY, [(50.0, 50.0, 50.0, 50.0, 1e9)] * 14, calendar=CALENDAR_24X7)
+    for day in WEEKS:
+        h.market.set_bar("AAA", day, 100.0)
+    for day, following in pairwise(WEEKS):
+        h.clock.set(datetime(following.year, following.month, following.day, 9, 30, tzinfo=UTC))
+        assert (await h.sim.live.tick()).session_closed == day
+        h.clock.advance(6 * 3600)
+        await h.sim.live.tick()
+    [entry] = (await ranking(h)).entries
+    # The last trade in the share's first bar may be from before the publication.
+    assert entry.standing.since_ts.date() == (MONDAY if held == COIN else WEEKS[1])
 
 
 async def test_no_return_is_measured_from_a_few_dollars(h: Harness) -> None:

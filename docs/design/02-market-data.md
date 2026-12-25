@@ -170,7 +170,7 @@ ordinary failures.
 | Quotes of *warm* symbols (watchlists) | memory | about once a minute |
 | Intraday bars | memory only, 60 s for today and an hour for past days; there is no recorder that builds up an intraday history (deferred) | on request |
 | Daily bars | SQL; only the last one is renewed, together with the next | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20), up to the last session whose prices are settled; afterwards one incremental fetch from twenty minutes after each session close, repeated every 15 minutes until the new bar is published |
-| Corporate actions, profile, financials, news | SQL with `fetched_at` | TTLs from hours (news) to weeks (profile); 15 minutes for key figures from a quote line |
+| Corporate actions, profile, financials, news | SQL with `fetched_at` | TTLs from minutes (news) to weeks (profile); 20 hours for corporate actions, so that every session close asks again; 15 minutes for key figures from a quote line |
 | Risk-free rate | SQL | daily, forward-filled |
 
 A symbol becomes hot or warm through `watch(symbols, tier, ttl)`; interest expires unless renewed, so abandoned
@@ -217,10 +217,12 @@ days are not asked for twice. `chart_bars` (`GET /market/bars?preliminary=true`)
 2. the newest page with its splits applied: these values do not change any more;
 3. the whole series, which is stored and removes the page from memory.
 
-Until step 3 the answer says `loading`, and the client asks again. The page lives in memory only and only `chart_bars`
-reads it: it is never stored, and valuations, fills, indicators, strategies, backtests, the screener, bots, the AI tools
-and replay worlds use `bars`, which waits for the whole checked series. The requests of steps 1 and 2 are `interactive`
-while somebody looks at the chart, otherwise `backfill`. When the splits cannot be checked, the page stays visible and
+Until step 3 the answer says `loading`, and the client asks again. The page lives in memory only: it is never stored, and
+valuations, fills, indicators, strategies, backtests, the screener, bots, the AI tools
+and replay worlds use `bars`, which waits for the whole checked series. Besides charts only the average volume of the liquidity
+guard is taken from it, so that the first order in a share does not wait for twenty years of history: from the checked page, or from the
+one of step 1 when neither its last twenty closes nor the present price are more than 10% apart from their predecessor, which a split would cause. The
+requests of steps 1 and 2 are `interactive` while somebody looks at the chart or waits for that volume, otherwise `backfill`. When the splits cannot be checked, the page stays visible and
 marked as preliminary, and the download is tried again after 15 minutes. All readers of a symbol share one download,
 and all users who look up the same new symbol share one lookup. Measured on 2026-12-22 with a stock from Tencent
 (Nasdaq silent): first bars after 3.5 seconds, checked after 9, complete after 18.5.

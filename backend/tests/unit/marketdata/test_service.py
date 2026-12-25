@@ -576,9 +576,39 @@ async def test_actions_are_cached_with_a_ttl(db: Database, clock: FakeClock) -> 
     ]
     assert await service.actions("AAPL", start=date(2026, 1, 1), kinds=["dividend"]) == actions[1:]
     assert (provider.count("splits"), provider.count("dividends")) == (1, 1)
-    clock.advance(25 * 3600)
+    clock.advance(24 * 3600 - 60)  # a close after the other
     await service.actions("AAPL")
     assert (provider.count("splits"), provider.count("dividends")) == (2, 2)
+
+
+async def test_actions_are_asked_for_again_when_the_answer_is_too_old_for_the_question(
+    db: Database, clock: FakeClock
+) -> None:
+    """The settlement of a competition has to know what a source tells on the last day only."""
+    provider = fake("one", clock)
+    service = make_service(db, [provider], clock)
+    assert await service.actions("AAPL") == []
+    clock.advance(3600)
+    dividend = ActionData("AAPL", clock().date(), "dividend", 0.26)
+    provider.dividend_list = [dividend]
+    assert await service.actions("AAPL") == []
+    end = clock()
+    clock.advance(5)
+    assert await service.refresh_actions("AAPL", since=end)
+    assert [action.value for action in await service.actions("AAPL")] == [0.26]
+    assert await service.refresh_actions("AAPL", since=end)
+    assert provider.count("dividends") == 2
+
+    clock.advance(60)
+    later = clock()
+    provider.errors["dividends"] = UnavailableError("down")
+    clock.advance(5)
+    assert not await service.refresh_actions("AAPL", since=later)
+    assert not await service.refresh_actions("AAPL", since=later)
+    assert provider.count("dividends") == 3  # a source that fails is left alone for ten minutes
+    provider.errors.clear()
+    clock.advance(601)
+    assert await service.refresh_actions("AAPL", since=later)
 
 
 async def test_profile_and_financials_are_cached_in_the_database(db: Database, clock: FakeClock) -> None:

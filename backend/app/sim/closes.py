@@ -18,7 +18,7 @@ import numpy as np
 from app.core.clock import day_start
 from app.engine.costs import to_price
 from app.marketdata.api import MarketData, TradingCalendar
-from app.marketdata.types import BarData, date_to_epoch, epoch_to_date
+from app.marketdata.types import CALENDAR_24X7, BarData, date_to_epoch, epoch_to_date
 from app.sim.corporate import new_basis_from
 
 __all__ = [
@@ -49,7 +49,7 @@ class SessionClose:
     #: From the daily bars, which carry a split from midnight of its ex-date on. Quotes are on the basis of the books.
     stored: bool = False
     #: The earliest time at which it may have been made: before the session when the instrument did not trade in it. A bar
-    #: does not tell when the last trade of its session was.
+    #: does not tell when the last trade of its session was. A coin trades until its day ends.
     made: datetime | None = None
 
 
@@ -113,4 +113,5 @@ def stored_close(bars: BarData, calendar: TradingCalendar, day: date, *, last_tr
     ended = last_traded is not None and last_traded <= traded and day - traded > _ENDED_AFTER
     missing = is_last and traded < day and not ended and calendar.is_session(day)
     session = calendar.session(traded)
-    return SessionClose(price, certain=not missing, stored=True, made=None if session is None else session.open)
+    made = None if session is None else session.close if calendar.name == CALENDAR_24X7 else session.open
+    return SessionClose(price, certain=not missing, stored=True, made=made)

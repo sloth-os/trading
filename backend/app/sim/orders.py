@@ -358,7 +358,7 @@ class OrderService:
             barred = refusal(context.competition, context.world, symbol=symbol, source=source)
         elif context.world.finished:
             barred = RejectReason.WORLD_FINISHED
-        if barred is None and symbol in context.world.unsplit.get(loaded.account.id, {}):
+        if barred is None and symbol in context.world.missing(loaded.account.id):
             # The books count the old shares, and the market deals in new ones.
             barred = RejectReason.SPLIT_PENDING
         return barred
