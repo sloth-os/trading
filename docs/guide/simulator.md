@@ -112,7 +112,7 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 | `fractional_not_allowed` | use a whole quantity |
 | `invalid_price` | a price is missing, or an exit of the bracket is on the wrong side of the entry price: the target belongs where the trade gains, the protective stop where it loses |
 | `nothing_to_reduce` | there is no position that a reduce-only order could shrink; turn off *Reduce only* to open one |
-| `liquidity_guard` | the price is below $1, or the position, with this order and those that still wait, would exceed 10% of the average daily volume of 20 days. Orders that only reduce a position always pass |
+| `liquidity_guard` | the price of the share is below $1, or the position, with this order and those that still wait, would exceed 10% of the average daily volume of 20 days. Orders that only reduce a position always pass |
 | `leaderboard_symbol_not_allowed` | a [public account](#leaderboard) does not trade generated instruments beside real prices |
 | `margin_call_reduce_only` | the account is in a margin call; only orders that reduce risk are accepted |
 | `competition_not_started`, `competition_ended`, `competition_symbol_not_allowed`, `competition_automation_not_allowed`, `competition_position_too_large`, `competition_price_too_low` | the account belongs to a [competition](#competitions), whose rules decide |
@@ -249,7 +249,7 @@ So that the ranking compares trading and nothing else, a public account
 
 - begins with at least $1,000;
 - takes no deposits and withdrawals. To pay money in, for example after a margin call, take it off the leaderboard first; its record starts over when you put it back;
-- always has the liquidity guard on: no position above 10% of the usual daily volume, no purchase or short sale below $1. An account that already has such positions
+- always has the liquidity guard on: no position above 10% of the usual daily volume, no purchase or short sale of shares below $1. An account that already has such positions
   or orders cannot be made public;
 - trades no generated instruments, unless the whole server runs on generated prices.
 

@@ -73,7 +73,7 @@ def check_books(
             objection = "generated prices"
         elif price is not None and now - made.get(symbol, now) < _LAPSES_AFTER:
             resulting = max(book.side_exposure(state, symbol, side, price) for side in Side)
-            objection = book.guard_objection(resulting, price, volumes[symbol])
+            objection = book.guard_objection(loaded.instruments[symbol], resulting, price, volumes[symbol])
         if objection is not None:
             objections[symbol] = objection
     if objections:

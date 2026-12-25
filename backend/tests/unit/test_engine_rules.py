@@ -231,10 +231,18 @@ def test_a_reverse_split_noticed_after_a_complete_sale_leaves_nothing_to_adjust(
 # ---------------------------------------------------------------------- the liquidity guard
 
 
-def guarded(state: AccountState, side: Side, qty: int, *, price: str = "100", volume: float | None = 1000.0) -> str:
-    """Submit an order in a share of which ``volume`` are traded a day; the detail of the rejection, if any."""
-    share, effects = InstrumentInfo("AAA", avg_daily_volume=volume), Effects()
-    book.submit_order(state, OrderRequest("AAA", side, qty=D(qty)), share, D(price), {}, day(0), effects)
+def guarded(
+    state: AccountState,
+    side: Side,
+    qty: int,
+    *,
+    price: str = "100",
+    volume: float | None = 1000.0,
+    kind: str = "equity",
+) -> str:
+    """Submit an order in an instrument of which ``volume`` are traded a day; the detail of the rejection, if any."""
+    traded, effects = InstrumentInfo("AAA", asset_class=kind, avg_daily_volume=volume), Effects()
+    book.submit_order(state, OrderRequest("AAA", side, qty=D(qty)), traded, D(price), {}, day(0), effects)
     return "".join(str(event.data["detail"]) for event in effects.events if event.kind == "rejected")
 
 
@@ -258,3 +266,11 @@ def test_the_liquidity_guard_never_stops_a_way_out() -> None:
     hold(state, "AAA", "400", "2")
     assert guarded(state, Side.SELL, 150, price="0.5") == guarded(state, Side.SELL, 250, price="0.5") == ""
     assert guarded(state, Side.SELL, 1, price="0.5") == guarded(state, Side.BUY, 1, price="0.5") == "price below 1.00"
+
+
+def test_the_liquidity_guard_knows_that_coins_are_divided_differently() -> None:
+    """A coin at five cents can be one of the most traded ones: its volume counts, not the price of one."""
+    state = account("10000", liquidity_guard=True)
+    assert guarded(state, Side.BUY, 1000, price="0.05", volume=1e9, kind="crypto") == ""
+    assert guarded(state, Side.BUY, 1000, price="0.05", volume=9000, kind="crypto").startswith("position above 10%")
+    assert guarded(state, Side.BUY, 1000, price="0.05", volume=1e9) == "price below 1.00"

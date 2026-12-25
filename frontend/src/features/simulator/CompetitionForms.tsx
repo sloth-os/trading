@@ -204,7 +204,7 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
       </div>
       <Switch checked={showRules} onCheckedChange={setShowRules} label="Customize trading rules" description="Commission, slippage, margin and shorting. The defaults are used otherwise." />
       {showRules ? <RulesFields rules={rules} errors={errors} kind={kind ?? 'cash'} currency="USD" guardAlwaysOn={live} onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} /> : null}
-      {live ? <Callout tone="info">The liquidity guard is always on in live competitions: no position above 10% of the average daily volume, and no purchase or short sale below a price of 1.00.</Callout> : null}
+      {live ? <Callout tone="info">The liquidity guard is always on in live competitions: no position above 10% of the average daily volume, and no purchase or short sale of shares below 1.00.</Callout> : null}
       <Failure error={create.error} title="The competition was not created" unsure={unsure} />
     </FormDialog>
   )

@@ -226,11 +226,14 @@ def side_exposure(state: AccountState, symbol: str, side: Side, price: Decimal) 
     return (held if side is Side.BUY else -held) + working_qty(state, symbol, side, price)
 
 
-def guard_objection(qty: Decimal, price: Decimal, avg_daily_volume: float | None) -> str | None:
-    """What the liquidity guard has against a position of ``qty``; ``None`` if nothing."""
+def guard_objection(
+    instrument: InstrumentInfo, qty: Decimal, price: Decimal, avg_daily_volume: float | None
+) -> str | None:
+    """What the liquidity guard has against a position of ``qty``; ``None`` if nothing. The price of one coin says
+    nothing about its market."""
     if qty <= 0:
         return None
-    if price < _MIN_GUARD_PRICE:
+    if price < _MIN_GUARD_PRICE and not instrument.is_crypto:
         return "price below 1.00"
     if avg_daily_volume is not None and 0 < mul(D(avg_daily_volume), _ADV_FRACTION) < qty:
         return "position above 10% of the average daily volume"
@@ -384,7 +387,7 @@ def submit_order(
 
     if settings.liquidity_guard and not req.reduce_only:
         resulting = side_exposure(state, order.symbol, order.side, ref_price) + est_qty
-        objection = guard_objection(resulting, ref_price, instrument.avg_daily_volume)
+        objection = guard_objection(instrument, resulting, ref_price, instrument.avg_daily_volume)
         if objection is not None:
             return reject(RejectReason.LIQUIDITY_GUARD, detail=objection)
 

@@ -115,7 +115,7 @@ export function RulesFields({ rules, errors, kind, currency, guardAlwaysOn = fal
         </Field>
       </div>
       <Checkbox checked={rules.allowFractional} onCheckedChange={(allowFractional) => onChange({ allowFractional })} label="Allow fractional quantities" />
-      <Checkbox checked={guardAlwaysOn || rules.liquidityGuard} disabled={guardAlwaysOn} onCheckedChange={(liquidityGuard) => onChange({ liquidityGuard })} label="Liquidity guard" description="No position above 10% of the average daily volume, and no purchase or short sale below a price of 1.00." />
+      <Checkbox checked={guardAlwaysOn || rules.liquidityGuard} disabled={guardAlwaysOn} onCheckedChange={(liquidityGuard) => onChange({ liquidityGuard })} label="Liquidity guard" description="No position above 10% of the average daily volume, and no purchase or short sale of shares below 1.00." />
       {kind === 'margin' ? (
         <>
           <Checkbox checked={rules.allowShort} onCheckedChange={(allowShort) => onChange({ allowShort })} label="Allow short selling" description="Selling more than you hold opens a short position and pays a borrow fee." />

@@ -98,8 +98,8 @@ _REJECT_MESSAGES: Final[dict[str, str]] = {
     ),
     RejectReason.INVALID_TIF: "This time in force is not available for the order type.",
     RejectReason.LIQUIDITY_GUARD: (
-        "The liquidity guard refuses the order: the position would be too large for the usual volume, or the price is "
-        "below 1.00."
+        "The liquidity guard refuses the order: the position would be too large for the usual volume, or the price of "
+        "the share is below 1.00."
     ),
     RejectReason.INSUFFICIENT_POSITION: "The account does not hold enough to sell and cannot go short.",
     RejectReason.NOT_SHORTABLE: "This instrument cannot be sold short.",

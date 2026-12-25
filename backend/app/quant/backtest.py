@@ -91,7 +91,7 @@ _REFUSED_BECAUSE: Mapping[str, str] = {
     RejectReason.NOT_SHORTABLE: "the instrument cannot be sold short",
     RejectReason.INSUFFICIENT_BUYING_POWER: "the buying power did not cover the size of the position",
     RejectReason.TOO_MANY_ORDERS: "the account had as many open orders as it may have",
-    RejectReason.LIQUIDITY_GUARD: "the price was below 1.00, or the order too large for the usual volume",
+    RejectReason.LIQUIDITY_GUARD: "the price of the share was below 1.00, or the order too large for the usual volume",
     RejectReason.MARGIN_CALL: "in a margin call only orders that reduce a position are accepted",
     RejectReason.NOT_TRADABLE: "the instrument can only be watched, like every index",
     RejectReason.CURRENCY_MISMATCH: "the instrument is not quoted in the currency of the account",

@@ -164,7 +164,7 @@ export function RunConfigFields({ state, onChange, errors, spec, showParams = tr
             <div className="flex flex-col gap-2 md:col-span-2 page-lg:col-span-4">
               <Checkbox label="Allow fractional shares" checked={state.rules.allowFractional} onCheckedChange={(allowFractional) => setRules({ allowFractional })} />
               <Checkbox label="Allow short selling" description={state.accountKind === 'margin' ? undefined : 'Needs a margin account.'} disabled={state.accountKind !== 'margin'} checked={state.accountKind === 'margin' && state.rules.allowShort} onCheckedChange={(allowShort) => setRules({ allowShort })} />
-              <Checkbox label="Liquidity guard" description="Refuse orders in instruments below 1.00." checked={state.rules.liquidityGuard} onCheckedChange={(liquidityGuard) => setRules({ liquidityGuard })} />
+              <Checkbox label="Liquidity guard" description="Refuse orders in shares below 1.00." checked={state.rules.liquidityGuard} onCheckedChange={(liquidityGuard) => setRules({ liquidityGuard })} />
             </div>
           </div>
         ) : null}

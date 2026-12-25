@@ -190,7 +190,7 @@ Checks run in this order; the first failure rejects the order with a machine-rea
 3. field shape per order type; prices positive; quantity respects the quantum (whole shares unless the account
    and the instrument allow fractions);
 4. liquidity guard (when enabled for the account, always for accounts on the public leaderboard and in live competitions): an order that
-   opens or enlarges a position needs a reference price ≥ 1.00, and the position that would result if this order and every working order on the
+   opens or enlarges a position in shares needs a reference price ≥ 1.00, and the position that would result if this order and every working order on the
    same side were filled must be ≤ 10% of the 20-day average daily volume. Small orders one after another therefore reach no further than one
    large one, and an order that only reduces a position always passes. A changed order is judged like a new one;
 5. **sells**: quantity beyond the available long position (held minus quantity reserved by other working sell
