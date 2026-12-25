@@ -3739,6 +3739,8 @@ export interface components {
             decide_every: number;
             /** Error */
             error: string;
+            /** Failed Runs */
+            failed_runs: number;
             /** Finished At */
             finished_at: string | null;
             /** Finished Repetitions */
@@ -3813,6 +3815,8 @@ export interface components {
             decide_every: number;
             /** Error */
             error: string;
+            /** Failed Runs */
+            failed_runs: number;
             /** Finished At */
             finished_at: string | null;
             /** Finished Repetitions */

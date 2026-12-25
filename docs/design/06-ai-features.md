@@ -85,7 +85,9 @@ the model); analyst = none (inputs are prepared up front).
 ## 3. Agent risk limits (hard, server-side)
 
 Checked in `app.ai.risk.check_order()` before every agent order, using a fresh account valuation. The model
-cannot change them; a violation is returned to it as a structured tool error so it can adapt.
+cannot change them; a violation is returned to it as a structured tool error so it can adapt. From the valuation until the order is
+submitted a lock per account (`Guard.decision`) is held: of several proposals that are approved at the same moment, or beside an agent at
+work, each is judged with the orders of the others.
 
 | Limit | Default | Meaning |
 |---|---|---|
@@ -270,7 +272,8 @@ stops with this reason.
   up backtests. A finished repetition is a checkpoint: after a restart only the interrupted one starts again, and a
   repetition that is interrupted twice ends the trial. Cancelling takes effect within seconds, also during a model
   request. A trial ends as `stopped`, with the reason and its finished repetitions, when today's allowance on a shared
-  model is used up, the provider is gone, or three runs in a row fail. Disabling or deleting the user ends it.
+  model is used up, the provider is gone, or three runs in a row fail, also when they belong to different repetitions. A page with
+  figures says how many of their runs did not succeed. Disabling or deleting the user ends it.
 * **Before the start** the plan names the model and its provider (the one that would answer a run of the agent now,
   `05-llm-gateway.md` §2), the number of runs, the tokens (the average of this agent's finished runs with the
   same model, otherwise the budget per run as an upper bound), what is left of today's allowance, and the training date.

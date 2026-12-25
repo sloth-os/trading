@@ -60,7 +60,7 @@ _LEVEL_BAND: Final = (0.5, 1.5)
 _PLAN_BAND: Final = (0.5, 2.0)
 _MAX_POSITION_PCT: Final = 25.0
 _MAX_LEVELS: Final = 6
-_REFUSAL_NOTICE: Final = "The model declined to analyse this symbol."
+_REFUSAL_NOTICE: Final = "The model declined to analyze this symbol."
 _CANCELED_NOTICE: Final = "The analysis was canceled."
 _ACTIVE: Final = ("queued", "running")
 

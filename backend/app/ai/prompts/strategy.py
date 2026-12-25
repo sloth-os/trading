@@ -67,7 +67,7 @@ def _example(request: str, template_key: str) -> str:
         "explanation": template.summary,
         "assumptions": ["Thresholds and windows are common defaults exposed as parameters."],
         "suggested_symbols": list(template.spec.universe)[:5],
-        "caveats": ["Past behaviour in a backtest does not predict future results."],
+        "caveats": ["Past behavior in a backtest does not predict future results."],
     }
     return f"Request: {request}\nAnswer:\n{json.dumps(answer, ensure_ascii=False, separators=(',', ':'))}"
 

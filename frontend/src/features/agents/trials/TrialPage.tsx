@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { TimeSeriesChart } from '@/charts'
-import { errorMessage, isApiError } from '@/lib/api'
+import { errorMessage, isApiError, isUnanswered } from '@/lib/api'
 import { counted, formatMoney, formatPrice, formatQty } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, Drawer, EmptyState, ErrorState, Field, KeyValueList, PageHeader, RefreshFailed, Select, SkeletonText, Spinner, StatTile, Time, useConfirm, useToast, type Column } from '@/ui'
@@ -14,7 +14,7 @@ import { useAgents, type RunStatus } from '../api'
 import { RunStatusBadge } from '../Status'
 import { TrainingBadge, trainingText } from '../training'
 import { isAtWork, useRepetition, useTrial, useTrialMutations, useTrials, type Alternative, type Repetition, type Spread, type Trial, type TrialDetail } from './api'
-import { alternativeName, comparisonSeries, comparisonText, count, DEMO_TEXT, differencesText, limitsText, marketText, modelName, money, percent, progressShare, progressText, rangeText, trialName, trialSeries } from './text'
+import { alternativeName, comparisonSeries, comparisonText, count, DEMO_TEXT, differencesText, failedText, limitsText, marketText, modelName, money, percent, progressShare, progressText, rangeText, trialName, trialSeries } from './text'
 import { TrialStatusBadge, useDeleteTrial } from './Trials'
 
 const positive = (text: string | null | undefined): number | null => {
@@ -241,8 +241,10 @@ function CompareCard({ trial }: { trial: TrialDetail }) {
 function Report({ trial }: { trial: TrialDetail }) {
   const series = useMemo(() => trialSeries(trial), [trial])
   if (trial.finished_repetitions === 0) return null
+  const failed = failedText(trial)
   return (
     <>
+      {failed ? <Callout tone="warning">{failed}</Callout> : null}
       {trial.provider.demo ? <Callout tone="info" title="The spread is zero because this is the demo model">{DEMO_TEXT}</Callout> : null}
       {trial.finished_repetitions === 1 ? <Callout tone="info">A median and a range need at least two finished repetitions. There is one so far.</Callout> : null}
       <Spreads trial={trial} />
@@ -354,7 +356,7 @@ function TrialView({ trialId }: { trialId: number | null }) {
         }
       />
       <RefreshFailed queries={[trial]} />
-      {cancel.error ? <Callout tone="danger">{errorMessage(cancel.error, 'The trial could not be canceled.')}</Callout> : null}
+      {atWork && cancel.error && !isUnanswered(cancel.error) ? <Callout tone="danger">{errorMessage(cancel.error, 'The trial could not be canceled.')}</Callout> : null}
       {atWork ? <Progress trial={data} /> : null}
       {!atWork && data.error ? (
         <Callout tone={data.status === 'failed' ? 'danger' : 'warning'} title={data.status === 'failed' ? 'The trial failed' : data.status === 'canceled' ? 'The trial was canceled' : 'The trial stopped early'}>

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,7 +22,7 @@ function makeTrial(overrides: Partial<TrialDetail> = {}): TrialDetail {
   return {
     id: 7, agent_id: 5, agent_name: 'Momentum', status: 'done', error: '',
     provider: { id: 2, name: 'Mine', protocol: 'openai', demo: false }, model: 'model-x', training: { state: 'partly', until: '2024-06' },
-    market: 'history', calendar: 'XNYS', first_session: '2024-06-03', last_session: '2024-06-04', sessions: 2, decide_every: 1, repetitions: 3, finished_repetitions: 3, current_repetition: 0, current_session: 0,
+    market: 'history', calendar: 'XNYS', first_session: '2024-06-03', last_session: '2024-06-04', sessions: 2, decide_every: 1, repetitions: 3, finished_repetitions: 3, failed_runs: 0, current_repetition: 0, current_session: 0,
     starting_cash: '10000.00', strategy: null,
     spreads: { total_return: { median: 0.02, low: -0.01, high: 0.05 }, max_drawdown: { median: -0.02, low: -0.02, high: -0.02 }, trades: { median: 2, low: 1, high: 3 }, costs: { median: 1.5, low: 1.5, high: 1.5 } },
     alternatives: [
@@ -265,6 +265,22 @@ describe('the page of a trial', () => {
     expect(drawer).toHaveTextContent('Buy 5 AAPL')
   })
 
+  it('says above the figures how many runs did not succeed, and in the list', async () => {
+    open(makeTrial({ failed_runs: 3 }))
+    const notice = await screen.findByText(/^3 of 18 runs did not succeed\. The agent decided nothing there/)
+    const tiles = screen.getByRole('region', { name: 'Median and range of the repetitions' })
+    expect(notice.compareDocumentPosition(tiles) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    cleanup()
+    open(makeTrial())
+    await screen.findByRole('region', { name: 'Median and range of the repetitions' })
+    expect(screen.queryByText(/did not succeed/)).not.toBeInTheDocument()
+    cleanup()
+    mockApi(() => ({ body: { items: [makeTrial({ failed_runs: 1 }), makeTrial({ id: 8 })], next_cursor: null } }))
+    renderRoutes([{ path: '/', element: <TrialsPage /> }])
+    expect(await screen.findAllByText(/failed run/)).toHaveLength(1)
+    expect(screen.getByRole('row', { name: /trial 7/ })).toHaveTextContent('1 failed run')
+  })
+
   it('does not ask for a trial again that was just deleted', async () => {
     let deleted = false
     const calls = mockApi((call) => {
@@ -283,6 +299,27 @@ describe('the page of a trial', () => {
     expect(await screen.findByText('No trials yet')).toBeInTheDocument()
     const afterwards = calls.slice(calls.findIndex((call) => call.method === 'DELETE') + 1)
     expect(afterwards.filter((call) => call.path === '/agent-trials/7' || call.query.get('comparable_to_id') === '7')).toEqual([])
+  })
+
+  it.each([
+    { reply: () => Promise.reject(new TypeError('Failed to fetch')), after: 'canceled', notice: /The action may have been carried out all the same/, times: 1 },
+    { reply: () => apiError(409, 'trial_finished', 'The trial has ended already.'), after: 'running', notice: /The trial has ended already\./, times: 2 },
+  ] as const)('says once that a cancellation got no answer: the page shows what became of it ($after)', async ({ reply, after, notice, times }) => {
+    let status: Trial['status'] = 'running'
+    mockApi((call) => {
+      if (call.path === '/agent-trials/7/cancel') {
+        status = after
+        return reply()
+      }
+      return { body: call.path === '/agent-trials/7' ? makeTrial({ status }) : { items: [], next_cursor: null } }
+    })
+    renderRoutes([{ path: '/ai/agents/trials/:trialId', element: <TrialPage /> }], { path: '/ai/agents/trials/7' })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Cancel trial' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel the trial' }))
+    await screen.findAllByText(notice)
+    expect(screen.getAllByText(notice)).toHaveLength(times)
+    expect(screen.queryAllByText('Canceled')).toHaveLength(after === 'canceled' ? 1 : 0)
   })
 
   it('says that the spread of the demo model is zero because it always answers the same', async () => {

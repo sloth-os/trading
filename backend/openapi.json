@@ -1856,6 +1856,10 @@
             "title": "Error",
             "type": "string"
           },
+          "failed_runs": {
+            "title": "Failed Runs",
+            "type": "integer"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -2003,6 +2007,7 @@
           "decide_every",
           "repetitions",
           "finished_repetitions",
+          "failed_runs",
           "current_repetition",
           "current_session",
           "starting_cash",
@@ -2079,6 +2084,10 @@
           "error": {
             "title": "Error",
             "type": "string"
+          },
+          "failed_runs": {
+            "title": "Failed Runs",
+            "type": "integer"
           },
           "finished_at": {
             "anyOf": [
@@ -2202,6 +2211,7 @@
           "decide_every",
           "repetitions",
           "finished_repetitions",
+          "failed_runs",
           "current_repetition",
           "current_session",
           "starting_cash",

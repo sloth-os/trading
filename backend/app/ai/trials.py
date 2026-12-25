@@ -216,6 +216,11 @@ class TrialView:
     better: dict[str, int]
     usage: dict[str, Any]
 
+    @property
+    def failed_runs(self) -> int:
+        """Runs of the finished repetitions in which the agent could decide nothing."""
+        return sum(run["status"] in _FAILED for item in self.repetitions for run in item.runs)
+
 
 @dataclass(frozen=True, slots=True)
 class _Record:
@@ -973,6 +978,7 @@ class TrialService:
                 model=trial.model,
                 config=trial.config,
                 status="active",
+                consecutive_failures=await _failures_before(session, trial.id, number),
             )
             session.add(agent)
             await session.flush()
@@ -1153,6 +1159,23 @@ class TrialService:
             world = await session.get(World, world_id)
             if world is not None:
                 await session.delete(world)
+
+
+async def _failures_before(session: AsyncSession, trial_id: int, number: int) -> int:
+    """How many runs in a row had not succeeded when repetition ``number`` begins. Its copy of the agent goes on
+    counting there, so that a model that never answers ends the trial also when a repetition has only one or two runs."""
+    earlier = await session.scalars(
+        select(AgentTrialRepetition.runs)
+        .where(AgentTrialRepetition.trial_id == trial_id, AgentTrialRepetition.number < number)
+        .order_by(AgentTrialRepetition.number.desc())
+        .limit(MAX_CONSECUTIVE_FAILURES)
+    )
+    count = 0
+    for run in (run for runs in earlier for run in reversed(runs)):
+        if run["status"] == "done":
+            break
+        count += run["status"] in _FAILED
+    return count
 
 
 class _Progress:

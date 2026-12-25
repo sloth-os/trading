@@ -341,17 +341,18 @@ class ProposalService:
                     except (ValueError, KeyError, TypeError) as exc:
                         raise AppError("The proposal entry is not a valid order.", code="invalid_entry") from exc
                     request = dataclasses.replace(request, client_order_id=_client_order_id(row.id, index))
-                    detail = await self._sim.accounts.detail(user_id, account.id)
-                    preview = await self._sim.orders.preview(user_id, account.id, request)
-                    if not preview.accepted:
-                        raise AppError(
-                            f"The simulator would reject this order now: {preview.reject_reason.replace('_', ' ')}.",
-                            code=preview.reject_reason or "order_rejected",
-                            details=dict(preview.reject_details),
-                            status_code=422,
-                        )
-                    await check_order(ctx, account.id, request, preview, detail)
-                    result = await self._sim.orders.submit(user_id, account.id, request)
+                    async with self._sim.guard.decision(account.id):
+                        detail = await self._sim.accounts.detail(user_id, account.id)
+                        preview = await self._sim.orders.preview(user_id, account.id, request)
+                        if not preview.accepted:
+                            raise AppError(
+                                f"The simulator would reject this order now: {preview.reject_reason.replace('_', ' ')}.",
+                                code=preview.reject_reason or "order_rejected",
+                                details=dict(preview.reject_details),
+                                status_code=422,
+                            )
+                        await check_order(ctx, account.id, request, preview, detail)
+                        result = await self._sim.orders.submit(user_id, account.id, request)
                     ctx.orders_placed += 1
                     outcome.update(status="submitted", order_id=result.order.id)
             except AppError as exc:

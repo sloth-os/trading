@@ -1,10 +1,13 @@
 """In-process locks that serialize simulator mutations.
 
-Three kinds of lock exist, always taken in this order:
+Four kinds of lock exist, always taken in this order:
 
 ``step(world_id)``
     held for a whole replay step, including the settling phase in which automations run, so two steps
     of one world never overlap;
+``decision(account_id)``
+    held by whoever puts limits of its own before an order (the risk limits of the AI features), from
+    reading the account until the order is submitted, so the next check sees that order;
 ``clock(world_id)``
     held while a replay step processes accounts and moves the cursor, and by every account mutation in
     a replay world (see :func:`app.sim.access.mutation`), so an order is never accepted "between" two
@@ -65,11 +68,15 @@ class Guard:
 
     def __init__(self) -> None:
         self._accounts = KeyedLocks()
+        self._decisions = KeyedLocks()
         self._clocks = KeyedLocks()
         self._steps = KeyedLocks()
 
     def account(self, account_id: int) -> contextlib.AbstractAsyncContextManager[None]:
         return self._accounts.hold(account_id)
+
+    def decision(self, account_id: int) -> contextlib.AbstractAsyncContextManager[None]:
+        return self._decisions.hold(account_id)
 
     def clock(self, world_id: int) -> contextlib.AbstractAsyncContextManager[None]:
         return self._clocks.hold(world_id)

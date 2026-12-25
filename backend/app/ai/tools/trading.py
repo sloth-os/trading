@@ -22,7 +22,7 @@ from pydantic import Field, model_validator
 
 from app.ai.context import ToolContext, TradePermission
 from app.ai.risk import RiskViolation, check_order
-from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure
+from app.ai.tools.base import ToolArgs, ToolDef, ToolFailure, resolve_account_id
 from app.ai.tools.portfolio import account_in_world, order_row
 from app.core.clock import utcnow
 from app.core.errors import AppError
@@ -212,18 +212,20 @@ async def _propose(ctx: ToolContext, account_id: int, entries: list[dict[str, An
 
 async def _carry_out(ctx: ToolContext, account_id: int | None, request: OrderRequest, rationale: str) -> dict[str, Any]:
     _require_trading(ctx)
-    detail, preview = await _vet(ctx, account_id, request)
-    # Counted before the write: when the call is interrupted or times out, the order may exist all the
-    # same, and a model that repeats the call must not get around the budget.
-    ctx.orders_placed += 1
-    try:
-        if ctx.permission is TradePermission.PROPOSE:
-            proposal_id = await _propose(ctx, detail.account.id, [order_entry(request)], rationale)
-        else:
-            result = await ctx.simulator.orders.submit(ctx.user_id, detail.account.id, request)
-    except AppError:
-        ctx.orders_placed -= 1
-        raise
+    account_id = resolve_account_id(ctx, account_id)
+    async with ctx.simulator.guard.decision(account_id):
+        detail, preview = await _vet(ctx, account_id, request)
+        # Counted before the write: when the call is interrupted or times out, the order may exist all the
+        # same, and a model that repeats the call must not get around the budget.
+        ctx.orders_placed += 1
+        try:
+            if ctx.permission is TradePermission.PROPOSE:
+                proposal_id = await _propose(ctx, account_id, [order_entry(request)], rationale)
+            else:
+                result = await ctx.simulator.orders.submit(ctx.user_id, account_id, request)
+        except AppError:
+            ctx.orders_placed -= 1
+            raise
     if ctx.permission is TradePermission.PROPOSE:
         return {
             "result": "proposal_created",

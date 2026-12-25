@@ -89,6 +89,7 @@ def _fields(view: TrialView, *, curves: bool) -> dict[str, Any]:
         "decide_every": row.decide_every,
         "repetitions": row.repetitions,
         "finished_repetitions": len(view.repetitions),
+        "failed_runs": view.failed_runs,
         "current_repetition": row.current_repetition,
         "current_session": row.current_session,
         "starting_cash": row.starting_cash,

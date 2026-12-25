@@ -33,23 +33,35 @@ async def env(db: Database, settings: Settings) -> AsyncIterator[Env]:
     await environment.h.sim.stop()
 
 
-async def _propose(
-    env: Env, user_id: int, account_id: int, *, world_id: int = 1, source: str = "thread:7", **order: Any
-) -> int:
-    """Let the trade tool write a proposal, as it does for a thread in ``propose`` mode."""
+async def _place(
+    env: Env,
+    user_id: int,
+    account_id: int,
+    permission: TradePermission,
+    *,
+    world_id: int = 1,
+    source: str = "thread:7",
+    **order: Any,
+) -> tuple[bool, dict[str, Any]]:
+    """One call of the trade tool, as a turn or a run of its own: whether it was refused, and its answer."""
     ctx = await build_tool_context(
         env.h.sim,
         env.h.db,
         user_id,
         world_id=world_id,
         account_id=account_id,
-        permission=TradePermission.PROPOSE,
+        permission=permission,
         source_ref=source,
     )
-    executor = ToolExecutor(ctx, tools_for("copilot", permission=TradePermission.PROPOSE))
+    executor = ToolExecutor(ctx, tools_for("copilot", permission=permission))
     outcome = await executor(ToolCallPart(id="c1", name="place_order", args=order_args(**order)))
-    body = json.loads(outcome.content)
-    assert not outcome.is_error and body["result"] == "proposal_created", body
+    return outcome.is_error, json.loads(outcome.content)
+
+
+async def _propose(env: Env, user_id: int, account_id: int, **options: Any) -> int:
+    """Let the trade tool write a proposal, as it does for a thread in ``propose`` mode."""
+    refused, body = await _place(env, user_id, account_id, TradePermission.PROPOSE, **options)
+    assert not refused and body["result"] == "proposal_created", body
     return int(body["proposal_id"])
 
 
@@ -156,6 +168,33 @@ async def test_approval_checks_the_order_again_against_the_account_as_it_is_now(
     assert failed.status == "failed" and failed.result["order_ids"] == []
     error = failed.result["entries"][0]["error"]
     assert error["code"] == "risk_limit" and error["details"]["limit"] == "max_position_pct"
+    orders, _next = await env.h.sim.orders.list(alice, account_id)
+    assert len(orders) == 2
+
+
+@pytest.mark.parametrize("at_once", [False, True], ids=["one after the other", "at the same time"])
+async def test_approved_proposals_stay_within_the_largest_position(env: Env, at_once: bool) -> None:
+    alice = env.h.alice
+    account_id = await env.account(alice)
+    # 6 shares are about 9 % of the equity and the largest position is 25 %: two proposals fit, a third one does not.
+    ids = [await _propose(env, alice, account_id, quantity=6) for _ in range(5)]
+    approvals = [env.proposals.approve(alice, proposal_id) for proposal_id in ids]
+    rows = await asyncio.gather(*approvals) if at_once else [await approval for approval in approvals]
+    assert sorted(row.status for row in rows) == ["executed"] * 2 + ["failed"] * 3
+    refused = [entry["error"] for row in rows for entry in row.result["entries"] if entry["status"] == "failed"]
+    assert {(error["code"], error["details"]["limit"]) for error in refused} == {("risk_limit", "max_position_pct")}
+    orders, _next = await env.h.sim.orders.list(alice, account_id)
+    assert len(orders) == 2
+
+
+async def test_approvals_beside_an_agent_that_trades_stay_within_the_limits(env: Env) -> None:
+    alice = env.h.alice
+    account_id = await env.account(alice)
+    ids = [await _propose(env, alice, account_id, quantity=6) for _ in range(2)]
+    await asyncio.gather(
+        *(env.proposals.approve(alice, proposal_id) for proposal_id in ids),
+        *(_place(env, alice, account_id, TradePermission.EXECUTE, source=f"run:{n}", quantity=6) for n in range(2)),
+    )
     orders, _next = await env.h.sim.orders.list(alice, account_id)
     assert len(orders) == 2
 

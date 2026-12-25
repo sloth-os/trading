@@ -2,7 +2,7 @@
 import { Link, useNavigate } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
-import { formatDate } from '@/lib/format'
+import { counted, formatDate } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Card, Change, DataTable, EmptyState, PageHeader, Time, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
@@ -58,7 +58,16 @@ export function TrialsTable({ agentId }: { agentId?: number }) {
         </div>
       ),
     },
-    { id: 'status', header: 'Status', cell: (row) => <TrialStatusBadge status={row.status} /> },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (row) => (
+        <div>
+          <TrialStatusBadge status={row.status} />
+          {row.failed_runs > 0 ? <p className="mt-0.5 text-xs text-muted">{counted(row.failed_runs, 'failed run')}</p> : null}
+        </div>
+      ),
+    },
     {
       id: 'market',
       header: 'Market',

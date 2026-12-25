@@ -56,6 +56,13 @@ export function allowanceText({ allowance, tokens }: TrialPlan): string | null {
   return tokens.basis === 'measured' ? `${left} That is less than the estimate: the trial would stop on the way and keep the finished repetitions.` : `${left} That is less than the upper bound: the trial stops on the way, with the finished repetitions kept, if the runs use that much.`
 }
 
+/** What the figures leave open when the agent could not decide every time. */
+export function failedText(trial: Pick<TrialDetail, 'failed_runs' | 'results'>): string | null {
+  if (trial.failed_runs === 0) return null
+  const runs = trial.results.reduce((sum, row) => sum + row.usage.runs, 0)
+  return `${trial.failed_runs} of ${counted(runs, 'run')} did not succeed. The agent decided nothing there and kept what it had, so these figures also show the failures of its model. The table of the repetitions says where they happened.`
+}
+
 /** Why the repetitions of the demo model are all the same. */
 export const DEMO_TEXT = 'The demo model always answers the same, so all repetitions are equal and the spread is zero for that reason. A real model decides differently from one repetition to the next; connect one to see by how much.'
 

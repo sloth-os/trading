@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import date
 from decimal import Decimal
 from statistics import median
@@ -466,8 +466,38 @@ async def test_a_trial_stops_after_three_failed_runs_in_a_row(t: TrialEnv) -> No
     assert trial.row.status == "stopped" and trial.row.error.startswith("3 runs in a row did not succeed")
     (kept,) = trial.repetitions
     assert [run["status"] for run in kept.runs] == ["done", "failed", "done"]
-    assert kept.note.startswith("1 of 3 runs did not succeed")
+    assert kept.note.startswith("1 of 3 runs did not succeed") and trial.failed_runs == 1
     assert t.env.notices == []
+
+
+@pytest.mark.parametrize(
+    ("bad", "fields", "runs"),
+    [
+        # Two decisions in each repetition, and one: no repetition has three runs by itself.
+        (lambda _run: True, {"decide_every": 3, "repetitions": 4}, 3),
+        (lambda _run: True, {"decide_every": 6, "repetitions": 5}, 3),
+        # The last run of the first repetition and the first two of the second.
+        (lambda run: run in (2, 3, 4), {"decide_every": 2, "repetitions": 3}, 5),
+    ],
+    ids=["two runs", "one run", "across the border"],
+)
+async def test_failed_runs_are_counted_across_the_repetitions(
+    t: TrialEnv, bad: Callable[[int], bool], fields: dict[str, int], runs: int
+) -> None:
+    error = LLMError(LLMErrorKind.SERVER, "The model is broken.")
+    t.brain(lambda run: [ScriptStep(error=error)] if bad(run) else [finish()])
+    trial = await t.finished(await t.trials.create(t.alice, (await t.agent()).id, request(**fields)))
+    assert trial.row.status == "stopped" and trial.row.error.startswith("3 runs in a row did not succeed")
+    assert t.factory.runs == runs
+
+
+async def test_a_run_that_succeeds_begins_the_count_of_failed_runs_again(t: TrialEnv) -> None:
+    error = LLMError(LLMErrorKind.SERVER, "The model is broken.")
+    t.brain(lambda run: [finish()] if run % 3 == 2 else [ScriptStep(error=error)])
+    trial = await t.finished(
+        await t.trials.create(t.alice, (await t.agent()).id, request(decide_every=3, repetitions=4))
+    )
+    assert (trial.row.status, trial.failed_runs, t.factory.runs) == ("done", 6, 8)
 
 
 async def test_disabling_or_deleting_the_user_ends_the_trial(t: TrialEnv) -> None:

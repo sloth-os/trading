@@ -686,7 +686,8 @@ equity at session closes), the median holding time of winners and of losers, and
 ## 10. Concurrency and failure behaviour
 
 * Every account mutation runs inside the account guard (in-process lock + one short write transaction).
-  Matching never performs I/O: quotes or bars are loaded first, then the guard is taken.
+  Matching never performs I/O: quotes or bars are loaded first, then the guard is taken. `app.sim.guard` lists all locks and
+  the order in which they are taken.
 * Order submission is all-or-nothing: the order row, its event, and (for an immediate fill) the fill, position,
   cash and ledger rows commit together.
 * The live loop is idempotent: a quote can only fill an order that is still working when the guard re-reads it,

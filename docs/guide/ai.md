@@ -177,6 +177,9 @@ and orders.
 the agent would do in another period, and a difference between two medians whose ranges overlap may turn around when you repeat it. The demo model
 always answers the same, so its range is zero.
 
+**When the model does not answer.** A run that fails or is refused decides nothing, and the agent keeps what it holds. The page counts such runs above the
+figures and names them in the table of the repetitions. After three of them in a row, also across two repetitions, the trial ends early and keeps what is finished.
+
 **Two models, or two wordings.** Open a trial, choose an agent under *Lay another trial over this one* and press *Go on*: it is repeated over the same market,
 days, rhythm and cash, and both are shown together. To compare two wordings, change the instructions of the agent first; a finished trial keeps the old ones.
 The page says when something else differs too: the symbols, the limits or the trading rules of the account. Then a difference in the results need not come from the model.

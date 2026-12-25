@@ -176,6 +176,8 @@ class AgentTrialOut(ApiModel):
     decide_every: int
     repetitions: int
     finished_repetitions: int
+    #: Runs of the finished repetitions that failed or were refused: the agent decided nothing there.
+    failed_runs: int
     #: The repetition at work and its completed sessions.
     current_repetition: int
     current_session: int

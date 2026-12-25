@@ -70,7 +70,7 @@ async def test_a_trial_from_the_plan_to_its_deletion(user_client: ApiClient, con
     assert (refused.status_code, refused.json()["error"]["code"]) == (409, "trial_active")
     trial = await finished(user_client, started.json()["id"])
     assert (trial["status"], trial["error"]) == ("done", ""), trial
-    assert trial["finished_repetitions"] == 2 and len(trial["days"]) == 7
+    assert trial["finished_repetitions"] == 2 and trial["failed_runs"] == 0 and len(trial["days"]) == 7
 
     one, two = trial["results"]
     assert one["curve"] == two["curve"] == trial["median_curve"] and len(one["curve"]) == 7
