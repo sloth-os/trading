@@ -152,7 +152,7 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | Method & path | Purpose |
 |---|---|
 | `GET /quant/reference` · `GET /quant/templates` | function catalogue and spec schema; strategy templates |
-| `POST /quant/validate` | validate a spec, returning issues with JSON paths |
+| `POST /quant/validate` | validate a spec, returning issues with JSON paths and the spec as it would be stored (`normalized`) |
 | `GET /strategies` · `POST /strategies` · `GET/PATCH/DELETE /strategies/{id}` | library; changing the spec creates a version |
 | `GET /strategies/{id}/versions` · `POST /strategies/{id}/fork` · `GET /strategies/public` | history; copy; gallery |
 | `POST /backtests` · `GET /backtests` · `GET/DELETE /backtests/{id}` · `POST /backtests/{id}/cancel` | run and manage backtests. The detail route adds `tries`: how often the strategy has been tried up to this report and the Sharpe ratio that the best of so many would reach by luck |
@@ -182,7 +182,7 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | `GET /ai/analyses/scorecard?sessions=&model=&world=&world_id=` | how the ratings of the caller's analyses turned out; `sessions` is 5, 21 or 63 (422 `invalid_sessions`), `world` is `all`, `live` or `replay` |
 | `GET /chat/threads` · `POST /chat/threads` · `GET/PATCH/DELETE /chat/threads/{id}` | copilot threads with their messages |
 | `POST /chat/threads/{id}/messages` | send a message. **Streams** the assistant turn. `409 provider_changed` when another provider than `expected_provider_id` would answer (also for the run and the trial of an agent) |
-| `GET /proposals` · `POST /proposals/{id}/approve` · `POST /proposals/{id}/reject` | trade proposals awaiting the user |
+| `GET /proposals` · `POST /proposals/{id}/approve` · `POST /proposals/{id}/reject` | trade proposals awaiting the user; `source_id` lists those of one conversation (`thread:<id>`) or one run (`agent:<id>:run:<id>`) |
 | `GET /agents` · `POST /agents` · `GET/PATCH/DELETE /agents/{id}` | trading agents |
 | `POST /agents/{id}/start` · `/pause` · `/stop` · `/run` | lifecycle; run once now |
 | `GET /agents/{id}/runs` · `GET /agents/{id}/runs/{run_id}` · `GET /agents/{id}/memories` · `DELETE /agents/{id}/memories/{memory_id}` | history, transcripts, journal |

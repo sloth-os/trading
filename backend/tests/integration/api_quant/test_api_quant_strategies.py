@@ -44,6 +44,18 @@ async def test_validate_reports_issues_with_json_paths(user_client: ApiClient) -
     assert "$.signals.long_entry" in paths
 
 
+async def test_validate_returns_the_spec_as_it_is_stored(user_client: ApiClient) -> None:
+    """The editor recognizes by it that a save has arrived whose answer was lost."""
+    signals = {**spec()["signals"], "short_entry": None}
+    typed = spec(signals=signals, risk={"stop_loss_pct": 0.05})
+    checked = (await user_client.post(f"{API}/quant/validate", json={"spec": typed})).json()
+    stored = await user_client.post(f"{API}/strategies", json={"spec": typed})
+    assert stored.status_code == 201, stored.text
+    assert checked["valid"] is True and checked["normalized"] == stored.json()["spec"] != typed
+    broken = await user_client.post(f"{API}/quant/validate", json={"spec": {**typed, "surprise": 1}})
+    assert (broken.json()["valid"], broken.json()["normalized"]) == (False, None)
+
+
 async def test_saving_an_invalid_spec_answers_422_with_paths(user_client: ApiClient) -> None:
     broken = spec(indicators={"fast_ma": "sma(close, fast)", "slow_ma": "sma(volume_typo, slow)"})
     response = await user_client.post(f"{API}/strategies", json={"spec": broken})

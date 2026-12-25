@@ -46,6 +46,7 @@ class InvalidStrategy(ValidationFailed):
     """A strategy spec with validation errors: 422 with the issues and their JSON paths."""
 
     def __init__(self, issues: Sequence[Issue], message: str | None = None) -> None:
+        self.issues = list(issues)
         errors = [issue for issue in issues if issue.level == "error"]
         first = errors[0] if errors else None
         text = message or (

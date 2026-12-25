@@ -105,11 +105,12 @@ class JobContext:
         if self.cancel_event.is_set():
             raise JobCanceled()
 
-    async def progress(self, fraction: float, message: str = "") -> None:
-        """Report progress in ``[0, 1]``. Cheap to call often: writes and events are throttled."""
+    async def progress(self, fraction: float, message: str = "", *, lasting: bool = False) -> None:
+        """Report progress in ``[0, 1]``. Cheap to call often: writes and events are throttled. ``lasting`` is a report
+        that no other one follows for a while: it is always written."""
         fraction = min(1.0, max(0.0, float(fraction)))
         now = asyncio.get_running_loop().time()
-        if now - self._last_write < PROGRESS_WRITE_INTERVAL and fraction < 1.0:
+        if now - self._last_write < PROGRESS_WRITE_INTERVAL and fraction < 1.0 and not lasting:
             return
         self._last_write = now
         self._progress = fraction

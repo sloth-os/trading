@@ -990,7 +990,8 @@ class AgentService:
         if row.status == "stopped":
             raise Conflict("The agent is stopped. Start it first.", code="agent_stopped")
         if expected_provider_id is not None:
-            (await self._llm.providers.resolve(user_id, row.provider_id)).require(expected_provider_id)
+            provider = await self._llm.providers.resolve(user_id, row.provider_id, model=row.model or None)
+            provider.require(expected_provider_id)
         await self._sim.accounts.require_trading(row.account_id)
         if not self._reserve(agent_id):
             raise Conflict("The agent is running right now.", code="agent_busy")

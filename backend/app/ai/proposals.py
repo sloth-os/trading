@@ -174,11 +174,12 @@ class ProposalService:
         *,
         status: str | None = "pending",
         account_id: int | None = None,
+        source_id: str | None = None,
         limit: int = 50,
         before_id: int | None = None,
     ) -> tuple[list[TradeProposal], int | None]:
-        """The user's proposals, newest first (``status=None``: every status). Outdated ones are expired
-        first, so a pending proposal in the answer can still be approved."""
+        """The user's proposals, newest first (``status=None``: every status), of one conversation or one run of an agent
+        with ``source_id``. Outdated ones are expired first, so a pending proposal in the answer can still be approved."""
         await self.expire_due(user_id)
         limit = max(1, min(limit, _MAX_PAGE))
         statement = select(TradeProposal).where(TradeProposal.user_id == user_id)
@@ -186,6 +187,8 @@ class ProposalService:
             statement = statement.where(TradeProposal.status == status)
         if account_id is not None:
             statement = statement.where(TradeProposal.account_id == account_id)
+        if source_id is not None:
+            statement = statement.where(TradeProposal.source_id == source_id)
         if before_id is not None:
             statement = statement.where(TradeProposal.id < before_id)
         async with self._db.read_session() as session:

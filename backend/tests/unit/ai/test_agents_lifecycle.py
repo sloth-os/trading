@@ -313,6 +313,21 @@ async def test_a_run_started_by_hand_goes_to_no_other_provider_than_the_one_name
     await _assert_idle(env, agent, account_id)
 
 
+async def test_a_run_started_by_hand_uses_the_model_of_the_agent_when_the_provider_has_none(env: Env) -> None:
+    alice = env.h.alice
+    agent, account_id = await _agent(env)
+    named = (await env.stack.providers.resolve(alice)).provider_id
+    assert named is not None
+    await env.stack.providers.update(alice, named, ProviderUpdate(default_model=""))
+    await env.agents.update(alice, agent.id, AgentUpdate(provider_id=named, model="model-z"))
+    env.script(ScriptStep(tool_calls=[FINISH]))
+    run = await env.agents.run_now(alice, agent.id, expected_provider_id=named)
+    await env.agents.wait_idle()
+    ended = await env.agents.run(alice, agent.id, run.id)
+    assert (ended.status, ended.error, ended.usage["model"]) == ("done", "", "model-z")
+    await _assert_idle(env, agent, account_id)
+
+
 async def test_a_server_without_trading_agents_says_so(db: Database, settings: Settings) -> None:
     env = await make_env(db, settings.model_copy(update={"max_agents_per_user": 0}))
     try:

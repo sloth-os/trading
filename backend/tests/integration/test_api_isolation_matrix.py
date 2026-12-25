@@ -152,6 +152,9 @@ REFERENCES: dict[tuple[Route, str], Reference] = {
     (("POST", "/chat/threads"), "provider_id"): Reference("provider_id", _query("provider_id")),
     (("PATCH", "/chat/threads/{thread_id}"), "provider_id"): Reference("provider_id", _query("provider_id")),
     (("GET", "/proposals"), "account_id"): Reference("account_id", _query("account_id", status="all"), "empty"),
+    (("GET", "/proposals"), "source_id"): Reference(
+        "thread_id", lambda value: {"source_id": f"thread:{value}", "status": "all"}, "empty"
+    ),
     (("POST", "/agents"), "account_id"): Reference("account_id", _query("account_id", name="A", config=AGENT_CONFIG)),
     (("POST", "/agents"), "provider_id"): Reference(
         "provider_id", _query("provider_id", name="A", config=AGENT_CONFIG)

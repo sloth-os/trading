@@ -14,7 +14,7 @@ from app.api.schemas.quant import IssueOut, ReferenceOut, TemplateOut, ValidateI
 from app.api.state import AppContext
 from app.core.errors import ServiceUnavailable
 from app.db.models import User
-from app.quant import BacktestConfig, Issue, OptimizationConfig, StrategySpec, has_errors, template_catalog
+from app.quant import BacktestConfig, Issue, OptimizationConfig, StrategySpec, template_catalog
 from app.quant.expr import MAX_WINDOW, catalog_json
 from app.quant.spec import MAX_INDICATORS, MAX_PARAMS, MAX_SYMBOLS
 from app.workbench.backtests import BacktestService
@@ -83,6 +83,6 @@ async def validate_strategy_spec(
     body: ValidateIn, user: Annotated[User, require_scope("read")], strategies: Strategies
 ) -> ValidationOut:
     """Check a strategy spec without storing it. Always answers 200; `valid` is false when any issue
-    has level `error`."""
-    issues = await strategies.validate(body.spec)
-    return ValidationOut(valid=not has_errors(issues), issues=issues_out(issues))
+    has level `error`, and `normalized` is what a strategy with this spec would hold."""
+    normalized, issues = await strategies.validate(body.spec)
+    return ValidationOut(valid=normalized is not None, issues=issues_out(issues), normalized=normalized)

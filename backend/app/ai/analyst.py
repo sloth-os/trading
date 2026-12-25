@@ -414,7 +414,7 @@ class AnalystService:
                 ref_id=analysis_id,
                 background=True,
             )
-            await job.progress(0.3, "Asking the model.")
+            await job.progress(0.3, "Asking the model.", lasting=True)
             request = LLMRequest(
                 system=analysis_system_prompt(),
                 messages=[Message.user(_user_message(symbol, horizon, pack))],

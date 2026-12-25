@@ -43,6 +43,30 @@ async def runner(db: Database, bus: EventBus, settings: Settings) -> AsyncIterat
     await job_runner.stop()
 
 
+async def test_the_report_of_a_lasting_step_is_written_however_soon_it_comes(
+    db: Database, runner: JobRunner, owner: int
+) -> None:
+    working, go_on = asyncio.Event(), asyncio.Event()
+
+    async def handler(ctx: JobContext) -> None:
+        await ctx.progress(0.1, "Collecting")
+        await ctx.progress(0.2, "Still collecting")
+        await ctx.progress(0.3, "Asking", lasting=True)
+        await ctx.progress(0.4, "Reading")
+        working.set()
+        await go_on.wait()
+
+    runner.register("slow", handler)
+    await runner.start()
+    job = await runner.enqueue("slow", owner, {})
+    await working.wait()
+    async with db.read_session() as session:
+        row = await session.get_one(Job, job.id)
+        assert (row.message, row.progress) == ("Asking", 0.3)
+    go_on.set()
+    assert (await runner.wait(job.id)).status == "done"
+
+
 async def test_successful_job_stores_result_and_notifies_only_the_owner(
     db: Database, bus: EventBus, runner: JobRunner, owner: int
 ) -> None:

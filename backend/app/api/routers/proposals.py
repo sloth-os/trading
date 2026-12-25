@@ -31,12 +31,16 @@ async def list_proposals(
     page: Pagination,
     status: Annotated[StatusFilter, Query(description="Default: the proposals still awaiting a decision.")] = "pending",
     account_id: Annotated[int | None, Query(ge=1)] = None,
+    source_id: Annotated[
+        str | None, Query(max_length=64, description="Made in one place: `thread:<id>` or `agent:<id>:run:<id>`.")
+    ] = None,
 ) -> Page[ProposalOut]:
     """The caller's trade proposals, newest first. Proposals whose time is over are expired first."""
     rows, next_id = await proposals.list_proposals(
         user.id,
         status=None if status == "all" else status,
         account_id=account_id,
+        source_id=source_id,
         limit=page.limit,
         before_id=page.before_id,
     )

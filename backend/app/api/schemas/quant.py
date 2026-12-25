@@ -72,6 +72,8 @@ class ValidationOut(ApiModel):
     #: True when the spec has no errors (warnings do not block saving or running).
     valid: bool
     issues: list[IssueOut]
+    #: The spec as it is stored: defaults filled in, empty values left out. Null when it has errors.
+    normalized: dict[str, Any] | None
 
 
 class ReferenceOut(ApiModel):

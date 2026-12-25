@@ -16295,6 +16295,18 @@
             "title": "Issues",
             "type": "array"
           },
+          "normalized": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized"
+          },
           "valid": {
             "title": "Valid",
             "type": "boolean"
@@ -16302,7 +16314,8 @@
         },
         "required": [
           "valid",
-          "issues"
+          "issues",
+          "normalized"
         ],
         "title": "ValidationOut",
         "type": "object"
@@ -26437,6 +26450,25 @@
             }
           },
           {
+            "description": "Made in one place: `thread:<id>` or `agent:<id>:run:<id>`.",
+            "in": "query",
+            "name": "source_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Made in one place: `thread:<id>` or `agent:<id>:run:<id>`.",
+              "title": "Source Id"
+            }
+          },
+          {
             "description": "Page size.",
             "in": "query",
             "name": "limit",
@@ -26704,7 +26736,7 @@
     },
     "/api/v1/quant/validate": {
       "post": {
-        "description": "Check a strategy spec without storing it. Always answers 200; `valid` is false when any issue\nhas level `error`.",
+        "description": "Check a strategy spec without storing it. Always answers 200; `valid` is false when any issue\nhas level `error`, and `normalized` is what a strategy with this spec would hold.",
         "operationId": "validate_strategy_spec",
         "requestBody": {
           "content": {

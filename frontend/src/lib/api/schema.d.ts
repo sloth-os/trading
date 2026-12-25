@@ -2615,7 +2615,7 @@ export interface paths {
         /**
          * Validate Strategy Spec
          * @description Check a strategy spec without storing it. Always answers 200; `valid` is false when any issue
-         *     has level `error`.
+         *     has level `error`, and `normalized` is what a strategy with this spec would hold.
          */
         post: operations["validate_strategy_spec"];
         delete?: never;
@@ -8781,6 +8781,10 @@ export interface components {
         ValidationOut: {
             /** Issues */
             issues: components["schemas"]["IssueOut"][];
+            /** Normalized */
+            normalized: {
+                [key: string]: unknown;
+            } | null;
             /** Valid */
             valid: boolean;
         };
@@ -15248,6 +15252,8 @@ export interface operations {
                 /** @description Default: the proposals still awaiting a decision. */
                 status?: "pending" | "approved" | "rejected" | "expired" | "executed" | "failed" | "all";
                 account_id?: number | null;
+                /** @description Made in one place: `thread:<id>` or `agent:<id>:run:<id>`. */
+                source_id?: string | null;
                 /** @description Page size. */
                 limit?: number;
                 /** @description `next_cursor` of the previous page. */

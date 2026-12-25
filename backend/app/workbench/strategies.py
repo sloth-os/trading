@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
@@ -16,8 +15,8 @@ from app.db.models import User
 from app.db.models.quant import Strategy, StrategyVersion
 from app.db.session import Database
 from app.marketdata.api import MarketData
-from app.quant import Issue, get_template, validate_spec
-from app.workbench.common import check_spec_in_thread, known_symbols
+from app.quant import Issue, get_template
+from app.workbench.common import InvalidStrategy, check_spec_in_thread, known_symbols
 
 __all__ = [
     "VERSION_SOURCES",
@@ -116,12 +115,16 @@ class StrategyService:
 
     # ------------------------------------------------------------------ validation
 
-    async def validate(self, spec: Mapping[str, Any]) -> list[Issue]:
-        """Every issue of ``spec``, including symbols the platform has no data for. Stores nothing."""
-        known = await known_symbols(self._market_data, spec)
-        return await asyncio.to_thread(validate_spec, spec, known_symbols=known)
+    async def validate(self, spec: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[Issue]]:
+        """``spec`` as it would be stored, ``None`` when it has errors, and every issue of it, including symbols the
+        platform has no data for. Stores nothing."""
+        try:
+            return await self._checked(spec)
+        except InvalidStrategy as error:
+            return None, error.issues
 
     async def _checked(self, spec: Mapping[str, Any]) -> tuple[dict[str, Any], list[Issue]]:
+        """``spec`` as it is stored (defaults filled in, empty values left out) and its warnings."""
         parsed, warnings = await check_spec_in_thread(spec, await known_symbols(self._market_data, spec))
         return parsed.model_dump(mode="json", exclude_none=True), warnings
 

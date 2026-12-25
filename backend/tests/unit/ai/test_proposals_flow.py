@@ -33,7 +33,9 @@ async def env(db: Database, settings: Settings) -> AsyncIterator[Env]:
     await environment.h.sim.stop()
 
 
-async def _propose(env: Env, user_id: int, account_id: int, *, world_id: int = 1, **order: Any) -> int:
+async def _propose(
+    env: Env, user_id: int, account_id: int, *, world_id: int = 1, source: str = "thread:7", **order: Any
+) -> int:
     """Let the trade tool write a proposal, as it does for a thread in ``propose`` mode."""
     ctx = await build_tool_context(
         env.h.sim,
@@ -42,7 +44,7 @@ async def _propose(env: Env, user_id: int, account_id: int, *, world_id: int = 1
         world_id=world_id,
         account_id=account_id,
         permission=TradePermission.PROPOSE,
-        source_ref="thread:7",
+        source_ref=source,
     )
     executor = ToolExecutor(ctx, tools_for("copilot", permission=TradePermission.PROPOSE))
     outcome = await executor(ToolCallPart(id="c1", name="place_order", args=order_args(**order)))
@@ -100,6 +102,17 @@ async def test_rejection_trades_nothing_and_decisions_are_private(env: Env) -> N
     assert (await env.proposals.list_proposals(alice))[0] == []
     everything, _next = await env.proposals.list_proposals(alice, status=None)
     assert [row.status for row in everything] == ["rejected"]
+
+
+async def test_proposals_are_listed_by_the_place_they_were_made_in(env: Env) -> None:
+    alice, bob = env.h.alice, env.h.bob
+    account_id = await env.account(alice)
+    first = await _propose(env, alice, account_id, source="agent:3:run:1")
+    others = [await _propose(env, alice, account_id, source=source) for source in ("thread:7", "agent:3:run:11")]
+    found, _next = await env.proposals.list_proposals(alice, status=None, source_id="agent:3:run:1")
+    assert [row.id for row in found] == [first]
+    assert [row.id for row in (await env.proposals.list_proposals(alice, limit=2))[0]] == others[::-1]
+    assert (await env.proposals.list_proposals(bob, status=None, source_id="agent:3:run:1"))[0] == []
 
 
 async def test_proposals_expire_with_the_wall_clock_and_when_a_replay_world_moves(env: Env) -> None:

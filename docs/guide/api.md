@@ -169,7 +169,7 @@ api "$BASE/backtests/$BACKTEST/artifacts?parts=trades,warnings" | jq -c '.trades
 
 `parts` takes any of `equity`, `trades`, `orders`, `fills`, `per_symbol`, `monthly_returns`, `series`, `warnings` and
 `logs`. `GET /quant/reference` returns the function catalogue and the JSON schemas of a strategy and of a run;
-`POST /quant/validate` checks a specification without storing it.
+`POST /quant/validate` checks a specification without storing it, and returns it as it would be stored (`normalized`).
 
 ## Ask for an analysis
 
