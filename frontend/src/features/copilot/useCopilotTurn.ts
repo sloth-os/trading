@@ -2,18 +2,22 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 
-import { ApiError } from '@/lib/api/errors'
+import { ApiError, networkError } from '@/lib/api/errors'
 import { postStream } from '@/lib/stream/postStream'
 
 import { usageKeys } from '../providers/api'
 import { strategyKeys } from '../strategies/api'
-import { proposalKeys, threadKeys, type ThreadContext } from './api'
+import { isStored, proposalKeys, threadKeys, type ThreadContext } from './api'
 import { IDLE_TURN, reduceTurn, type TurnState } from './stream'
+
+const CUT = 'The connection closed before the answer was complete.'
 
 export interface TurnOptions {
   context: ThreadContext
   /** The provider the page names: the server refuses the message when another one would answer by now. */
   expectedProviderId: number | null
+  /** The last message of the conversation before this one. */
+  lastSeq: number
   /** Called once the server has the message. */
   onTaken?: () => void
 }
@@ -24,7 +28,10 @@ export interface CopilotTurn {
   pending: { threadId: number; text: string } | null
   /** True once the history was reloaded after the end of the turn: from then on it can replace the live turn. */
   settled: boolean
-  /** Resolves at the end of the turn; with the reason when the message was refused and there was no turn. */
+  /**
+   * Resolves at the end of the turn; with the reason when the message was refused and there was no turn. When nobody knows
+   * whether it arrived, the reason is `maybeDone`.
+   */
   send: (threadId: number, text: string, options: TurnOptions) => Promise<ApiError | null>
   /** Stop the answer: the request is aborted, which cancels the model call on the server. */
   stop: () => void
@@ -41,7 +48,7 @@ export function useCopilotTurn(): CopilotTurn {
   const [settled, setSettled] = useState(false)
 
   const send = useCallback(
-    async (threadId: number, text: string, { context, expectedProviderId, onTaken }: TurnOptions) => {
+    async (threadId: number, text: string, { context, expectedProviderId, lastSeq, onTaken }: TurnOptions) => {
       controller.current?.abort()
       const abort = new AbortController()
       controller.current = abort
@@ -55,24 +62,27 @@ export function useCopilotTurn(): CopilotTurn {
       setSettled(false)
       dispatch({ type: 'begin' })
       try {
-        for await (const event of postStream(`/chat/threads/${threadId}/messages`, { text, context, expected_provider_id: expectedProviderId }, { signal: abort.signal })) {
+        for await (const event of postStream(`/chat/threads/${threadId}/messages`, { text, context, expected_provider_id: expectedProviderId }, { signal: abort.signal, changes: true })) {
           if (abort.signal.aborted) break
           confirm()
           dispatch({ type: 'event', event: event.event, data: event.data })
         }
         if (!abort.signal.aborted) confirm()
         // A stream that ends without `message.end` was cut: treat it as stopped, not as an answer.
-        dispatch(abort.signal.aborted ? { type: 'cancel' } : { type: 'error', code: 'stream_closed', message: 'The connection closed before the answer was complete.' })
+        dispatch(abort.signal.aborted ? { type: 'cancel' } : { type: 'error', code: 'stream_closed', message: CUT })
       } catch (error) {
         const failure = error instanceof ApiError ? error : new ApiError({ status: 0, code: 'stream_error', message: error instanceof Error ? error.message : 'The answer could not be completed.' })
+        // Without any answer the conversation tells whether the message arrived: then it was a turn that was cut.
+        const arrived = failure.maybeDone && taken.current === confirm ? await isStored(queryClient, threadId, text, lastSeq) : false
+        if (arrived) confirm()
         if (taken.current === confirm) {
           taken.current = null
           controller.current = null
           pending.current = null
           dispatch({ type: 'reset' })
-          return failure
+          return failure.maybeDone && arrived === false ? networkError(failure) : failure
         }
-        dispatch({ type: 'error', code: failure.code, message: failure.message })
+        dispatch(abort.signal.aborted ? { type: 'cancel' } : { type: 'error', code: failure.code, message: arrived ? CUT : failure.message })
       }
       if (controller.current === abort) controller.current = null
       // The server stored the turn (also a stopped one, with its completed tool rounds).

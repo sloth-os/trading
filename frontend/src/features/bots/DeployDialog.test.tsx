@@ -103,14 +103,21 @@ it('says nothing about short selling for a strategy that only buys', async () =>
   expect(screen.queryByText(/sells short/)).not.toBeInTheDocument()
 })
 
-it('does not claim that there is no bot when the answer is lost', async () => {
+it.each([
+  { active: true, words: 'The bot may have been deployed, and then it trades already. Look at the list of bots before you try again.' },
+  { active: false, words: 'The bot may have been deployed. Look at the list of bots before you try again.' },
+])('does not claim that there is no bot when the answer is lost (it trades at once: $active)', async ({ active, words }) => {
   const lost = Promise.reject<MockReply>(new TypeError('Failed to fetch'))
   lost.catch(() => {})
   const { user, onDeployed } = open({}, {}, lost)
   await ready()
+  const atOnce = screen.getByRole('switch', { name: /^Start trading at once/ })
+  if (!active) await user.click(atOnce)
   await user.click(screen.getByRole('button', { name: 'Deploy bot' }))
   const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent('The bot may have been deployed, and then it trades already. Look at the list of bots before you try again.')
+  expect(alert).toHaveTextContent(words)
+  await user.click(atOnce) // for the next attempt
+  expect(alert).toHaveTextContent(words)
   expect(screen.queryByText(/could not/i)).not.toBeInTheDocument()
   expect(onDeployed).not.toHaveBeenCalled()
 })

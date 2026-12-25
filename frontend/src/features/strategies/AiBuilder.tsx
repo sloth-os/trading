@@ -9,7 +9,7 @@ import { Link } from 'react-router'
 
 import { http } from '@/lib/api/client'
 import { postStream } from '@/lib/stream/postStream'
-import { Badge, Button, Callout, Card, Checkbox, CodeBlock, ErrorState, Field, SparklesIcon, Spinner, Textarea } from '@/ui'
+import { Badge, Button, Callout, Card, Checkbox, CodeBlock, ErrorState, Field, SparklesIcon, Spinner, Textarea, keepPlace } from '@/ui'
 import { Markdown } from '@/ui/Markdown'
 
 import { AnswerNotice } from '../providers/AnswerNotice'
@@ -167,6 +167,7 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
           setStopReason((event.data as { stop_reason: string }).stop_reason)
         }
       }
+      if (abort.signal.aborted && controller.current === abort) setStopReason('canceled') // the server cannot tell any more
     } catch (failure) {
       setError(failure)
       // The provider that the page named may be disabled or gone by now.
@@ -177,6 +178,14 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
         setRunning(false)
       }
     }
+  }
+
+  /** The draft goes with everything that was said about its making. */
+  const discard = () => {
+    setDraft(null)
+    setStages([])
+    setText('')
+    setStopReason(null)
   }
 
   const draftErrors = draft?.issues.filter((issue) => issue.level === 'error').length ?? 0
@@ -218,7 +227,7 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
               Generate draft
             </Button>
             {running ? (
-              <Button type="button" onClick={() => controller.current?.abort()}>
+              <Button ref={keepPlace} type="button" onClick={() => controller.current?.abort()}>
                 Stop
               </Button>
             ) : null}
@@ -231,7 +240,7 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
           <ol className="flex flex-col gap-1 text-sm" aria-live="polite">
             {stages.map((stage, index) => (
               <li key={`${stage}-${index}`} className="flex items-center gap-2 text-fg">
-                {running && index === stages.length - 1 ? <Spinner size={12} /> : <span aria-hidden="true">✓</span>}
+                {index < stages.length - 1 || draft ? <span aria-hidden="true">✓</span> : running ? <Spinner size={12} /> : <span aria-hidden="true">–</span>}
                 {stageLabel(stage)}
               </li>
             ))}
@@ -259,7 +268,9 @@ export function AiBuilder({ route, currentSpec, onAccept }: AiBuilderProps) {
           aria-label="Draft"
           actions={
             <div className="flex items-center gap-2">
-              <Button onClick={() => setDraft(null)}>Discard</Button>
+              <Button ref={keepPlace} onClick={discard}>
+                Discard
+              </Button>
               <Button variant="primary" onClick={() => onAccept(draft)}>
                 Accept into editor
               </Button>

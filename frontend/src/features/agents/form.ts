@@ -176,10 +176,8 @@ export function validateAgentForm(state: AgentFormState, replay = false): AgentF
   else if (name.length > 100) errors.name = 'The name must have at most 100 characters.'
   if (state.accountId === null) errors.accountId = 'Choose the paper account the agent trades.'
   if (state.instructions.length > MAX_INSTRUCTION_CHARS) errors.instructions = `Instructions can have at most ${MAX_INSTRUCTION_CHARS} characters.`
-  if (state.universeMode === 'list') {
-    if (state.symbols.length === 0) errors.symbols = 'Add at least one symbol, or let the agent trade any symbol of its world.'
-    else if (state.symbols.length > MAX_UNIVERSE) errors.symbols = `A universe can have at most ${MAX_UNIVERSE} symbols.`
-  }
+  if (state.universeMode === 'list' && state.symbols.length === 0) errors.symbols = 'Add at least one symbol, or let the agent trade any symbol of its world.'
+  else if (state.symbols.length > MAX_UNIVERSE) errors.symbols = `The list can have at most ${MAX_UNIVERSE} symbols, not ${state.symbols.length}.`
   Object.assign(errors, scheduleErrors(state, replay))
   if (!wholeNumber(state.maxSteps, 1, 30)) errors.maxSteps = 'Use a whole number between 1 and 30.'
   if (!wholeNumber(state.maxTokensPerRun, 1000, 2_000_000)) errors.maxTokensPerRun = 'Use a whole number between 1,000 and 2,000,000.'
@@ -207,7 +205,7 @@ function toSchedule(state: AgentFormState, replay: boolean): AgentConfig['schedu
 
 export function toAgentConfig(state: AgentFormState, replay = false): AgentConfig {
   return {
-    universe: { mode: state.universeMode, symbols: state.universeMode === 'list' ? state.symbols : state.symbols.slice(0, MAX_UNIVERSE) },
+    universe: { mode: state.universeMode, symbols: state.symbols },
     schedule: toSchedule(state, replay),
     autonomy: state.autonomy,
     budgets: { max_steps: Number(state.maxSteps), max_tokens_per_run: Number(state.maxTokensPerRun), max_seconds: Number(state.maxSeconds) },

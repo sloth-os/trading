@@ -8,7 +8,7 @@ import { formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, RefreshFailed, SkeletonText, Spinner, Time } from '@/ui'
 
 import { AiPage } from '../copilot/AiNav'
-import { useProposals, type ChatMessage, type Proposal } from '../copilot/api'
+import { useProposals, type ChatMessage } from '../copilot/api'
 import { ProposalCard } from '../copilot/ProposalCard'
 import { historyEntries } from '../copilot/stream'
 import { TurnView } from '../copilot/TurnView'
@@ -153,7 +153,8 @@ export function AgentRunPage() {
   const agent = useAgent(agentId)
   const run = useAgentRun(agentId, runId)
   const accounts = useAccounts(true)
-  const proposals = useProposals({ status: 'all', limit: 100 }, run.data !== undefined)
+  const reference = `agent:${agentId}:run:${runId}`
+  const proposals = useProposals({ status: 'all', source: reference, limit: 100 }, run.data !== undefined)
   useProvidePageContext({ page: 'Agent run', accountId: run.data?.account_id })
 
   if (agentId === null || runId === null || (isApiError(run.error) && run.error.status === 404)) {
@@ -185,8 +186,9 @@ export function AgentRunPage() {
   const usage = data.usage as Record<string, unknown>
   const account = (accounts.data ?? []).find((item) => item.id === data.account_id)
   const replay = account?.world_kind === 'replay'
-  const reference = `agent:${data.agent_id}:run:${data.id}`
-  const runProposals: Proposal[] = (proposals.data?.items ?? []).filter((proposal) => proposal.source_id === reference || decision.proposalIds.includes(proposal.id))
+  // Those of the run that was open before are shown until these arrive.
+  const runProposals = proposals.data?.items.filter((proposal) => proposal.source_id === reference) ?? []
+  const acted = data.order_ids.length > 0 || decision.proposalIds.length > 0
   const tokens = (value: unknown) => (typeof value === 'number' ? value.toLocaleString('en-US') : '0')
   const demo = answeredByDemo(usage)
   const problem = PROBLEM[data.status] ?? { tone: 'danger' as const, title: 'The run failed' }
@@ -249,7 +251,9 @@ export function AgentRunPage() {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-muted">The agent did nothing, which is a valid decision.</p>
+                  <p className="text-muted">
+                    {acted ? 'The agent listed none. What it placed or proposed is shown under “Orders and proposals”.' : decision.reported ? 'The agent did nothing, which is a valid decision.' : 'The agent listed none. The transcript shows what it did.'}
+                  </p>
                 )}
               </div>
               {decision.riskBlocks.length > 0 ? (
@@ -288,8 +292,8 @@ export function AgentRunPage() {
         </Card>
       </div>
       <Card title="Orders and proposals" description="What this run put into the account, or asked you to approve.">
-        {data.order_ids.length === 0 && runProposals.length === 0 ? (
-          <p className="text-sm text-muted">This run placed no order and made no proposal.</p>
+        {data.order_ids.length === 0 && runProposals.length === 0 && proposals.data && !proposals.isPlaceholderData ? (
+          <p className="text-sm text-muted">{data.status === 'running' ? 'This run has placed no order and made no proposal so far.' : 'This run placed no order and made no proposal.'}</p>
         ) : (
           <div className="flex flex-col gap-3">
             {data.order_ids.length > 0 ? (
@@ -308,6 +312,7 @@ export function AgentRunPage() {
                 ))}
               </ul>
             ) : null}
+            {proposals.data && !proposals.isPlaceholderData ? null : proposals.error ? <ErrorState compact error={proposals.error} title="The proposals of this run could not be loaded" onRetry={() => void proposals.refetch()} /> : <SkeletonText lines={2} />}
           </div>
         )}
       </Card>

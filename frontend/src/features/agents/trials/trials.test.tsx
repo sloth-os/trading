@@ -113,12 +113,13 @@ describe('the form of a trial', () => {
 const AGENT = { id: 5, account_id: 3, name: 'Momentum', provider_id: null, model: '', config: { universe: { mode: 'list', symbols: ['SYN-ALFA'] } } }
 
 describe('Repeat and compare', () => {
-  const open = (plan: () => MockReply, start: () => MockReply | Promise<MockReply> = () => ({ status: 202, body: makeTrial({ status: 'queued' }) }), { agent = AGENT as object, providers = [] as object[] } = {}) => {
+  const open = (plan: () => MockReply, start: () => MockReply | Promise<MockReply> = () => ({ status: 202, body: makeTrial({ status: 'queued' }) }), { agent = AGENT as object, providers = [] as object[], search = [] as object[] } = {}) => {
     const calls = mockApi((call) => {
       if (call.path === '/agents/5') return { body: agent }
       if (call.path === '/llm/providers') return { body: providers }
       if (call.path === '/agents/5/trials/plan') return plan()
       if (call.path === '/agents/5/trials') return start()
+      if (call.path === '/market/search') return { body: search }
       return undefined
     })
     const view = renderRoutes([{ path: '/ai/agents/:agentId/trials/new', element: <NewTrialPage /> }, { path: '/ai/agents/trials/:trialId', element: <p>The trial</p> }], { path: '/ai/agents/5/trials/new' })
@@ -162,6 +163,15 @@ describe('Repeat and compare', () => {
     expect(await screen.findByText(/Nothing was sent\./)).toBeInTheDocument()
     expect(await screen.findByText('model-x (Mine)')).toBeInTheDocument()
     expect(calls.filter((call) => call.path === '/agents/5/trials')).toHaveLength(1)
+  })
+
+  it('takes the marked match with Enter for a generated market', async () => {
+    open(() => ({ body: PLAN }), undefined, { search: [{ symbol: 'SYN-BYTE', name: 'Byte Systems', exchange: 'SYN', asset_class: 'synthetic', currency: 'USD' }] })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('radio', { name: /^Generated/ }))
+    await user.type(screen.getByRole('combobox', { name: /^Generated symbols/ }), 'byte{Enter}')
+    const chosen = within(screen.getByRole('list', { name: 'Symbols of the trial' }))
+    await waitFor(() => expect(chosen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['SYN-ALFA', 'SYN-BYTE']))
   })
 
   it('leads to the list when nobody knows whether the trial was started', async () => {

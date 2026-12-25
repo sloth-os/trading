@@ -40,7 +40,7 @@ const ROUTES = [
   { path: '/simulator/competitions/:competitionId', element: <CompetitionPage /> },
 ]
 
-function server(competition: Competition, extra?: (call: MockCall) => MockReply, world = makeWorld({ owned: false, can_control: competition.can_manage, competition_id: competition.id })) {
+function server(competition: Competition, extra?: (call: MockCall) => MockReply | Promise<MockReply>, world = makeWorld({ owned: false, can_control: competition.can_manage, competition_id: competition.id })) {
   return mockApi((call) => {
     const reply = extra?.(call)
     if (reply) return reply
@@ -105,6 +105,17 @@ describe('one competition', () => {
     await user.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(screen.queryByText('ABCD-EFGH-JKMN-PQRS')).not.toBeInTheDocument())
     expect(calls.filter((call) => call.path === '/competitions/5/join-code')).toHaveLength(1)
+  })
+
+  it('says what a new join code did when its answer is lost, as no page can show it', async () => {
+    server(makeCompetition({ is_organizer: true, can_manage: true, is_member: false, account_id: null, state: 'scheduled' }), (call) => (call.path === '/competitions/5/join-code' ? Promise.reject(new TypeError('Failed to fetch')) : undefined))
+    openPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'New join code' }))
+    await user.click(await screen.findByRole('button', { name: 'Make a new code' }))
+    expect(await screen.findByText('No answer from the server. A new code may have been made, and then the one before has stopped working. No page shows it: make another one.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Make a new code' })).toBeEnabled()
   })
 
   it('keeps a changed description until it is saved or given up', async () => {

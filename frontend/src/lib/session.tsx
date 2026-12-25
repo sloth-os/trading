@@ -8,7 +8,7 @@ import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, u
 import { api, http, setCsrfToken, setStaleTokenHandler, setUnauthorizedHandler, unwrap } from './api/client'
 import { ApiError } from './api/errors'
 import type { LoginRequest, Me, PasswordChangeResult, Preferences, ProfileUpdate, RegisterRequest, User } from './api/types'
-import { authKeys } from './query'
+import { authKeys, readAgain } from './query'
 import { eventStream } from './stream/eventStream'
 
 export type SessionStatus = 'loading' | 'authenticated' | 'anonymous' | 'unreachable'
@@ -150,13 +150,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [putMe],
   )
 
-  const leave = useCallback(() => {
-    setSignedOut(queryClient.getQueryData<Me | null>(ME_KEY)?.user.id ?? null)
-    // Drop everything that belonged to the previous user, then record "signed out". The event stream ends with
-    // the user id (below): ending it here would render views that then read their dropped data again.
-    dropPrivateData()
-    putMe(null)
-  }, [queryClient, putMe, dropPrivateData])
+  /** `owner` is the user who leaves. */
+  const leave = useCallback(
+    (owner: number | null) => {
+      setSignedOut(owner)
+      // Drop everything that belonged to the previous user, then record "signed out". The event stream ends with
+      // the user id (below): ending it here would render views that then read their dropped data again.
+      dropPrivateData()
+      putMe(null)
+    },
+    [putMe, dropPrivateData],
+  )
+
+  /** Send a request of the session. Without an answer the session itself tells what became of it: it is read again first. */
+  const ask = useCallback(
+    async <T,>(request: () => Promise<T>): Promise<T> => {
+      try {
+        return await request()
+      } catch (error) {
+        await readAgain(queryClient, error)
+        throw error
+      }
+    },
+    [queryClient],
+  )
 
   /**
    * Send a request that ends the session. The server closes the event streams of the session before the answer arrives,
@@ -246,7 +263,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return fresh.user
     }
     const error = query.error instanceof ApiError ? query.error : query.error ? new ApiError({ status: 0, code: 'network_error', message: 'Could not reach the server.' }) : null
-    const status: SessionStatus = me ? 'authenticated' : query.isPending ? 'loading' : query.isError ? 'unreachable' : 'anonymous'
+    // Whoever was signed out stays so, with what is written in the form, when nobody answers the next time.
+    const status: SessionStatus = me ? 'authenticated' : query.isPending ? 'loading' : query.data === undefined ? 'unreachable' : 'anonymous'
+    const present = () => queryClient.getQueryData<Me | null>(ME_KEY)?.user ?? null
+    /** A request after which the session is over, whether its answer arrives or the server says so when it is asked. */
+    const end = async (request: () => Promise<unknown>) => {
+      const owner = present()?.id ?? null
+      try {
+        await ask(() => endSession(request))
+      } catch (error) {
+        // After any other failure the cookie is still valid, and a sign-in page would leave the session open for the
+        // next person at this browser.
+        if (present()) throw error
+      }
+      leave(owner)
+    }
     return {
       status,
       user: me?.user ?? null,
@@ -257,35 +288,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await refetchMe()
       },
       signIn: async (credentials) => {
-        const answer = await unwrap(api.POST('/api/v1/auth/login', { body: credentials }))
+        const answer = await ask(() => unwrap(api.POST('/api/v1/auth/login', { body: credentials })))
         return { user: await loadAfterAuth(answer), failedSignIns: answer.failed_sign_ins }
       },
-      register: async (input) => loadAfterAuth(await unwrap(api.POST('/api/v1/auth/register', { body: input }))),
-      signOut: async () => {
-        try {
-          await endSession(() => api.POST('/api/v1/auth/logout'))
-        } catch (error) {
-          // A session that is already over is fine. After any other failure the cookie is still valid, and a
-          // sign-in page would leave the session open for the next person at this browser.
-          if (!(error instanceof ApiError && error.isUnauthenticated)) throw error
-        }
-        leave()
-      },
+      register: async (input) => loadAfterAuth(await ask(() => unwrap(api.POST('/api/v1/auth/register', { body: input })))),
+      signOut: () =>
+        end(() =>
+          api.POST('/api/v1/auth/logout').catch((error: unknown) => {
+            // A session that is already over is fine.
+            if (!(error instanceof ApiError && error.isUnauthenticated)) throw error
+          }),
+        ),
       updateProfile,
       changePassword: async (currentPassword, newPassword, { keepTokens = false } = {}) => {
         const body = { current_password: currentPassword, new_password: newPassword, revoke_tokens: !keepTokens }
-        const owner = queryClient.getQueryData<Me | null>(ME_KEY)?.user.id
-        const result = await unwrap(api.POST('/api/v1/auth/password', { body }))
-        const current = queryClient.getQueryData<Me | null>(ME_KEY)
-        if (current?.user.must_change_password && current.user.id === owner) putMe({ ...current, user: { ...current.user, must_change_password: false } })
-        return result
+        const before = present()
+        try {
+          const result = await ask(() => unwrap(api.POST('/api/v1/auth/password', { body })))
+          const current = queryClient.getQueryData<Me | null>(ME_KEY)
+          if (current?.user.must_change_password && current.user.id === before?.id) putMe({ ...current, user: { ...current.user, must_change_password: false } })
+          return result
+        } catch (error) {
+          // The temporary password is replaced: only the answer was lost.
+          if (before?.must_change_password && present()?.id === before.id && !present()?.must_change_password) return { revoked_sessions: 0, revoked_tokens: 0 }
+          throw error
+        }
       },
-      deleteAccount: async (password) => {
-        await endSession(() => http.delete('/auth/me', { body: { password } }))
-        leave()
-      },
+      deleteAccount: (password) => end(() => http.delete('/auth/me', { body: { password } })),
     }
-  }, [me, query.isPending, query.isError, query.error, refetchMe, applyMe, putMe, loadMe, leave, endSession, updateProfile, queryClient, seen.previous, signedOut])
+  }, [me, query.isPending, query.data, query.error, refetchMe, applyMe, putMe, loadMe, leave, ask, endSession, updateProfile, queryClient, seen.previous, signedOut])
 
   return (
     <SessionContext.Provider value={value}>

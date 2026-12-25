@@ -11,6 +11,7 @@ import { useSelection } from '@/app/selection'
 import { SelectionError } from '@/app/SelectionError'
 import { counted, formatNumber } from '@/lib/format'
 import { errorMessage, isApiError } from '@/lib/api'
+import { NO_ANSWER } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
 import { useUser } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
@@ -26,6 +27,8 @@ import { useSteady } from './steady'
 import { historyEntries, isTurnActive, stageLabel } from './stream'
 import { TurnView } from './TurnView'
 import { useCopilotTurn } from './useCopilotTurn'
+
+const MAYBE_SENT = 'The message may have arrived all the same. Look at the conversation before you send it again.'
 
 export const MAX_MESSAGE_CHARS = 8000
 
@@ -107,14 +110,14 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
   const providers = useProviders()
   const { update, remove } = useThreadMutations()
   const turn = useCopilotTurn()
-  const proposals = useProposals({ status: 'all', limit: 100 }, threadId !== null)
+  const proposals = useProposals({ status: 'all', source: `thread:${threadId}`, limit: 100 }, threadId !== null)
   const key = draftKey(user.id, threadId)
   const draft = useDraft(key)
   const { text } = draft
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [creating, setCreating] = useState(false)
-  /** The message that was not sent last, by the conversation it is in. */
-  const [refused, setRefused] = useState<{ key: string; reason: string } | null>(null)
+  /** The message that was not sent last, by the conversation it is in. `unsure`: nobody knows whether it arrived. */
+  const [refused, setRefused] = useState<{ key: string; reason: string; unsure?: boolean } | null>(null)
   /** The last stored message when the live turn started: the history is shown up to here until it catches up. */
   const [baseSeq, setBaseSeq] = useState<number | null>(null)
   const [dismissed, setDismissed] = useState<{ symbol?: string; strategyId?: number }>({})
@@ -222,6 +225,13 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
     if (event.detail === 0) field.current?.focus()
   }
 
+  /** The conversation that was made for its first message has it. */
+  const taken = (created: number | null) => {
+    if (created === null) return
+    void queryClient.invalidateQueries({ queryKey: threadKeys.lists() })
+    onThreadCreated(created)
+  }
+
   const send = async (message: string) => {
     const provider = answer?.provider
     if (!message.trim() || !ready || !provider || !settings) return
@@ -234,7 +244,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
         const choice = answer?.missed ? { providerId: null, model: '' } : settings.choice
         id = (await createThread({ context, provider_id: choice.providerId, model: choice.model, trade_permission: settings.permission })).id
       } catch (error) {
-        setRefused({ key, reason: errorMessage(error, 'The conversation could not be started.') })
+        setRefused({ key, reason: errorMessage(error, 'The conversation could not be started.', 'An empty conversation may have been created.') })
         return
       } finally {
         setCreating(false)
@@ -255,28 +265,29 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
     const left = fromField ? written.slice(message.length) : written
     if (created !== null) moveDraft(key, target, left, settings)
     else writeDraft(key, { text: left })
-    setBaseSeq(created !== null ? 0 : lastSeq)
+    const before = created !== null ? 0 : lastSeq
+    setBaseSeq(before)
     stick.current = true
     const refusal = await turn.send(id, message.trim(), {
       context,
       expectedProviderId: provider.id,
-      onTaken: () => {
-        if (created === null) return
-        void queryClient.invalidateQueries({ queryKey: threadKeys.lists() })
-        onThreadCreated(created)
-      },
+      lastSeq: before,
+      onTaken: () => taken(created),
     })
     if (!refusal) return
     // Nobody got the message: it goes back into the field, in front of what was typed since. When the conversation is
-    // gone, or was made only for this message, that is the field of a new one.
+    // gone, or was made only for this message, that is the field of a new one. When nobody knows, the conversation stays,
+    // because it will tell.
     const gone = refusal.code === 'thread_not_found'
-    const home = gone || created !== null ? draftKey(user.id, null) : target
+    const unsure = refusal.maybeDone
+    const home = gone || (created !== null && !unsure) ? draftKey(user.id, null) : target
     const typedSince = readDraft(target).text
     const back = fromField ? putBack(message, typedSince) : typedSince
     if (home === target) writeDraft(home, { text: back })
     else moveDraft(target, home, back, settings)
-    setRefused({ key: home, reason: gone ? 'The conversation was deleted in the meantime. Your message is in the field of a new one.' : refusal.message })
-    if (created !== null) {
+    setRefused({ key: home, unsure, reason: unsure ? MAYBE_SENT : gone ? 'The conversation was deleted in the meantime. Your message is in the field of a new one.' : refusal.message })
+    if (created !== null && unsure) taken(created)
+    else if (created !== null) {
       setAdopted(null)
       remove.mutate(created)
     } else {
@@ -427,7 +438,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
 
       <form onSubmit={onSubmit} className={cn('flex flex-col gap-2 border-t border-line', compact ? 'p-3' : 'p-4')}>
         {refused?.key === key ? (
-          <Callout tone="danger" title="The message was not sent">
+          <Callout tone="danger" title={refused.unsure ? NO_ANSWER.title : 'The message was not sent'}>
             {refused.reason}
           </Callout>
         ) : null}

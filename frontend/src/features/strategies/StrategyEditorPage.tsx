@@ -19,7 +19,7 @@ import { focusSpecPath, IssuesProvider } from './fields'
 import { IssuesPanel } from './IssuesPanel'
 import { JsonView } from './JsonView'
 import { ReferenceDrawer } from './ReferenceDrawer'
-import { buildSuggestions, countIssues, editorReducer, initEditor, sameSpec, STARTER_SPEC } from './spec'
+import { buildSuggestions, countIssues, editorReducer, initEditor, sameSpec, specChanges, STARTER_SPEC } from './spec'
 import { SpecForm } from './SpecForm'
 import type { Issue, Strategy, StrategySpec } from './types'
 import { VersionHistory } from './VersionHistory'
@@ -280,8 +280,9 @@ export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: Edi
     change({ type: 'text', text: edits.text })
   }
   const newer = strategy !== null && strategy.version > base.version && !update.isPending ? strategy : null
-  // The newer version is what stands here: most often it was saved here, and the answer was lost on its way.
-  const arrived = newer !== null && state.parseError === null && sameSpec(state.spec, newer.spec as StrategySpec) ? newer.version : null
+  // The newer version is what stands here: most often it was saved here, and the answer was lost on its way. The server
+  // stores a document in its own form, with every default in it.
+  const arrived = newer !== null && state.parseError === null && [state.spec, validation.normalized].some((own) => own && specChanges(own, newer.spec).length === 0) ? newer.version : null
   const { isError: saveFailed, reset: forgetFailure } = update
   useEffect(() => {
     if (arrived === null) return
@@ -333,7 +334,7 @@ export function StrategyEditor({ strategy, initialSpec, notice, onCreated }: Edi
             onSelect: () =>
               announce(fork.mutateAsync({ id: strategy.id }, { onSuccess: (copy) => void navigate(`/strategies/${copy.id}`) }), {
                 onSuccess: (copy) => toast.success('Strategy forked', `${copy.name} is a copy you can change freely.`),
-                onError: (error) => toast.error('Could not fork the strategy', error),
+                onError: (error) => toast.error('Could not fork the strategy', error, MAYBE_CREATED),
               }),
           },
           { type: 'separator' },

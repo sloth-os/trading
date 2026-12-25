@@ -167,16 +167,20 @@ describe('StrategyEditor', () => {
   })
 
   it.each([
-    { what: 'was saved', saved: true },
-    { what: 'was not saved', saved: false },
-  ])('knows its own version when the answer to saving it is lost and it $what', async ({ saved }) => {
+    { what: 'was saved', saved: true, own: false },
+    { what: 'was saved in the form of the server', saved: true, own: true },
+    { what: 'was not saved', saved: false, own: true },
+  ])('knows its own version when the answer to saving it is lost and it $what', async ({ saved, own }) => {
     let stored = { id: 4, name: 'Trend', version: 1, tags: [], spec: { ...STARTER_SPEC, universe: ['AAPL'] } }
+    /** Without what is empty, with every default, and its parts in another order. */
+    const normal = ({ signals: _none, risk, ...spec }: typeof stored.spec) => ({ risk: { ...risk, atr_period: 14 }, signals: {}, ...spec })
     mockApi((call) => {
       if (call.path === '/quant/reference') return { body: reference }
       if (call.path.endsWith('/openapi.json')) return { body: { paths: {} } }
-      if (call.path === '/quant/validate') return { body: { valid: true, issues: [], normalized: null } }
-      if (call.path === '/strategies/4' && call.method === 'PATCH') {
-        if (saved) stored = { ...stored, version: 2, spec: (call.body as { spec: typeof stored.spec }).spec }
+      const sent = (call.body as { spec: typeof stored.spec } | undefined)?.spec
+      if (call.path === '/quant/validate' && sent) return { body: { valid: true, issues: [], normalized: own ? normal(sent) : sent } }
+      if (call.path === '/strategies/4' && call.method === 'PATCH' && sent) {
+        if (saved) stored = { ...stored, version: 2, spec: own ? normal(sent) : sent }
         return Promise.reject(new TypeError('Failed to fetch'))
       }
       if (call.path === '/strategies/4') return { body: stored }
@@ -187,7 +191,7 @@ describe('StrategyEditor', () => {
     await append(user, await screen.findByRole('textbox', { name: 'Name' }), ' two')
     await user.click(screen.getByRole('button', { name: 'Save new version' }))
     await user.click(await screen.findByRole('button', { name: 'Save version' }))
-    expect(await screen.findByText(saved ? 'Saved as version 2' : 'No answer from the server')).toBeInTheDocument()
+    expect(await screen.findByText(saved ? 'Saved as version 2' : 'No answer from the server', {}, { timeout: 3_000 })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByText('Unsaved changes') === null).toBe(saved)
     expect(screen.queryByText('No answer from the server') === null).toBe(saved)

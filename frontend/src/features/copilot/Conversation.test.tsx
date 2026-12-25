@@ -228,9 +228,9 @@ const refused = (code: string, message: string, status = 409) => json({ error: {
 const frame = (event: string, data: unknown) => new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 
 /** Conversation 9 on a server that keeps what it takes. `answer` replies to a message; `say` goes on with an answer that is open. */
-function serve({ answer, providers = [demo], detail = thread }: { answer?: () => Response; providers?: unknown[]; detail?: typeof thread } = {}) {
+function serve({ answer, providers = [demo], detail = thread, stored = [row(1, 'user', 'How is AAPL?'), row(2, 'assistant', 'It closed higher.')] }: { answer?: () => Response; providers?: unknown[]; detail?: typeof thread; stored?: ReturnType<typeof row>[] } = {}) {
   const calls: { method: string; path: string; body: Record<string, unknown> }[] = []
-  const stored: ReturnType<typeof row>[] = [row(1, 'user', 'How is AAPL?'), row(2, 'assistant', 'It closed higher.')]
+  let gone = false
   let out: ReadableStreamDefaultController<Uint8Array> | null = null
   const stream = () =>
     new Response(new ReadableStream<Uint8Array>({ start: (controller) => { out = controller; controller.enqueue(frame('status', { stage: 'calling_model' })) } }), { headers: { 'content-type': 'text/event-stream' } })
@@ -239,6 +239,7 @@ function serve({ answer, providers = [demo], detail = thread }: { answer?: () =>
     const { pathname } = new URL(request.url)
     const path = pathname.replace('/api/v1', '')
     const body = request.method === 'POST' || request.method === 'PATCH' ? JSON.parse((await request.text()) || '{}') : {}
+    if (gone) throw new TypeError('Failed to fetch')
     if (request.method !== 'GET') calls.push({ method: request.method, path, body })
     if (path === '/chat/threads/9/messages') return (answer ?? stream)()
     if (path === '/chat/threads' && request.method === 'POST') return json({ ...detail, provider_id: body.provider_id, model: body.model ?? '' }, 201)
@@ -248,6 +249,10 @@ function serve({ answer, providers = [demo], detail = thread }: { answer?: () =>
   })
   return {
     calls,
+    /** From now on there is no server. */
+    leave: () => {
+      gone = true
+    },
     sent: () => calls.filter((call) => call.path.endsWith('/messages')).map((call) => call.body),
     say: (event: string, data: unknown) => act(async () => out?.enqueue(frame(event, data))),
     end: () =>
@@ -342,6 +347,62 @@ describe('a message that is refused', () => {
     cleanup()
     open()
     expect(field()).toHaveValue('And MSFT?')
+  })
+})
+
+describe('a message without an answer', () => {
+  const lost = () => Promise.reject(new TypeError('Failed to fetch')) as unknown as Response
+
+  it('belongs to the conversation when the server has it, also as the first one', async () => {
+    for (const threadId of [9, null]) {
+      const created = vi.fn()
+      const stored = threadId ? [row(1, 'user', 'How is AAPL?'), row(2, 'assistant', 'It closed higher.')] : []
+      const server = serve({
+        stored,
+        answer: () => {
+          stored.push(row(3, 'user', 'And MSFT?'))
+          return lost()
+        },
+      })
+      open({ threadId, onThreadCreated: created })
+      if (threadId) await screen.findByText('It closed higher.')
+      await send('And MSFT?')
+      expect(await screen.findByText(/The connection closed before the answer was complete/)).toBeInTheDocument()
+      expect(field()).toHaveValue('')
+      expect(screen.queryByText('The message was not sent')).not.toBeInTheDocument()
+      expect(created.mock.calls).toEqual(threadId ? [] : [[9]])
+      expect(server.calls.filter((call) => call.method === 'DELETE')).toEqual([])
+      cleanup()
+      clearDrafts()
+    }
+  })
+
+  it('goes back into the field when the server does not have it', async () => {
+    const server = serve({ answer: lost })
+    open()
+    await send('How is AAPL doing?')
+    expect(await screen.findByText('The message was not sent')).toBeInTheDocument()
+    expect(screen.getByText(/Could not reach the server/)).toBeInTheDocument()
+    expect(field()).toHaveValue('How is AAPL doing?')
+    await waitFor(() => expect(server.calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/chat/threads/9' }))
+  })
+
+  it('may have arrived when the conversation cannot be read either: both are kept', async () => {
+    const created = vi.fn()
+    const server = serve({
+      answer: () => {
+        server.leave()
+        return lost()
+      },
+    })
+    open({ onThreadCreated: created })
+    await send('And MSFT?')
+    expect(await screen.findByText('No answer from the server')).toBeInTheDocument()
+    expect(screen.getByText(/The message may have arrived all the same/)).toBeInTheDocument()
+    expect(screen.queryByText('The message was not sent')).not.toBeInTheDocument()
+    expect(field()).toHaveValue('And MSFT?')
+    expect(created).toHaveBeenCalledWith(9)
+    expect(server.calls.filter((call) => call.method === 'DELETE')).toEqual([])
   })
 })
 

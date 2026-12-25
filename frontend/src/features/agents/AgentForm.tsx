@@ -125,7 +125,8 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
             <div
               className="flex flex-col gap-2 sm:flex-row"
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && symbolText.trim()) {
+                // Not when the field took a match of its list, or waits for the matches.
+                if (event.key === 'Enter' && !event.defaultPrevented && symbolText.trim()) {
                   event.preventDefault()
                   addSymbol(symbolText)
                 }

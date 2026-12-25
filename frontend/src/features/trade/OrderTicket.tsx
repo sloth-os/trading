@@ -243,14 +243,19 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
     if (accountId !== null && pricedAt) void queryClient.invalidateQueries({ queryKey: tradeKeys.preview(accountId), refetchType: document.hidden ? 'none' : 'active' })
   }, [queryClient, accountId, pricedAt])
   const previewCurrent = requestKey !== '' && requestKey === debouncedKey
-  const previewData = previewCurrent ? preview.data : undefined
   // The query forgets why it failed as soon as it asks again; the ticket goes on saying it until there is an answer.
   const ticketKey = `${accountId} ${debouncedKey}`
+  // From the submission until its outcome is known the estimate it was made with stands. A new one would count the order
+  // in, if it was placed, and refuse the ticket whose repetition is to find out.
+  const [submitted, setSubmitted] = useState<{ accountId: number; requestKey: string; estimate: OrderPreview } | null>(null)
+  const inTheOpen =
+    submitted?.accountId === accountId && submitted.requestKey === requestKey && (submit.isPending || (rejection !== null && isUnanswered(rejection))) ? submitted : null
   const [failed, setFailed] = useState<{ ticketKey: string; error: Error } | null>(null)
   if (preview.error && failed?.error !== preview.error) setFailed({ ticketKey, error: preview.error })
   const failure = preview.error ?? (preview.isPending && failed?.ticketKey === ticketKey ? failed.error : null)
-  const previewError = previewCurrent ? failure : null
-  const previewing = valid && (!previewCurrent || (preview.isPending && failure === null))
+  const previewData = inTheOpen?.estimate ?? (previewCurrent ? preview.data : undefined)
+  const previewError = previewCurrent && !inTheOpen ? failure : null
+  const previewing = valid && !inTheOpen && (!previewCurrent || (preview.isPending && failure === null))
   const remark = useRemark(accountId, previewData?.remarks)
   const canSubmit = accountId !== null && valid && previewData?.accepted === true && !previewing
 
@@ -259,6 +264,7 @@ export function OrderTicket({ accountId, worldId, currency = 'USD', competitionI
     setShowAll(true)
     if (!canSubmit || !request || accountId === null) return
     setRefused(null)
+    setSubmitted({ accountId, requestKey, estimate: previewData })
     const left = () => shownAccount.current !== accountId
     const clear = () => {
       setState((current) => ({ ...current, qty: '', notional: '', note: '' }))

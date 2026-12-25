@@ -9,7 +9,7 @@ import { isApiError } from '@/lib/api'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Dialog, ErrorState, Field, Input, RadioGroup, Skeleton, useToast } from '@/ui'
 
-import { useStrategy } from '../strategies/api'
+import { MAYBE_CREATED, useStrategy } from '../strategies/api'
 import { pathLabel, specChanges, valueText } from '../strategies/spec'
 import type { StrategySpec } from '../strategies/types'
 import { useOptimizationMutations } from './api'
@@ -49,13 +49,15 @@ export function ApplyDialog({ optimization, target, onClose }: ApplyDialogProps)
   const base = changes.length > 0 && missing.length === 0 ? choice : 'searched'
   const searched = optimization.strategy_version ? `version ${optimization.strategy_version}` : 'an earlier version'
 
+  const unsure = deleted ? MAYBE_CREATED : MAYBE_SAVED
+
   const save = () => {
     if (apply.isPending || (!deleted && !present)) return
     announce(apply.mutateAsync({ id: optimization.id, params, base, note: (note.trim() || defaultNote).slice(0, 300) }, { onSuccess: onClose }), {
       onSuccess: (saved) => {
         toast.toast({ tone: 'success', title: `Saved as version ${saved.version} of ${saved.name}`, description: 'The optimizer never changes a strategy on its own: this version was created by you.', action: { label: 'Open strategy', onClick: () => void navigate(`/strategies/${saved.id}`) } })
       },
-      onError: whenGone((error) => toast.error('Could not save the parameters', error, MAYBE_SAVED)),
+      onError: whenGone((error) => toast.error('Could not save the parameters', error, unsure)),
     })
   }
 
@@ -131,7 +133,7 @@ export function ApplyDialog({ optimization, target, onClose }: ApplyDialogProps)
         <Field label="Version note" labelAside="optional" hint="Shown in the version history.">
           <Input value={note} maxLength={300} placeholder={defaultNote} onChange={(event) => setNote(event.target.value)} />
         </Field>
-        {apply.error ? <ErrorState compact error={apply.error} title="Could not apply the parameters" unsure={MAYBE_SAVED} /> : null}
+        {apply.error ? <ErrorState compact error={apply.error} title="Could not apply the parameters" unsure={unsure} /> : null}
       </form>
     </Dialog>
   )

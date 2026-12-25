@@ -148,22 +148,31 @@ event stream and stays usable; results are addressable by URL.
 * An action is sent when it is pressed or not at all. A browser that sees no network does not keep it for later (`networkMode:
   'always'` in `lib/query.ts`): an order would otherwise be placed hours afterwards without a word, and a server on the same
   computer could not be used without a network.
-* An action that got no answer (connection lost, server failure, a proxy that gave up) may have been carried out. No notice claims
+* An action that got no answer (connection lost, server failure, a proxy that gave up) may have been carried out. An answer that breaks
+  off, or that a proxy gives in the server's place, counts as none (`apiFetch`). No notice claims
   that it failed: it says that there was no answer and that one has to look first (`ApiError.maybeDone`, used by `toast.error` and
-  `ErrorState`). Before the notice appears, everything on the page is read again (`createQueryClient`), for at most three seconds,
-  so it stands beside the state of now, and until then the button takes no second press. In the simulator (closing a position, changing
+  `ErrorState`). Before the notice appears, everything on the page is read again (`readAgain` in `lib/query.ts`), for at most three seconds,
+  so it stands beside the state of now, and until then the button takes no second press. The requests of the session (sign-in,
+  registration, a new password, sign-out, the deletion of the user account) follow the same rule and read the session first: when it
+  shows that the action was carried out, it counts as done. In the simulator (closing a position, changing
   or canceling an order, moving cash, resetting an account, creating or joining something, moving a clock), when an account is
   registered, when a password is changed and wherever something is created that the page does not show (a bot, strategy, backtest,
   optimization, trial, analysis, agent, provider, token or invitation), the notice names what may have happened and where to look.
-  The strategy editor finds out by itself: when the version on the server holds what stands in the editor, it was saved.
+  Two places find out by themselves. The strategy editor compares: when the version on the server holds what stands in the editor, it
+  was saved (the server stores a document in a form of its own, which the check of the document returns as `normalized`). The copilot
+  looks for the message in its conversation: it is shown as sent, or as not sent, and only when nobody can tell it goes back into its
+  field with the advice to look first.
 * Questions that carry a document are asked by POST as well (the estimate of an order, the check of a strategy, a plan, a screen, a
-  test of a provider). They change nothing, so without an answer they say only that the server could not be reached (`QUESTIONS` in
-  `lib/api/client.ts` lists them; a new route of this kind has to be added there).
+  test of a provider). They change nothing that one would have to look for (a test is noted with its provider), so without an answer
+  they say only that the server could not be reached (`QUESTIONS` in `lib/api/client.ts` lists them; a new route of this kind has to
+  be added there).
 * An order that got no answer can be sent again: its `client_order_id` is remembered per account and ticket content for the
   browser tab, so submitting the same ticket again returns that order instead of placing a second one. The id is forgotten once
   the server has accepted or refused the order.
 * The estimate in the order ticket is renewed with every new price and every minute without one: the market closes and the last
   trade gets older all the same. When it gets no answer, the ticket says that nothing has been submitted and asks again on request.
+  From the moment an order is submitted until its outcome is known, the ticket keeps the estimate it was submitted with: a newer one
+  would judge the order beside itself.
 * The first chart of a symbol asks with `preliminary=true` and, while the answer says `loading`, again every two seconds.
   A sentence below the title says what is still to come; the view stays where the user left it when bars are replaced or
   added. The minute line waits until the splits are checked, because the same source answers one request at a time. The

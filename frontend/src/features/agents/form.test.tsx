@@ -25,6 +25,12 @@ describe('agent form rules', () => {
     expect(validateAgentForm(valid)).toEqual({})
     // "Any symbol" needs no list.
     expect(validateAgentForm({ ...valid, universeMode: 'any', symbols: [] })).toEqual({})
+    // No symbol is left out without a word.
+    const many = Array.from({ length: 31 }, (_, index) => `SYM${index}`)
+    for (const universeMode of ['list', 'any'] as const) {
+      expect(validateAgentForm({ ...valid, universeMode, symbols: many })).toEqual({ symbols: 'The list can have at most 30 symbols, not 31.' })
+      expect(toAgentConfig({ ...valid, universeMode, symbols: many.slice(1) }).universe).toEqual({ mode: universeMode, symbols: many.slice(1) })
+    }
     expect(validateAgentForm({ ...valid, symbols: Array.from({ length: 31 }, (_, index) => `S${index}`) }).symbols).toMatch(/at most 30/)
   })
 
@@ -84,6 +90,7 @@ describe('AgentForm', () => {
       if (call.path === '/accounts') return { body: { items: [{ id: 3, name: 'Paper one', world_id: 1, world_kind: 'live' }], next_cursor: null } }
       if (call.path === '/worlds') return { body: { items: [{ id: 1, name: 'Live market', kind: 'live' }], next_cursor: null } }
       if (call.path === '/llm/providers') return { body: [] }
+      if (call.path === '/market/search') return { body: call.query.get('q')?.toLowerCase() === 'alfa' ? [{ symbol: 'SYN-ALFA', name: 'Alfa Robotics', exchange: 'SYN', asset_class: 'synthetic', currency: 'USD' }] : [] }
       return undefined
     })
     renderRoutes([{ path: '/', element: <AgentForm initial={initial} submitLabel="Create agent" onSubmit={onSubmit} onCancel={vi.fn()} /> }])
@@ -121,6 +128,18 @@ describe('AgentForm', () => {
     expect(onSubmit.mock.calls[0]?.[0].config.universe.symbols).toEqual(['AAPL', 'MSFT', 'SPY'])
     expect(within(screen.getByRole('list', { name: 'Universe symbols' })).getByText('SPY')).toBeInTheDocument()
     expect(screen.getByLabelText('Symbols')).toHaveValue('')
+  })
+
+  it('takes the marked match with Enter, and what was typed when nothing matches', async () => {
+    setup({ ...valid, symbols: [] })
+    const symbols = () => within(screen.getByRole('list', { name: 'Universe symbols' })).getAllByRole('listitem').map((item) => item.textContent)
+    // At once: the field waits for the matches.
+    await userEvent.type(screen.getByLabelText('Symbols'), 'alfa{Enter}')
+    await waitFor(() => expect(symbols()).toEqual(['SYN-ALFA']))
+    await userEvent.type(screen.getByLabelText('Symbols'), 'brk-b')
+    await screen.findByText(/No symbols match “brk-b”/)
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(symbols()).toEqual(['SYN-ALFA', 'BRK-B']))
   })
 
   it('leads to the symbols when the server does not know one', async () => {

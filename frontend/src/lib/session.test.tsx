@@ -27,7 +27,7 @@ const bob = { user: makeUser({ id: 2, username: 'bob' }), csrf_token: 'token-bob
 
 /** Shows who is signed in and one private read, with the actions the tests need. */
 function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
-  const { status, user, signOut, changePassword, updateProfile } = useSession()
+  const { status, user, ended, signIn, signOut, changePassword, deleteAccount, updateProfile } = useSession()
   const stream = useEventStreamStatus()
   const lists = useQuery({
     queryKey: ['watchlists', 'list'],
@@ -42,6 +42,9 @@ function Probe({ onFailure }: { onFailure: (error: unknown) => void }) {
       <p>stream: {stream}</p>
       <p>password: {user?.must_change_password ? 'temporary' : 'own'}</p>
       <p>list of: {lists.data?.owner ?? 'nothing'}</p>
+      <p>ended: {ended ? (ended.signedOut ? 'by the user' : 'elsewhere') : 'no'}</p>
+      <button onClick={() => signIn({ username: 'alice', password: 'secret' }).catch(onFailure)}>Sign in</button>
+      <button onClick={() => deleteAccount('secret').catch(onFailure)}>Delete account</button>
       <button onClick={() => signOut().catch(onFailure)}>Sign out</button>
       <button onClick={() => changePassword('temporary', 'chosen-by-herself').catch(onFailure)}>Change password</button>
       <button onClick={() => void updateProfile({ settings: { theme: 'dark' } }).catch(onFailure)}>Dark theme</button>
@@ -82,11 +85,84 @@ describe('session', () => {
     expect(screen.getByText('user: alice')).toBeInTheDocument()
 
     reachable = true
+    const reads = () => calls.filter((call) => call.path === '/watchlists').length
+    const before = reads()
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByText('status: anonymous')).toBeInTheDocument()
     expect(screen.getByText('list of: nothing')).toBeInTheDocument()
     // The end of the event stream must not make a mounted view read private data again without a session.
-    expect(calls.filter((call) => call.path === '/watchlists')).toHaveLength(1)
+    expect(reads()).toBe(before)
+  })
+
+  describe('without an answer to a request', () => {
+    const lost = () => Promise.reject(new TypeError('Failed to fetch'))
+    const nobody = apiError(401, 'not_authenticated', 'You are not signed in.')
+    const press = (name: string) => userEvent.click(screen.getByRole('button', { name }))
+
+    it.each(['Sign out', 'Delete account'])('the session is over when the server says so (%s)', async (action) => {
+      let over = false
+      const { onFailure } = setup((call) => {
+        if (call.path === '/watchlists') return { body: { owner: 'alice' } }
+        if (call.path === '/auth/me' && call.method === 'GET') return over ? nobody : { body: alice }
+        over = true
+        return lost()
+      })
+      await screen.findByText('list of: alice')
+      await press(action)
+      expect(await screen.findByText('ended: by the user')).toBeInTheDocument()
+      expect(screen.getByText('status: anonymous')).toBeInTheDocument()
+      expect(screen.getByText('list of: nothing')).toBeInTheDocument()
+      expect(onFailure).not.toHaveBeenCalled()
+    })
+
+    it('a temporary password is replaced when the server asks for no other one', async () => {
+      let replaced = false
+      const { onFailure } = setup((call) => {
+        if (call.path === '/watchlists') return { body: { owner: 'alice' } }
+        if (call.path === '/auth/me') return { body: { ...alice, user: { ...alice.user, must_change_password: !replaced } } }
+        replaced = true
+        return lost()
+      })
+      await screen.findByText('password: temporary')
+      await press('Change password')
+      expect(await screen.findByText('password: own')).toBeInTheDocument()
+      expect(onFailure).not.toHaveBeenCalled()
+    })
+
+    it('a password of their own may be the old one or the new one, and the page is read again', async () => {
+      const { calls, onFailure } = setup((call) => (call.path === '/auth/password' ? lost() : { body: call.path === '/auth/me' ? alice : { owner: 'alice' } }))
+      await screen.findByText('list of: alice')
+      await press('Change password')
+      await waitFor(() => expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({ maybeDone: true })))
+      expect(calls.filter((call) => call.path === '/watchlists')).toHaveLength(2)
+    })
+
+    it('somebody is signed in when there is a session', async () => {
+      let started = false
+      const { onFailure } = setup((call) => {
+        if (call.path === '/watchlists') return { body: { owner: 'alice' } }
+        if (call.path === '/auth/me') return started ? { body: alice } : nobody
+        started = true
+        return lost()
+      })
+      await screen.findByText('status: anonymous')
+      await press('Sign in')
+      expect(await screen.findByText('user: alice')).toBeInTheDocument()
+      await waitFor(() => expect(onFailure).toHaveBeenCalled())
+    })
+
+    it('a visitor stays at the form when the server is gone', async () => {
+      let gone = false
+      const { onFailure } = setup((call) => {
+        if (call.path === '/auth/me' && !gone) return nobody
+        gone = true
+        return lost()
+      })
+      await screen.findByText('status: anonymous')
+      await press('Sign in')
+      await waitFor(() => expect(onFailure).toHaveBeenCalled(), { timeout: 4_000 })
+      expect(screen.getByText('status: anonymous')).toBeInTheDocument()
+    })
   })
 
   it('takes over the session another tab started, without the data of the previous user', async () => {

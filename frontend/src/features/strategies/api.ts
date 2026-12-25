@@ -61,7 +61,13 @@ export function useValidation(spec: StrategySpec, enabled = true, delay = 450) {
     gcTime: 60_000,
     placeholderData: keepPreviousData,
   })
-  return { ...query, pending: enabled && (debounced !== text || query.isFetching) }
+  const current = enabled && debounced === text && !query.isPlaceholderData
+  return {
+    ...query,
+    pending: enabled && (debounced !== text || query.isFetching),
+    /** `spec` as the server would store it; null while that is not known, and when it has errors. */
+    normalized: ((current && query.data?.normalized) || null) as StrategySpec | null,
+  }
 }
 
 export interface StrategyListParams {

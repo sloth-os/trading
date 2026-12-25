@@ -81,6 +81,9 @@ export async function apiFetch(request: Request): Promise<Response> {
   let response: Response
   try {
     response = await fetch(withCsrf(request))
+    // The answer is there when all of it is: one that breaks off, or a page of somebody else on the way, tells nothing.
+    if (response.ok) await response.clone().arrayBuffer()
+    if (response.ok && response.headers.get('Content-Type')?.startsWith('text/html')) throw new TypeError('Not an answer of the API')
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === 'AbortError') throw cause
     throw networkError(cause, changes)

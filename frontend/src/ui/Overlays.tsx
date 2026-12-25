@@ -136,6 +136,8 @@ export interface ConfirmDialogProps {
   tone?: 'default' | 'danger'
   /** May be async: the dialog shows progress, stays open on failure and shows the error. */
   onConfirm: () => void | Promise<void>
+  /** What may have happened, and where to look, when nobody knows whether it was done. */
+  unsure?: string
   /** Disable the confirm button (for example until a password is typed). */
   confirmDisabled?: boolean
   /** Extra content such as a password field. */
@@ -152,6 +154,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   tone = 'default',
   onConfirm,
+  unsure,
   confirmDisabled = false,
   children,
 }: ConfirmDialogProps) {
@@ -173,7 +176,7 @@ export function ConfirmDialog({
       onOpenChange(false)
     } catch (caught) {
       setBusy(false)
-      setError(errorMessage(caught))
+      setError(errorMessage(caught, undefined, unsure))
     }
   }
   const submit = (event: FormEvent) => {

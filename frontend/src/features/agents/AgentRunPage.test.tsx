@@ -1,9 +1,11 @@
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { renderRoutes } from '@/test/render'
 
-import { makeOrderDetail, mockApi } from '../trade/testing'
+import { makeProposal } from '../copilot/testing'
+import { apiError, makeOrderDetail, mockApi } from '../trade/testing'
 import { AgentRunPage } from './AgentRunPage'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -47,6 +49,46 @@ const show = (changes: object) => {
   mockApi((call) => (call.path === '/agents/5/runs/9' ? { body: { ...run, summary: '', usage: {}, ...changes } } : call.path === '/accounts' || call.path === '/proposals' ? { body: { items: [], next_cursor: null } } : undefined))
   renderRoutes([{ path: '/ai/agents/:agentId/runs/:runId', element: <AgentRunPage /> }], { path: '/ai/agents/5/runs/9' })
 }
+
+it.each([
+  { changes: { decision: { reported: true, actions: [], proposal_ids: [] } }, words: 'The agent did nothing, which is a valid decision.' },
+  { changes: { decision: { reported: true, actions: [], proposal_ids: [] }, order_ids: [345] }, words: 'The agent listed none. What it placed or proposed is shown under “Orders and proposals”.' },
+  { changes: { decision: { reported: false, actions: [], proposal_ids: [7] } }, words: 'The agent listed none. What it placed or proposed is shown under “Orders and proposals”.' },
+  { changes: { decision: { reported: false, actions: [], proposal_ids: [] } }, words: 'The agent listed none. The transcript shows what it did.' },
+])('does not say that an agent did nothing when it may have done something: $words', async ({ changes, words }) => {
+  show({ summary: 'All said.', ...changes })
+  expect(await screen.findByText(words)).toBeInTheDocument()
+})
+
+it('asks for the proposals of this run, however many came after them', async () => {
+  const calls = mockApi((call) => {
+    if (call.path === '/agents/5/runs/9') return { body: { ...run, summary: 'Proposed.', usage: {} } }
+    if (call.path === '/accounts') return { body: { items: [], next_cursor: null } }
+    if (call.path !== '/proposals') return undefined
+    const mine = call.query.get('source_id') === 'agent:5:run:9'
+    return { body: { items: [makeProposal({ id: 7, source_type: 'agent', source_id: mine ? 'agent:5:run:9' : 'agent:5:run:10' })], next_cursor: null } }
+  })
+  renderRoutes([{ path: '/ai/agents/:agentId/runs/:runId', element: <AgentRunPage /> }], { path: '/ai/agents/5/runs/9' })
+  const mine = within(await screen.findByRole('list', { name: 'Proposals of this run' }))
+  expect(mine.getAllByRole('listitem').length).toBeGreaterThan(0)
+  expect(calls.filter((call) => call.path === '/proposals' && call.query.get('source_id') === 'agent:5:run:9')).toHaveLength(1)
+})
+
+it('does not claim that there is no proposal while nobody knows', async () => {
+  let reachable = false
+  mockApi((call) => {
+    if (call.path === '/agents/5/runs/9') return { body: { ...run, summary: 'Quiet.', usage: {} } }
+    if (call.path === '/accounts') return { body: { items: [], next_cursor: null } }
+    if (call.path === '/proposals') return reachable ? { body: { items: [], next_cursor: null } } : apiError(503, 'unavailable', 'The server is restarting.')
+    return undefined
+  })
+  renderRoutes([{ path: '/ai/agents/:agentId/runs/:runId', element: <AgentRunPage /> }], { path: '/ai/agents/5/runs/9' })
+  expect(await screen.findByText('The proposals of this run could not be loaded')).toBeInTheDocument()
+  expect(screen.queryByText('This run placed no order and made no proposal.')).not.toBeInTheDocument()
+  reachable = true
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('This run placed no order and made no proposal.')).toBeInTheDocument()
+})
 
 it.each([
   ['finish_run', 'The agent reported and finished'],

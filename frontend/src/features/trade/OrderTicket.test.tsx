@@ -371,6 +371,33 @@ describe('OrderTicket', () => {
     expect(third).not.toBe(second)
   })
 
+  it.each([
+    ['nobody answers it', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['it counts the order in', () => ({ body: makePreview({ accepted: false, reject_reason: 'insufficient_buying_power' }) })],
+  ])('keeps the estimate it was submitted with until the outcome is known, whatever a new one says (%s)', async (_, renewed) => {
+    let placed = false
+    const { calls, user, ticket } = setup((call) => {
+      if (call.path === '/accounts/12/orders/preview') return placed ? renewed() : { body: makePreview() }
+      if (call.path !== '/accounts/12/orders') return undefined
+      if (placed) return { status: 200, body: { id: 346, symbol: 'AAPL', side: 'buy', type: 'market' } }
+      placed = true
+      return Promise.reject(new TypeError('Failed to fetch'))
+    })
+    const said = new Set<string>()
+    new MutationObserver(() => within(ticket).queryAllByRole('alert').forEach((alert) => said.add(alert.textContent ?? ''))).observe(ticket, { childList: true, subtree: true, characterData: true })
+    const submit = within(ticket).getByRole('button', { name: 'Buy AAPL' })
+    await user.type(within(ticket).getByLabelText(/^Quantity/), '10')
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 3000 })
+    await user.click(submit)
+    expect(await within(ticket).findByText(/may have been placed/)).toBeInTheDocument()
+    expect(calls.filter((call) => call.path.endsWith('/preview')).length).toBeGreaterThan(1)
+    expect([...said]).toEqual([expect.stringMatching(/^No answer from the simulator/)])
+    // The same ticket can be submitted again, which tells what became of it.
+    expect(submit).toBeEnabled()
+    await user.click(submit)
+    expect(await screen.findByText('This order had already been placed')).toBeInTheDocument()
+  })
+
   it('gives a changed ticket its own client order id after an unanswered submission', async () => {
     const { calls, user, ticket } = setup((call) => {
       if (call.path === '/accounts/12/orders/preview') return { body: makePreview() }

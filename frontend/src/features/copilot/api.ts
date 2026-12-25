@@ -25,6 +25,9 @@ export interface Paged<T> {
 export const threadKeys = createKeys('chat-threads')
 export const proposalKeys = createKeys('proposals')
 
+/** So long the conversation is asked, at most, whether it holds a message without an answer. */
+const LOOK_MS = 8_000
+
 let registered = false
 
 const someWait = (client: QueryClient) => client.getQueriesData<Paged<Proposal>>({ queryKey: proposalKeys.lists() }).some(([, page]) => page?.items.some((proposal) => proposal.status === 'pending'))
@@ -53,12 +56,28 @@ export function useThreads(archived: boolean, enabled = true) {
   })
 }
 
+const threadQuery = (threadId: number) => ({
+  queryKey: threadKeys.detail(threadId),
+  queryFn: (): Promise<ThreadDetail> => unwrap(api.GET('/api/v1/chat/threads/{thread_id}', { params: { path: { thread_id: threadId } } })),
+})
+
 export function useThread(threadId: number | null) {
-  return useQuery({
-    queryKey: threadKeys.detail(threadId ?? 0),
-    queryFn: (): Promise<ThreadDetail> => unwrap(api.GET('/api/v1/chat/threads/{thread_id}', { params: { path: { thread_id: threadId as number } } })),
-    enabled: threadId !== null,
-  })
+  return useQuery({ ...threadQuery(threadId ?? 0), enabled: threadId !== null })
+}
+
+/** Whether the server has stored `text` after the message `lastSeq`. Null when nobody answers that either. */
+export async function isStored(client: QueryClient, threadId: number, text: string, lastSeq: number): Promise<boolean | null> {
+  const look = async () => {
+    // A load that is on its way may have been answered before the message came.
+    await client.cancelQueries({ queryKey: threadKeys.detail(threadId) })
+    const { messages } = await client.fetchQuery({ ...threadQuery(threadId), staleTime: 0 })
+    return messages.some((message) => message.role === 'user' && message.seq > lastSeq && message.text.trim() === text.trim())
+  }
+  try {
+    return await Promise.race([look(), new Promise<null>((resolve) => setTimeout(resolve, LOOK_MS, null))])
+  } catch {
+    return null
+  }
 }
 
 export interface ThreadInput {
@@ -110,10 +129,11 @@ export function useThreadMutations() {
   return { update, remove }
 }
 
-export function useProposals(params: { status: ProposalStatus | 'all'; accountId?: number | null; cursor?: string; limit?: number }, enabled = true) {
+/** `source` names one conversation (`thread:<id>`) or one run of an agent (`agent:<id>:run:<id>`). */
+export function useProposals(params: { status: ProposalStatus | 'all'; accountId?: number | null; source?: string; cursor?: string; limit?: number }, enabled = true) {
   return useQuery({
     queryKey: proposalKeys.list(params),
-    queryFn: (): Promise<Paged<Proposal>> => unwrap(api.GET('/api/v1/proposals', { params: { query: { status: params.status, account_id: params.accountId ?? undefined, cursor: params.cursor, limit: params.limit ?? 50 } } })),
+    queryFn: (): Promise<Paged<Proposal>> => unwrap(api.GET('/api/v1/proposals', { params: { query: { status: params.status, account_id: params.accountId ?? undefined, source_id: params.source, cursor: params.cursor, limit: params.limit ?? 50 } } })),
     placeholderData: keepPreviousData,
     enabled,
   })

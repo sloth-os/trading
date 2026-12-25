@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { mockApi, type MockReply } from '@/features/trade/testing'
+import { apiError, mockApi, type MockReply } from '@/features/trade/testing'
 import { renderRoutes } from '@/test/render'
 
 import { OptimizationPage } from './OptimizationPage'
@@ -36,11 +36,11 @@ const optimization = {
   job_id: 1,
 }
 
-/** The page of a finished search of version 1, with a strategy that is at version 2 and has these rules now. */
-async function openDialog(present: object, answer = (): MockReply | Promise<MockReply> => ({ status: 201, body: { id: 4, name: 'Trend', version: 3, spec: present } })) {
+/** The page of a finished search of version 1, with a strategy that is at version 2 and has these rules now, or is gone. */
+async function openDialog(present: object | null, answer = (): MockReply | Promise<MockReply> => ({ status: 201, body: { id: 4, name: 'Trend', version: 3, spec: present } })) {
   const calls = mockApi((call) => {
     if (call.path === '/optimizations/7') return { body: optimization }
-    if (call.path === '/strategies/4') return { body: { id: 4, name: 'Trend', version: 2, spec: present } }
+    if (call.path === '/strategies/4') return present ? { body: { id: 4, name: 'Trend', version: 2, spec: present } } : apiError(404, 'strategy_not_found', 'This strategy does not exist.')
     if (call.path === '/optimizations/7/apply') return answer()
     return undefined
   })
@@ -48,7 +48,7 @@ async function openDialog(present: object, answer = (): MockReply | Promise<Mock
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: 'Apply the best parameters' }))
   const dialog = await screen.findByRole('dialog', { name: 'Apply this parameter set?' })
-  const create = within(dialog).getByRole('button', { name: 'Create new version' })
+  const create = await within(dialog).findByRole('button', { name: present ? 'Create new version' : 'Create strategy' })
   await waitFor(() => expect(create).toBeEnabled())
   const sent = () => calls.find((call) => call.path === '/optimizations/7/apply')?.body
   return { user, dialog, create, sent }
@@ -70,10 +70,13 @@ describe('applying the parameters of a search', () => {
     expect(await screen.findByText('Saved as version 3 of Trend')).toBeInTheDocument()
   })
 
-  it('leads to the versions when nobody knows whether the parameters were saved', async () => {
-    const { user, dialog, create } = await openDialog(searched, () => Promise.reject(new TypeError('Failed to fetch')))
+  it.each([
+    { strategy: searched, words: 'The parameters may have been saved. Look at the versions of the strategy before you save them again.' },
+    { strategy: null, words: 'The strategy may have been created. Look at the list of your strategies before you create it again.' },
+  ])('leads to the right place when nobody knows whether the parameters were saved: $words', async ({ strategy, words }) => {
+    const { user, dialog, create } = await openDialog(strategy, () => Promise.reject(new TypeError('Failed to fetch')))
     await user.click(create)
-    expect(await within(dialog).findByText('The parameters may have been saved. Look at the versions of the strategy before you save them again.')).toBeVisible()
+    expect(await within(dialog).findByText(words)).toBeVisible()
   })
 
   it('says what the searched rules undo before they are chosen', async () => {

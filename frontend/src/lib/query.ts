@@ -69,6 +69,15 @@ function shouldRetry(failureCount: number, error: unknown): boolean {
 /** The failure of an action without an answer waits so long for what is read again, at most. */
 const REREAD_MS = 3_000
 
+/**
+ * When an action got no answer, nobody knows whether it was carried out. What is on the screen is read again before the
+ * failure is told, so that it appears together with the state of now and nothing is repeated before that. Every mutation
+ * does it; the session, whose requests are none, asks for it.
+ */
+export async function readAgain(client: QueryClient, error: unknown): Promise<void> {
+  if (isUnanswered(error)) await Promise.race([client.invalidateQueries(), new Promise((resolve) => setTimeout(resolve, REREAD_MS))])
+}
+
 const DEFAULTS: DefaultOptions = {
   queries: {
     networkMode: 'always', // the server may run on this computer
@@ -87,11 +96,7 @@ export function createQueryClient(defaultOptions = DEFAULTS): QueryClient {
   const client: QueryClient = new QueryClient({
     defaultOptions,
     mutationCache: new MutationCache({
-      // Nobody knows whether it was carried out. What is on the screen is read again first, so that the failure appears
-      // together with the state of now and nothing is repeated before that.
-      onError: async (error) => {
-        if (isUnanswered(error)) await Promise.race([client.invalidateQueries(), new Promise((resolve) => setTimeout(resolve, REREAD_MS))])
-      },
+      onError: (error) => readAgain(client, error),
     }),
   })
   return client

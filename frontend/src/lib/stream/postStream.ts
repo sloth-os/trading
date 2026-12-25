@@ -8,7 +8,8 @@
  *     if (event.event === 'text.delta') append(event.data.text)
  *   }
  *
- * - A non-2xx answer throws an `ApiError` before the first event.
+ * - A non-2xx answer throws an `ApiError` before the first event. With `changes`, one without any answer says that nobody
+ *   knows whether the request arrived (`ApiError.maybeDone`).
  * - An `error` event throws an `ApiError` built from its payload (the server ends the stream after it).
  * - Aborting the signal ends the loop quietly; closing the connection cancels the model request server-side.
  */
@@ -42,6 +43,8 @@ export interface UnknownStreamEvent {
 export interface PostStreamOptions {
   signal?: AbortSignal
   query?: QueryParams
+  /** The server keeps something of the request, a message for example. */
+  changes?: boolean
   /** Replace `fetch` (tests). */
   fetchImpl?: typeof fetch
 }
@@ -88,7 +91,7 @@ export async function* postStream(
   body: unknown,
   options: PostStreamOptions = {},
 ): AsyncGenerator<StreamEvent | UnknownStreamEvent> {
-  const { signal, query, fetchImpl = fetch } = options
+  const { signal, query, changes = false, fetchImpl = fetch } = options
   let response: Response
   try {
     response = await fetchImpl(buildUrl(path, query), {
@@ -100,13 +103,15 @@ export async function* postStream(
     })
   } catch (error) {
     if (isAbort(error) || signal?.aborted) return
-    throw networkError(error)
+    throw networkError(error, changes)
   }
-  if (!response.ok) await failFromResponse(response)
+  if (!response.ok) await failFromResponse(response, changes)
   if (!response.body) throw new ApiError({ status: response.status, code: 'empty_stream', message: 'The server sent no stream.' })
 
+  let answered = false
   try {
     for await (const message of readSse(response.body, signal)) {
+      answered = true
       const data = parseData(message)
       if (message.event === 'error') {
         throw errorFromBody(0, { error: data })
@@ -116,6 +121,6 @@ export async function* postStream(
   } catch (error) {
     if (isAbort(error) || signal?.aborted) return
     if (error instanceof ApiError) throw error
-    throw networkError(error)
+    throw networkError(error, changes && !answered)
   }
 }

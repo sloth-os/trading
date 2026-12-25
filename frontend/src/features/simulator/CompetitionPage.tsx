@@ -154,6 +154,7 @@ function Detail({ competition, refreshFailed }: { competition: Competition; refr
           title="Make a new join code?"
           description="The present code stops working at once. Members who have joined stay."
           confirmLabel="Make a new code"
+          unsure="A new code may have been made, and then the one before has stopped working. No page shows it: make another one."
           onConfirm={async () => {
             const { join_code } = await renewCode.mutateAsync(competition.id)
             setDialog({ kind: 'code', code: join_code })

@@ -111,6 +111,25 @@ describe('api client', () => {
     },
   )
 
+  it.each([
+    ['POST', true],
+    ['GET', false],
+  ])('takes an answer that breaks off, or a page of somebody else on the way, for none (%s)', async (method, maybeDone) => {
+    const cut = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode('{"id": 1')),
+      pull: (controller) => controller.error(new TypeError('network error')),
+    })
+    const replies = [
+      new Response(cut, { status: 201, headers: { 'Content-Type': 'application/json' } }),
+      new Response('<html>Sign in to this network</html>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
+    ]
+    for (const reply of replies) {
+      fetchMock.mockResolvedValueOnce(reply)
+      const answer = method === 'POST' ? api.POST('/api/v1/watchlists', { body: { name: 'Tech' } }) : http.get('/watchlists')
+      await expect(answer).rejects.toMatchObject({ name: 'ApiError', code: 'network_error', maybeDone })
+    }
+  })
+
   it('signs out on 401, except for wrong credentials', async () => {
     const onUnauthorized = vi.fn()
     setUnauthorizedHandler(onUnauthorized)

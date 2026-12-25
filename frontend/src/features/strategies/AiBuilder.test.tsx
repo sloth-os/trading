@@ -21,21 +21,36 @@ interface Answers {
   providers?: () => MockReply
   /** What the builder answers in the place of a draft. */
   refusal?: MockReply
+  /** The model says no word: the answer ends when the request is given up. */
+  silent?: boolean
 }
 
 /** The builder on a server that answers every idea with the same draft. Returns the requests for a draft. */
-function open({ demo = false, issues = [], providers = () => ({ body: [DEMO, WORK] }), refusal }: Answers = {}) {
+function open({ demo = false, issues = [], providers = () => ({ body: [DEMO, WORK] }), refusal, silent = false }: Answers = {}) {
   const calls = mockApi((call) => (call.path === '/llm/providers' ? providers() : call.path === '/ai/strategy' ? (refusal ?? { body: null }) : undefined))
   const events: [string, unknown][] = [
     ['message.start', { message_id: null, provider: { id: 1, name: 'Provider', protocol: 'openai', demo }, model: 'm' }],
-    ['draft', { spec: { ...STARTER_SPEC, name: 'Generated' }, issues, valid: true }],
-    ['message.end', { stop_reason: 'end_turn' }],
+    ['status', { stage: 'calling_model' }],
+    ...(silent
+      ? []
+      : ([
+          ['draft', { spec: { ...STARTER_SPEC, name: 'Generated' }, issues, valid: true }],
+          ['message.end', { stop_reason: 'end_turn' }],
+        ] as [string, unknown][])),
   ]
   const stream = events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('')
   const answer = fetch
   vi.stubGlobal('fetch', async (input: Request | string | URL, init?: RequestInit) => {
     const response = await answer(input, init)
-    return response.ok && String(input instanceof Request ? input.url : input).endsWith('/ai/strategy') ? new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }) : response
+    if (!response.ok || !String(input instanceof Request ? input.url : input).endsWith('/ai/strategy')) return response
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(stream))
+        if (silent) init?.signal?.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')))
+        else controller.close()
+      },
+    })
+    return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
   })
   renderRoutes([{ path: '/', element: <AiBuilder route={{ promptField: 'prompt', specField: null }} currentSpec={STARTER_SPEC} onAccept={vi.fn()} /> }])
   return { requests: () => calls.filter((call) => call.path === '/ai/strategy').map((call) => call.body) }
@@ -59,6 +74,28 @@ describe('AiBuilder', () => {
     await ask('Buy the trend')
     const draft = within(await screen.findByRole('region', { name: 'Draft' }))
     expect(['AI-generated', 'Demo output'].filter((label) => draft.queryByText(label))).toEqual(labels)
+  })
+
+  it('says that it was stopped, and the keyboard goes on from there', async () => {
+    open({ silent: true })
+    await ask('Buy the trend')
+    const progress = within(await screen.findByRole('region', { name: 'Builder progress' }))
+    expect(await progress.findByText('Asking the model')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(await progress.findByText('The request was stopped. Change the description and try again.')).toBeInTheDocument()
+    expect(progress.queryByText('✓')).not.toBeInTheDocument()
+    await waitFor(() => expect(document.body).not.toHaveFocus())
+    expect(document.activeElement).toContainElement(generate())
+  })
+
+  it('forgets a discarded draft with everything that was said about it', async () => {
+    open()
+    await ask('Buy the trend')
+    await screen.findByRole('region', { name: 'Draft' })
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('region', { name: 'Draft' })).not.toBeInTheDocument()
+    expect(screen.queryByText('No draft was produced')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Builder progress' })).not.toBeInTheDocument()
   })
 
   it('names the part of the strategy an issue is about, and nothing when it is about the whole', async () => {
