@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -37,6 +38,7 @@ __all__ = [
     "MAX_SPEED",
     "MIN_SPEED",
     "SCENARIOS",
+    "SPLITS_DUE_KEY",
     "Scenario",
     "SplitBasis",
     "WorldCompetition",
@@ -66,6 +68,8 @@ MAX_SPEED: Final = 50.0
 EARLIEST_START: Final = date(1990, 1, 2)
 _NAME_MAX = 100
 _SPLIT_BASES_KEY: Final = "split_bases"
+#: In the settings of the live world: the splits that wait for their ex-date, or on some ``accounts``.
+SPLITS_DUE_KEY: Final = "splits_due"
 _SPLIT_BASES_KEPT: Final = 200
 #: A price can be older than several splits of a symbol, but not than many.
 _SPLITS_PER_SYMBOL: Final = 4
@@ -153,6 +157,16 @@ def split_bases_change(settings: Mapping[str, Any], symbol: str, basis: SplitBas
     return {_SPLIT_BASES_KEY: {**recent, symbol: pairs}}
 
 
+def _unsplit(settings: Mapping[str, Any]) -> dict[int, dict[str, float]]:
+    """By account and symbol, how many shares take the place of one by the splits that wait on the account."""
+    waiting: defaultdict[int, dict[str, float]] = defaultdict(dict)
+    for item in settings.get(SPLITS_DUE_KEY, []):
+        for account_id in item.get("accounts", []):
+            ratios = waiting[account_id]
+            ratios[item["symbol"]] = ratios.get(item["symbol"], 1.0) * item["ratio"]
+    return dict(waiting)
+
+
 def book_price(quote: QuoteData, bases: Mapping[str, Iterable[SplitBasis]]) -> Decimal | None:
     """The quote as a valuation price on the basis of the books: a price made before splits that the books
     already carry (the previous close, until the first trade of the ex-date) is restated."""
@@ -194,6 +208,8 @@ class WorldView:
     created_at: datetime | None = None
     #: Live world: the latest splits the books carry, by symbol.
     split_bases: Mapping[str, Sequence[SplitBasis]] = field(default_factory=dict)
+    #: The accounts whose books do not carry all of them yet, with the ratio that is missing by symbol.
+    unsplit: Mapping[int, Mapping[str, float]] = field(default_factory=dict)
     #: Set on views made for a reader (:meth:`WorldService.view`, :meth:`WorldService.list`).
     competition: WorldCompetition | None = None
     #: Secret seed of a generated market that exists in this world only.
@@ -219,6 +235,14 @@ class WorldView:
         stand-ins for real tickers are that installation's market.
         """
         return self.kind == "replay" and self.data_mode == "synthetic"
+
+    def on_books(self, account_id: int, marks: Mapping[str, Decimal]) -> dict[str, Decimal]:
+        """``marks`` on the basis of the books of the account: per old share while a split waits on it."""
+        missing = self.unsplit.get(account_id, {})
+        return {
+            symbol: price if symbol not in missing else to_price(float(price) * missing[symbol]) or price
+            for symbol, price in marks.items()
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +308,7 @@ def build_view(
             status="running",
             phase="idle",
             split_bases=split_bases(world.settings),
+            unsplit=_unsplit(world.settings),
             **common,
         )
     if world.cursor_ts is None:

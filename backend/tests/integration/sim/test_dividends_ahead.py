@@ -18,7 +18,7 @@ from app.sim.orders import OrderRejected, OrderReplace
 from tests.integration.sim.support import assert_books_reconcile, open_account
 from tests.integration.sim.test_live_cycle import CLOSE, LIVE, listed, market_buy
 from tests.integration.sim.test_live_downtime import closing_values, restart
-from tests.unit.sim.fakes import Harness
+from tests.unit.sim.fakes import Harness, received
 
 D = Decimal
 MONDAY, TUESDAY = date(2024, 12, 2), date(2024, 12, 3)
@@ -221,3 +221,40 @@ async def test_an_order_that_is_changed_refers_to_the_price_of_the_market(h: Har
     with pytest.raises(OrderRejected):
         await h.sim.orders.replace(h.alice, account, working.id, OrderReplace(qty=D(most + 1)))
     assert (await h.sim.orders.replace(h.alice, account, working.id, OrderReplace(qty=D(most)))).qty == most
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["closing price known", "closing price never told"])
+async def test_an_account_that_stands_still_over_it_keeps_its_value(h: Harness, told: bool) -> None:
+    """After the booking the installation goes over to generated prices, and comes back on the next day."""
+    account = await holding(h, 5)
+
+    async def value(moment: datetime, price: float | None = None) -> Decimal:
+        await at(h, moment, price)
+        return (await h.sim.accounts.detail(h.alice, account)).valuation.equity
+
+    if not told:
+        h.market.closes_after = timedelta(hours=9)
+    values = {await value(CLOSE + timedelta(minutes=minutes)) for minutes in (1, 21, 45, 60)}
+    h.market.mode = "synthetic"
+    values |= {await value(moment) for moment in (NIGHT, MORNING, OPENED)}
+    assert (await h.sim.accounts.detail(h.alice, account)).still is not None
+    h.market.mode = "live"
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    values.add(await value(OPENED + timedelta(hours=1), 98.0))
+    assert values == {D(1000)}
+
+
+async def test_an_open_page_is_told_when_the_value_of_the_day_is_booked(h: Harness) -> None:
+    """The closing auction adds a dollar. The return of the account changes with that, and nothing else does."""
+    h.market._actions["AAA"].clear()
+    account = await holding(h, 5)
+    h.market.set_quote("AAA", 101.0, open=100.0, ts=CLOSE)
+    h.clock.set(EVENING - timedelta(seconds=30))
+    await h.sim.live.tick()
+    page = h.subscribe(h.alice)
+    before = (await h.sim.accounts.performance(h.alice, account)).metrics.total_return
+    h.clock.set(EVENING)
+    await h.sim.live.tick()
+    after = (await h.sim.accounts.performance(h.alice, account)).metrics.total_return
+    assert (before, after) == (0.0, pytest.approx(0.005))
+    assert "account" in {event.kind for event in received(page)}

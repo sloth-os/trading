@@ -241,7 +241,8 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
         if item.account.id not in still.keys() | settled:
             latest, made = marks.get(item.world.id, ({}, {}))
             ahead = still_contained(paid_ahead(item.account.settings), made)
-            prices = ex_dividend(latest, item.state.positions, ahead, made)
+            on_books = item.world.on_books(item.account.id, latest)
+            prices = ex_dividend(on_books, item.state.positions, ahead, made)
         if item.at_end:
             # The books of an ended competition are closed at its prices; the market goes on without them.
             prices, ahead = prices | item.at_end, {}

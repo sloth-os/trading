@@ -104,14 +104,17 @@ class AccountContext:
         """Value the account at the latest prices ``marks``, ``made`` at these times."""
         self.quoted |= marks
         self.made |= made
-        self.marks |= ex_dividend(marks, self.paid_on, self.paid, made)
+        self._value(marks)
 
     def paid_since(self, paid: dict[str, PaidAhead], paid_on: Mapping[str, Held]) -> None:
         """Take over the note about dividends as it is now: a close booked since the prices were read has written it."""
         renewed = {symbol for symbol in self.paid.keys() | paid.keys() if self.paid.get(symbol) != paid.get(symbol)}
         self.paid, self.paid_on = paid, paid_on
-        prices = {symbol: self.quoted[symbol] for symbol in renewed & self.quoted.keys()}
-        self.marks |= ex_dividend(prices, paid_on, paid, self.made)
+        self._value({symbol: self.quoted[symbol] for symbol in renewed & self.quoted.keys()})
+
+    def _value(self, prices: Mapping[str, Decimal]) -> None:
+        on_books = self.world.on_books(self.account.id, prices)
+        self.marks |= ex_dividend(on_books, self.paid_on, self.paid, self.made)
 
 
 def market_for(deps: SimDeps, view: WorldView, *, at_once: bool = False) -> WorldMarket:

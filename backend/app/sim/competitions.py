@@ -840,7 +840,7 @@ class CompetitionService:
                 if still is None:
                     end = noted(competition, "end") or await mark_at(market, as_of)
                     returns = await benchmark_returns(market, competition, books, end)
-                entries = rank(competition, books, marks, returns, made=made, still=still is not None)
+                entries = rank(competition, books, marks, returns, made=made, world=view.world, still=still is not None)
             result = Standings(
                 competition_id=competition_id,
                 state=view.state,

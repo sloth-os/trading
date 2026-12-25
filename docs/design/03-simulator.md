@@ -414,7 +414,8 @@ continuous across splits and dividends appear as explicit cash events.
   valuation wherever the books already carry the split. While the split cannot be booked on an account, its orders on the
   symbol are not matched and the account is not valued by the live cycle.
   A fraction of a share is settled at the close before *x*, whenever the split is booked. While that price is not known
-  (silent sources, a server on generated prices) the split waits on the accounts that need it, and the later splits of the
+  (silent sources, a server on generated prices) the split waits on the accounts that need it, on which the new prices count per old share until then
+  (`WorldView.on_books`), and the later splits of the
   symbol with it: several splits of a symbol are booked in the order of their ex-dates, and one that nobody announced, or that
   was forgotten when the process ended, is looked up before a later one is booked. When the sources answer without a bar of
   that day, the present price is taken. The ledger row of the split names the fraction and the cash, and a session
@@ -651,3 +652,4 @@ equity at session closes), the median holding time of winners and of losers, and
   and spin-offs.
 * An instrument that trades less than once in five minutes fills late: its orders wait for the next trade, although in a real market somebody may be offering in between.
 * The public ranking reads at most 2,000 accounts, the oldest ones first.
+* A dividend that its source moves or withdraws in the night between the close that has booked it and its ex-date stays booked.

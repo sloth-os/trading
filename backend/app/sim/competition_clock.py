@@ -108,6 +108,8 @@ class CompetitionClock:
         self.notify: Notifier | None = None
         #: Since when the settlement of a competition waits for prices although their sources answer.
         self._waits_since: dict[int, datetime] = {}
+        #: What the log has told last of the settlements that wait.
+        self._waits_for: dict[int, str] = {}
         #: Counts the changes of standings that no clock shows (see :class:`CompetitionService`).
         self.changes: dict[int, int] = {}
 
@@ -245,7 +247,9 @@ class CompetitionClock:
         try:
             closing = await self._closing_prices(competition, accounts, view, ends_at)
         except _NotReady as exc:
-            log.info("competition %s waits for its settlement: %s", competition.id, exc)
+            if self._waits_for.get(competition.id) != str(exc):
+                self._waits_for[competition.id] = str(exc)
+                log.info("competition %s waits for its settlement: %s", competition.id, exc)
             return
         for account in accounts:
             with contextlib.suppress(NotFound):  # deleted since the settlement began
@@ -283,6 +287,7 @@ class CompetitionClock:
             return
         row, world, standings, users = stored
         self._waits_since.pop(competition.id, None)
+        self._waits_for.pop(competition.id, None)
         self.changed(competition.id)
         if view.is_replay:
             publish_world(deps, world, users)
@@ -374,6 +379,7 @@ class CompetitionClock:
         """Drop what is in memory about a deleted competition."""
         self.changes.pop(competition_id, None)
         self._waits_since.pop(competition_id, None)
+        self._waits_for.pop(competition_id, None)
 
     async def _note_present(
         self, competition: Competition, view: WorldView, symbols: list[str], ends_at: datetime

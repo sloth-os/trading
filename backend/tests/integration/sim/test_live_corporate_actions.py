@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -12,12 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ServiceUnavailable
 from app.db.models.sim import EquitySnapshot
+from app.db.models.sim import Order as OrderRow
 from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
-from app.marketdata.types import ActionData, InstrumentRef
+from app.marketdata.types import CALENDAR_24X7, ActionData, InstrumentRef
 from app.sim import corporate
 from app.sim import live as live_module
 from app.sim.service import Simulator
 from tests.integration.sim.support import open_account
+from tests.integration.sim.test_competitions import compete, enter
 from tests.integration.sim.test_live_cycle import LIVE, bought, listed, market_buy
 from tests.unit.sim.fakes import Harness
 
@@ -342,3 +344,94 @@ async def test_nothing_trades_on_books_that_lack_a_due_split(h: Harness, monkeyp
     assert (report.splits, report.fills) == (1, 0)
     order = (await h.sim.orders.detail(h.alice, stuck, order_id)).order
     assert (order.status, order.qty, order.stop_price) == ("new", D(20), D(45))
+
+
+@pytest.mark.parametrize("whole", [False, True], ids=["fractions", "whole shares"])
+async def test_a_split_that_waits_on_an_account_changes_no_value(h: Harness, whole: bool) -> None:
+    """3 for 2 on five shares leaves half a share to be paid out at the last close, and from the closing bell until
+    8 o'clock in New York nobody tells that. Until the split is booked the account holds the old shares."""
+    await listed(h)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    h.market.closes_after = timedelta(minutes=20)
+    await h.sim.live.tick()
+    settings = {"allow_fractional": not whole}
+    end = CLOSED + timedelta(days=4)
+    start = h.clock.now + timedelta(seconds=10)
+    competition = await compete(h, start_at=start, end_at=end, starting_cash=D(1000), settings=settings)
+    accounts = [
+        await enter(h, competition, h.alice),
+        (await open_account(h, h.alice, LIVE, cash="1000", settings=settings)).account.id,
+    ]
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 1.5))
+    h.clock.advance(20)
+    await h.sim.live.tick()
+    for account in accounts:
+        await h.sim.orders.submit(h.alice, account, market_buy(5))
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 2
+
+    async def values() -> set[Decimal]:
+        h.sim.competitions.invalidate()
+        [entry] = (await h.sim.competitions.standings(h.alice, competition)).entries
+        rows = await h.sim.accounts.list(h.alice)
+        details = [await h.sim.accounts.detail(h.alice, account) for account in accounts]
+        return {round(item.valuation.equity, 1) for item in (*rows, *details)} | {round(entry.equity, 1)}
+
+    h.market.frozen, h.market.sources_answer = True, False
+    for moment in (CLOSED, EVENING, PRE_MARKET, PRE_MARKET + timedelta(minutes=5)):
+        h.clock.set(moment)
+        await h.sim.live.tick()
+        assert await values() == {D(1000)}
+    assert {await holding(h, account) for account in accounts} == {D(5) if whole else D("7.5")}
+    await h.sim.accounts.deposit(h.alice, accounts[1], D(9000))
+    h.market.frozen, h.market.sources_answer = False, True
+    h.market.set_bar("AAA", EX_DATE - timedelta(days=1), 100.0 / 1.5)
+    price, bell = 100.0 / 1.5, datetime(2024, 12, 3, 21, 0, tzinfo=UTC)
+    h.market.set_quote("AAA", price, open=price, ts=CLOSED)
+    for moment in (datetime(2024, 12, 3, 13, 0, tzinfo=UTC), NEXT_OPEN, bell + timedelta(minutes=21)):
+        h.clock.set(moment)
+        if moment >= NEXT_OPEN:
+            h.market.set_quote("AAA", price, open=price, ts=min(moment, bell))
+        await h.sim.live.tick()
+    assert {await holding(h, account) for account in accounts} == {D(7) if whole else D("7.5")}
+    assert await values() == {D(1000), D(10_000)}
+    result = (await h.sim.accounts.performance(h.alice, accounts[1])).metrics.total_return
+    assert result == pytest.approx(0.0, abs=1e-6)
+
+
+async def test_no_money_comes_from_a_split_that_waits(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """1 for 10 on 995 shares at 10 in a margin account. The sources of shares are silent, that of the coins is not: what
+    can be bought in the meantime depends on 995 shares at 10, not at 100."""
+    await listed(h)
+    await h.market.add_instrument("CCC-USD", asset_class="crypto", calendar=CALENDAR_24X7)
+    h.market.set_bars("CCC-USD", date(2024, 11, 25), [(50.0, 50.0, 50.0, 50.0, 1e9)] * 7)
+    h.market.set_quote("AAA", 10.0, open=10.0)
+    h.market.set_quote("CCC-USD", 50.0, open=50.0)
+    h.market.closes_after = timedelta(minutes=20)
+    await h.sim.live.tick()
+    settings = {"allow_fractional": False}
+    account = (await open_account(h, h.alice, LIVE, cash="10000", kind="margin", settings=settings)).account.id
+    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 0.1))
+    await h.sim.orders.submit(h.alice, account, market_buy(995))
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 1
+    observe = h.market._observe
+    monkeypatch.setattr(h.market, "answering", lambda symbol=None: symbol == "CCC-USD")
+    monkeypatch.setattr(h.market, "_observe", lambda symbol: observe(symbol) if symbol == "CCC-USD" else None)
+    for moment in (CLOSED + timedelta(minutes=16), PRE_MARKET, PRE_MARKET + timedelta(minutes=5)):
+        h.clock.set(moment)
+        await h.sim.live.tick()
+        value = (await h.sim.accounts.detail(h.alice, account)).valuation
+        assert (value.equity, value.buying_power) == (D(10_000), D(10_050))
+
+    coins = OrderRequest("CCC-USD", Side.BUY, qty=D(150))
+    order = await h.sim.orders.submit(h.alice, account, coins)
+    # Accepted before the split came, and filled when it waits.
+    async with h.db.write_session() as session:
+        row = await session.get(OrderRow, order.order.id)
+        assert row is not None
+        row.qty = D(1500)
+    h.clock.advance(20)
+    await h.sim.live.tick()
+    value = (await h.sim.accounts.detail(h.alice, account)).valuation
+    assert value.cash > D(-11_000) and value.equity == D(10_000)

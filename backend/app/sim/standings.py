@@ -28,6 +28,7 @@ from app.engine.types import Position as EnginePosition
 from app.sim.competition_rules import CompetitionRules, RankBy
 from app.sim.mapping import PaidAhead, account_settings, ex_dividend, paid_ahead
 from app.sim.snapshots import KIND_EOD, KIND_INTRADAY
+from app.sim.worlds import WorldView
 
 __all__ = [
     "MemberBooks",
@@ -244,20 +245,22 @@ def rank(
     benchmark: Mapping[int, float],
     *,
     made: Mapping[str, datetime] | None = None,
+    world: WorldView | None = None,
     still: bool = False,
 ) -> list[Standing]:
     """The standings at ``marks``: the best first, then the members with too few executed orders, then those who
     withdrew. ``benchmark`` is the return of the benchmark since the own start by account. ``made`` tells when prices of
-    the present were made; those of the end need no time. While the accounts stand ``still``, what is not in ``marks``
-    counts at the price of the account's own last valuation, as on its page."""
+    the present in ``world`` were made; those of the end need no time. While the accounts stand ``still``, what is not
+    in ``marks`` counts at the price of the account's own last valuation, as on its page."""
     rules = CompetitionRules.of(competition)
     starting_cash = float(competition.starting_cash)
     rows: list[Standing] = []
     for item in books:
         left_with = item.member.withdrawn_equity
         prices = {**item.last_prices, **marks} if still else marks
-        if made is not None:
-            prices = ex_dividend(marks, item.state.positions, item.paid_ahead, made)
+        if made is not None and world is not None:
+            on_books = world.on_books(item.member.account_id, marks)
+            prices = ex_dividend(on_books, item.state.positions, item.paid_ahead, made)
         equity = book.valuation(item.state, prices).equity if left_with is None else left_with
         value, withdrawn = float(equity), item.member.withdrawn_at is not None
         rows.append(
