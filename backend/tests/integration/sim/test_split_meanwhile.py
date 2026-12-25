@@ -18,6 +18,7 @@ from app.sim import live as live_module
 from app.sim.access import announce
 from app.sim.mapping import Persisted
 from app.sim.orders import OrderRejected, OrderReplace
+from app.sim.service import Simulator
 from tests.integration.sim.support import open_account
 from tests.integration.sim.test_live_cycle import LIVE, bought, listed, market_buy
 from tests.unit.sim.fakes import Harness
@@ -29,13 +30,14 @@ NEXT_OPEN = datetime(2024, 12, 3, 14, 31, tzinfo=UTC)
 NEXT_CLOSED = datetime(2024, 12, 3, 21, 21, tzinfo=UTC)
 
 
-async def shares_listed(h: Harness, ratio: float) -> None:
+async def shares_listed(h: Harness, ratio: float | None) -> None:
     await listed(h)
     await listed(h, "BBB")
     h.market.set_quote("AAA", 100.0, open=100.0)
     h.market.set_quote("BBB", 1.0, open=1.0)
     h.market.closes_after = timedelta(minutes=20)
-    h.market.add_action("AAA", date(2024, 12, 3), "split", ratio)
+    if ratio is not None:
+        h.market.add_action("AAA", date(2024, 12, 3), "split", ratio)
 
 
 async def holders(h: Harness, accounts: int = 1, **fields: Any) -> list[int]:
@@ -56,11 +58,26 @@ async def night(h: Harness) -> None:
     assert (await h.sim.live.tick()).splits == 0
 
 
-async def before_the_split(h: Harness, *, accounts: int = 1, ratio: float = 2.0, **fields: Any) -> list[int]:
+async def before_the_split(h: Harness, *, accounts: int = 1, ratio: float | None = 2.0, **fields: Any) -> list[int]:
     await shares_listed(h, ratio)
     opened = await holders(h, accounts, **fields)
     await night(h)
     return opened
+
+
+async def test_the_process_ends_before_anybody_is_told_of_the_split(h: Harness) -> None:
+    """The first price of the day told nothing of it. The pages are read before the live cycle has looked at anything."""
+    [account] = await before_the_split(h, ratio=None)
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    h.market.add_action("AAA", date(2024, 12, 3), "split", 2.0)
+    await h.sim.stop()
+    h.sim = Simulator(h.settings, h.db, h.market, h.bus, clock=h.clock)  # type: ignore[arg-type]
+    await h.sim.start(live_loop=False)
+    assert (await h.sim.accounts.detail(h.alice, account)).valuation.equity == D("10000.00")
+    assert (await h.sim.live.tick()).splits == 1
+    detail = await h.sim.accounts.detail(h.alice, account)
+    assert (detail.positions[0].qty, detail.valuation.equity) == (D(180), D("10000.00"))
 
 
 async def with_the_split_meanwhile[T](h: Harness, request: Awaitable[T]) -> T:
@@ -188,6 +205,75 @@ async def test_the_moment_between_the_first_new_price_and_the_booking(h: Harness
     await h.sim.live.tick()
     report = await h.sim.accounts.performance(h.alice, account)
     assert report.metrics.total_return == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("ratio", [2.0, 0.1])
+@pytest.mark.parametrize("asked", ["account", "accounts", "preview", "order", "payment"])
+async def test_the_split_comes_to_light_while_the_price_is_asked_for(h: Harness, ratio: float, asked: str) -> None:
+    """Nobody has announced it, and the first who ask on the ex-date have read the old shares already."""
+    await shares_listed(h, 1.0)
+    [account] = await holders(h, kind="margin", settings={"allow_short": True})
+    await night(h)
+    h.clock.set(NEXT_OPEN)
+    ask, told = h.market.quotes, asyncio.Event()
+
+    async def quotes(symbols: Any, **options: Any) -> Any:
+        if options.get("at_once") and not told.is_set():
+            told.set()
+            await h.market.announce_split(h.market.add_action("AAA", date(2024, 12, 3), "split", ratio))
+            h.market.set_quote("AAA", 100.0 / ratio, open=100.0 / ratio)
+        return await ask(symbols, **options)
+
+    h.market.quotes = quotes  # type: ignore[method-assign]
+    worth, everything = D(10_000), OrderRequest("AAA", Side.SELL, OrderType.MARKET, qty=D(90))
+    if asked == "accounts":
+        [found] = await h.sim.accounts.list(h.alice)
+        assert found.valuation is not None and found.valuation.equity == worth
+    elif asked == "preview":
+        preview = await h.sim.orders.preview(h.alice, account, everything)
+        assert (preview.accepted, preview.reject_reason) == (False, "split_pending")
+    elif asked == "order":
+        with pytest.raises(OrderRejected) as rejected:
+            await h.sim.orders.submit(h.alice, account, everything)
+        assert rejected.value.code == "split_pending"
+    elif asked == "payment":
+        await h.sim.accounts.deposit(h.alice, account, D(90_000))
+        worth += 90_000
+    else:
+        detail = await h.sim.accounts.detail(h.alice, account)
+        assert (detail.positions[0].qty, detail.valuation.equity) == (D(90), worth)
+    assert told.is_set()
+    h.clock.advance(5)
+    assert (await h.sim.live.tick()).splits == 1
+    detail = await h.sim.accounts.detail(h.alice, account)
+    assert (detail.positions[0].qty, detail.valuation.equity) == (D(90 * ratio), worth)
+    h.clock.set(NEXT_CLOSED)
+    h.market.set_quote("AAA", 100.0 / ratio, ts=datetime(2024, 12, 3, 21, 0, tzinfo=UTC))
+    await h.sim.live.tick()
+    report = await h.sim.accounts.performance(h.alice, account)
+    assert report.metrics.total_return == pytest.approx(0.0, abs=1e-9)
+
+
+async def test_a_split_that_could_not_be_noted_is_booked_all_the_same(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await shares_listed(h, 1.0)
+    [account] = await holders(h)
+    await night(h)
+    h.clock.set(NEXT_OPEN)
+    listener = h.sim.live._note_split
+
+    async def busy(_split: Any) -> Any:
+        raise OSError("the database is locked")
+
+    monkeypatch.setattr(h.sim.live, "_note_split", busy)
+    with pytest.raises(OSError, match="locked"):  # the market data service logs it and goes on
+        await h.market.announce_split(h.market.add_action("AAA", date(2024, 12, 3), "split", 2.0))
+    monkeypatch.setattr(h.sim.live, "_note_split", listener)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    assert (await h.sim.live.tick()).splits == 1
+    detail = await h.sim.accounts.detail(h.alice, account)
+    assert (detail.positions[0].qty, detail.valuation.equity) == (D(180), D(10_000))
 
 
 async def test_a_split_does_not_touch_shares_at_generated_prices(h: Harness) -> None:

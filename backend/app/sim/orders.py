@@ -45,7 +45,7 @@ from app.engine.types import Order as EngineOrder
 from app.marketdata.api import ModeControl
 from app.marketdata.types import InstrumentRef
 from app.sim import corporate, leaderboard_rules
-from app.sim.access import AccountContext, account_row, announce, mutation, open_account
+from app.sim.access import AccountContext, account_row, announce, mutation, open_account, world_view
 from app.sim.competition_rules import CompetitionRules, OrderLimit, order_limit, reducing_only, refusal
 from app.sim.deps import SimDeps
 from app.sim.mapping import LoadedAccount, load_state, persist
@@ -438,12 +438,16 @@ class OrderService:
     ) -> OrderPreview:
         """Validate the order and estimate its cost, fee and buying-power effect without writing.
         ``with_remarks`` adds what :mod:`app.sim.remarks` has to say about an acceptable order."""
-        context = await open_account(self._deps, user_id, account_id)
-        if context.still is not None:
-            raise context.still.refusal()
-        prepared = await self._prepare(context, request)
-        async with self._deps.db.read_session() as session:
-            loaded = await load_state(session, account_id, user_id=user_id)
+        while True:
+            context = await open_account(self._deps, user_id, account_id)
+            if context.still is not None:
+                raise context.still.refusal()
+            prepared = await self._prepare(context, request)
+            async with self._deps.db.read_session() as session:
+                loaded = await load_state(session, account_id, user_id=user_id)
+                world = await world_view(self._deps, session, context.world.id)
+            if world.basis(account_id, context.quoted) == context.world.basis(account_id, context.quoted):
+                break  # otherwise the prices count other shares than the books
         state = loaded.state
         before = book.valuation(state, context.marks)
         effects = Effects()

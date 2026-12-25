@@ -235,8 +235,9 @@ PORTFOLIO_TOOLS: Final[tuple[ToolDef, ...]] = (
     ToolDef(
         "get_account",
         "One account in detail: cash, equity, buying power, positions with weights and P&L, open orders and the "
-        "remaining risk headroom for new orders. `dividend_ahead` of a position is a dividend of the next session that "
-        "is in the cash already (negative: charged): quotes contain it until then, `mark` and the P&L do not.",
+        "remaining risk headroom for new orders. `dividend_ahead` of a position is a dividend that is in the cash "
+        "already (negative: charged) while quotes still contain it, until the share trades without it. `mark` and the "
+        "P&L are without it.",
         GetAccountArgs,
         get_account,
         "account",

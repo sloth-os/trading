@@ -365,10 +365,10 @@ async def pay_dividends(
     return paid
 
 
-async def dividends_paid_ahead(session: AsyncSession, account_id: int, day: date) -> Decimal:
-    """What the live world has already paid (charged: negative) for ex-dates after ``day``: each session close books
-    the dividends of the next one, while the closing prices of ``day`` still contain them. On a day without a session
-    that close was days ago."""
+async def dividends_paid_ahead(session: AsyncSession, account_id: int, day: date) -> dict[str, Decimal]:
+    """By symbol, what the live world has already paid (charged: negative) for ex-dates after ``day``: each session
+    close books the dividends of the next one, while the closing prices of ``day`` still contain them. On a day without
+    a session that close was days ago."""
     rows = await session.execute(
         select(CashTransaction.ref_id, CashTransaction.amount).where(
             CashTransaction.account_id == account_id,
@@ -376,10 +376,12 @@ async def dividends_paid_ahead(session: AsyncSession, account_id: int, day: date
             CashTransaction.ts >= day_start(day - _LONGEST_CLOSURE),
         )
     )
-    return sum(
-        (amount for key, amount in rows if date.fromisoformat(key.rpartition(":")[2]) > day),
-        _ZERO_CASH,
-    )
+    paid: dict[str, Decimal] = {}
+    for key, amount in rows:
+        symbol, _, ex_date = key.rpartition(":")
+        if date.fromisoformat(ex_date) > day:
+            paid[symbol] = paid.get(symbol, _ZERO_CASH) + amount
+    return paid
 
 
 async def apply_split(
@@ -389,15 +391,16 @@ async def apply_split(
     action: ActionData,
     *,
     new_basis: datetime,
+    ordered_before: datetime,
     ts: datetime,
     effects: Effects,
     cash_in_lieu_price: Decimal | None = None,
 ) -> bool:
     """Apply a split to the position and the open orders of its symbol ``ref`` (live world).
 
-    Only what predates ``new_basis`` is adjusted: shares traded and orders accepted since then are on the
-    new basis already. A zero-amount ledger row dated ``new_basis`` marks the split as applied (see
-    :func:`already_applied` and :func:`split_marks`).
+    Only what predates ``new_basis`` is adjusted, and the orders accepted before ``ordered_before``: shares traded
+    and orders accepted since then are on the new basis already. A zero-amount ledger row dated ``new_basis`` marks
+    the split as applied (see :func:`already_applied` and :func:`split_marks`).
     Returns whether anything was adjusted. Raises :class:`PriceUnknown`, before anything is changed, when a fraction
     of a share would have to be settled without ``cash_in_lieu_price``.
     """
@@ -407,7 +410,7 @@ async def apply_split(
     held = await held_before(session, loaded, symbol, new_basis)
     traded = (Decimal(0) if position is None else position.qty) - held
     orders = [order for order in state.orders.values() if order.symbol == symbol and order.is_open]
-    if held == 0 and not any(order.submitted_ts < new_basis for order in orders):
+    if held == 0 and not any(order.submitted_ts < ordered_before for order in orders):
         return False
     instrument = loaded.instruments.get(symbol) or loaded.add_instrument(ref)
     ratio = D(action.value)
@@ -434,10 +437,11 @@ async def apply_split(
         effects,
         cash_in_lieu_price,
         effective=new_basis,
+        ordered_before=ordered_before,
         settled_qty=traded,
     )
     paid = paid_ahead(loaded.account.settings)
-    if fraction and symbol in paid and paid[symbol].ex_from == new_basis:
+    if fraction and symbol in paid and paid[symbol].ex_from <= new_basis:
         rest = replace(paid[symbol], amount=paid[symbol].amount * (after - fraction) / after)
         loaded.account.settings = with_paid_ahead(loaded.account.settings, {**paid, symbol: rest})
     row = loaded.position_rows.get(symbol)

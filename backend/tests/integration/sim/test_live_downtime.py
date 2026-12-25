@@ -356,7 +356,7 @@ async def test_a_split_revealed_by_the_missed_bars_is_booked_before_anything_is_
         nonlocal announced
         if kwargs.get("start") is not None and not announced:
             announced = True
-            h.market.announce_split(ActionData(symbol, THURSDAY, "split", 2.0))
+            await h.market.announce_split(ActionData(symbol, THURSDAY, "split", 2.0))
         return await load(symbol, **kwargs)
 
     monkeypatch.setattr(h.market, "bars", revealing)

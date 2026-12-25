@@ -4,7 +4,7 @@ a split on the day it takes effect. Every price that decides something is on the
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -23,7 +23,7 @@ from app.marketdata.service import MarketDataService
 from app.marketdata.types import ActionData, InstrumentRef, QuoteData
 from app.sim.service import Simulator
 from tests.integration.sim.support import open_account
-from tests.unit.marketdata.fakes import TradedProvider, price_on
+from tests.unit.marketdata.fakes import TradedProvider, price_on, wait_until
 from tests.unit.sim.fakes import FakeClock, make_user
 
 D = Decimal
@@ -36,6 +36,8 @@ SOURCE = (Capability.LOOKUP, Capability.DAILY_BARS, Capability.QUOTES, Capabilit
 
 class Vendor(TradedProvider):
     """Follows the closing prices of its bars, half a percent below them during the session."""
+
+    names_previous_close = True
 
     async def quotes(
         self, instruments: Sequence[InstrumentRef], *, priority: str = PRIORITY_POLLING
@@ -54,7 +56,10 @@ class Vendor(TradedProvider):
                 "prev_close": price_on(calendar.previous_session(day)),
                 "market_state": "",
             }
-        return await super().quotes(instruments, priority=priority)
+        found = await super().quotes(instruments, priority=priority)
+        if self.names_previous_close:
+            return found
+        return {symbol: replace(quote, prev_close=None) for symbol, quote in found.items()}
 
 
 @dataclass
@@ -86,6 +91,7 @@ async def test_nothing_happens_to_the_accounts_on_the_day_of_a_split(
         clock.advance(seconds)
         await sim.live.tick()
         await sim.live.wait_background()
+        await wait_until(lambda: not market._tasks)  # a price that does not fit raises a question
 
     async def submit(
         account: int, side: Side, qty: int, price: float | None = None, kind: OrderType | None = None

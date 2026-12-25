@@ -259,7 +259,7 @@ def rank(
         left_with = item.member.withdrawn_equity
         prices = {**item.last_prices, **marks} if still else marks
         if made is not None and world is not None:
-            on_books = world.on_books(item.member.account_id, marks)
+            on_books = world.on_books(item.member.account_id, marks, competition.end_at)
             prices = ex_dividend(on_books, item.state.positions, item.paid_ahead, made)
         equity = book.valuation(item.state, prices).equity if left_with is None else left_with
         value, withdrawn = float(equity), item.member.withdrawn_at is not None

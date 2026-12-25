@@ -590,6 +590,24 @@ class MarketStore:
                 for row in rows
             ]
 
+    async def splits_between(self, start: date, end: date) -> list[ActionData]:
+        """The real splits of all instruments with an ex-date in ``[start, end]``, ascending."""
+        query = (
+            select(Instrument.symbol, CorporateAction)
+            .join(Instrument, Instrument.id == CorporateAction.instrument_id)
+            .where(
+                CorporateAction.ex_date.between(start, end),
+                CorporateAction.kind == "split",
+                CorporateAction.source != SYNTHETIC_SOURCE,
+            )
+            .order_by(CorporateAction.ex_date, Instrument.symbol)
+        )
+        async with self._db.read_session() as session:
+            return [
+                ActionData(symbol=symbol, ex_date=row.ex_date, kind=row.kind, value=row.value, source=row.source)
+                for symbol, row in await session.execute(query)
+            ]
+
     # ------------------------------------------------------------------ quote snapshots
 
     async def upsert_quote_snapshots(self, quotes: Sequence[tuple[int, QuoteData]]) -> int:
@@ -621,6 +639,12 @@ class MarketStore:
             async with self._db.write_session() as session:
                 await session.execute(statement, list(chunk))
         return len(rows)
+
+    async def quoted_at(self, instrument_id: int) -> datetime | None:
+        """When the latest stored price of the instrument was made."""
+        async with self._db.read_session() as session:
+            snapshot = await session.get(QuoteSnapshot, instrument_id)
+            return None if snapshot is None else snapshot.ts
 
     async def read_quote_snapshots(self, *, limit: int = 5000) -> list[QuoteData]:
         """The most recently fetched snapshots (used to warm the in-memory cache at start-up).

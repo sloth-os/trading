@@ -12,12 +12,15 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 
 from app.db.models.identity import User
+from app.db.models.sim import Position
 from app.engine.types import OrderRequest, Side
 from app.marketdata.types import ActionData
 from app.sim import competition_clock, corporate
 from app.sim.competition_clock import CompetitionClock
+from tests.integration.sim.support import open_account
 from tests.integration.sim.test_closing_prices import SETTLED, closes, coin
 from tests.integration.sim.test_competitions import (
     MONDAY,
@@ -30,7 +33,7 @@ from tests.integration.sim.test_competitions import (
     results,
     seen,
 )
-from tests.integration.sim.test_live_cycle import CLOSE, listed, market_buy
+from tests.integration.sim.test_live_cycle import CLOSE, LIVE, listed, market_buy
 from tests.unit.sim.fakes import Harness, make_user
 
 D = Decimal
@@ -179,13 +182,41 @@ async def test_a_dividend_of_the_last_day_counts_whenever_it_is_told(h: Harness,
     assert await equity(h, competition, account) == D("10000.00")
 
 
+@pytest.mark.parametrize("told", ["the evening before", "on the ex-date"])
+@pytest.mark.parametrize("day", [3, 4])
+@pytest.mark.parametrize("hour", [18, 21], ids=["within a session", "at a close"])
+async def test_a_dividend_counts_once_when_the_share_has_not_traded_since(
+    h: Harness, told: str, day: int, hour: int
+) -> None:
+    """Ten shares get a dollar each on Tuesday. Nobody trades them on that day or later."""
+    end_at = datetime(2024, 12, day, hour, 0, tzinfo=UTC)
+    competition, account = await with_coins(h, end_at=end_at)
+    if told == "the evening before":
+        h.market.add_action("AAA", TUESDAY, "dividend", 1.0)
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    if told == "on the ex-date":
+        h.market.add_action("AAA", TUESDAY, "dividend", 1.0)
+    noon = datetime(2024, 12, 3, 17, 0, tzinfo=UTC)
+    evening = [CLOSE + timedelta(days=1, minutes=minutes) for minutes in (21, 45, 66, 67)]
+    for moment in (noon, *evening, noon + timedelta(days=1)):
+        if moment < end_at:
+            await at(h, moment)
+            assert await equity(h, competition, account) == D("10000.00"), moment
+    for minutes in (1, 21, 45, 66, 67):  # without a trade its closing price is waited for
+        await at(h, end_at + timedelta(minutes=minutes))
+    assert await finished(h, competition)
+    assert await equity(h, competition, account) == D("10000.00")
+
+
 async def test_the_end_waits_for_a_split_that_is_not_on_the_books_yet(
     h: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The database is busy in the pass that books the split and would settle the competition. In the next ones it answers."""
     end_at = datetime(2024, 12, 3, 9, 0, 5, tzinfo=UTC)
     competition, account = await with_coins(h, end_at=end_at)
-    h.market.announce_split(ActionData("AAA", TUESDAY, "split", 2.0))
+    await h.market.announce_split(ActionData("AAA", TUESDAY, "split", 2.0))
     h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
     await at(h, CLOSE + SETTLED + timedelta(seconds=5))
     h.market.set_bar("AAA", MONDAY, 50.0)
@@ -201,6 +232,35 @@ async def test_the_end_waits_for_a_split_that_is_not_on_the_books_yet(
     monkeypatch.setattr(corporate, "apply_split", book_split)
     await after(h, 20)
     await after(h, 20)
+    assert await finished(h, competition)
+    assert await equity(h, competition, account) == D("10000.00")
+
+
+async def test_a_split_that_waits_on_another_account_does_not_hold_up_the_end(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    end_at = datetime(2024, 12, 3, 9, 0, 5, tzinfo=UTC)
+    competition, account = await with_coins(h, end_at=end_at)
+    outside = (await open_account(h, h.alice, LIVE)).account.id
+    await h.sim.orders.submit(h.alice, outside, buy(10))
+    await after(h, 20)
+    await h.market.announce_split(h.market.add_action("AAA", TUESDAY, "split", 2.0))
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    h.market.set_bar("AAA", MONDAY, 50.0)
+    book_split = corporate.apply_split
+
+    async def busy(session: Any, loaded: Any, *args: Any, **options: Any) -> bool:
+        if loaded.account.id == outside:
+            raise OSError("the database is locked")
+        return await book_split(session, loaded, *args, **options)
+
+    monkeypatch.setattr(corporate, "apply_split", busy)
+    await at(h, end_at + timedelta(seconds=5))
+    await after(h, 5)
+    async with h.db.read_session() as session:
+        shares = dict((await session.execute(select(Position.account_id, Position.qty))).all())
+    assert (shares[outside], shares[account]) == (D(10), D(20))
     assert await finished(h, competition)
     assert await equity(h, competition, account) == D("10000.00")
 
@@ -237,7 +297,7 @@ async def test_a_split_and_a_dividend_that_are_told_on_the_last_day_only(h: Harn
     assert (await results(h, competition))[h.alice][1] == D("10000.00")
 
 
-@pytest.mark.parametrize("told_to", ["the settlement", "the live cycle"])
+@pytest.mark.parametrize("told_to", ["the settlement", "the live cycle", "nobody"])
 async def test_a_price_noted_at_the_end_is_not_that_of_an_old_share(
     h: Harness, monkeypatch: pytest.MonkeyPatch, told_to: str
 ) -> None:
@@ -259,16 +319,62 @@ async def test_a_price_noted_at_the_end_is_not_that_of_an_old_share(
 
     if told_to == "the live cycle":  # which books it before the settlement looks again
         h.market.refresh_actions = slowly  # type: ignore[method-assign]
+    if told_to == "nobody":  # the word got lost, and the settlement finds what is stored
+        h.market._split_listeners.clear()
     await at(h, opening + timedelta(seconds=5))
     assert not await finished(h, competition)
     if told_to == "the live cycle":
         told.set()
         await asyncio.sleep(0.05)
-        h.market.announce_split(split)
     h.market.set_quote("AAA", 50.0, open=50.0)
     await after(h, 5)
     assert await finished(h, competition)
     assert await equity(h, competition, account) == D("10000.00")
+
+
+@pytest.mark.parametrize("ratio", [10.0, 0.1])
+@pytest.mark.parametrize("announced", [True, False])
+async def test_a_split_after_the_end_changes_nothing_while_the_closing_prices_are_missing(
+    h: Harness, ratio: float, announced: bool
+) -> None:
+    """The sources fall silent before the bell with which the competition ends, and the share splits that night."""
+    competition, account = await with_coins(h)
+    split = h.market.add_action("AAA", TUESDAY, "split", ratio)
+    if announced:
+        await h.market.announce_split(split)
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE - timedelta(minutes=1))
+    h.market.frozen, h.market.sources_answer = True, False
+    for moment in (CLOSE, CLOSE + timedelta(hours=5), datetime(2024, 12, 3, 8, 59, tzinfo=UTC)):
+        await at(h, moment)
+        assert await equity(h, competition, account) == D("10000.00")
+    h.clock.set(datetime(2024, 12, 3, 9, 0, 3, tzinfo=UTC))
+    if not announced:
+        await h.market.announce_split(split)
+    assert await equity(h, competition, account) == D("10000.00")  # and before the live cycle has looked at it
+    await at(h, h.clock.now + timedelta(seconds=2))
+    assert not await finished(h, competition)
+    assert await equity(h, competition, account) == D("10000.00")
+
+
+async def test_the_standings_while_a_split_comes_to_light(h: Harness) -> None:
+    """The shares of the members have been read when the first price of the new ones arrives."""
+    competition, _ = await with_coins(h, end_at=datetime(2024, 12, 6, 21, 0, tzinfo=UTC))
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    h.clock.set(datetime(2024, 12, 3, 14, 31, tzinfo=UTC))
+    ask, told = h.market.quotes, asyncio.Event()
+
+    async def quotes(symbols: Any, **options: Any) -> Any:
+        if not told.is_set():
+            told.set()
+            await h.market.announce_split(h.market.add_action("AAA", TUESDAY, "split", 2.0))
+            h.market.set_quote("AAA", 50.0, open=50.0)
+        return await ask(symbols, **options)
+
+    h.market.quotes = quotes  # type: ignore[method-assign]
+    h.sim.competitions.invalidate()
+    assert (await results(h, competition))[h.bob][1] == D("10000.00")
+    assert told.is_set()
 
 
 async def test_the_settlement_does_not_wait_for_slow_sources_inside_a_tick(

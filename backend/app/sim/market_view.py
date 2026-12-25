@@ -322,9 +322,18 @@ class WorldMarket:
     async def closing_marks(self, symbols: Iterable[str]) -> dict[str, Decimal]:
         """Closing prices of the last session (live world), as far as the sources tell them already: see
         :meth:`app.marketdata.api.MarketData.closing_quotes`."""
+        return (await self.closing_marks_and_times(symbols))[0]
+
+    async def closing_marks_and_times(self, symbols: Iterable[str]) -> tuple[dict[str, Decimal], dict[str, datetime]]:
+        """:meth:`closing_marks` and when they were made."""
         quotes = await self._md.closing_quotes(sorted(set(symbols)))
-        bases = self.view.split_bases
-        return {symbol: price for symbol, quote in quotes.items() if (price := book_price(quote, bases)) is not None}
+        marks: dict[str, Decimal] = {}
+        made: dict[str, datetime] = {}
+        for symbol, quote in quotes.items():
+            price = book_price(quote, self.view.split_bases)
+            if price is not None:
+                marks[symbol], made[symbol] = price, quote.ts
+        return marks, made
 
     @property
     def mode(self) -> str:

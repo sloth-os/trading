@@ -55,6 +55,7 @@ __all__ = [
     "automation_claim",
     "effects_empty",
     "ex_dividend",
+    "in_one_price",
     "instrument_info",
     "load_state",
     "order_from_row",
@@ -73,7 +74,7 @@ LOWEST_PRICE = Decimal("0.0001")
 
 #: Key inside ``accounts.settings`` that holds the automation claim (not a trading rule).
 AUTOMATION_KEY = "automation"
-#: Dividends of the next session that the last close has booked (:class:`PaidAhead` by symbol).
+#: Dividends on the balance that the prices of their shares still contain (:class:`PaidAhead` by symbol).
 _PAID_AHEAD_KEY = "paid_ahead"
 #: When the owner put the account on the leaderboard: its record there begins with the next close.
 PUBLIC_SINCE_KEY = "public_since"
@@ -114,8 +115,8 @@ def account_settings(raw: dict[str, Any] | None) -> AccountSettings:
 
 @dataclass(frozen=True, slots=True)
 class PaidAhead:
-    """A dividend that is on the balance since the last close although the share goes ex only with the next session:
-    prices made before ``ex_from`` contain it as well."""
+    """A dividend that is on the balance already although prices still contain it, namely those made before ``ex_from``.
+    The close before the ex-date books it, and a share need not trade on that day."""
 
     ex_from: datetime
     amount: Decimal
@@ -127,6 +128,17 @@ def paid_ahead(raw: Mapping[str, Any]) -> dict[str, PaidAhead]:
         symbol: PaidAhead(datetime.fromisoformat(ex_from), Decimal(amount))
         for symbol, (ex_from, amount) in raw.get(_PAID_AHEAD_KEY, {}).items()
     }
+
+
+def in_one_price(paid: Iterable[tuple[str, PaidAhead]]) -> dict[str, PaidAhead]:
+    """The dividends that the present price of each symbol contains, as one."""
+    notes: dict[str, PaidAhead] = {}
+    for symbol, item in paid:
+        other = notes.get(symbol)
+        notes[symbol] = (
+            item if other is None else PaidAhead(max(other.ex_from, item.ex_from), other.amount + item.amount)
+        )
+    return notes
 
 
 def with_paid_ahead(raw: Mapping[str, Any], paid: Mapping[str, PaidAhead]) -> dict[str, Any]:

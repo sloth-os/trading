@@ -222,6 +222,16 @@ def test_a_split_noticed_after_trades_gives_every_old_share_its_new_ones(held: i
     assert result[0] == result[1] and booked.cash == noticed.cash
 
 
+def test_an_order_that_was_given_for_new_shares_is_not_split_again() -> None:
+    state = account("20000.00")
+    hold(state, "AAA", "10", "1000.00")
+    stop = OrderRequest("AAA", Side.SELL, OrderType.STOP, qty=D(5), stop_price=D(80), tif=TimeInForce.GTC)
+    before, after = submit(state, stop, n=1), submit(state, stop, n=3)
+    assert before.is_open and after.is_open
+    book.apply_split(state, AAA, D(2), day(4), Effects(), effective=day(1), ordered_before=day(3))
+    assert [(order.qty, order.stop_price) for order in (before, after)] == [(D(10), D(40)), (D(5), D(80))]
+
+
 def test_a_reverse_split_noticed_after_a_complete_sale_leaves_nothing_to_adjust() -> None:
     state = account()
     book.apply_split(state, AAA, D("0.1"), day(3), Effects(), D(50), effective=day(1), settled_qty=D(-10))

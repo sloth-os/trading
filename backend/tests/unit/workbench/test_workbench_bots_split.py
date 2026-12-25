@@ -1,4 +1,5 @@
-"""A live bot in the night before a split: the bars are on the new basis, the books still on the old one."""
+"""A live bot around an ex-date. In the night before a split the bars are on the new basis, the books still on the old one,
+and the price of a share that nobody has traded since it went ex contains a dividend that the account has got."""
 
 from __future__ import annotations
 
@@ -64,7 +65,7 @@ async def test_a_bot_waits_until_the_books_carry_the_split(bench: Bench) -> None
     assert len((await bench.bots.runs(h.alice, bot.id))[0]) == 1
 
     h.clock.set(PRE_MARKET)
-    h.market.announce_split(h.market._actions["AAA"][0])
+    await h.market.announce_split(h.market._actions["AAA"][0])
     h.market.set_quote("AAA", 50.0)
     assert (await h.sim.live.tick()).splits == 1
     run = (await wait_for_runs(bench, bot.id, 2))[0]
@@ -77,7 +78,7 @@ async def test_a_bot_waits_while_a_split_cannot_be_booked_on_its_account(
     h = bench.h
     bot = await balanced_bot(bench)
     h.market.set_bars("AAA", date(2024, 11, 1), [50.0] * 21)
-    h.market.announce_split(h.market.add_action("AAA", EX_DATE, "split", 2.0))
+    await h.market.announce_split(h.market.add_action("AAA", EX_DATE, "split", 2.0))
     h.clock.set(PRE_MARKET)
     h.market.set_quote("AAA", 50.0)
     assert (await bench.bots.run_now(h.alice, bot.id)).status == "skipped"  # before the first look at the market
@@ -111,7 +112,7 @@ async def test_what_a_bot_takes_its_account_for_while_the_split_of_another_holdi
     h.market.closes_after = timedelta(minutes=20)
     await h.sim.live.tick()
     account = (await open_account(h, h.alice, 1, cash="10000", settings={"allow_fractional": False})).account.id
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", ratio))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", ratio))
     await h.sim.orders.submit(h.alice, account, OrderRequest("AAA", Side.BUY, qty=Decimal(held)))
     h.clock.advance(20)
     assert (await h.sim.live.tick()).fills == 1
@@ -132,6 +133,45 @@ async def test_what_a_bot_takes_its_account_for_while_the_split_of_another_holdi
     h.clock.set(datetime(2024, 12, 4, 0, 1, tzinfo=UTC))
     await h.sim.live.tick()
     assert round((await h.sim.accounts.detail(h.alice, account)).valuation.equity, 1) == Decimal(10_000)
+    run = (await wait_for_runs(bench, bot.id, 1))[0]
+    [intent] = run.signals["intents"]
+    assert intent["notional"] == pytest.approx(0.98 * 4_000, abs=1)
+
+
+async def test_what_a_bot_takes_its_account_for_while_nobody_trades_a_holding_that_went_ex(bench: Bench) -> None:
+    """The bot trades a coin. The account also holds a share that pays 10 dollars on Tuesday and is halted on that day."""
+    h, coin = bench.h, "CCC-USD"
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", date(2024, 11, 1), [100.0] * 21)
+    h.market.add_action("AAA", EX_DATE, "dividend", 10.0)
+    await h.market.add_instrument(coin, asset_class="crypto", calendar=CALENDAR_24X7)
+    h.market.set_bars(coin, date(2024, 11, 1), [(50.0, 50.0, 50.0, 50.0, 1e9)] * 33, calendar=CALENDAR_24X7)
+    h.market.set_quote("AAA", 100.0, open=100.0)
+    h.market.set_quote(coin, 50.0, open=50.0)
+    h.market.closes_after = timedelta(minutes=20)
+    await h.sim.live.tick()
+    account = (await open_account(h, h.alice, 1, cash="10000")).account.id
+    await h.sim.orders.submit(h.alice, account, OrderRequest("AAA", Side.BUY, qty=Decimal(50)))
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).fills == 1
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=datetime(2024, 12, 2, 21, 0, tzinfo=UTC))
+    for moment in (datetime(2024, 12, 2, 21, 21, tzinfo=UTC), datetime(2024, 12, 3, 22, 1, tzinfo=UTC)):
+        h.clock.set(moment)
+        await h.sim.live.tick()
+    spec = {
+        "schema_version": 1,
+        "name": "Coins",
+        "mode": "rebalance",
+        "universe": [coin],
+        "rebalance": {"schedule": "daily", "weighting": "fixed", "weights": {coin: 0.4}, "drift_threshold": 0.01},
+    }
+    saved = await bench.strategies.create(h.alice, spec)
+    created = DeploymentCreate(name="Coins", strategy_id=saved.strategy.id, account_id=account)
+    bot = await bench.bots.create(h.alice, created)
+    h.clock.set(datetime(2024, 12, 4, 0, 1, tzinfo=UTC))
+    await h.sim.live.tick()
+    detail = await h.sim.accounts.detail(h.alice, account)
+    assert (detail.valuation.cash, detail.valuation.equity) == (Decimal(5_500), Decimal(10_000))
     run = (await wait_for_runs(bench, bot.id, 1))[0]
     [intent] = run.signals["intents"]
     assert intent["notional"] == pytest.approx(0.98 * 4_000, abs=1)

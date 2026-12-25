@@ -267,7 +267,7 @@ async def test_splits_adjust_positions_and_orders_once(h: Harness) -> None:
     cash = await assert_books_reconcile(h, account_id)
 
     ahead = ActionData("AAA", date(2024, 12, 3), "split", 2.0)  # announced before its ex-date
-    h.market.announce_split(ahead)
+    await h.market.announce_split(ahead)
     assert (await h.sim.live.tick()).splits == 0  # today's prices are still on the old basis
     h.clock.set(datetime(2024, 12, 3, 9, 1, tzinfo=UTC))  # pre-market trading on the ex-date has begun
     assert (await h.sim.live.tick()).splits == 1
@@ -280,11 +280,11 @@ async def test_splits_adjust_positions_and_orders_once(h: Harness) -> None:
     assert [(row.amount, row.ref_type, row.ref_id) for row in marker] == [(D("0.00"), "split", "AAA:2024-12-03")]
     assert await assert_books_reconcile_except_split(h, account_id) == cash
 
-    h.market.announce_split(ahead)
+    await h.market.announce_split(ahead)
     assert (await h.sim.live.tick()).splits == 0  # applied once
     assert await h.sim.live.apply_split(ahead) == 0
     # A split whose ex-date opened before the position was bought does not touch it.
-    h.market.announce_split(ActionData("BBB", TODAY, "split", 3.0))
+    await h.market.announce_split(ActionData("BBB", TODAY, "split", 3.0))
     assert (await h.sim.live.tick()).splits == 0
     unchanged = next(
         item for item in (await h.sim.accounts.detail(h.alice, account_id)).positions if item.symbol == "BBB"

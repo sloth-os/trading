@@ -361,7 +361,7 @@ class Sources(FakeMarketData):
         delay = self.situation.late.get(symbol, timedelta(0))
         return session_ended(symbol, self._clock() - (delay if symbol == COIN else max(delay, self.situation.settles)))
 
-    def _refresh(self, symbol: str) -> None:
+    async def _refresh(self, symbol: str) -> None:
         now = self._clock()
         stored = self._stored.get(symbol)
         if self._is_silent(symbol) or (stored is not None and stored[0] >= session_ended(symbol, now)):
@@ -370,7 +370,7 @@ class Sources(FakeMarketData):
         self._stored[symbol] = (self._published(symbol), today)
         for split in self.situation.splits if stored is not None else ():
             if split.symbol == symbol and stored is not None and stored[1] < split.ex_date <= today:
-                self.announce_split(_action(split))
+                await self.announce_split(_action(split))
 
     async def bars(
         self,
@@ -386,7 +386,7 @@ class Sources(FakeMarketData):
         if ref.symbol not in SYMBOLS or self.mode != "live":
             return BarData(symbol=ref.symbol)
         if allow_fetch:
-            self._refresh(ref.symbol)
+            await self._refresh(ref.symbol)
         if ref.symbol not in self._stored:
             return BarData(symbol=ref.symbol)
         newest, basis = self._stored[ref.symbol][0], local_day(ref.symbol, self._clock())

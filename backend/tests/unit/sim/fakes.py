@@ -75,6 +75,7 @@ class FakeMarketData:
         self._upstream: dict[str, dict[str, Any]] = {}
         self._quotes: dict[str, QuoteData] = {}
         self._split_listeners: list[Callable[[ActionData], Any]] = []
+        self.splits_told = 0
         self.mode = "live"
         self.profiles: dict[str, dict[str, Any]] = {}
         self.news_source = True
@@ -158,9 +159,10 @@ class FakeMarketData:
         """Set what the upstream source would answer from now on (``ts`` defaults to the fetch time)."""
         self._upstream[symbol] = {"price": price, **fields}
 
-    def announce_split(self, action: ActionData) -> None:
+    async def announce_split(self, action: ActionData) -> None:
         for listener in self._split_listeners:
-            listener(action)
+            await listener(action)
+        self.splits_told += 1
 
     # ------------------------------------------------------------------ MarketData protocol
 
@@ -361,7 +363,21 @@ class FakeMarketData:
             return False
         for action in self.untold.pop(symbol, []):
             self.add_action(symbol, action.ex_date, action.kind, action.value)
+            if action.kind == "split" and action.ex_date <= self._clock().date():
+                await self.announce_split(action)
         return True
+
+    async def splits_between(self, start: date, end: date) -> list[ActionData]:
+        return [
+            action
+            for actions in self._actions.values()
+            for action in actions
+            if action.kind == "split" and start <= action.ex_date <= end
+        ]
+
+    async def seen_since(self, symbol: str, moment: datetime) -> bool:
+        quote = self._quotes.get(symbol)
+        return quote is not None and quote.ts >= moment
 
     async def confirm_split(self, split: ActionData, *, since: datetime) -> ActionData | None:
         return split

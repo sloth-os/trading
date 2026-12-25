@@ -799,11 +799,13 @@ class CompetitionService:
             view.world.status,
             self.clock.changes.get(view.competition.id, 0),
             self._deps.market_data.mode,
+            self._deps.market_data.splits_told,
             self._generation,
         )
 
     async def _compute(self, competition_id: int) -> Standings:
         deps = self._deps
+        splits_told = deps.market_data.splits_told
         async with contextlib.AsyncExitStack() as stack:
             async with deps.db.read_session() as session:
                 world_id = await session.scalar(select(Competition.world_id).where(Competition.id == competition_id))
@@ -835,6 +837,8 @@ class CompetitionService:
                         symbol for item in books if item.member.withdrawn_at is None for symbol in item.state.positions
                     }
                     latest, made = await market.marks_and_times(held)
+                    if deps.market_data.splits_told != splits_told:
+                        return await self._compute(competition_id)  # they may count the new shares of a split just told
                     marks = latest | at_end
                     made |= dict.fromkeys(at_end, as_of)
                 returns: dict[int, float] = {}

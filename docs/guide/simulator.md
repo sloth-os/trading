@@ -221,7 +221,8 @@ weeks later) and is charged to short positions. In the live world it is in your 
 until the share trades without it. Your position is then shown and valued without the dividend, so its price can be below the quote; your equity
 does not change by it. Some dividends become known here only on their ex-date or a few days later: your equity dips until then, and your curve
 and your return are put right afterwards. In the live world a split changes quantities and the prices of open orders, and an account
-that holds whole shares only is paid a remaining fraction at the closing price before the split; replay worlds and backtests
+that holds whole shares only is paid a remaining fraction at the closing price before the split. That includes orders which you give on the morning
+of a split that nobody has announced: until it is known, you see the old price. Replay worlds and backtests
 use history that is adjusted already. Mergers, symbol changes and delistings are not automated: a position in an instrument without
 new data keeps its last price.
 

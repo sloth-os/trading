@@ -109,6 +109,13 @@ class MarketData(Protocol):
         whether real sources answer."""
         ...
 
+    @property
+    def splits_told(self) -> int:
+        """How many splits the listeners have been told of (:meth:`add_split_listener`). No price of an ex-date is given
+        out before: whoever has read shares first and their prices afterwards compares this number, and reads again
+        when it has changed."""
+        ...
+
     async def ready(self) -> str:
         """Waits until the effective mode is decided and returns it. Every read that waits for a source does
         this by itself; code that acts on :attr:`mode` calls it first."""
@@ -283,6 +290,16 @@ class MarketData(Protocol):
     async def refresh_actions(self, symbol: str, *, since: datetime) -> bool:
         """Ask for the corporate actions of ``symbol`` again unless the sources have told them after ``since``: some
         tell a split or a dividend on its ex-date only. ``False`` when they do not answer."""
+        ...
+
+    async def splits_between(self, start: date, end: date) -> list[ActionData]:
+        """The real splits with an ex-date in ``[start, end]`` that are known by now, of all instruments, ascending.
+        Nobody is asked for others: a split that a source tells on its ex-date goes to the listeners
+        (:meth:`add_split_listener`)."""
+        ...
+
+    async def seen_since(self, symbol: str, moment: datetime) -> bool:
+        """Whether a price of ``symbol`` made at ``moment`` or later has been given out, before the last start too."""
         ...
 
     async def confirm_split(self, split: ActionData, *, since: datetime) -> ActionData | None:

@@ -30,6 +30,7 @@ NIGHT = datetime(2024, 12, 3, 6, 0, tzinfo=UTC)
 MORNING = datetime(2024, 12, 3, 14, 29, tzinfo=UTC)
 OPENED = datetime(2024, 12, 3, 15, 0, tzinfo=UTC)
 TUESDAY_EVENING = datetime(2024, 12, 3, 21, 20, 5, tzinfo=UTC)
+WEDNESDAY = date(2024, 12, 4)
 
 
 @pytest.fixture(autouse=True)
@@ -123,6 +124,61 @@ async def test_money_for_the_time_in_between_earns_nothing(h: Harness, moment: d
     await at(h, TUESDAY_EVENING, 98.0)
     report = await h.sim.accounts.performance(h.alice, account)
     assert report.metrics.total_return == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("told", ["the evening before", "on the ex-date"])
+@pytest.mark.parametrize("qty", [5, -5])
+async def test_a_share_contains_it_until_somebody_trades_it(h: Harness, qty: int, told: str) -> None:
+    """The share is halted on Tuesday, or hardly ever traded: its price stands at 100 until Wednesday afternoon."""
+    actions = h.market._actions["AAA"][:]
+    if told == "on the ex-date":
+        h.market._actions["AAA"].clear()
+    account = await holding(h, qty)
+    await at(h, EVENING)
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    h.market._actions["AAA"][:] = actions
+
+    async def value() -> Decimal:
+        page = await h.sim.accounts.detail(h.alice, account)
+        [listed_] = await h.sim.accounts.list(h.alice)
+        assert page.valuation.equity == listed_.valuation.equity
+        assert page.valuation.equity == page.valuation.cash + page.positions[0].market_value
+        return page.valuation.equity
+
+    # After forty minutes a close is made up of the last known price.
+    for moment in (OPENED, *(TUESDAY_EVENING + timedelta(minutes=minutes) for minutes in (0, 25, 45, 46))):
+        await at(h, moment)
+        assert await value() == D("1000.00"), moment
+    await h.sim.accounts.deposit(h.alice, account, D(9_000))
+    assert await value() == D("10000.00")
+    await at(h, OPENED + timedelta(days=1))
+    assert await value() == D("10000.00")
+    [position] = (await h.sim.accounts.detail(h.alice, account)).positions
+    assert (position.mark, position.dividend_ahead) == (D(98), D(2 * qty))
+    await at(h, OPENED + timedelta(days=1, minutes=5), 98.0)
+    assert await value() == D("10000.00")
+    await h.sim.accounts.withdraw(h.alice, account, D(9_000))
+    await at(h, TUESDAY_EVENING + timedelta(days=1), 98.0)
+    assert await value() == D("1000.00")
+    assert (await h.sim.accounts.detail(h.alice, account)).positions[0].dividend_ahead is None
+    assert await closing_values(h, account) == {MONDAY: 1_000.0, TUESDAY: 1_000.0, WEDNESDAY: 1_000.0}
+    metrics = (await h.sim.accounts.performance(h.alice, account)).metrics
+    assert (metrics.total_return, metrics.max_drawdown) == pytest.approx((0.0, 0.0), abs=1e-9)
+    await assert_books_reconcile(h, account)
+
+
+async def test_an_old_quote_contains_it_although_the_close_is_known(h: Harness) -> None:
+    """On Tuesday nobody gives quotes, and the daily bar comes from another source."""
+    account = await holding(h, 5)
+    await at(h, EVENING)
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    h.market.set_bar("AAA", TUESDAY, 98.0)
+    h.market.frozen = True
+    for moment in (OPENED, *(TUESDAY_EVENING + timedelta(minutes=minutes) for minutes in (0, 25, 45, 46))):
+        h.clock.set(moment)
+        await h.sim.live.tick()
+        assert (await h.sim.accounts.detail(h.alice, account)).valuation.equity == D("1000.00"), moment
+    assert await closing_values(h, account) == {MONDAY: 1_000.0, TUESDAY: 1_000.0}
 
 
 async def test_it_is_no_loss_of_the_day_for_an_agent(h: Harness) -> None:

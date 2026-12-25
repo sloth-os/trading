@@ -112,7 +112,8 @@ async def test_a_split_noticed_late_leaves_the_trades_of_its_ex_date_alone(h: Ha
     resting = OrderRequest("AAA", Side.BUY, OrderType.LIMIT, qty=D(1), limit_price=D(40), tif=TimeInForce.GTC)
     order_id = (await h.sim.orders.submit(h.alice, account_id, resting)).order.id
 
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    h.clock.advance(5)
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
     h.clock.advance(20)
     assert (await h.sim.live.tick()).splits == 1
     assert await holding(h, account_id) == D(24)
@@ -138,7 +139,7 @@ async def test_a_split_noticed_after_everything_was_sold_restores_the_missing_sh
     h.clock.advance(20)
     assert (await h.sim.live.tick()).fills == 2
 
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
     h.clock.advance(20)
     assert (await h.sim.live.tick()).splits == 1
     detail = await h.sim.accounts.detail(h.alice, account_id)
@@ -159,7 +160,7 @@ async def test_a_split_survives_a_failing_write(h: Harness, monkeypatch: pytest.
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(live_module, "load_state", failing)
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
     await h.sim.live.tick()
     monkeypatch.undo()
     h.clock.advance(20)
@@ -225,7 +226,7 @@ async def test_a_trade_across_a_split_is_one_round_trip(h: Harness, ratio: float
     account_id = (await open_account(h, h.alice, LIVE, settings={"allow_fractional": False})).account.id
     await h.sim.live.tick()
     await bought(h, account_id, 7)
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", ratio))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", ratio))
     h.clock.set(PRE_MARKET)
     assert (await h.sim.live.tick()).splits == 1
     h.clock.set(NEXT_OPEN)
@@ -254,7 +255,7 @@ async def test_a_split_that_cannot_be_applied_does_not_stop_the_market(
     account_id = (await open_account(h, h.alice, LIVE)).account.id
     await h.sim.live.tick()
     await bought(h, account_id, 10)
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
     await h.sim.live.tick()  # remembered for the ex-date
     h.clock.set(NEXT_OPEN)
     h.market.set_quote("AAA", 50.0, open=50.0)
@@ -268,7 +269,7 @@ async def test_a_split_that_cannot_be_applied_does_not_stop_the_market(
         return await resolve(symbol)
 
     await h.sim.orders.submit(h.alice, account_id, market_buy(1, "BBB"))
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))  # also announced again
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))  # also announced again
     h.clock.advance(20)
     with monkeypatch.context() as patch:
         patch.setattr(h.market, "resolve", unavailable)
@@ -321,7 +322,7 @@ async def test_nothing_trades_on_books_that_lack_a_due_split(h: Harness, monkeyp
         await bought(h, account_id, 10)
     stop = OrderRequest("AAA", Side.SELL, OrderType.STOP, qty=D(10), stop_price=D(90), tif=TimeInForce.GTC)
     order_id = (await h.sim.orders.submit(h.alice, stuck, stop)).order.id
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
     h.clock.set(CLOSED)
     await h.sim.live.tick()
     await h.sim.orders.submit(h.alice, other, market_buy(1))
@@ -362,7 +363,7 @@ async def test_a_split_that_waits_on_an_account_changes_no_value(h: Harness, who
         await enter(h, competition, h.alice),
         (await open_account(h, h.alice, LIVE, cash="1000", settings=settings)).account.id,
     ]
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 1.5))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 1.5))
     h.clock.advance(20)
     await h.sim.live.tick()
     for account in accounts:
@@ -411,7 +412,7 @@ async def test_no_money_comes_from_a_split_that_waits(h: Harness, monkeypatch: p
     await h.sim.live.tick()
     settings = {"allow_fractional": False}
     account = (await open_account(h, h.alice, LIVE, cash="10000", kind="margin", settings=settings)).account.id
-    h.market.announce_split(ActionData("AAA", EX_DATE, "split", 0.1))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 0.1))
     await h.sim.orders.submit(h.alice, account, market_buy(995))
     h.clock.advance(20)
     assert (await h.sim.live.tick()).fills == 1

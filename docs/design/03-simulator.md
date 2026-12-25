@@ -400,7 +400,10 @@ continuous across splits and dividends appear as explicit cash events.
   dividend until the share trades without it, from 4:00 in New York on *x* at the earliest. Until there is such a price, the account is
   valued without the dividend everywhere: in the value of the day, on the pages, in standings, at payments, for margin and buying power, and at the
   end of a competition. The close notes for it what it has booked ahead and from when on (`paid_ahead` in `accounts.settings`,
-  `mapping.ex_dividend`), and a position tells its amount (`dividend_ahead`). Orders refer to the price of the market all the same: the present price of an
+  `mapping.ex_dividend`), and a position tells its amount (`dividend_ahead`). The note stays until the share has traded without the dividend: past the
+  closes of days on which it does not trade, and also for a dividend that became known late, because a price from before *x* contains it either way.
+  Replay worlds and backtests have no such note: a share without a trade on *x* counts there at its last price, which contains the dividend, until it
+  trades again. Orders refer to the price of the market all the same: the present price of an
   order, a trailing stop and the liquidity guard follow the quotes. In the live world some sources publish a dividend only on or after its
   ex-date: each session close asks again, looks back at least 10 days and pays every dividend once (ledger reference
   `dividend`, `SYMBOL:ex-date`) on the quantity held before the shares went ex. The amount is per share of the ex-date: when
@@ -415,14 +418,24 @@ continuous across splits and dividends appear as explicit cash events.
   fractions), and the quantities and prices of working orders are adjusted. Announced splits wait in the live world's
   settings and are confirmed before they are booked: one that was put off is dropped, one whose ratio has changed is booked with the
   new ratio (`02-market-data.md` §5). A split noticed late adjusts only shares bought and orders accepted before *x*. That holds
-  also when they were all sold since: the shares the split added come back, their cost having been charged to that sale. Stored bars are refreshed with the
+  also when they were all sold since: the shares the split added come back, their cost having been charged to that sale. Orders accepted on *x* before the
+  split was known count as orders for old shares, too, as long as there was no price of that day: whoever gave them could see only the old one
+  (`ordered_before` of the engine). Stored bars are refreshed with the
   new adjustment. A quote whose price was made before *x* (the previous close, until the first trade) is restated for
   valuation wherever the books already carry the split. While the split cannot be booked on an account, its orders on the
   symbol are not matched, no order on it is accepted or changed (`split_pending`; canceling is possible), and the account is not valued by the live cycle.
   The same holds for all accounts in the seconds between the first price on the new basis (or the start of a server that was off then) and the pass of
   the live cycle that books an announced split (`WorldView.due`): prices count per old share until then, at payments too.
   An order or payment that has read its prices before the split is booked on the account, and comes after it, reads them again (`access.mutation`).
-  A fraction of a share is settled at the close before *x*, whenever the split is booked. While that price is not known
+* **The books hear of a split before they see its first price.** When a day begins in New York the live cycle looks up the stored splits of the last ten
+  days that are not on all books (`MarketData.splits_between`): one may have become known after the last close, or concern a share that nobody held then
+  and somebody has ordered since. After a start the simulator does so before the server answers its first request. A split that comes to light on *x* itself,
+  or after a server was off on *x*, is told to the simulator before any price on the new basis is given out (`02-market-data.md` §5), and
+  the simulator notes it at once: `splits_due` in the settings of the live world names the `accounts` whose books lack it, and the moment (`orders`) before
+  which orders were given for old shares. From then on the rules above hold until the next pass of the live cycle books it. Whoever has read
+  the shares of an account and then waits for their prices compares `MarketData.splits_told` and reads both again when it has changed. A pass of the live
+  cycle collects all its prices before it looks at the splits.
+* **Fractions, and several splits.** A fraction of a share is settled at the close before *x*, whenever the split is booked. While that price is not known
   (silent sources, a server on generated prices) the split waits on the accounts that need it, on which the new prices count per old share until then
   (`WorldView.on_books`), and the later splits of the
   symbol with it: several splits of a symbol are booked in the order of their ex-dates, and one that nobody announced, or that
@@ -584,7 +597,8 @@ It waits without a limit as long as a split is missing on the books of a member 
 they are closed. Some sources tell a split, too, on that day only. After the end they are therefore asked again for whatever the members hold or have traded within the last ten days
 (`MarketData.refresh_actions`), in the background: at their pace it takes minutes for many shares, and the live cycle goes on after the settlement only. Those that do not answer are waited for like prices.
 A split that comes to light is booked by the next pass of the live cycle, before the settlement goes on.
-What no source can tell any more counts at the price of its last valuation.
+What no source can tell any more counts at the price of its last valuation. A share that has not traded since the ex-date of a dividend that the books have counts without
+this dividend at the end, too (§6).
 The value of an account is the same on its page, in the list of accounts and in the standings, whether it goes on, has been left, stands still (§1) or is settled: a settled account
 keeps its final prices for good, whatever kind of prices the server offers later.
 Nothing that happens in the market after the end touches the accounts. A split after it is not applied: sessions closed later use the closing prices

@@ -60,7 +60,7 @@ from app.sim import corporate
 from app.sim.automation import AutomationContext
 from app.sim.closes import CLOSE_HISTORY, traded_until
 from app.sim.guard import KeyedLocks
-from app.sim.mapping import instrument_info, load_state
+from app.sim.mapping import ex_dividend, instrument_info, load_state, paid_ahead
 from app.sim.market_view import WorldMarket
 from app.sim.orders import OrderRejected
 from app.sim.service import Simulator
@@ -842,9 +842,9 @@ class BotService:
 
         async with self._db.read_session() as session:
             loaded = await load_state(session, row.account_id, user_id=row.user_id)
-            paid_ahead = ZERO
+            coming: dict[str, Decimal] = {}
             if view.is_live:
-                paid_ahead = await corporate.dividends_paid_ahead(session, row.account_id, day)
+                coming = await corporate.dividends_paid_ahead(session, row.account_id, day)
                 # The splits that these books carry, and those that still wait on them.
                 view = build_view(await session.get_one(World, view.id), self._sim.market_data, view.now)
         # Scheduled runs are idempotent per bar and symbol (a decision has at most one intent per symbol). A
@@ -862,12 +862,12 @@ class BotService:
         if view.is_live and (others := loaded.state.positions.keys() - marks.keys()):
             marks |= await self._other_closes(row.account_id, market, sorted(others), day)
         if unknown := loaded.state.positions.keys() - marks.keys():
-            marks |= view.on_books(row.account_id, await self._sim.market(view).marks(unknown))
+            latest, made = await self._sim.market(view).marks_and_times(unknown)
+            noted = paid_ahead(loaded.account.settings)
+            marks |= ex_dividend(view.on_books(row.account_id, latest), loaded.state.positions, noted, made)
         portfolio = portfolio_view(loaded.state, book.valuation(loaded.state, marks))
-        if paid_ahead:
-            portfolio = dataclasses.replace(
-                portfolio, equity=portfolio.equity - float(paid_ahead), cash=portfolio.cash - float(paid_ahead)
-            )
+        if ahead := float(sum(amount for symbol, amount in coming.items() if symbol not in unknown)):
+            portfolio = dataclasses.replace(portfolio, equity=portfolio.equity - ahead, cash=portfolio.cash - ahead)
         previous = _continued(row.state, loaded.account, portfolio.equity)
         decision = runner.decide(prepared, index, portfolio, previous or None)
 

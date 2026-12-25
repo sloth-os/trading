@@ -113,7 +113,8 @@ class AccountContext:
         self._value({symbol: self.quoted[symbol] for symbol in renewed & self.quoted.keys()})
 
     def _value(self, prices: Mapping[str, Decimal]) -> None:
-        on_books = self.world.on_books(self.account.id, prices)
+        end_at = None if self.competition is None else self.competition.end_at
+        on_books = self.world.on_books(self.account.id, prices, end_at)
         self.marks |= ex_dividend(on_books, self.paid_on, self.paid, self.made)
 
 

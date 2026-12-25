@@ -1034,13 +1034,15 @@ def apply_split(
     cash_in_lieu_price: Decimal | None = None,
     *,
     effective: datetime | None = None,
+    ordered_before: datetime | None = None,
     settled_qty: Decimal = ZERO,
 ) -> tuple[Decimal, Decimal]:
     """Adjust a position and its open orders for a split (``ratio`` = new shares per old share).
 
-    With ``effective`` (the instant from which the instrument trades on the new basis) an order accepted later
-    is left alone. ``settled_qty`` is the signed quantity traded since then: it is on the new basis already, and
-    only what was held before is multiplied, also when the position has been closed or reversed meanwhile.
+    ``effective`` is the instant from which the instrument trades on the new basis. With ``ordered_before`` an order
+    accepted later is left alone. ``settled_qty`` is the signed quantity traded since ``effective``: it is on the new
+    basis already, and only what was held before is multiplied, also when the position has been closed or reversed
+    meanwhile.
 
     Returns the signed fraction of a new share that the account could not keep and the cash posted for it.
     """
@@ -1094,7 +1096,7 @@ def apply_split(
     for order in state.orders.values():
         if order.symbol != symbol or not order.is_open:
             continue
-        if effective is not None and order.submitted_ts >= effective:
+        if ordered_before is not None and order.submitted_ts >= ordered_before:
             continue
         if order.qty is not None:
             remaining = floor_to(mul(order.qty - order.filled_qty, ratio), quantum)

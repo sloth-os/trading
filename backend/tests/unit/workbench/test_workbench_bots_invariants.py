@@ -601,7 +601,7 @@ class Lab:
                 symbol, asset_class="crypto" if coin else "equity", calendar="24x7" if coin else "XNYS"
             )
         self.strategies = StrategyService(self.db, market, lambda: self.config)  # type: ignore[arg-type]
-        self.deliver()
+        await self.deliver()
         await self.switch_on(resume=False)
         account = await open_account(self.h, self.h.alice, 1)
         self.account_id = account.account.id
@@ -676,7 +676,7 @@ class Lab:
 
     # ---- the market
 
-    def deliver(self) -> None:
+    async def deliver(self) -> None:
         """Put what the sources have at this moment behind the facade."""
         market, world = self.h.market, self.world
         market.sources_answer = world.silent_since is None
@@ -697,7 +697,7 @@ class Lab:
             action = market.add_action(split.symbol, world.ex_date, "split", split.ratio)
             if self.on and not self.announced:
                 self.announced = True
-                market.announce_split(action)
+                await market.announce_split(action)
         if self.scenario.dividend is not None:
             symbol, offset, percent = self.scenario.dividend
             ex_date = world.date(offset)
@@ -720,7 +720,7 @@ class Lab:
             elif event.kind == "answers":
                 self.world.silent_since = None
         self.h.clock.set(moment)
-        self.deliver()
+        await self.deliver()
         loop.ahead += seconds
         for turn in self.scenario.order:
             if turn == "cycle":

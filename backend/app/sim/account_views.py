@@ -44,7 +44,14 @@ __all__ = ["AccountDetail", "PositionView", "account_details", "one_account", "p
 
 # Made once: to build a statement takes longer than to run it.
 _ACCOUNTS: Final = (
-    select(Account, World, Competition.rules, Competition.closing_prices, CompetitionMember.withdrawn_at)
+    select(
+        Account,
+        World,
+        Competition.end_at,
+        Competition.rules,
+        Competition.closing_prices,
+        CompetitionMember.withdrawn_at,
+    )
     .join(World, World.id == Account.world_id)
     .outerjoin(Competition, Competition.id == Account.competition_id)
     .outerjoin(CompetitionMember, CompetitionMember.account_id == Account.id)
@@ -78,8 +85,8 @@ class PositionView:
     unrealized_pnl: Decimal
     realized_pnl: Decimal
     opened_ts: datetime
-    #: The dividend of the next session, on the balance since the last close (negative for a short position). Quotes
-    #: contain it until the share goes ex; ``mark`` does not. ``None`` when there is none.
+    #: A dividend that is on the balance (negative for a short position) while quotes still contain it, until the share
+    #: trades without it; ``mark`` does not. ``None`` when there is none.
     dividend_ahead: Decimal | None = None
 
 
@@ -121,7 +128,8 @@ class _Books:
     state: AccountState
     #: Prices of the latest snapshot, for the time in which the account stands still and after its competition.
     stored_marks: dict[str, Decimal]
-    #: The prices that count since the end of the account's competition.
+    #: When the account's competition ends, and the prices that count from then on.
+    end_at: datetime | None
     at_end: dict[str, Decimal]
 
 
@@ -180,9 +188,10 @@ async def _read(deps: SimDeps, conditions: Sequence[ColumnElement[bool]]) -> lis
             world=views[account.world_id],
             state=account_state(account, positions[account.id], orders[account.id]),
             stored_marks={row.symbol: row.last_price for row in positions[account.id] if row.last_price is not None},
+            end_at=end_at,
             at_end={} if withdrawn_at is not None else prices_at_end(rules or {}, closing),
         )
-        for account, _world, rules, closing, withdrawn_at in rows
+        for account, _world, end_at, rules, closing, withdrawn_at in rows
     ]
 
 
@@ -204,6 +213,7 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
     at the prices of its latest snapshot.
     """
     while True:
+        splits_told = deps.market_data.splits_told
         books = await _read(deps, conditions)
         bound = any(item.account.price_kind is not None for item in books)
         # Whoever is bound to a kind of prices has to know which one there is.
@@ -229,9 +239,9 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
             world_id: await market_for(deps, view, at_once=True).marks_and_times(wanted[world_id])
             for world_id, view in worlds.items()
         }
-        if not (marks and bound and deps.market_data.mode != mode):
+        # The prices may have changed their kind while they were read, or count new shares of a split just told.
+        if not marks or (splits_told == deps.market_data.splits_told and not (bound and deps.market_data.mode != mode)):
             break
-        # The prices changed their kind while they were read.
     if still:
         valued = await _last_valued(deps, still)
         still = {key: dataclasses.replace(reason, as_of=valued.get(key)) for key, reason in still.items()}
@@ -241,7 +251,7 @@ async def account_details(deps: SimDeps, *conditions: ColumnElement[bool]) -> li
         if item.account.id not in still.keys() | settled:
             latest, made = marks.get(item.world.id, ({}, {}))
             ahead = still_contained(paid_ahead(item.account.settings), made)
-            on_books = item.world.on_books(item.account.id, latest)
+            on_books = item.world.on_books(item.account.id, latest, item.end_at)
             prices = ex_dividend(on_books, item.state.positions, ahead, made)
         if item.at_end:
             # The books of an ended competition are closed at its prices; the market goes on without them.

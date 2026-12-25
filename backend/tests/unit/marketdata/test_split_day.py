@@ -3,16 +3,18 @@ explained, no price on the new basis meets bars and books on the old one."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import Database
-from app.marketdata.providers.base import Capability
+from app.marketdata.providers.base import Capability, UnavailableError
 from app.marketdata.service import MarketDataService, simple_split
 from app.marketdata.types import ActionData, QuoteData
 
@@ -22,7 +24,7 @@ from .fakes import FakeClock, TradedProvider, price_on, wait_until
 EVENING = datetime(2026, 12, 18, 22, 0, tzinfo=UTC)
 OPENING = datetime(2026, 12, 21, 14, 30, tzinfo=UTC)
 FRIDAY, EX_DATE = date(2026, 12, 18), date(2026, 12, 21)
-CLOSE = price_on(FRIDAY)
+CLOSE, THURSDAY = price_on(FRIDAY), price_on(date(2026, 12, 17))
 SOURCE = (Capability.LOOKUP, Capability.DAILY_BARS, Capability.QUOTES, Capability.SPLITS, Capability.DIVIDENDS)
 
 
@@ -207,7 +209,170 @@ async def test_what_is_known_needs_no_question(desk: Desk, clock: FakeClock, kno
     quote = await shown(service)
     assert quote is not None and quote.prev_close == after
     assert await last_close(service) == pytest.approx(CLOSE / 4 if known == "a split" else CLOSE)
-    assert desk.asked() == asked and not desk.heard
+    assert desk.asked() == asked
+    assert [split.value for split in desk.heard] == ([4.0] if known == "a split" else [])
+
+
+async def announced(desk: Desk, clock: FakeClock, service: MarketDataService) -> QuoteData:
+    """A split of 4 for 1 that the source has listed the week before. Returns the last price from before."""
+    assert await last_close(service) == CLOSE
+    before = await shown(service)
+    assert before is not None
+    desk.source.split_list = [ActionData("AAPL", EX_DATE, "split", 4.0, "vendor")]
+    clock.advance(24 * 3600)
+    return before
+
+
+def opens(desk: Desk, clock: FakeClock) -> None:
+    clock.set(OPENING + timedelta(seconds=30))
+    desk.source.quote_overrides["AAPL"] = {"price": CLOSE / 4 * 1.01, "prev_close": CLOSE / 4}
+
+
+async def test_a_price_waits_until_the_books_know_of_the_split(desk: Desk, clock: FakeClock) -> None:
+    """Whoever holds the shares counts their number and the price together."""
+    service, noted = desk.service(), asyncio.Event()
+
+    async def slowly(_split: ActionData) -> None:
+        await noted.wait()
+
+    service.add_split_listener(slowly)
+    before = await announced(desk, clock, service)
+    await service.actions("AAPL")
+    opens(desk, clock)
+    asking = [asyncio.create_task(shown(service)) for _ in range(2)]
+    await wait_until(lambda: bool(desk.heard))
+    await asyncio.sleep(0.02)
+    assert not any(task.done() for task in asking)
+    assert (service.cached_quote("AAPL"), service.splits_told) == (before, 0)
+    noted.set()
+    for quote in await asyncio.gather(*asking):
+        assert quote is not None and quote.price == CLOSE / 4 * 1.01
+    assert (len(desk.heard), service.splits_told) == (1, 1)
+
+
+@pytest.mark.parametrize("traded", [False, True], ids=["", "after a first price of that day"])
+@pytest.mark.parametrize("lost", ["the word", "the process"])
+async def test_a_split_that_was_noted_and_not_told(
+    desk: Desk, clock: FakeClock, monkeypatch: pytest.MonkeyPatch, lost: str, traded: bool
+) -> None:
+    """On the ex-date, before the opening, the database fails right after it has taken the split."""
+    service = desk.service()
+    await announced(desk, clock, service)
+    clock.set(OPENING - timedelta(hours=2))
+    if traded:  # without a previous close, so it raises no question
+        desk.source.quote_overrides["AAPL"] = {"price": CLOSE, "prev_close": None}
+        early = await shown(service)
+        assert early is not None and early.ts > OPENING - timedelta(hours=3)
+
+    async def fails(*_args: Any, **_values: Any) -> None:
+        raise OSError("the database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service._store, "update_instrument", fails)
+        with pytest.raises(OSError, match="locked"):
+            await service.actions("AAPL")
+    assert not desk.heard
+    if lost == "the process":
+        service = desk.service()
+    opens(desk, clock)
+    quote = await shown(service)
+    assert quote is not None and quote.price == CLOSE / 4 * 1.01
+    assert [split.value for split in desk.heard] == [4.0]
+
+
+@pytest.mark.parametrize("ratio", [4.0, 0.1])
+@pytest.mark.parametrize("bars", [True, False], ids=["bars until friday", "only the price of friday"])
+@pytest.mark.parametrize("noted", [True, False], ids=["noted on the day", "not noted at all"])
+@pytest.mark.parametrize("at_noon", [False, True], ids=["before the opening", "at noon"])
+async def test_the_ex_date_passes_without_the_server(
+    desk: Desk, clock: FakeClock, bars: bool, noted: bool, at_noon: bool, ratio: float
+) -> None:
+    """It was off on Monday and starts on Tuesday. Nobody has told it of the split."""
+    service = desk.service()
+    if bars:
+        assert await last_close(service) == CLOSE
+    desk.source.quote_overrides["AAPL"] = {"price": CLOSE, "ts": EVENING - timedelta(minutes=59)}
+    assert await shown(service) is not None
+    await service.stop()  # which stores the price
+
+    clock.set(OPENING + timedelta(hours=27 if at_noon else 21))
+    desk.splits(ratio, noted=noted)
+    monday, tuesday = price_on(EX_DATE), price_on(date(2026, 12, 22))
+    closing = {"price": monday, "ts": OPENING + timedelta(hours=6, minutes=31), "prev_close": CLOSE}
+    desk.source.quote_overrides["AAPL"] = {"price": tuesday, "prev_close": monday} if at_noon else closing
+    service = desk.service()
+    await service.start()
+    always = set(service._tasks)
+    for seconds in range(0, 17 * 60, 20):
+        quote = await shown(service)
+        await wait_until(lambda: service._tasks <= always)
+        if quote is not None and quote.price != CLOSE:
+            break
+        assert not noted or seconds < 60
+        clock.advance(20)
+    assert quote is not None and quote.price == pytest.approx((tuesday if at_noon else monday) / ratio)
+    if noted or (bars and not at_noon):  # bars as traded show a crash, and nobody says that it is none
+        assert desk.heard == [ActionData("AAPL", EX_DATE, "split", pytest.approx(ratio), "vendor")]
+        assert await last_close(service) == pytest.approx(monday / ratio)
+
+
+async def test_bars_from_the_morning_of_the_ex_date_follow_the_split(desk: Desk, clock: FakeClock) -> None:
+    """They were refreshed before anybody knew of it. The server is off until Tuesday, and then no source has bars."""
+    service = desk.service()
+    clock.set(OPENING - timedelta(hours=9))
+    assert await last_close(service) == CLOSE
+    await service.stop()
+    clock.set(OPENING + timedelta(days=1, minutes=1))
+    desk.splits(4.0)
+    desk.source.errors[Capability.DAILY_BARS] = UnavailableError("down")
+    service = desk.service()
+    assert await shown(service) is None
+    await wait_until(lambda: not service._tasks)
+    clock.advance(20)
+    quote = await shown(service)
+    assert quote is not None and quote.price < 50
+    assert [split.value for split in desk.heard] == [4.0]
+    assert await last_close(service) == CLOSE / 4
+
+
+@pytest.mark.parametrize("restated", [False, True])
+async def test_the_price_of_friday_on_the_morning_of_an_announced_split(
+    desk: Desk, clock: FakeClock, restated: bool
+) -> None:
+    """The bars carry the split from midnight on. A source that is asked before the opening still shows Friday."""
+    await announced(desk, clock, desk.service())
+    clock.set(OPENING - timedelta(hours=7))
+    basis = 4 if restated else 1
+    friday = {"price": CLOSE / basis, "ts": EVENING - timedelta(minutes=59), "prev_close": THURSDAY / basis}
+    desk.source.quote_overrides["AAPL"] = friday
+    service = desk.service()
+    await service.actions("AAPL")
+    assert await last_close(service) == CLOSE / 4
+    asked = desk.asked()
+    quote = await shown(service)
+    assert quote is not None and (quote.price, quote.prev_close) == (CLOSE / basis, THURSDAY / basis)
+    assert desk.asked() == asked
+
+
+@pytest.mark.parametrize("change", [0.7, 1.0, 1.4])
+@pytest.mark.parametrize("answers", [True, False], ids=["", "no bars"])
+async def test_the_first_price_after_two_weeks(desk: Desk, clock: FakeClock, change: float, answers: bool) -> None:
+    """Without a split a price may have come far. It waits for the bars that tell the way, but not for ever."""
+    service = desk.service()
+    assert await last_close(service) == CLOSE
+    await service.stop()
+    clock.set(OPENING + timedelta(days=14, minutes=1))
+    desk.source.traded_splits = [(date(2026, 12, 29), 1 / change)]
+    if not answers:
+        desk.source.errors[Capability.DAILY_BARS] = UnavailableError("down")
+    service, waited = desk.service(), 0
+    while await shown(service) is None:
+        await wait_until(lambda: not service._tasks)
+        clock.advance(20)
+        waited += 20
+        assert waited <= (20 if answers else 16 * 60)
+    assert (waited > 0) == (change != 1.0)
+    assert not desk.heard
 
 
 async def test_a_mistaken_previous_close_does_not_hold_the_price_back(desk: Desk, clock: FakeClock) -> None:
@@ -249,6 +414,7 @@ async def test_every_source_restates_its_quotes_alike(desk: Desk, clock: FakeClo
     desk.splits(10.0)
     await shown(service)
     await wait_until(lambda: bool(desk.heard))
+    desk.heard.clear()
     restarted = desk.service()
     assert await last_close(restarted) == pytest.approx(CLOSE / 10)
     quote = await shown(restarted)

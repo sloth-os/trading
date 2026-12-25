@@ -249,14 +249,24 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   History that a source rewrites for a split of the running session, or up to seven days ahead of an announced one,
   is recorded under the reported ex-date.
 * **A split that nobody announced** shows at the opening of its ex-date: the sources restate the previous close that comes
-  with their quotes. Every quote of the running day is therefore compared with the stored close of the day before (without
-  one, with the last price seen then), after the known splits and dividends of the day. When its previous close does not follow
+  with their quotes. Every quote is therefore compared with the stored close of the session before its own (without
+  one, with the last price seen then), after the known splits and dividends of its day. When its previous close does not follow
   from that and the price has moved along with it, the quote is held back: pages, orders and accounts stay at the close of the
   day before while the split history is asked, every five and a half minutes. Tencent notes the actions of the running
   session on its row, so this takes seconds. When no source tells of a split within 15 minutes, a simple ratio (halves, thirds
   or quarters of a share at most, within 0.1 % or the rounding of the prices) is recorded as one with the source of the quote, and any other
   change (a spin-off) is taken for what it is. Without this check a stop order would fire, a purchase limit would fill and a
   margin account would be liquidated at a price on another basis than the books.
+* **After days without a price** (the server was off, or nobody asked for the symbol) the ex-date may lie in between. The previous
+  close of the first quote is then compared with the last bar or price there is. When it is more than 15 % away from it, the quote waits, for 15
+  minutes at most, until the split history and the missing daily bars have been asked for. They tell the way from the one price to the other: a
+  split, or a market that has moved.
+* **The books come before the price.** A split is told to the listeners (`add_split_listener`; the simulator is one) as soon as it is found on its ex-date or
+  behind a rewritten history, and no price of that day is given out until all of them have returned. This holds after a restart, and after a failure
+  between storing a split and telling it: with the first quote of a day the stored splits of the last ten days, and all since the last stored bar, are looked up
+  once more, and those that nobody has told are told then. `splits_told` counts the splits told, so that whoever has read holdings first and prices afterwards
+  notices that they do not belong together. `splits_between(start, end)` returns the stored splits of all symbols, for those who have to know before the first
+  price arrives, and `seen_since(symbol, moment)` says whether a price made since then has been given out, before a restart too.
 * **An announced split may still change.** Companies sometimes put an announced reverse split off or change its ratio. A split
   that only the calendar of announced ones has told of counts as long as this calendar lists it: one that was still ahead when
   the calendar was last asked and is missing in its new answer is forgotten. Before the books follow an announced split, on the

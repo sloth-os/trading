@@ -163,8 +163,9 @@ class PositionOut(ApiModel):
     unrealized_pnl: DecimalStr
     realized_pnl: DecimalStr
     opened_ts: UtcDateTime
-    #: A dividend that is on the balance already although the share goes ex only with the next session (negative for a
-    #: short position). Quotes contain it until then; `mark` and the values are without it. `null` when there is none.
+    #: A dividend that is on the balance already although quotes still contain it: the share goes ex with the next
+    #: session, or has not traded since it did (negative for a short position). `mark` and the values are without it.
+    #: `null` when there is none.
     dividend_ahead: DecimalStr | None
 
 

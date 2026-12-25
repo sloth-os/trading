@@ -111,16 +111,26 @@ class _Payouts:
 
 
 async def _latest(market: WorldMarket, symbols: Sequence[str], ends_at: datetime) -> dict[str, Decimal]:
-    """The latest prices for an end at ``ends_at``. What has not traded in the session of the end has one that still
-    contains the dividends of that day, although whoever holds it has got them already."""
-    marks, made = await market.marks_and_times(symbols)
+    """The latest prices for an end at ``ends_at``."""
+    return await _ex_dividends(market, *await market.marks_and_times(symbols), ends_at)
+
+
+async def _ex_dividends(
+    market: WorldMarket, prices: Mapping[str, Decimal], made: Mapping[str, datetime], ends_at: datetime
+) -> dict[str, Decimal]:
+    """``prices``, ``made`` at these times, for an end at ``ends_at``. That of a share which has not traded since it
+    went ex still contains the dividend, although whoever holds it has got that already."""
+    result = dict(prices)
     for symbol, at in made.items():
         calendar = market.calendar_for(await market.resolve(symbol))
-        day = session_of(calendar, ends_at)
-        if at < new_basis_from(calendar, day):
-            for item in await market.actions(symbol, start=day, end=day, kinds=("dividend",)):
-                marks[symbol] = max(marks[symbol] - D(item.value), LOWEST_PRICE)
-    return marks
+        last = session_of(calendar, ends_at)
+        if at >= new_basis_from(calendar, last):
+            continue
+        since = at.astimezone(calendar.tz).date()
+        for item in await market.actions(symbol, start=since, end=last, kinds=("dividend",)):
+            if at < new_basis_from(calendar, item.ex_date):
+                result[symbol] = max(result[symbol] - D(item.value), LOWEST_PRICE)
+    return result
 
 
 class CompetitionClock:
@@ -402,8 +412,8 @@ class CompetitionClock:
             raise _NotReady(f"the splits and dividends of {', '.join(silent)} are not known")
 
     async def _unbooked_splits(self, accounts: Sequence[Account], view: WorldView, ends_at: datetime) -> set[str]:
-        """The symbols with a split that took effect before the end and is on no books yet, because nobody had told it.
-        The next pass of the live cycle books it."""
+        """The symbols with a split that took effect before the end and that the books of ``accounts`` lack: it may have
+        been told a moment ago, when the sources were asked. The next pass of the live cycle books it."""
         market_data = self._deps.market_data
         calendar = market_data.calendar(view.calendar)
         day = session_of(calendar, ends_at)
@@ -411,11 +421,12 @@ class CompetitionClock:
         # New shares trade before the session opens: an end at night may be on the ex-date already.
         upto = calendar.next_session(day)
         actions, ex_from = await actions_between(market_data, start, upto, await self._traded(accounts, start))
-        return await self._live.unbooked(
+        splits = (
             action
             for action in itertools.chain.from_iterable(actions.values())
             if action.kind == "split" and ex_from[action_key(action.symbol, action.ex_date)] < ends_at
         )
+        return await self._live.unbooked(splits, [account.id for account in accounts])
 
     async def _freeze(
         self,
@@ -587,7 +598,8 @@ class CompetitionClock:
             and not trades_on(calendar, ends_at, view.now)
             and quote_is_of_session(calendar, session_of(calendar, ends_at), view.now)
         ]
-        known |= await market.closing_marks(resting) if resting else {}
+        if resting:
+            known |= await _ex_dividends(market, *await market.closing_marks_and_times(resting), ends_at)
 
         async def price_of(symbol: str) -> tuple[Decimal | None, bool]:
             try:
@@ -606,6 +618,8 @@ class CompetitionClock:
                 if close.price is None:
                     return None, False
                 price = close.price
+                if close.made is not None:
+                    price = (await _ex_dividends(market, {symbol: price}, {symbol: close.made}, ends_at))[symbol]
                 for split in await market.actions(symbol, start=day + timedelta(days=1), kinds=("split",)):
                     # On its ex-date the bars carry a split from midnight on, before the first trade. The positions
                     # carry it as well when trading on the new basis began before the end.

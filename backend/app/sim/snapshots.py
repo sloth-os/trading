@@ -99,6 +99,8 @@ class BookedDividend:
     #: From when on prices no longer contain it, and the opening of that session.
     ex_from: datetime
     opens: datetime
+    #: Whether the share has traded since, so that there is such a price.
+    traded: bool
 
 
 async def restate(
@@ -115,14 +117,15 @@ async def restate(
 
     ``financing`` was due at the close and belongs to the payments since. A dividend belongs to every value whose prices
     did not contain it any more: some sources publish it on its ex-date or later, and then the closes and payments since
-    the shares went ex lack it. Without that, money paid in or out in the meantime would thin out or multiply it.
+    the shares went ex lack it, unless they have not traded since. Without that, money paid in or out in the meantime
+    would thin out or multiply it.
 
     Shares rest from the close to ``until``, when trading begins again. They had their closing prices all that time,
     although these became known later: ``shares`` is their long and short value (``None`` when it is not known). Coins
     keep the price of the moment.
     """
     of_account = EquitySnapshot.account_id == account_id
-    late = [item for item in dividends if item.ex_from <= closed_at and item.amount]
+    late = [item for item in dividends if item.ex_from <= closed_at and item.traded and item.amount]
     for item in late:
         # The valuations within the day are made at prices of the session.
         since_ex = or_(
