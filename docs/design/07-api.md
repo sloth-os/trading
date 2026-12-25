@@ -116,7 +116,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | Method & path | Purpose |
 |---|---|
 | `GET /accounts` · `POST /accounts` · `GET/PATCH/DELETE /accounts/{id}` | paper accounts; the detail includes cash, equity, buying power, margin state and P&L |
-| `POST /accounts/{id}/reset` · `POST /accounts/{id}/cash` | start over; deposit or withdraw virtual cash (409 `market_closed`: the account is public and holds shares, `03-simulator.md` §8) |
+| `POST /accounts/{id}/reset` · `POST /accounts/{id}/cash` | start over; deposit or withdraw virtual cash (409 `public_account` while the account is on the leaderboard, `03-simulator.md` §8) |
 | `GET /accounts/{id}/positions` · `POST /accounts/{id}/positions/{symbol}/close` | positions, with `dividend_ahead` while the mark is without a dividend that quotes still contain (`03-simulator.md` §6); flatten one |
 | `POST /accounts/{id}/orders/preview` | validate and estimate cost, fees and buying-power effect without submitting. `position_limit`: what the largest position of a competition leaves. `remarks`: facts about the account that bear on the order (`03-simulator.md` §9), none when the preference `order_remarks` in `settings` of `PATCH /auth/me` is `false` |
 | `POST /accounts/{id}/orders` | submit an order (optionally with bracket legs) |
@@ -125,7 +125,7 @@ All market reads accept `world_id` (default: the live world) and are answered **
 | `GET /accounts/{id}/fills` · `/ledger` · `/trades` | executions; cash ledger; round trips |
 | `GET /accounts/{id}/equity?range=` · `GET /accounts/{id}/performance` | equity curve; metrics with benchmark |
 | `GET /accounts/{id}/habits` | how the account trades: largest position, turnover and costs, holding times of winners and losers. Figures from fewer than `minimum` observations are `null` |
-| `GET /leaderboard?period=` | opt-in ranking of live accounts |
+| `GET /leaderboard?period=` | opt-in ranking of live accounts; `attempts` counts the records a trader has begun there |
 
 ### Competitions
 

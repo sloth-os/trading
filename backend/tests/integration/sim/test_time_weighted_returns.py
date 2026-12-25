@@ -8,9 +8,8 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from app.db.models.sim import EquitySnapshot
+from app.db.models.sim import Account, EquitySnapshot
 from app.engine.types import OrderRequest, Side
-from app.sim.accounts import AccountUpdate
 from app.sim.leaderboard import Leaderboard
 from tests.integration.sim.support import D0, open_account, replay_world
 from tests.integration.sim.test_live_cycle import LIVE
@@ -42,7 +41,6 @@ async def test_a_deposit_does_not_multiply_the_return_of_its_day(h: Harness, wit
     h.market.set_quote("AAA", 100.0)
     h.market.set_bars("AAA", date(2024, 11, 25), [(100.0, 100.0, 100.0, 100.0, 1e9)] * 4)
     account_id = (await open_account(h, h.alice, LIVE, cash="1")).account.id
-    await h.sim.accounts.update(h.alice, account_id, AccountUpdate(is_public=True))
     await one_live_day(h, account_id, withdraw_again=withdraw_again)
 
     report = await h.sim.accounts.performance(h.alice, account_id)
@@ -51,7 +49,10 @@ async def test_a_deposit_does_not_multiply_the_return_of_its_day(h: Harness, wit
     curve = await h.sim.accounts.equity(h.alice, account_id, range_="1w")
     assert {point.kind for point in curve} <= {"eod", "intraday"}
 
-    async with h.db.write_session() as session:  # four quiet sessions later the account is ranked
+    async with h.db.write_session() as session:  # an account of the leaderboard from before it refused payments
+        account = await session.get(Account, account_id)
+        assert account is not None
+        account.is_public = True
         last = await session.scalar(
             select(EquitySnapshot).where(EquitySnapshot.kind == "eod").order_by(EquitySnapshot.ts.desc()).limit(1)
         )

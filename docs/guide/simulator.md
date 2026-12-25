@@ -112,7 +112,8 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 | `fractional_not_allowed` | use a whole quantity |
 | `invalid_price` | a price is missing, or an exit of the bracket is on the wrong side of the entry price: the target belongs where the trade gains, the protective stop where it loses |
 | `nothing_to_reduce` | there is no position that a reduce-only order could shrink; turn off *Reduce only* to open one |
-| `liquidity_guard` | the price is below $1, or the order exceeds 10% of the average daily volume of 20 days |
+| `liquidity_guard` | the price is below $1, or the position, with this order and those that still wait, would exceed 10% of the average daily volume of 20 days. Orders that only reduce a position always pass |
+| `leaderboard_symbol_not_allowed` | a [public account](#leaderboard) does not trade generated instruments beside real prices |
 | `margin_call_reduce_only` | the account is in a margin call; only orders that reduce risk are accepted |
 | `competition_not_started`, `competition_ended`, `competition_symbol_not_allowed`, `competition_automation_not_allowed`, `competition_position_too_large`, `competition_price_too_low` | the account belongs to a [competition](#competitions), whose rules decide |
 | `not_tradable`, `no_market_data` | the instrument is an index, or has no price in this world |
@@ -238,11 +239,19 @@ Until 20 round trips are closed only counts and sums are given, because figures 
 Opt in per account with *Show on the public leaderboard*. Only accounts of the live world qualify. The record begins with the first close after
 you have opted in: what the account did before does not count, and to opt out and in again starts a new record. After five more sessions the account
 is ranked by its time-weighted return over one month, three months, the year to date or since the record began. Drawdown, Sharpe
-ratio (from 20 sessions in the period on) and the number of resets are shown next to the return. Resetting an account starts its record again. Other users see your
+ratio (from 20 sessions in the period on) and the number of your attempts are shown next to the return. Other users see your
 display name, the account name and these figures, never your positions or orders.
 
-A public account that holds shares takes deposits and withdrawals only while the exchanges are open, and once its shares have been traded in that
-session. At other times everybody knows more about the next price than the ranking does.
+So that the ranking compares trading and nothing else, a public account
+
+- begins with at least $1,000;
+- takes no deposits and withdrawals. To pay money in, for example after a margin call, take it off the leaderboard first; its record starts over when you put it back;
+- always has the liquidity guard on: no position above 10% of the usual daily volume, no purchase or short sale below $1. An account that already has such positions
+  or orders cannot be made public;
+- trades no generated instruments, unless the whole server runs on generated prices.
+
+*Attempts* counts the records you have begun: each time you open an account in public, make one public or reset a public one, over all your accounts and
+also those you have closed since. With many attempts, chance alone makes a good one.
 
 ## Competitions
 

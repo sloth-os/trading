@@ -174,7 +174,7 @@ describe('the rules of an account', () => {
     if (item === 'New account') await user.click(dialog.getByRole('switch', { name: /Customize trading rules/ }))
     const guard = dialog.getByRole('checkbox', { name: /Liquidity guard/ })
     const visible = dialog.getByRole('checkbox', { name: /Show on the public leaderboard/ })
-    expect(visible).toHaveAccessibleDescription(/The liquidity guard always applies\. While the account holds shares/)
+    expect(visible).toHaveAccessibleDescription(/at least \$1,000, the liquidity guard always applies, and no money can be paid in or out while it is public/)
     const past = /The record begins with the next close: what the account did before does not count\./
     if (item === 'New account') expect(visible).not.toHaveAccessibleDescription(past)
     else expect(visible).toHaveAccessibleDescription(past)
@@ -185,6 +185,51 @@ describe('the rules of an account', () => {
     if (item === 'New account') return
     await user.click(dialog.getByRole('button', { name: 'Save settings' }))
     await waitFor(() => expect(changed(calls)).toEqual([{ name: 'Practice', is_public: true }]))
+  })
+})
+
+describe('an account on the leaderboard', () => {
+  it('has to begin with a thousand dollars', async () => {
+    const calls = server()
+    openPage()
+    const user = userEvent.setup()
+    const dialog = await openDialog(user, 'New account')
+    await user.type(dialog.getByLabelText(/^Name/), 'Small')
+    await user.type(dialog.getByLabelText(/^Starting cash/), '999')
+    const create = dialog.getByRole('button', { name: 'Create account' })
+    expect(create).toBeEnabled()
+    await user.click(dialog.getByRole('checkbox', { name: /Show on the public leaderboard/ }))
+    expect(create).toBeDisabled()
+    expect(dialog.getByText('Between $1,000 and $1 billion.')).toBeInTheDocument()
+    await retype(user, dialog.getByLabelText(/^Starting cash/), '1000')
+    await user.click(create)
+    await waitFor(() => expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toMatchObject([{ is_public: true, starting_cash: '1000' }]))
+  })
+
+  it('takes no payments, and says what to do', async () => {
+    server(makeAccount({ is_public: true }))
+    openPage()
+    const dialog = await openDialog(userEvent.setup(), 'Deposit or withdraw')
+    expect(dialog.getByText(/Take the account off the leaderboard in its settings first\. Its record starts over/)).toBeInTheDocument()
+    expect(dialog.queryByLabelText(/^Amount/)).not.toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'Deposit' })).toBeDisabled()
+  })
+
+  it.each([true, false])('is told that a reset counts as an attempt (public: %s)', async (isPublic) => {
+    server(makeAccount({ is_public: isPublic }))
+    openPage()
+    const user = userEvent.setup()
+    const dialog = await openDialog(user, 'Reset')
+    expect(dialog.queryByText(/On the leaderboard a new record begins, which counts as another attempt\./) !== null).toBe(isPublic)
+    await user.type(dialog.getByLabelText(/^Starting cash/), '999')
+    expect(dialog.getByRole('button', { name: 'Reset account' }).hasAttribute('disabled')).toBe(isPublic)
+  })
+
+  it('is told before it leaves that its record starts over', async () => {
+    server(makeAccount({ is_public: true }))
+    openPage()
+    const dialog = await openDialog(userEvent.setup(), 'Settings and rules')
+    expect(dialog.getByRole('checkbox', { name: /Show on the public leaderboard/ })).toHaveAccessibleDescription(/If you take it off the leaderboard, its record starts over when you put it back\./)
   })
 })
 

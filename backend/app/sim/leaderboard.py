@@ -8,7 +8,8 @@ reads a price; only the Sharpe ratio needs the present risk-free rate, the one o
 The record of an account that was made public later begins with the first close after that: whoever opens many accounts
 could otherwise show the best of them afterwards. An account must have completed :data:`MIN_SESSIONS` sessions of its
 record before it is ranked, and one that stands still (:mod:`app.sim.price_kind`) is left out. A reset erases the
-snapshots, so "since inception" starts over and the number of resets is shown next to the result.
+snapshots, so "since inception" starts over. Next to the result stands how many records the trader has begun here, with
+all accounts together (:mod:`app.sim.leaderboard_rules`).
 
 Standings are cached per period for a short time; :meth:`Leaderboard.invalidate` drops the cache when an
 account joins or leaves the ranking.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -31,6 +33,7 @@ from app.core.errors import ValidationFailed
 from app.db.models import User
 from app.db.models.sim import LIVE_WORLD_ID, Account, EquitySnapshot
 from app.db.session import Database
+from app.sim.leaderboard_rules import records_of
 from app.sim.mapping import PUBLIC_SINCE_KEY
 from app.sim.price_kind import trades_at
 from app.sim.snapshots import KIND_EOD, PERFORMANCE_KINDS, compute_metrics, session_returns
@@ -88,7 +91,8 @@ class LeaderboardEntry:
     user_id: int
     account_name: str
     trader: str
-    reset_count: int
+    #: How many records the trader has begun on the leaderboard, with accounts that are not there any more too.
+    attempts: int
     standing: AccountStanding
 
 
@@ -214,34 +218,41 @@ class Leaderboard:
     async def _compute(self, period: str, start: datetime | None, now: datetime) -> Standings:
         risk_free_rate = await self._risk_free_rate()
         async with self._db.read_session() as session:
-            accounts = (
-                await session.execute(
-                    select(
-                        Account.id,
-                        Account.user_id,
-                        Account.name,
-                        Account.reset_count,
-                        Account.settings,
-                        User.display_name,
-                        User.username,
-                    )
-                    .join(User, User.id == Account.user_id)
-                    .where(
-                        Account.world_id == LIVE_WORLD_ID,
-                        Account.is_public.is_(True),
-                        Account.status == "active",
-                        Account.competition_id.is_(None),
-                        User.status == "active",
-                        true() if self._mode is None else trades_at(self._mode()),
-                    )
-                    .order_by(Account.id)
-                    .limit(self._max_accounts)
+            rows = await session.execute(
+                select(Account, User.display_name, User.username)
+                .join(User, User.id == Account.user_id)
+                .where(
+                    Account.world_id == LIVE_WORLD_ID,
+                    Account.is_public.is_(True),
+                    Account.status == "active",
+                    Account.competition_id.is_(None),
+                    User.status == "active",
+                    true() if self._mode is None else trades_at(self._mode()),
                 )
-            ).all()
-            points: dict[int, list[SnapshotPoint]] = {row.id: [] for row in accounts}
+                .order_by(Account.id)
+                .limit(self._max_accounts)
+            )
+            traders: dict[int, str] = {}
+            accounts: list[Account] = []
+            for account, display_name, username in rows:
+                accounts.append(account)
+                traders[account.user_id] = display_name.strip() or username
+            attempts: Counter[int] = Counter()
+            for offset in range(0, len(traders), _ID_CHUNK):
+                owners = list(traders)[offset : offset + _ID_CHUNK]
+                begun = await session.execute(
+                    select(Account.user_id, Account.settings, Account.is_public).where(
+                        Account.world_id == LIVE_WORLD_ID,
+                        Account.competition_id.is_(None),
+                        Account.user_id.in_(owners),
+                    )
+                )
+                for user_id, settings, is_public in begun:
+                    attempts[user_id] += records_of(settings, is_public)
+            points: dict[int, list[SnapshotPoint]] = {account.id: [] for account in accounts}
             account_ids = list(points)
             for offset in range(0, len(account_ids), _ID_CHUNK):
-                rows = await session.execute(
+                snapshots = await session.execute(
                     select(
                         EquitySnapshot.account_id,
                         EquitySnapshot.ts,
@@ -255,30 +266,29 @@ class Leaderboard:
                     )
                     .order_by(EquitySnapshot.account_id, EquitySnapshot.ts)
                 )
-                for account_id, ts, equity, net_flow, kind in rows:
+                for account_id, ts, equity, net_flow, kind in snapshots:
                     points[account_id].append(SnapshotPoint(ensure_utc(ts), float(equity), float(net_flow), kind))
 
-        ranked: list[tuple[AccountStanding, int, int, str, str, int]] = []
+        ranked: list[tuple[AccountStanding, Account]] = []
         pending: list[tuple[int, int]] = []
-        for row in accounts:
-            record = _record(points[row.id], row.settings.get(PUBLIC_SINCE_KEY))
+        for account in accounts:
+            record = _record(points[account.id], account.settings.get(PUBLIC_SINCE_KEY))
             result = standing(record, start, risk_free_rate=risk_free_rate)
             if result is None:
-                pending.append((row.id, row.user_id))
+                pending.append((account.id, account.user_id))
             else:
-                trader = row.display_name.strip() or row.username
-                ranked.append((result, row.id, row.user_id, row.name, trader, row.reset_count))
-        ranked.sort(key=lambda item: (-item[0].return_pct, -item[0].max_drawdown, item[1]))
+                ranked.append((result, account))
+        ranked.sort(key=lambda item: (-item[0].return_pct, -item[0].max_drawdown, item[1].id))
         entries = tuple(
             LeaderboardEntry(
                 rank=rank,
-                account_id=account_id,
-                user_id=user_id,
-                account_name=name,
-                trader=trader,
-                reset_count=reset_count,
+                account_id=account.id,
+                user_id=account.user_id,
+                account_name=account.name,
+                trader=traders[account.user_id],
+                attempts=attempts[account.user_id],
                 standing=result,
             )
-            for rank, (result, account_id, user_id, name, trader, reset_count) in enumerate(ranked, start=1)
+            for rank, (result, account) in enumerate(ranked, start=1)
         )
         return Standings(period=period, generated_at=now, entries=entries, pending=tuple(pending))

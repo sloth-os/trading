@@ -13,9 +13,12 @@ import { Failure, FormDialog, noticeFailure, RulesFields, StartingCashField, sta
 import { changedSettings, DEFAULT_RULES, rulesErrors, rulesFromSettings, rulesToSettings, type RulesState } from './rules'
 import { useSelect } from './useSelect'
 
-const GUARDED = 'Your display name, the account name and its returns become visible to other users. The liquidity guard always applies. While the account holds shares, cash can be moved only when the exchanges are open.'
+/** The leaderboard begins with this equity (`MIN_EQUITY` of the simulator). */
+const PUBLIC_MIN_CASH = 1000
+const PUBLIC_RULES = 'Your display name, the account name, its returns and the number of your attempts become visible to other users. The account needs at least $1,000, the liquidity guard always applies, and no money can be paid in or out while it is public.'
 /** What is said when an account with a past is made public. */
-const RECORD_BEGINS = `${GUARDED} The record begins with the next close: what the account did before does not count.`
+const RECORD_BEGINS = `${PUBLIC_RULES} The record begins with the next close: what the account did before does not count.`
+const RECORD_ENDS = `${PUBLIC_RULES} If you take it off the leaderboard, its record starts over when you put it back.`
 const MAYBE_CREATED = 'The account may have been created. Look at the list of accounts before you try again.'
 const MAYBE_RESET = 'The account may have been reset. Look at the list of accounts before you try again.'
 
@@ -33,7 +36,8 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
   const world = worlds.find((item) => String(item.id) === worldId)
   const live = world?.kind === 'live'
   const errors = showRules ? rulesErrors(rules, kind) : {}
-  const valid = name.trim() !== '' && !startingCashError(startingCash) && Object.keys(errors).length === 0
+  const lowestCash = live && isPublic ? PUBLIC_MIN_CASH : undefined
+  const valid = name.trim() !== '' && !startingCashError(startingCash, lowestCash) && Object.keys(errors).length === 0
 
   const submit = () =>
     announce(create.mutateAsync(
@@ -70,14 +74,14 @@ function CreateAccountDialog({ worlds, defaultWorldId, onClose, onCreated }: { w
             ]}
           />
         </Field>
-        <StartingCashField value={startingCash} onValueChange={setStartingCash} />
+        <StartingCashField value={startingCash} lowest={lowestCash} onValueChange={setStartingCash} />
       </div>
       <p className="text-xs text-muted">
         {kind === 'cash'
           ? 'Cash account: you can only spend the cash you have; no short selling.'
           : 'Margin account: buying power up to the initial margin rate, optional short selling, margin calls and forced liquidation. No settlement delay and no intraday margin rule are simulated.'}
       </p>
-      {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description={GUARDED} /> : null}
+      {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description={PUBLIC_RULES} /> : null}
       <Switch checked={showRules} onCheckedChange={setShowRules} label="Customize trading rules" description="Commission, slippage, margin and shorting. The defaults are used otherwise." />
       {showRules ? <RulesFields rules={rules} errors={errors} kind={kind} currency="USD" guardAlwaysOn={live && isPublic} onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} /> : null}
       <Failure error={create.error} title="The account was not created" unsure={MAYBE_CREATED} />
@@ -111,7 +115,7 @@ function SettingsDialog({ account, live, onClose }: { account: Account; live: bo
         <Callout tone="info">The rules of a competition account are the same for everybody and cannot be changed. To give it up, leave the competition.</Callout>
       ) : (
         <>
-          {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description={account.is_public ? GUARDED : RECORD_BEGINS} /> : null}
+          {live ? <Checkbox checked={isPublic} onCheckedChange={setIsPublic} label="Show on the public leaderboard" description={account.is_public ? RECORD_ENDS : RECORD_BEGINS} /> : null}
           <RulesFields rules={rules} errors={errors} kind={account.kind} currency={account.currency} guardAlwaysOn={isPublic} onChange={(patch) => setRules((current) => ({ ...current, ...patch }))} />
         </>
       )}
@@ -129,6 +133,7 @@ function CashDialog({ account, readable, onClose }: { account: Account; readable
   const [amount, setAmount] = useState('')
   const [memo, setMemo] = useState('')
   const [before, setBefore] = useState(account.cash)
+  const barred = account.is_public
   const money = (value: string) => formatMoney(value, { currency: account.currency })
   const unsure = readable
     ? `The cash may have been moved: it was ${money(before)} before and is ${money(account.cash)} now. Check this before you try again.`
@@ -147,26 +152,34 @@ function CashDialog({ account, readable, onClose }: { account: Account; readable
       formId="account-cash"
       submitLabel={action === 'deposit' ? 'Deposit' : 'Withdraw'}
       pending={cash.isPending}
-      disabled={!amount.trim() || Number(amount) <= 0}
+      disabled={barred || !amount.trim() || Number(amount) <= 0}
       onClose={onClose}
       onSubmit={submit}
     >
-      <Field label="Action">
-        <SegmentedControl
-          value={action}
-          onValueChange={setAction}
-          options={[
-            { value: 'deposit', label: 'Deposit' },
-            { value: 'withdraw', label: 'Withdraw' },
-          ]}
-        />
-      </Field>
-      <Field label="Amount" required>
-        <NumberInput value={amount} onValueChange={setAmount} maxDecimals={2} min="0" numeric suffix={account.currency} autoFocus />
-      </Field>
-      <Field label="Memo" labelAside="optional">
-        <Input value={memo} onChange={(event) => setMemo(event.target.value)} maxLength={200} />
-      </Field>
+      {barred ? (
+        <Callout tone="info" title="No payments on the public leaderboard">
+          Take the account off the leaderboard in its settings first. Its record starts over when you put it back.
+        </Callout>
+      ) : (
+        <>
+          <Field label="Action">
+            <SegmentedControl
+              value={action}
+              onValueChange={setAction}
+              options={[
+                { value: 'deposit', label: 'Deposit' },
+                { value: 'withdraw', label: 'Withdraw' },
+              ]}
+            />
+          </Field>
+          <Field label="Amount" required>
+            <NumberInput value={amount} onValueChange={setAmount} maxDecimals={2} min="0" numeric suffix={account.currency} autoFocus />
+          </Field>
+          <Field label="Memo" labelAside="optional">
+            <Input value={memo} onChange={(event) => setMemo(event.target.value)} maxLength={200} />
+          </Field>
+        </>
+      )}
       <Failure error={cash.error} title="The cash was not moved" unsure={unsure} />
     </FormDialog>
   )
@@ -177,14 +190,25 @@ function ResetDialog({ account, onClose }: { account: Account; onClose: () => vo
   const toast = useToast()
   const whenGone = useWhenGone()
   const [startingCash, setStartingCash] = useState('')
+  const cashError = startingCashError(startingCash, account.is_public ? PUBLIC_MIN_CASH : undefined)
   const submit = () =>
     announce(reset.mutateAsync({ accountId: account.id, startingCash: startingCash.trim() || null }, { onSuccess: onClose }), {
       onSuccess: () => toast.success('Account reset', `${account.name} starts over.`),
       onError: whenGone(noticeFailure(toast, 'Could not reset the account', MAYBE_RESET)),
     })
   return (
-    <FormDialog title={`Reset ${account.name}?`} description="The account starts again with its starting cash. Its positions, orders, executions, cash movements and performance history are deleted. The reset is counted and shown on the leaderboard. This cannot be undone. To keep the record, close the account and open a new one." formId="account-reset" submitLabel="Reset account" pending={reset.isPending} disabled={startingCashError(startingCash) !== undefined} onClose={onClose} onSubmit={submit} tone="danger">
-      <Field label="Starting cash" labelAside="optional" error={startingCashError(startingCash)} hint={`Leave empty to start again with ${formatMoney(account.starting_cash, { currency: account.currency })}.`}>
+    <FormDialog
+      title={`Reset ${account.name}?`}
+      description={`The account starts again with its starting cash. Its positions, orders, executions, cash movements and performance history are deleted.${account.is_public ? ' On the leaderboard a new record begins, which counts as another attempt.' : ''} This cannot be undone. To keep the history, close the account and open a new one.`}
+      formId="account-reset"
+      submitLabel="Reset account"
+      pending={reset.isPending}
+      disabled={cashError !== undefined}
+      onClose={onClose}
+      onSubmit={submit}
+      tone="danger"
+    >
+      <Field label="Starting cash" labelAside="optional" error={cashError} hint={`Leave empty to start again with ${formatMoney(account.starting_cash, { currency: account.currency })}.`}>
         <NumberInput value={startingCash} onValueChange={setStartingCash} maxDecimals={2} min="0" numeric suffix={account.currency} />
       </Field>
       <Failure error={reset.error} title="The account was not reset" unsure={MAYBE_RESET} />

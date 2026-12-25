@@ -42,6 +42,7 @@ __all__ = [
     "BENCHMARK_START_KEY",
     "LOWEST_PRICE",
     "PUBLIC_SINCE_KEY",
+    "RECORDS_KEY",
     "SERVICE_KEYS",
     "AutomationClaim",
     "Held",
@@ -75,10 +76,12 @@ AUTOMATION_KEY = "automation"
 _PAID_AHEAD_KEY = "paid_ahead"
 #: When the owner put the account on the leaderboard: its record there begins with the next close.
 PUBLIC_SINCE_KEY = "public_since"
+#: How many records of the account have begun on the leaderboard (:mod:`app.sim.leaderboard_rules`).
+RECORDS_KEY = "public_records"
 #: Where the benchmark stood when the account was opened (:class:`app.sim.benchmark_since.BenchmarkMark`).
 BENCHMARK_START_KEY = "benchmark_start"
 #: Entries of ``accounts.settings`` that are none of the engine's trading rules.
-SERVICE_KEYS = frozenset({AUTOMATION_KEY, _PAID_AHEAD_KEY, PUBLIC_SINCE_KEY, BENCHMARK_START_KEY})
+SERVICE_KEYS = frozenset({AUTOMATION_KEY, _PAID_AHEAD_KEY, PUBLIC_SINCE_KEY, RECORDS_KEY, BENCHMARK_START_KEY})
 
 
 @dataclass(frozen=True, slots=True)

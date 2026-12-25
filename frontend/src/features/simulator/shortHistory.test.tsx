@@ -13,7 +13,7 @@ import { drawdownSeries, PerformancePage, performanceSeries } from './Performanc
 afterEach(() => vi.unstubAllGlobals())
 
 const entry = (overrides: Partial<LeaderboardEntry>): LeaderboardEntry => ({
-  rank: 1, account_id: 1, account_name: 'Main', trader: 'Mia', return_pct: 0.04, max_drawdown: -0.01, sharpe: null, sessions: 6, age_sessions: 6, reset_count: 0, since_ts: '2026-01-02T21:00:00Z', is_mine: false, ...overrides,
+  rank: 1, account_id: 1, account_name: 'Main', trader: 'Mia', return_pct: 0.04, max_drawdown: -0.01, sharpe: null, sessions: 6, age_sessions: 6, attempts: 1, since_ts: '2026-01-02T21:00:00Z', is_mine: false, ...overrides,
 })
 
 const METRICS = { periods: 14, total_return: 0.03, cagr: null, volatility: null, sharpe: null, sortino: null, max_drawdown: -0.01, best_period: 0.01, worst_period: -0.01 }
@@ -49,6 +49,20 @@ describe('habits', () => {
     expect(within(row('Share of losses realized')).getByTitle('Given from 20 losers on; there are 6 so far.')).toBeInTheDocument()
     expect(screen.getByText(/Measured from the newest 5,000 fills/)).toBeInTheDocument()
   })
+})
+
+it('tells next to a result how many attempts the trader has made', async () => {
+  mockApi((call) =>
+    call.path === '/leaderboard'
+      ? { body: { period: 'all', min_sessions: 5, generated_at: '2026-01-12T21:00:00Z', pending_account_ids: [], entries: [entry({ attempts: 12 }), entry({ rank: 2, account_id: 2, trader: 'Ben' })] } }
+      : undefined,
+  )
+  renderRoutes([{ path: '/simulator/leaderboard', element: <LeaderboardPage /> }], { path: '/simulator/leaderboard' })
+  const [mia, ben] = await Promise.all(['Mia', 'Ben'].map(async (name) => (await screen.findByText(name)).closest('tr') as HTMLElement))
+  expect(within(mia!).getByText('12 attempts')).toBeInTheDocument() // the line for narrow tables
+  expect(within(mia!).getByText('12')).toBeInTheDocument()
+  expect(within(ben!).queryByText(/attempts/)).not.toBeInTheDocument()
+  expect(screen.getByText(/“Attempts” counts every record that a trader has begun here, with all accounts/)).toBeInTheDocument()
 })
 
 describe('ratios of a short history', () => {

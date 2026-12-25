@@ -226,3 +226,35 @@ def test_a_reverse_split_noticed_after_a_complete_sale_leaves_nothing_to_adjust(
     state = account()
     book.apply_split(state, AAA, D("0.1"), day(3), Effects(), D(50), effective=day(1), settled_qty=D(-10))
     assert state.positions == {} and state.realized_pnl == 0
+
+
+# ---------------------------------------------------------------------- the liquidity guard
+
+
+def guarded(state: AccountState, side: Side, qty: int, *, price: str = "100", volume: float | None = 1000.0) -> str:
+    """Submit an order in a share of which ``volume`` are traded a day; the detail of the rejection, if any."""
+    share, effects = InstrumentInfo("AAA", avg_daily_volume=volume), Effects()
+    book.submit_order(state, OrderRequest("AAA", side, qty=D(qty)), share, D(price), {}, day(0), effects)
+    return "".join(str(event.data["detail"]) for event in effects.events if event.kind == "rejected")
+
+
+def test_the_liquidity_guard_judges_the_whole_position() -> None:
+    """At most 10% of the usual volume: neither many small orders nor a position that is there already get around it."""
+    state = account("100000", kind="margin", allow_short=True, liquidity_guard=True)
+    too_much = "position above 10% of the average daily volume"
+    hold(state, "AAA", "40", "100")
+    assert guarded(state, Side.BUY, 50) == ""
+    assert guarded(state, Side.BUY, 11) == too_much  # 40 are held and 50 on order
+    assert guarded(state, Side.BUY, 10) == ""
+    assert guarded(state, Side.SELL, 141) == too_much  # 101 would be sold short
+    assert guarded(state, Side.SELL, 140) == ""
+    assert guarded(state, Side.SELL, 1) == too_much
+    assert guarded(account("1000000", liquidity_guard=True), Side.BUY, 5000, volume=None) == ""  # nothing is known
+
+
+def test_the_liquidity_guard_never_stops_a_way_out() -> None:
+    """The volume has dried up and the price has fallen below a dollar since the shares were bought."""
+    state = account("10000", kind="margin", allow_short=True, liquidity_guard=True)
+    hold(state, "AAA", "400", "2")
+    assert guarded(state, Side.SELL, 150, price="0.5") == guarded(state, Side.SELL, 250, price="0.5") == ""
+    assert guarded(state, Side.SELL, 1, price="0.5") == guarded(state, Side.BUY, 1, price="0.5") == "price below 1.00"

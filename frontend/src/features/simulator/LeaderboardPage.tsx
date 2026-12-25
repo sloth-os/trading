@@ -30,13 +30,14 @@ export function LeaderboardPage() {
           {row.is_mine ? <Badge tone="accent">You</Badge> : null}
         </span>
       ),
+      narrow: (row) => (row.attempts > 1 ? `${row.attempts} attempts` : null),
     },
     { id: 'account', header: 'Account', hideBelow: 'md', cell: (row) => <span className="text-muted">{row.account_name}</span> },
     { id: 'return', header: 'Return', align: 'right', cell: (row) => <Change value={row.return_pct} kind="percent" />, narrow: (row) => <>Drawdown <Change value={row.max_drawdown} kind="percent" /></> },
     { id: 'drawdown', header: 'Maximum drawdown', align: 'right', hideBelow: 'md', cell: (row) => <Change value={row.max_drawdown} kind="percent" /> },
     { id: 'sharpe', header: 'Sharpe', align: 'right', hideBelow: 'md', cell: (row) => (row.sharpe === null ? <NotGiven reason={shortHistoryReason(row.sessions) ?? MISSING_RATIO_REASON} /> : formatNumber(row.sharpe, { decimals: 2 })) },
     { id: 'sessions', header: 'Sessions', align: 'right', hideBelow: 'lg', cell: (row) => row.sessions },
-    { id: 'resets', header: 'Resets', align: 'right', hideBelow: 'lg', cell: (row) => (row.reset_count > 0 ? <Badge tone="warning">{row.reset_count}</Badge> : 0) },
+    { id: 'attempts', header: 'Attempts', align: 'right', hideBelow: 'md', cell: (row) => (row.attempts > 1 ? <Badge tone="warning">{row.attempts}</Badge> : row.attempts) },
     { id: 'since', header: 'Since', hideBelow: 'xl', nowrap: true, cell: (row) => <SessionDate value={row.since_ts} /> },
   ]
   return (
@@ -51,7 +52,7 @@ export function LeaderboardPage() {
         title="Leaderboard"
         description="Live-world accounts whose owners opted in, ranked by time-weighted return. Simulated results; not a record of real trading."
         actions={<SegmentedControl aria-label="Period" size="sm" value={period} onValueChange={setPeriod} options={PERIODS} />}
-        footer={data ? <span className="text-xs text-muted">Updated <Time value={data.generated_at} format="relative" />. Accounts need a record of at least {data.min_sessions} sessions, and {MIN_RATIO_RETURNS} in the period for a Sharpe ratio; resets are shown.</span> : undefined}
+        footer={data ? <span className="text-xs text-muted">Updated <Time value={data.generated_at} format="relative" />. Accounts need a record of at least {data.min_sessions} sessions, and {MIN_RATIO_RETURNS} in the period for a Sharpe ratio. “Attempts” counts every record that a trader has begun here, with all accounts: with many attempts, chance alone makes a good one.</span> : undefined}
       >
         <DataTable
           caption="Leaderboard"

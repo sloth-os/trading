@@ -120,10 +120,9 @@ version 1.
 * Ledgers are exact decimals with reconciliation invariants (cash movements sum to the balance; positions
   reconcile with fills) covered by tests.
 * Orders are matched only against prices observed after the order was accepted; replay worlds cannot be
-  stepped backwards; a reset account starts a new track record and shows its number of resets, and deposits do
-  not count as performance.
-* The leaderboard is opt-in and only covers the live world, where every participant sees the
-  same market.
+  stepped backwards; a reset account starts a new track record, and deposits do not count as performance.
+* The leaderboard is opt-in and only covers the live world, where every participant sees the same market. It takes no payments, no
+  generated instruments beside real prices and no positions out of proportion to the real volume, and shows how many records a trader has begun.
 
 * Competitions: the rules are applied by one function for every source of orders. The seed of a generated market is
   random (128 bits), never leaves the server and is absent from logs and representations of its row. Join codes have 79 random bits, are stored as SHA-256 hashes,

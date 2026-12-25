@@ -79,6 +79,7 @@ class RejectReason(StrEnum):
     COMPETITION_AUTOMATION = "competition_automation_not_allowed"
     COMPETITION_POSITION = "competition_position_too_large"
     COMPETITION_PRICE = "competition_price_too_low"
+    LEADERBOARD_SYMBOL = "leaderboard_symbol_not_allowed"
 
 
 @dataclass(frozen=True, slots=True)

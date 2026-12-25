@@ -172,7 +172,7 @@ export const REJECT_HINTS: Record<string, string> = {
   fractional_not_allowed: 'Enter a whole quantity: this account or instrument does not allow fractions.',
   invalid_price: 'A price of the order is missing or does not fit. For a purchase the take-profit must be above the entry price and the stop-loss below it, for a sale the other way round.',
   invalid_time_in_force: 'This time in force is for market and limit orders only. Choose “Day” or “Until canceled”.',
-  liquidity_guard: 'The order is too large for this instrument’s usual volume, or its price is below 1.00.',
+  liquidity_guard: 'With this order, and the ones that still wait, the position would be too large for this instrument’s usual volume, or its price is below 1.00. An order that only reduces a position is always possible.',
   insufficient_position: 'You can sell what the account holds and other sell orders do not cover yet. Selling more is a short sale, which needs a margin account with short selling enabled.',
   not_shortable: 'This instrument cannot be sold short. You can sell what the account holds and other sell orders do not cover yet.',
   shorting_disabled: 'Selling more than the account holds is a short sale, which needs a margin account with short selling enabled.',
@@ -188,6 +188,7 @@ export const REJECT_HINTS: Record<string, string> = {
   competition_position_too_large: 'With this order, and the ones that still wait, the position would be larger than the rules of the competition allow. An order that only reduces a position is always possible.',
   competition_price_too_low: 'The price is below the lowest one at which the rules of the competition let you buy or sell short. A position you hold can still be sold.',
   competition_automation_not_allowed: 'The rules of this competition do not allow orders from bots or AI agents.',
+  leaderboard_symbol_not_allowed: 'The account is on the public leaderboard, where generated instruments are not traded beside real prices. Choose another instrument, or an account that is not public.',
 }
 
 /** Plain words for the reasons in the timeline of an order: why its stop was triggered, why it ended, or who placed it. */

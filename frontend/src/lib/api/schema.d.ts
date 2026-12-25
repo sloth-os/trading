@@ -69,8 +69,7 @@ export interface paths {
          * Move Account Cash
          * @description Deposit or withdraw virtual cash. Time-weighted performance is not affected by either.
          *
-         *     A public account that holds shares is paid only while the exchanges are open and its shares have prices of the
-         *     session (409 `market_closed`).
+         *     Accounts on the public leaderboard are neither funded nor drained (409 `public_account`).
          */
         post: operations["move_account_cash"];
         delete?: never;
@@ -1920,8 +1919,9 @@ export interface paths {
          * @description Public live-world accounts ranked by time-weighted return over `period`.
          *
          *     Only accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions of their record. It
-         *     begins when they are opened or reset, or with the first close after they were made public. The caller's own
-         *     entries are always included, even below `limit`.
+         *     begins when they are opened or reset, or with the first close after they were made public. `attempts` tells how
+         *     many records the trader has begun here, also with accounts that are not public any more. The caller's own entries are
+         *     always included, even below `limit`.
          */
         get: operations["get_leaderboard_standings"];
         put?: never;
@@ -5525,14 +5525,14 @@ export interface components {
             account_name: string;
             /** Age Sessions */
             age_sessions: number;
+            /** Attempts */
+            attempts: number;
             /** Is Mine */
             is_mine: boolean;
             /** Max Drawdown */
             max_drawdown: number;
             /** Rank */
             rank: number;
-            /** Reset Count */
-            reset_count: number;
             /** Return Pct */
             return_pct: number;
             /** Sessions */

@@ -219,6 +219,24 @@ def working_qty(
     return total
 
 
+def side_exposure(state: AccountState, symbol: str, side: Side, price: Decimal) -> Decimal:
+    """The position that ``side`` of a symbol has when its working orders are filled; negative: only less of the other."""
+    pos = state.positions.get(symbol)
+    held = ZERO if pos is None else pos.qty
+    return (held if side is Side.BUY else -held) + working_qty(state, symbol, side, price)
+
+
+def guard_objection(qty: Decimal, price: Decimal, avg_daily_volume: float | None) -> str | None:
+    """What the liquidity guard has against a position of ``qty``; ``None`` if nothing."""
+    if qty <= 0:
+        return None
+    if price < _MIN_GUARD_PRICE:
+        return "price below 1.00"
+    if avg_daily_volume is not None and 0 < mul(D(avg_daily_volume), _ADV_FRACTION) < qty:
+        return "position above 10% of the average daily volume"
+    return None
+
+
 # --------------------------------------------------------------------------------------------------
 # Order acceptance
 # --------------------------------------------------------------------------------------------------
@@ -365,11 +383,10 @@ def submit_order(
     buy = req.side is Side.BUY
 
     if settings.liquidity_guard and not req.reduce_only:
-        if ref_price < _MIN_GUARD_PRICE:
-            return reject(RejectReason.LIQUIDITY_GUARD, detail="price below 1.00")
-        adv = instrument.avg_daily_volume
-        if adv is not None and adv > 0 and est_qty > mul(D(adv), _ADV_FRACTION):
-            return reject(RejectReason.LIQUIDITY_GUARD, detail="order exceeds 10% of average daily volume")
+        resulting = side_exposure(state, order.symbol, order.side, ref_price) + est_qty
+        objection = guard_objection(resulting, ref_price, instrument.avg_daily_volume)
+        if objection is not None:
+            return reject(RejectReason.LIQUIDITY_GUARD, detail=objection)
 
     if req.reduce_only:
         reducible = max(ZERO, -held) if buy else max(ZERO, held)

@@ -216,7 +216,8 @@ async def test_leaderboard_ranks_only_opted_in_accounts_of_sufficient_age(
     assert mine["pending_account_ids"] == [young["id"]] and mine["period"] == "all"
     first, second = mine["entries"]
     assert abs(first["return_pct"] - 0.20) < 1e-9 and abs(second["return_pct"] - 0.05) < 1e-9
-    assert first["trader"] == "bob" and first["max_drawdown"] == 0.0 and first["reset_count"] == 0
+    assert first["trader"] == "bob" and first["max_drawdown"] == 0.0
+    assert (first["attempts"], second["attempts"]) == (1, 2)  # Alice has two accounts there
     assert abs(second["max_drawdown"] - (99_990 / 101_000 - 1)) < 1e-9
     assert second["sessions"] == second["age_sessions"] == 6 and second["since_ts"].endswith("Z")
     theirs = (await other_client.get(board)).json()

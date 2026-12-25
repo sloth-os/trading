@@ -6883,6 +6883,10 @@
             "title": "Age Sessions",
             "type": "integer"
           },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
           "is_mine": {
             "title": "Is Mine",
             "type": "boolean"
@@ -6893,10 +6897,6 @@
           },
           "rank": {
             "title": "Rank",
-            "type": "integer"
-          },
-          "reset_count": {
-            "title": "Reset Count",
             "type": "integer"
           },
           "return_pct": {
@@ -6939,7 +6939,7 @@
           "sharpe",
           "sessions",
           "age_sessions",
-          "reset_count",
+          "attempts",
           "since_ts",
           "is_mine"
         ],
@@ -17406,7 +17406,7 @@
     },
     "/api/v1/accounts/{account_id}/cash": {
       "post": {
-        "description": "Deposit or withdraw virtual cash. Time-weighted performance is not affected by either.\n\nA public account that holds shares is paid only while the exchanges are open and its shares have prices of the\nsession (409 `market_closed`).",
+        "description": "Deposit or withdraw virtual cash. Time-weighted performance is not affected by either.\n\nAccounts on the public leaderboard are neither funded nor drained (409 `public_account`).",
         "operationId": "move_account_cash",
         "parameters": [
           {
@@ -24431,7 +24431,7 @@
     },
     "/api/v1/leaderboard": {
       "get": {
-        "description": "Public live-world accounts ranked by time-weighted return over `period`.\n\nOnly accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions of their record. It\nbegins when they are opened or reset, or with the first close after they were made public. The caller's own\nentries are always included, even below `limit`.",
+        "description": "Public live-world accounts ranked by time-weighted return over `period`.\n\nOnly accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions of their record. It\nbegins when they are opened or reset, or with the first close after they were made public. `attempts` tells how\nmany records the trader has begun here, also with accounts that are not public any more. The caller's own entries are\nalways included, even below `limit`.",
         "operationId": "get_leaderboard_standings",
         "parameters": [
           {

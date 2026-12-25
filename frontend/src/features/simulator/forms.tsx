@@ -58,15 +58,15 @@ export function noticeFailure(toast: ReturnType<typeof useToast>, title: string,
 const MAX_CASH = 1_000_000_000
 
 /** What is wrong with the cash an account is to start with. An empty field stands for the default. */
-export function startingCashError(value: string): string | undefined {
-  return value.trim() !== '' && !(Number(value) >= 1 && Number(value) <= MAX_CASH) ? 'Between $1 and $1 billion.' : undefined
+export function startingCashError(value: string, lowest = 1): string | undefined {
+  return value.trim() !== '' && !(Number(value) >= lowest && Number(value) <= MAX_CASH) ? `Between ${formatMoney(lowest, { decimals: 0 })} and $1 billion.` : undefined
 }
 
 /** The starting cash of a new account or competition, with what it is when the field stays empty. */
-export function StartingCashField({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) {
+export function StartingCashField({ value, lowest, onValueChange }: { value: string; lowest?: number; onValueChange: (value: string) => void }) {
   const standard = tryDecimal(useMeta().data?.default_starting_cash)
   return (
-    <Field label="Starting cash" labelAside="optional" error={startingCashError(value)} hint={standard ? `Leave empty to start with ${formatMoney(standard)}.` : "Leave empty for the installation's default."}>
+    <Field label="Starting cash" labelAside="optional" error={startingCashError(value, lowest)} hint={standard ? `Leave empty to start with ${formatMoney(standard)}.` : "Leave empty for the installation's default."}>
       <NumberInput value={value} onValueChange={onValueChange} maxDecimals={2} min="0" numeric placeholder={standard ? dec.toFixed(standard, 2) : undefined} />
     </Field>
   )
@@ -115,7 +115,7 @@ export function RulesFields({ rules, errors, kind, currency, guardAlwaysOn = fal
         </Field>
       </div>
       <Checkbox checked={rules.allowFractional} onCheckedChange={(allowFractional) => onChange({ allowFractional })} label="Allow fractional quantities" />
-      <Checkbox checked={guardAlwaysOn || rules.liquidityGuard} disabled={guardAlwaysOn} onCheckedChange={(liquidityGuard) => onChange({ liquidityGuard })} label="Liquidity guard" description="Reject orders above 10% of the average daily volume or in instruments below 1.00." />
+      <Checkbox checked={guardAlwaysOn || rules.liquidityGuard} disabled={guardAlwaysOn} onCheckedChange={(liquidityGuard) => onChange({ liquidityGuard })} label="Liquidity guard" description="No position above 10% of the average daily volume, and no purchase or short sale below a price of 1.00." />
       {kind === 'margin' ? (
         <>
           <Checkbox checked={rules.allowShort} onCheckedChange={(allowShort) => onChange({ allowShort })} label="Allow short selling" description="Selling more than you hold opens a short position and pays a borrow fee." />

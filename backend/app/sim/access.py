@@ -88,6 +88,17 @@ class AccountContext:
     #: Dividends on the balance that prices may still contain, and the positions they were paid on.
     paid: dict[str, PaidAhead] = field(default_factory=dict)
     paid_on: Mapping[str, Held] = field(default_factory=dict)
+    #: Average daily volumes for the liquidity guard, of the symbols that ``prepare`` has asked for.
+    volumes: dict[str, float | None] = field(default_factory=dict)
+
+    @property
+    def guarded(self) -> bool:
+        """Whether the liquidity guard applied to the account at the time of reading."""
+        return bool((self.account.settings or {}).get("liquidity_guard"))
+
+    async def read_volumes(self, symbols: Iterable[str]) -> None:
+        for symbol in symbols:
+            self.volumes[symbol] = await self.market.avg_daily_volume(symbol)
 
     def price(self, marks: dict[str, Decimal], made: Mapping[str, datetime]) -> None:
         """Value the account at the latest prices ``marks``, ``made`` at these times."""

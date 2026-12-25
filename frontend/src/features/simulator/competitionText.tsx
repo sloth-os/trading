@@ -112,7 +112,7 @@ export function competitionRules(competition: Competition): KeyValueItem[] {
     { label: 'Ranked by', value: rules.rank_by === 'excess_return' ? 'Difference to the benchmark since joining' : 'Return on the starting cash' },
     ...fillRules(settings, competition.market === 'live'),
     { label: 'Fractional quantities', value: yesNo(settings.allowFractional) },
-    { label: 'Liquidity guard', value: settings.liquidityGuard ? 'On' : 'Off', hint: settings.liquidityGuard ? 'Orders above 10% of the average daily volume and instruments below 1.00 are refused.' : undefined },
+    { label: 'Liquidity guard', value: settings.liquidityGuard ? 'On' : 'Off', hint: settings.liquidityGuard ? 'No position above 10% of the average daily volume, and no purchase or short sale below a price of 1.00.' : undefined },
     { label: 'Short selling', value: yesNo(margin && settings.allowShort) },
     ...(margin ? marginRules(settings) : []),
     { label: 'Working orders', value: `At most ${settings.maxOpenOrders || 200} at once, bracket exits included` },

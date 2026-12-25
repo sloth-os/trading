@@ -64,7 +64,7 @@ export function AccountSummary({ accountId, dayChange, narrow = false, className
       {account?.margin_call && !closed ? (
         <Callout tone="danger" title="Margin call" className="mt-3">
           Equity is below the maintenance requirement of {formatMoney(account.maintenance_requirement, { currency })}. Only orders that reduce risk are accepted, and positions are liquidated if the deficit
-          persists.
+          persists.{account.is_public ? ' To deposit cash, take the account off the leaderboard first.' : null}
         </Callout>
       ) : null}
       {account && account.stale_symbols.length > 0 ? (

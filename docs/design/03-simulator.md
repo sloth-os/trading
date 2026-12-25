@@ -189,8 +189,10 @@ Checks run in this order; the first failure rejects the order with a machine-rea
 2. instrument exists, is tradable, has market data in this world, and is quoted in the account currency;
 3. field shape per order type; prices positive; quantity respects the quantum (whole shares unless the account
    and the instrument allow fractions);
-4. liquidity guard (when enabled for the account, always for accounts on the public leaderboard):
-   reference price ≥ 1.00 and order quantity ≤ 10% of the 20-day average daily volume;
+4. liquidity guard (when enabled for the account, always for accounts on the public leaderboard and in live competitions): an order that
+   opens or enlarges a position needs a reference price ≥ 1.00, and the position that would result if this order and every working order on the
+   same side were filled must be ≤ 10% of the 20-day average daily volume. Small orders one after another therefore reach no further than one
+   large one, and an order that only reduces a position always passes. A changed order is judged like a new one;
 5. **sells**: quantity beyond the available long position (held minus quantity reserved by other working sell
    orders) requires a margin account with shorting enabled and a shortable instrument;
 6. **buying power** (§5.1): the estimated cost of the order plus existing reservations must fit. The estimate
@@ -364,11 +366,10 @@ a stock below about 17 dollars needs less margin here than at a broker. When `eq
 2. if the deficit persists at the next evaluation point (live: the next session open or 60 minutes, whichever
    comes first; replay: the next bar), the system cancels all open orders that are not reduce-only and submits `system`
    market orders that reduce positions pro rata until `equity ≥ 1.1 × maintenance`. The owner cannot cancel or
-   change these orders (closing a position leaves them in place), but may close positions or deposit cash; they are
-   cancelled (`margin_restored`) when the
-   margin call ends;
+   change these orders (closing a position leaves them in place), but may close positions or deposit cash (after taking the account off the
+   leaderboard, §8); they are cancelled (`margin_restored`) when the margin call ends;
 3. if cash is still negative once every position is closed, it is set to zero with an `adjustment` ledger entry and the
-   account is marked as *blown up* in its statistics (it stays usable; rankings show the event).
+   account is marked as *blown up* in its statistics. It stays usable, but its return is −100% from then on.
 
 ### 5.3 Financing
 
@@ -437,19 +438,25 @@ its working orders on request.
 ### Leaderboard
 
 * **Global leaderboard**: live-world accounts whose owner opted in (`public = true`). Ranked by time-weighted
-  return over 1 month, 3 months, year-to-date and since the record began; a record of at least 5 sessions and the
-  liquidity guard are required; resets are shown. Accounts that stand still (§1) are left out. Maximum drawdown and Sharpe are displayed next to the return;
+  return over 1 month, 3 months, year-to-date and since the record began, from a record of at least 5 sessions on.
+  Accounts that stand still (§1) are left out. Maximum drawdown, Sharpe and the number of attempts are displayed next to the return;
   Sharpe from 20 sessions inside the period on, over the same risk-free rate as the account's own report
   ([04 section 5](04-quant.md#5-metrics)).
 * **The record** of an account that was opened in public begins with its opening. That of an account that is made public later begins with the
   first close after that (`public_since` in `accounts.settings`), and starts over when the account is made private and public again: whoever
   opens many accounts could otherwise show the best of them afterwards. Accounts that were public before this rule was introduced count in full.
-* A reset erases the track record: the account must complete five sessions again before it is ranked, and its
-  number of resets is shown.
-* **Payments.** Deposits and withdrawals are neutralized by the time-weighted return, which judges by the prices known here. What moves a share
-  while the exchanges are closed is known to everybody before it counts here: money paid in for that time would thin out a loss, and money
-  taken out would concentrate a gain. An account that is public and holds shares can therefore be paid only while the exchanges are open and its shares have
-  prices of the session (`409 market_closed`). Coins have their price of the moment at any time.
+* A reset erases the track record: the account must complete five sessions again before it is ranked.
+* **Attempts.** Whoever begins many records has a good one among them by chance, so the ranking tells how many the trader has begun: with every opening in
+  public, publication and reset of a public account, over all accounts of the live world, closed and private ones included (`public_records` in
+  `accounts.settings`). Accounts of competitions and replay worlds do not count.
+* **What may be there** (`leaderboard_rules`). An account begins with an equity of at least 1,000 (`422 leaderboard_equity`): amounts are rounded to
+  cents, which on a few dollars makes a return of its own. The liquidity guard (§2.3) always applies; an account with positions or open orders that it
+  would refuse cannot be published (`409 not_for_leaderboard`). Beside real prices there is no trade in generated instruments
+  (`leaderboard_symbol_not_allowed`; what is held already can be sold): whoever knows the configuration of the server can compute their coming prices.
+* **Payments.** A public account takes no deposits and withdrawals (`409 public_account`). The time-weighted return neutralizes them only by the prices known
+  here, and these follow the real ones by seconds to minutes, or by a night: money paid in for that time would thin out a loss, and money taken out
+  would concentrate a gain, a thousand times a day if need be. Whoever wants to pay, for example to end a margin call, makes the account private first; back on the
+  leaderboard, its record begins anew.
 
 ### Competitions
 

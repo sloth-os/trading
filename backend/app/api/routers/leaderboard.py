@@ -49,7 +49,7 @@ def _entry_out(entry: LeaderboardEntry, user_id: int) -> LeaderboardEntryOut:
         sharpe=result.sharpe,
         sessions=result.sessions,
         age_sessions=result.age_sessions,
-        reset_count=entry.reset_count,
+        attempts=entry.attempts,
         since_ts=result.since_ts,
         is_mine=entry.user_id == user_id,
     )
@@ -65,8 +65,9 @@ async def get_leaderboard_standings(
     """Public live-world accounts ranked by time-weighted return over `period`.
 
     Only accounts whose owner opted in (`is_public`) appear, and only after 5 completed sessions of their record. It
-    begins when they are opened or reset, or with the first close after they were made public. The caller's own
-    entries are always included, even below `limit`.
+    begins when they are opened or reset, or with the first close after they were made public. `attempts` tells how
+    many records the trader has begun here, also with accounts that are not public any more. The caller's own entries are
+    always included, even below `limit`.
     """
     standings = await board.standings(period)
     entries = [entry for entry in standings.entries if entry.rank <= limit or entry.user_id == user.id]

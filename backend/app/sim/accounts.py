@@ -20,7 +20,7 @@ from app.db.models.sim import LIVE_WORLD_ID, Account, CashTransaction, Competiti
 from app.db.models.sim import Order as OrderRow
 from app.engine import book
 from app.engine.types import AccountSettings, AccountState, Effects, Valuation
-from app.marketdata.types import CALENDAR_24X7, SessionInfo
+from app.marketdata.types import CALENDAR_24X7
 from app.sim import corporate, snapshots
 from app.sim.access import AccountContext, account_row, announce, market_for, mutation, open_account, world_view
 from app.sim.account_views import AccountDetail, PositionView, one_account, user_accounts
@@ -30,12 +30,12 @@ from app.sim.deps import SimDeps
 from app.sim.events import account_event
 from app.sim.habits import Habits, habits, load_executions
 from app.sim.hidden import hidden_accounts
+from app.sim.leaderboard_rules import check_books, check_equity, records_of, with_new_record
 from app.sim.mapping import (
     AUTOMATION_KEY,
     BENCHMARK_START_KEY,
-    PUBLIC_SINCE_KEY,
+    RECORDS_KEY,
     SERVICE_KEYS,
-    LoadedAccount,
     Persisted,
     account_settings,
     automation_claim,
@@ -203,18 +203,6 @@ def withdrawable(state: AccountState, valuation: Valuation) -> Decimal:
         valuation.equity - valuation.initial_requirement - money(state.settings.initial_margin * valuation.reserved)
     )
     return max(ZERO, min(state.cash, excess))
-
-
-def _check_public_payment(loaded: LoadedAccount, context: AccountContext, session: SessionInfo | None) -> None:
-    """A public account is paid only while its shares have prices of the ``session`` in progress. What has moved them
-    since the close is known to everybody before it counts here, and a payment made in between would shrink or spread
-    the result that is ranked."""
-    if any(session is None or context.made.get(symbol, session.open) <= session.open for symbol in loaded.shares):
-        raise Conflict(
-            "This account is on the public leaderboard and holds shares, so money can be paid in or out only while"
-            " the exchanges are open.",
-            code="market_closed",
-        )
 
 
 async def open_books(session: AsyncSession, account: Account, view: WorldView) -> None:
@@ -409,7 +397,8 @@ class AccountService:
                 )
             rules = settings.to_dict()
             if data.is_public:
-                rules["liquidity_guard"] = True
+                check_equity(starting_cash, field="starting_cash")
+                rules = with_new_record({**rules, "liquidity_guard": True}, 0)
             account = Account(
                 user_id=user_id,
                 name=name,
@@ -438,7 +427,15 @@ class AccountService:
 
     async def update(self, user_id: int, account_id: int, data: AccountUpdate) -> AccountDetail:
         deps = self._deps
-        async with mutation(deps, user_id, account_id) as context, deps.db.write_session() as session:
+
+        async def prepare(context: AccountContext) -> None:
+            if data.is_public and not context.account.is_public and context.world.is_live:
+                await context.read_volumes(context.symbols)
+
+        async with (
+            mutation(deps, user_id, account_id, prepare=prepare) as context,
+            deps.db.write_session() as session,
+        ):
             account = await account_row(session, user_id, account_id)
             if data.name is not None:
                 account.name = _clean_name(data.name)
@@ -458,12 +455,22 @@ class AccountService:
                     rules["liquidity_guard"] = True
                 rules |= {key: value for key, value in account.settings.items() if key in SERVICE_KEYS}
                 if public and not account.is_public:  # or only the best of many accounts would be shown, afterwards
-                    rules[PUBLIC_SINCE_KEY] = context.world.now.isoformat()
+                    await self._check_publication(session, context)
+                    rules = with_new_record(
+                        rules, records_of(account.settings, account.is_public), since=context.world.now
+                    )
                 account.is_public = public
                 account.settings = rules
             account.version += 1
         deps.bus.publish(account_event(user_id, account_id))
         return await self.detail(user_id, account_id)
+
+    async def _check_publication(self, session: AsyncSession, context: AccountContext) -> None:
+        loaded = await load_state(session, context.account.id)
+        if not loaded.active:
+            raise Conflict("The account is closed.", code="account_closed")
+        check_equity(book.valuation(loaded.state, context.marks).equity, field="is_public")
+        check_books(loaded, context.quoted, context.volumes, self._deps.market_data.mode)
 
     # ------------------------------------------------------------------ cash
 
@@ -477,8 +484,11 @@ class AccountService:
             if loaded.account.competition_id is not None:
                 raise Forbidden("A competition account cannot be funded.", code="competition_account")
             if loaded.account.is_public:
-                session_now = deps.market_data.calendar().session_at(context.world.now)
-                _check_public_payment(loaded, context, session_now)
+                raise Conflict(
+                    "Money cannot be paid in or out while the account is on the public leaderboard. Take it off the"
+                    " leaderboard first; its record starts over when you put it back.",
+                    code="public_account",
+                )
             state = loaded.state
             if kind == "withdrawal":
                 available = withdrawable(state, book.valuation(state, context.marks))
@@ -540,12 +550,17 @@ class AccountService:
                 raise Forbidden("A competition account cannot be reset.", code="competition_account")
             if starting_cash is not None:
                 account.starting_cash = checked_cash(starting_cash, deps.settings().default_starting_cash)
+            if account.is_public:
+                check_equity(account.starting_cash, field="starting_cash")
             await session.execute(delete(OrderRow).where(OrderRow.account_id == account_id))
             await session.execute(delete(Position).where(Position.account_id == account_id))
             await session.execute(delete(CashTransaction).where(CashTransaction.account_id == account_id))
             await snapshots.delete_snapshots(session, account_id)
             account.price_kind = None
-            kept = {key: value for key, value in account.settings.items() if key not in SERVICE_KEYS - {AUTOMATION_KEY}}
+            forgotten = SERVICE_KEYS - {AUTOMATION_KEY, RECORDS_KEY}
+            kept = {key: value for key, value in account.settings.items() if key not in forgotten}
+            if account.is_public:
+                kept = with_new_record(kept, records_of(account.settings, account.is_public))
             account.settings = {**kept, **benchmark}
             account.cash = account.starting_cash
             account.net_deposits = account.starting_cash

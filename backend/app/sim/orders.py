@@ -42,7 +42,7 @@ from app.engine.types import (
 from app.engine.types import Order as EngineOrder
 from app.marketdata.api import ModeControl
 from app.marketdata.types import InstrumentRef
-from app.sim import corporate
+from app.sim import corporate, leaderboard_rules
 from app.sim.access import AccountContext, account_row, announce, mutation, open_account
 from app.sim.competition_rules import CompetitionRules, OrderLimit, order_limit, refusal
 from app.sim.deps import SimDeps
@@ -96,7 +96,10 @@ _REJECT_MESSAGES: Final[dict[str, str]] = {
         "and the stop-loss below it, for a sale the other way round."
     ),
     RejectReason.INVALID_TIF: "This time in force is not available for the order type.",
-    RejectReason.LIQUIDITY_GUARD: "The order is too large or the price too low for the liquidity guard.",
+    RejectReason.LIQUIDITY_GUARD: (
+        "The liquidity guard refuses the order: the position would be too large for the usual volume, or the price is "
+        "below 1.00."
+    ),
     RejectReason.INSUFFICIENT_POSITION: "The account does not hold enough to sell and cannot go short.",
     RejectReason.NOT_SHORTABLE: "This instrument cannot be sold short.",
     RejectReason.SHORTING_DISABLED: "Short selling is not enabled on this account.",
@@ -117,6 +120,7 @@ _REJECT_MESSAGES: Final[dict[str, str]] = {
         "The price is below the lowest one that the rules of the competition allow. Only orders that reduce a "
         "position are accepted."
     ),
+    RejectReason.LEADERBOARD_SYMBOL: "Accounts on the public leaderboard do not trade generated instruments.",
 }
 
 
@@ -308,8 +312,7 @@ class OrderService:
             # The account traded when its holdings were priced: the order is not judged by prices of two kinds.
             raise still.refusal()
         context.price(marks, made)
-        settings = context.account.settings or {}
-        volume = await market.avg_daily_volume(instrument.symbol) if settings.get("liquidity_guard") else None
+        volume = await market.avg_daily_volume(instrument.symbol) if context.guarded else None
         normalized = dataclasses.replace(
             request,
             symbol=instrument.symbol,
@@ -320,11 +323,18 @@ class OrderService:
         return _Prepared(normalized, instrument, ref_price, volume, "" if quote is None else quote.source)
 
     @staticmethod
-    def _barred(context: AccountContext, symbol: str, source: str) -> RejectReason | None:
-        """Why the world or the competition of the account takes no such order at present."""
+    def _barred(
+        loaded: LoadedAccount, context: AccountContext, symbol: str, source: str, *, reduce_only: bool
+    ) -> RejectReason | None:
+        """Why the world, the competition or the leaderboard of the account takes no such order at present."""
+        if loaded.state.settings.liquidity_guard and not context.guarded:
+            # It was put on the leaderboard since the order was prepared, without the volume that the guard asks for.
+            raise Conflict("The rules of the account have changed in this moment. Try again.", code="account_changed")
         if context.competition is not None:
             return refusal(context.competition, context.world, symbol=symbol, source=source)
-        return RejectReason.WORLD_FINISHED if context.world.finished else None
+        if context.world.finished:
+            return RejectReason.WORLD_FINISHED
+        return None if reduce_only else leaderboard_rules.refusal(loaded.account, symbol, context.market.mode)
 
     @staticmethod
     def _limit(loaded: LoadedAccount, prepared: _Prepared, context: AccountContext) -> OrderLimit | None:
@@ -346,7 +356,8 @@ class OrderService:
         """Run the engine's acceptance on ``loaded``. A finished world rejects like a closed account, and so does
         a competition whose rules or window do not allow the order, each with its own reason."""
         view = context.world
-        barred = OrderService._barred(context, prepared.request.symbol, prepared.request.source)
+        request = prepared.request
+        barred = OrderService._barred(loaded, context, request.symbol, request.source, reduce_only=request.reduce_only)
         limit = OrderService._limit(loaded, prepared, context) if barred is None else None
         explanation: dict[str, str] = {}
         if limit is not None and limit.refusal is not None:
@@ -613,7 +624,19 @@ class OrderService:
             raise ValidationFailed("Nothing to change.", code="invalid_order")
         for name in ("qty", *_PRICE_FIELDS):
             _check_number(name, getattr(changes, name))
-        async with mutation(deps, user_id, account_id) as context, deps.db.write_session() as session:
+
+        async def prepare(context: AccountContext) -> None:
+            if context.guarded:
+                async with deps.db.read_session() as session:
+                    symbol = await session.scalar(
+                        select(OrderRow.symbol).where(OrderRow.id == order_id, OrderRow.account_id == account_id)
+                    )
+                await context.read_volumes([] if symbol is None else [symbol])
+
+        async with (
+            mutation(deps, user_id, account_id, prepare=prepare) as context,
+            deps.db.write_session() as session,
+        ):
             loaded = await load_state(session, account_id, user_id=user_id)
             order = self._open_order(loaded, order_id)
             if order is None:
@@ -621,9 +644,10 @@ class OrderService:
             self._check_owner_may_change(order)
             request = self._replacement_request(order, changes)
             view = context.world
-            barred = self._barred(context, order.symbol, order.source) or self._barred(context, order.symbol, source)
-            if barred is not None:
-                raise OrderRejected(barred.value, order_id=order_id)
+            for by in (order.source, source):
+                barred = self._barred(loaded, context, order.symbol, by, reduce_only=order.reduce_only)
+                if barred is not None:
+                    raise OrderRejected(barred.value, order_id=order_id)
             if order.status is OrderStatus.HELD:
                 self._check_held_leg(order_id, request)
             else:
@@ -675,6 +699,9 @@ class OrderService:
     ) -> None:
         """Let the engine judge the replacement on a copy of the books without the old order."""
         view = context.world
+        instrument = dataclasses.replace(
+            loaded.instruments[order.symbol], avg_daily_volume=context.volumes.get(order.symbol)
+        )
         trial = copy.deepcopy(loaded.state)
         effects = Effects()
         book.cancel_order(trial, order.id, view.now, effects, reason="replaced")
@@ -684,7 +711,7 @@ class OrderService:
                 CompetitionRules.of(context.competition),
                 trial,
                 request,
-                loaded.instruments[order.symbol],
+                instrument,
                 context.quoted.get(order.symbol) or order.ref_price,
                 context.marks,
             )
@@ -693,7 +720,7 @@ class OrderService:
         attempt = book.submit_order(
             trial,
             request,
-            loaded.instruments[order.symbol],
+            instrument,
             context.quoted.get(order.symbol) or order.ref_price,
             context.marks,
             view.now,

@@ -244,7 +244,7 @@ class AccountCreateIn(RequestModel):
     #: Defaults to the installation's starting cash.
     starting_cash: PositiveDecimal | None = None
     settings: dict[str, Any] | None = None
-    #: Opt in to the public leaderboard (live world only).
+    #: Opt in to the public leaderboard (live world only, with a starting cash of at least 1,000).
     is_public: bool = False
 
 
@@ -658,10 +658,10 @@ class LeaderboardEntryOut(ApiModel):
     sharpe: DailyRatio
     #: Completed sessions inside the period.
     sessions: int
-    #: Completed sessions since the account was opened or last reset.
+    #: Completed sessions of the whole record.
     age_sessions: int
-    #: How often the owner started the account over.
-    reset_count: int
+    #: Records the trader has begun on the leaderboard with all accounts, those that are not there any more included.
+    attempts: int
     since_ts: UtcDateTime
     is_mine: bool
 
