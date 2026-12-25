@@ -473,7 +473,12 @@ class WorldService:
                 select(func.count()).select_from(World).where(World.owner_user_id == user_id, World.kind == "replay")
             )
             if (owned or 0) >= limit:
-                raise Conflict(f"At most {limit} replay worlds are allowed.", code="world_limit_reached")
+                raise Conflict(
+                    f"At most {limit} replay worlds are allowed."
+                    if limit
+                    else "Historical replay is turned off on this server.",
+                    code="world_limit_reached",
+                )
             world = World(
                 kind="replay",
                 name=name or f"Replay from {cursor_day.isoformat()}",

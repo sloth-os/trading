@@ -61,6 +61,7 @@ _PLAN_BAND: Final = (0.5, 2.0)
 _MAX_POSITION_PCT: Final = 25.0
 _MAX_LEVELS: Final = 6
 _REFUSAL_NOTICE: Final = "The model declined to analyse this symbol."
+_CANCELED_NOTICE: Final = "The analysis was canceled."
 _ACTIVE: Final = ("queued", "running")
 
 
@@ -337,8 +338,8 @@ class AnalystService:
                 if stored is None:
                     continue
                 if stored.status in _ACTIVE:
-                    stored.status = "failed"
-                    stored.error = "The analysis was cancelled." if job.status == "canceled" else job.error[:1000]
+                    stored.status = "canceled" if job.status == "canceled" else "failed"
+                    stored.error = _CANCELED_NOTICE if job.status == "canceled" else job.error[:1000]
                     stored.finished_at = job.finished_at or self._clock()
                 for name in ("status", "error", "finished_at", "signal", "report_md", "data_pack", "usage", "model"):
                     setattr(row, name, getattr(stored, name))
@@ -401,11 +402,14 @@ class AnalystService:
             await job.progress(0.1, "Preparing the data pack.")
             pack = await build_data_pack(market, symbol, horizon)
             job.raise_if_canceled()
+            if provider_id is None:  # it was named when the analysis was started, and another one must not step in
+                raise NotFound("The model provider of this analysis was removed.", code="provider_not_found")
             call = await self._llm.begin(
                 user_id,
                 FEATURE,
                 provider_id=provider_id,
                 model=model or None,
+                strict=True,
                 ref_type="analysis",
                 ref_id=analysis_id,
                 background=True,
@@ -441,15 +445,13 @@ class AnalystService:
             )
             return {"analysis_id": analysis_id, "status": "done"}
         except JobCanceled:
-            await self._finish(analysis_id, "failed", error="The analysis was cancelled.", data_pack=pack)
+            await self._finish(analysis_id, "canceled", error=_CANCELED_NOTICE, data_pack=pack)
             raise
         except asyncio.CancelledError:
             # Otherwise the row stays at work: after a shutdown the job starts again, and at the time limit
             # the job's own end closes it (see _follow_jobs).
             if job.cancel_requested:
-                await uninterrupted(
-                    self._finish(analysis_id, "failed", error="The analysis was cancelled.", data_pack=pack)
-                )
+                await uninterrupted(self._finish(analysis_id, "canceled", error=_CANCELED_NOTICE, data_pack=pack))
             raise
         except LLMError as error:
             await self._finish(

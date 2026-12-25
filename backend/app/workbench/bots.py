@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, utcnow
@@ -266,19 +266,23 @@ class BotService:
         account_id: int | None = None,
         status: str | None = None,
         limit: int = 50,
-        before_id: int | None = None,
-    ) -> tuple[list[Deployment], int | None]:
-        """The user's bots, newest first."""
-        statement = select(Deployment).where(Deployment.user_id == user_id)
+        after: tuple[int, int] | None = None,
+    ) -> tuple[list[Deployment], tuple[int, int] | None]:
+        """The user's bots: active ones first, stopped ones last, each group newest first.
+
+        ``after`` is the end of the page before, as this method returned it."""
+        group = case({"active": 0, "stopped": 2}, value=Deployment.status, else_=1)
+        statement = select(Deployment, group).where(Deployment.user_id == user_id)
         if account_id is not None:
             statement = statement.where(Deployment.account_id == account_id)
         if status is not None:
             statement = statement.where(Deployment.status == status)
-        if before_id is not None:
-            statement = statement.where(Deployment.id < before_id)
+        if after is not None:
+            statement = statement.where(or_(group > after[0], and_(group == after[0], Deployment.id < after[1])))
         async with self._db.read_session() as session:
-            rows = list(await session.scalars(statement.order_by(Deployment.id.desc()).limit(limit + 1)))
-        return rows[:limit], rows[limit - 1].id if len(rows) > limit else None
+            rows = (await session.execute(statement.order_by(group, Deployment.id.desc()).limit(limit + 1))).all()
+        last, last_group = rows[limit - 1] if len(rows) > limit else (None, 0)
+        return [row for row, _group in rows[:limit]], None if last is None else (last_group, last.id)
 
     async def runs(
         self,
@@ -346,7 +350,9 @@ class BotService:
             )
             if (count or 0) >= limit:
                 raise Conflict(
-                    f"You already have {limit} bots. Stop or delete one first.",
+                    f"You already have {counted(limit, 'bot')}. Stop or delete one first."
+                    if limit
+                    else "Strategy bots are turned off on this server.",
                     code="deployment_limit_reached",
                     details={"limit": limit},
                 )
@@ -890,7 +896,7 @@ class BotService:
                 lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): order {result}.")
             else:
                 rejections.append(result)
-                lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): rejected, {result['reason']}.")
+                lines.append(f"{intent.side} {intent.symbol} ({intent.tag}): refused. {result['message']}")
         state = _next_state(decision, previous, rejections, accepted_sell) | _funding(loaded.account)
         if state.get("last_rebalance_ts") != decision.state.get("last_rebalance_ts"):
             lines.append("The rebalance could not buy before its sales settle; it is repeated on the next bar.")
@@ -914,16 +920,17 @@ class BotService:
         ``proceeds`` of the sells submitted before it may pay for a buy."""
         described: dict[str, Any] = {"symbol": intent.symbol, "side": intent.side, "tag": intent.tag}
         if request is None:
-            return {**described, "reason": "quantity_rounds_to_zero", "order_id": None}
+            too_small = "The amount is too small for the smallest quantity the account may trade."
+            return {**described, "reason": "quantity_rounds_to_zero", "message": too_small, "order_id": None}
         request.client_order_id = client_order_id
         try:
             result = await self._sim.orders.submit(
                 row.user_id, row.account_id, request, expected_proceeds=proceeds if intent.side == "buy" else ZERO
             )
         except OrderRejected as exc:
-            return {**described, "reason": exc.reason, "order_id": exc.order_id}
+            return {**described, "reason": exc.reason, "message": exc.message, "order_id": exc.order_id}
         except AppError as exc:
-            return {**described, "reason": exc.code, "order_id": None}
+            return {**described, "reason": exc.code, "message": exc.message, "order_id": None}
         return result.order.id
 
 

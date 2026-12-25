@@ -118,12 +118,17 @@ usually touch:
 | `SQ_OUTBOUND_PROXY`, `SQ_CA_BUNDLE` | empty | egress proxy and extra trust anchors |
 | `SQ_DEMO_LLM_ENABLED` | `true` | built-in demo model for users without a provider |
 | `SQ_SYSTEM_LLM_PROTOCOL` / `_BASE_URL` / `_API_KEY` / `_MODEL` | empty | optional shared provider for all users |
-| `SQ_LLM_DEFAULT_DAILY_TOKEN_LIMIT` | `300000` | per-user allowance on shared providers |
+| `SQ_LLM_DEFAULT_DAILY_TOKEN_LIMIT` | `300000` | per-user allowance on shared providers; 0 = no limit. A single user can have another one, there 0 = no use at all |
 | `SQ_LLM_ALLOWED_PRIVATE_HOSTS` | empty | `host:port` pairs users may reach although private (local model servers) |
 | `SQ_DOCS_ENABLED` | outside production only | interactive API page under `/api/v1/docs`; its viewer is loaded from a public CDN and runs on the application's origin |
 | `SQ_SCHEDULER_ENABLED` | `true` | background ticks (live simulator, bots, agents, data refresh) |
 | `SQ_WORKER_PROCESSES` | CPUs − 1 | concurrent CPU jobs |
 | `SQ_WALK_FORWARD_MAX_RUNS` | `5000` | most backtests (windows × parameter sets) of one walk-forward analysis |
+
+Administrators change the registration mode, the demo model, the starting cash and the limits per user while the server runs (Admin →
+Registration and limits). Such a value is stored in `app_settings` and wins over the variable, also after a restart with another
+configuration: `app.identity.runtime_settings` lays it over the settings. Choosing the value of the configuration removes it. The server
+writes one line into its log at the start, `settings changed by an administrator win over the configuration: …`, with the names and values.
 
 ## 3. Data, migrations, backups
 

@@ -1527,11 +1527,7 @@ class MarketDataService:
             exact: str | None = normalize_symbol(needle)
         except ValueError:
             exact = None
-        local = await self._store.search_instruments(needle, limit=limit)
-        if exact is not None and all(ref.symbol != exact for ref in local):
-            # Another spelling of a known symbol (``brk-b``, ``btcusd``).
-            stored = await self._store.get_instrument(exact)
-            local = local if stored is None else [stored, *local]
+        local = await self._store.search_instruments(needle, spelling=exact, limit=limit)
         hits: dict[str, SearchHit] = {
             ref.symbol: SearchHit(
                 symbol=ref.symbol,

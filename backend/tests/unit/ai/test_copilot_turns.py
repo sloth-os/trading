@@ -446,3 +446,37 @@ async def test_threads_are_private_and_validated(env: Env) -> None:
     await env.chat.delete_thread(env.h.alice, thread_id)
     async with env.h.db.read_session() as session:
         assert list(await session.scalars(select(ChatThread))) == []
+
+
+async def test_a_message_goes_only_to_the_provider_the_user_was_told_of(env: Env) -> None:
+    """The page names the provider that answers. What another tab or an administrator changed meanwhile must not send
+    the text somewhere else."""
+    first = (await env.stack.providers.list_for_user(env.h.alice))[0].id
+    second = await env.stack.add_provider(env.h.alice, name="Second")
+    thread_id, _account_id = await _thread(env)
+    await env.stack.providers.update(env.h.alice, second, ProviderUpdate(is_default=True))
+    with pytest.raises(Conflict) as changed:
+        await env.chat.begin_turn(env.h.alice, thread_id, "How is my account doing?", expected_provider_id=first)
+    assert changed.value.code == "provider_changed" and "Second would answer" in changed.value.message
+    assert changed.value.details["provider"]["id"] == second and "api_key" not in str(changed.value.details)
+    assert env.factory.requests == [] and await _roles(env, thread_id) == []
+
+    turn = await env.chat.begin_turn(env.h.alice, thread_id, "Hello", expected_provider_id=second)
+    assert turn.call.provider.provider_id == second
+
+
+async def test_settings_can_be_saved_while_the_chosen_provider_is_switched_off(env: Env) -> None:
+    alice = env.h.alice
+    chosen = await env.stack.add_provider(alice, name="Chosen")
+    other = await env.stack.add_provider(alice, name="Other")
+    thread_id, _account_id = await _thread(env, provider_id=chosen, model="model-z")
+    for provider_id in (chosen, other):
+        await env.stack.providers.update(alice, provider_id, ProviderUpdate(enabled=False))
+    # The dialog sends the whole form: the stored choice is no new one.
+    saved = await env.chat.update_thread(
+        alice, thread_id, ThreadUpdate(trade_permission="none", provider_id=chosen, model="model-z")
+    )
+    assert (saved.provider_id, saved.model) == (chosen, "model-z")
+    assert ChatService.trade_permission(saved).value == "none"
+    with pytest.raises(NotFound):
+        await env.chat.update_thread(alice, thread_id, ThreadUpdate(provider_id=other))

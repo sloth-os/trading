@@ -19,7 +19,7 @@ from sqlalchemy import and_, case, func, or_, select
 
 from app.core.clock import utcnow
 from app.core.config import Settings
-from app.core.errors import AccountDisabled, RateLimited
+from app.core.errors import AccountDisabled, Forbidden, RateLimited
 from app.db.models import LLMUsage, User
 from app.db.session import Database
 from app.llm.accumulators import MAX_TOKEN_COUNT
@@ -68,19 +68,21 @@ class UsageRecord:
 
 @dataclass(frozen=True, slots=True)
 class QuotaStatus:
-    """The caller's daily allowance on shared system providers (``limit`` 0 = unlimited)."""
+    """The caller's daily allowance on shared system providers (``limit`` 0 = unlimited, unless ``blocked``)."""
 
     limit: int
     used: int
     resets_at: datetime
+    #: An administrator gave the user an allowance of 0: no use of shared providers at all.
+    blocked: bool = False
 
     @property
     def remaining(self) -> int | None:
-        return None if self.limit <= 0 else max(0, self.limit - self.used)
+        return None if self.limit <= 0 and not self.blocked else max(0, self.limit - self.used)
 
     @property
     def exhausted(self) -> bool:
-        return self.limit > 0 and self.used >= self.limit
+        return self.remaining == 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,9 +143,11 @@ class SharedUsageRow(SharedUsageTotals):
     username: str
     display_name: str
     status: str
-    #: Tokens used today (UTC) and the daily allowance they count against (0 = unlimited).
+    #: Tokens used today (UTC) and the daily allowance they count against (0 = unlimited, unless ``blocked``).
     tokens_today: int
     daily_limit: int
+    #: The user's own allowance is 0: no use of the shared models at all.
+    blocked: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,7 +173,7 @@ _TOKENS = _INPUT + LLMUsage.output_tokens
 
 
 def _allowance(personal: int | None, default: int) -> int:
-    """The daily allowance of a user: their own, else the server's (0 = unlimited)."""
+    """The daily allowance of a user: their own (0 = no use at all), else the server's (0 = unlimited)."""
     return max(0, int(personal if personal is not None else default))
 
 
@@ -277,11 +281,20 @@ class UsageMeter:
             )
         limit = _allowance(personal, self._settings().llm_default_daily_token_limit)
         running = self.received(user_id) - recorded
-        return QuotaStatus(limit=limit, used=int(used or 0) + running, resets_at=start + timedelta(days=1))
+        return QuotaStatus(
+            limit=limit, used=int(used or 0) + running, resets_at=start + timedelta(days=1), blocked=personal == 0
+        )
 
     async def check_quota(self, user_id: int) -> QuotaStatus:
-        """Raise 429 ``llm_quota_exceeded`` when today's allowance on shared providers is used up."""
+        """Raise 429 ``llm_quota_exceeded`` when today's allowance on shared providers is used up, and 403
+        ``shared_models_blocked`` for a user who may not use them at all."""
         status = await self.quota(user_id)
+        if status.blocked:
+            raise Forbidden(
+                "The shared models are switched off for your account. Add your own provider in Settings, or ask the "
+                "administrator of this server.",
+                code="shared_models_blocked",
+            )
         if status.exhausted:
             wait = (status.resets_at - self._clock()).total_seconds()
             raise RateLimited(
@@ -446,6 +459,7 @@ class UsageMeter:
                 status=row.User.status,
                 tokens_today=tokens_today.get(row.User.id, 0),
                 daily_limit=_allowance(row.User.llm_daily_token_limit, default_limit),
+                blocked=row.User.llm_daily_token_limit == 0,
             )
             for row in found[:limit]
         ]

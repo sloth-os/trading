@@ -22,6 +22,7 @@ __all__ = [
     "AgentOut",
     "AgentPatch",
     "AgentRunDetailOut",
+    "AgentRunIn",
     "AgentRunOut",
     "AnalysisIn",
     "AnalysisOut",
@@ -200,7 +201,7 @@ class UsageBucketOut(ApiModel):
 
 
 class QuotaOut(ApiModel):
-    #: Daily token allowance on shared system providers; 0 = unlimited.
+    #: Daily token allowance on shared system providers; 0 = unlimited, or none at all when `remaining` is 0.
     limit: int
     used: int
     remaining: int | None
@@ -232,8 +233,10 @@ class SharedUsageRowOut(SharedUsageTotalsOut):
     status: Literal["active", "disabled"]
     #: Tokens used today (UTC).
     tokens_today: int
-    #: The daily allowance they count against; 0 = unlimited.
+    #: The daily allowance they count against; 0 = unlimited, or none at all when `blocked`.
     daily_limit: int
+    #: The user may not use the shared models: the allowance of their own is 0.
+    blocked: bool
 
 
 class SharedUsageOut(Page[SharedUsageRowOut]):
@@ -276,7 +279,7 @@ class AnalysisOut(ApiModel):
     as_of: UtcDateTime
     provider_id: int | None
     model: str
-    status: Literal["queued", "running", "done", "failed", "refused"]
+    status: Literal["queued", "running", "done", "failed", "refused", "canceled"]
     horizon: str
     #: The structured signal; empty until the analysis is done.
     signal: dict[str, Any]
@@ -457,6 +460,9 @@ class ChatMessageIn(RequestModel):
     text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
     #: The user's current selection; omit to keep the thread's.
     context: ThreadContext | None = None
+    #: The provider the user was told would answer. When another one would by now, the message is refused with 409
+    #: `provider_changed` and sent to nobody.
+    expected_provider_id: int | None = None
 
 
 # --------------------------------------------------------------------------------------------------
@@ -528,6 +534,11 @@ class AgentOut(ApiModel):
     training: TrainingOut | None
     created_at: UtcDateTime
     updated_at: UtcDateTime
+
+
+class AgentRunIn(RequestModel):
+    #: The provider the user was told of: 409 `provider_changed` when another one would get the instructions by now.
+    expected_provider_id: int | None = None
 
 
 class AgentRunOut(ApiModel):

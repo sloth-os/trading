@@ -13,6 +13,7 @@ from app.api.state import AppContext
 from app.core.clock import utcnow
 from app.llm.types import Usage
 from tests.conftest import API, ApiClient
+from tests.integration.api_ai.api_ai_support import PROVIDER
 
 URL = f"{API}/admin/llm/usage"
 
@@ -53,12 +54,12 @@ async def test_shared_usage_is_reported_per_user(
         {
             "user_id": alice, "username": "alice", "display_name": user_client.user["display_name"],
             "status": "active", "requests": 4, "failed_requests": 1, "input_tokens": 580, "output_tokens": 20,
-            "total_tokens": 600, "tokens_today": 200, "daily_limit": 1000,
+            "total_tokens": 600, "tokens_today": 200, "daily_limit": 1000, "blocked": False,
         },
         {
             "user_id": bob, "username": "bob", "display_name": other_client.user["display_name"],
             "status": "active", "requests": 1, "failed_requests": 0, "input_tokens": 300, "output_tokens": 0,
-            "total_tokens": 300, "tokens_today": 300, "daily_limit": 250,
+            "total_tokens": 300, "tokens_today": 300, "daily_limit": 250, "blocked": False,
         },
     ]  # fmt: skip
     assert week["users"] == 2 and week["totals"]["total_tokens"] == 900 and week["totals"]["requests"] == 5
@@ -71,6 +72,47 @@ async def test_shared_usage_is_reported_per_user(
     assert [(row["username"], row["total_tokens"]) for row in month["items"]] == [("bob", 5300), ("alice", 600)]
     today = (await admin_client.get(URL, params={"days": 1})).json()
     assert [(row["username"], row["total_tokens"]) for row in today["items"]] == [("bob", 300), ("alice", 200)]
+
+    # 0 of the server is no limit, 0 of a user no use at all: the report tells the two apart.
+    for url, change in ((f"{API}/admin/users/{bob}", 0), (f"{API}/admin/settings", 0)):
+        field = "llm_daily_token_limit" if "users" in url else "llm_default_daily_token_limit"
+        assert (await admin_client.patch(url, json={field: change})).status_code == 200
+    rows = (await admin_client.get(URL, params={"days": 1})).json()["items"]
+    assert [(row["username"], row["daily_limit"], row["blocked"]) for row in rows] == [
+        ("bob", 0, True),
+        ("alice", 0, False),
+    ]
+
+
+@pytest.mark.settings(llm_default_daily_token_limit=1000)
+async def test_what_an_administrator_enters_as_allowance_is_what_counts(
+    admin_client: ApiClient, user_client: ApiClient
+) -> None:
+    """Per user a number, nothing (the server's default) or 0 (no use at all); server-wide 0 means no limit."""
+    provider = await admin_client.post(f"{API}/admin/llm/providers", json={**PROVIDER, "name": "House model"})
+    assert provider.status_code == 201, provider.text
+    user = f"{API}/admin/users/{user_client.user['id']}"
+
+    async def own(value: int | None) -> tuple[int | None, int, int | None]:
+        """What is stored, and the limit and the rest that the user sees."""
+        saved = await admin_client.patch(user, json={"llm_daily_token_limit": value})
+        assert saved.status_code == 200, saved.text
+        quota = (await user_client.get(f"{API}/llm/usage")).json()["quota"]
+        return saved.json()["llm_daily_token_limit"], quota["limit"], quota["remaining"]
+
+    async def ask() -> tuple[int, str]:
+        answer = await user_client.post(f"{API}/ai/strategy", json={"prompt": "A trend strategy"})
+        return answer.status_code, answer.json()["error"]["code"] if answer.status_code >= 400 else ""
+
+    assert await own(5000) == (5000, 5000, 5000)
+    assert await own(None) == (None, 1000, 1000)
+    assert await own(0) == (0, 0, 0)
+    assert await ask() == (403, "shared_models_blocked")
+
+    unlimited = await admin_client.patch(f"{API}/admin/settings", json={"llm_default_daily_token_limit": 0})
+    assert unlimited.status_code == 200
+    assert await ask() == (403, "shared_models_blocked"), "0 of the server does not let in whom 0 keeps out"
+    assert await own(None) == (None, 0, None)
 
 
 async def test_shared_usage_pages_keep_the_order_and_the_totals(context: AppContext, admin_client: ApiClient) -> None:

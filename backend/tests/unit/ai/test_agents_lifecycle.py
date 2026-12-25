@@ -12,8 +12,9 @@ import pytest
 from sqlalchemy import select
 
 from app.ai.agents import AgentConfig, AgentUpdate
+from app.ai.providers import ProviderUpdate
 from app.core.config import Settings
-from app.core.errors import Conflict
+from app.core.errors import Conflict, NotFound
 from app.db.models import Agent, AgentRun
 from app.db.session import Database
 from app.llm.demo import ScriptStep
@@ -270,3 +271,55 @@ async def test_the_universe_is_kept_in_the_symbols_orders_are_booked_under(env: 
     changed = AgentConfig.model_validate({"universe": {"symbols": ["BRK-B"]}})
     updated = await env.agents.update(env.h.alice, agent.id, AgentUpdate(config=changed))
     assert env.agents.config_of(updated).universe.symbols == ("BRK.B",)
+
+
+async def test_an_agent_can_be_changed_while_its_provider_is_switched_off(env: Env) -> None:
+    alice = env.h.alice
+    chosen = await env.stack.add_provider(alice, name="Chosen")
+    other = await env.stack.add_provider(alice, name="Other")
+    agent = await env.agent(alice, await env.account(alice))
+    await env.agents.update(alice, agent.id, AgentUpdate(provider_id=chosen, model="model-z"))
+    for provider_id in (chosen, other):
+        await env.stack.providers.update(alice, provider_id, ProviderUpdate(enabled=False))
+    # The form sends the stored choice along with every change.
+    saved = await env.agents.update(
+        alice, agent.id, AgentUpdate(instructions="Buy strength.", provider_id=chosen, model="model-z")
+    )
+    assert (saved.instructions, saved.provider_id, saved.model) == ("Buy strength.", chosen, "model-z")
+    with pytest.raises(NotFound):
+        await env.agents.update(alice, agent.id, AgentUpdate(provider_id=other))
+
+
+async def test_a_run_started_by_hand_goes_to_no_other_provider_than_the_one_named(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = env.h.alice
+    agent, account_id = await _agent(env)
+    await env.stack.add_provider(None, name="Shared", shared=True)
+    named = (await env.stack.providers.resolve(alice)).provider_id
+    snapshot = env.agents._snapshot
+
+    async def switched_off_meanwhile(*args: Any) -> dict[str, Any]:
+        await env.stack.providers.update(alice, named, ProviderUpdate(enabled=False))
+        return await snapshot(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env.agents, "_snapshot", switched_off_meanwhile)
+        run = await env.agents.run_now(alice, agent.id, expected_provider_id=named)
+        await env.agents.wait_idle()
+    ended = await env.agents.run(alice, agent.id, run.id)
+    assert ended.status == "failed" and "Nothing was sent" in ended.error
+    assert env.factory.requests == []
+    await _assert_idle(env, agent, account_id)
+
+
+async def test_a_server_without_trading_agents_says_so(db: Database, settings: Settings) -> None:
+    env = await make_env(db, settings.model_copy(update={"max_agents_per_user": 0}))
+    try:
+        with pytest.raises(Conflict) as refused:
+            await env.agent(env.h.alice, await env.account(env.h.alice))
+        assert refused.value.code == "agent_limit_reached"
+        assert refused.value.message == "Trading agents are turned off on this server."
+    finally:
+        await env.agents.shutdown()
+        await env.h.sim.stop()

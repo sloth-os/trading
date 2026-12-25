@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from app.api.deps import encode_cursor
 from app.api.state import AppContext
 from app.core.errors import UpstreamError
 from tests.conftest import API, ApiClient
@@ -121,6 +122,33 @@ async def test_one_automation_per_account_and_pausing(user_client: ApiClient) ->
     assert (await user_client.get(f"{API}/deployments/{second['id']}/runs")).status_code == 404
 
 
+async def test_the_list_begins_with_the_bots_that_trade_and_ends_with_the_stopped_ones(user_client: ApiClient) -> None:
+    _world, account = await replay_account(user_client)
+    strategy = await create_strategy(user_client, spec(ALWAYS_LONG))
+    running = await deploy(user_client, strategy["id"], account["id"], name="Running")
+    others = [
+        await deploy(user_client, strategy["id"], account["id"], name=f"Bot {number}", active=False)
+        for number in range(5)
+    ]
+    paused, stopped = [others[1], others[4]], [others[0], others[2], others[3]]
+    for bot in stopped:
+        response = await user_client.patch(f"{API}/deployments/{bot['id']}", json={"status": "stopped"})
+        assert response.status_code == 200, response.text
+
+    seen: list[int] = []
+    cursor: str | None = None
+    pages = 0
+    while pages == 0 or cursor:
+        params = {"limit": 2} | ({"cursor": cursor} if cursor else {})
+        page = (await user_client.get(f"{API}/deployments", params=params)).json()
+        seen += [item["id"] for item in page["items"]]
+        cursor, pages = page["next_cursor"], pages + 1
+    assert pages == 3
+    assert seen == [bot["id"] for bot in (running, *reversed(paused), *reversed(stopped))]
+    of_another_list = await user_client.get(f"{API}/deployments", params={"cursor": encode_cursor(7)})
+    assert of_another_list.status_code == 400 and of_another_list.json()["error"]["code"] == "invalid_cursor"
+
+
 async def test_deployment_requests_are_validated(user_client: ApiClient) -> None:
     _world, account = await replay_account(user_client)
     strategy = await create_strategy(user_client)
@@ -157,8 +185,19 @@ async def test_the_number_of_bots_is_limited(user_client: ApiClient) -> None:
     body = {"name": "More", "strategy_id": strategy["id"], "account_id": account["id"], "active": False}
     refused = await user_client.post(f"{API}/deployments", json=body)
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "deployment_limit_reached"
+    assert refused.json()["error"]["message"] == "You already have 1 bot. Stop or delete one first."
     await user_client.patch(f"{API}/deployments/{bot['id']}", json={"status": "stopped"})
     assert (await user_client.post(f"{API}/deployments", json=body)).status_code == 201
+
+
+@pytest.mark.settings(max_deployments_per_user=0)
+async def test_a_server_without_bots_says_that_they_are_turned_off(user_client: ApiClient) -> None:
+    _world, account = await replay_account(user_client)
+    strategy = await create_strategy(user_client, spec(ALWAYS_LONG))
+    body = {"name": "First", "strategy_id": strategy["id"], "account_id": account["id"]}
+    refused = await user_client.post(f"{API}/deployments", json=body)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["message"] == "Strategy bots are turned off on this server."
 
 
 async def test_three_failed_runs_stop_the_bot_and_notify_the_owner(

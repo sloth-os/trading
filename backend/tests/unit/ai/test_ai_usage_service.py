@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from app.ai.errors import llm_app_error
 from app.ai.usage import UsageMeter, UsageRecord
 from app.core.config import Settings
-from app.core.errors import RateLimited
+from app.core.errors import Forbidden, RateLimited
 from app.db.models import LLMProvider, User
 from app.db.session import Database
 from app.llm.demo import ScriptStep
@@ -112,11 +112,11 @@ async def test_daily_allowance_applies_to_shared_providers_only(stack: AIStack, 
     assert "Retry-After" in exceeded.value.headers
     assert not stack.factory.steps and len(stack.factory.clients) == 2, "no request was sent after the refusal"
 
-    # A personal limit overrides the default; 0 lifts the limit.
+    # An allowance of the user's own counts instead of the default.
     async with db.write_session() as session:
         user = await session.get(User, alice)
         assert user is not None
-        user.llm_daily_token_limit = 0
+        user.llm_daily_token_limit = 5000
     assert (await stack.llm.begin(alice, "chat")).provider.provider_id == shared
 
     # The user's own provider is recorded but never limited.
@@ -130,6 +130,33 @@ async def test_daily_allowance_applies_to_shared_providers_only(stack: AIStack, 
     assert not own_call.provider.metered
     await stack.llm.complete(own_call, _request())
     assert (await stack.meter.quota(alice)).used == 1150
+
+
+@pytest.mark.parametrize("default", [0, 1000])
+async def test_an_own_allowance_of_zero_keeps_a_user_off_the_shared_providers(
+    db: Database, settings: Settings, default: int
+) -> None:
+    """Whatever the server's default is: 0 there means no limit, and for one user no use at all."""
+    stack = make_stack(db, settings.model_copy(update={"llm_default_daily_token_limit": default}))
+    alice, bob = await make_user(db, "alice"), await make_user(db, "bob")
+    shared = await stack.add_provider(None, name="Shared", shared=True)
+    async with db.write_session() as session:
+        user = await session.get(User, alice)
+        assert user is not None
+        user.llm_daily_token_limit = 0
+    blocked = await stack.meter.quota(alice)
+    assert (blocked.limit, blocked.remaining, blocked.exhausted) == (0, 0, True)
+    with pytest.raises(Forbidden) as refused:
+        await stack.llm.begin(alice, "chat")
+    assert refused.value.code == "shared_models_blocked"
+    # Tomorrow is no better: the answer must not promise it.
+    assert "midnight" not in refused.value.message and "Retry-After" not in refused.value.headers
+    assert not stack.factory.clients, "nothing was sent"
+
+    assert (await stack.llm.begin(bob, "chat")).provider.provider_id == shared
+    assert (await stack.meter.quota(bob)).remaining == (default or None)
+    own = await stack.add_provider(alice, name="Own")
+    assert (await stack.llm.begin(alice, "chat", provider_id=own)).provider.provider_id == own
 
 
 async def test_yesterdays_usage_does_not_count(stack: AIStack, alice: int, db: Database, settings: Settings) -> None:

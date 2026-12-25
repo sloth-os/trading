@@ -281,15 +281,15 @@ class JobRunner:
         status: str | None = None,
         kind: str | None = None,
     ) -> tuple[Sequence[Job], int | None]:
-        """Jobs, newest first (of one user when ``user_id`` is given). Returns the page and the id to
-        continue from, ``None`` on the last page."""
+        """Jobs, newest first (of one user when ``user_id`` is given; ``kind`` is a part of the kind). Returns the
+        page and the id to continue from, ``None`` on the last page."""
         statement = select(Job)
         if user_id is not None:
             statement = statement.where(Job.user_id == user_id)
         if status is not None:
             statement = statement.where(Job.status == status)
         if kind is not None:
-            statement = statement.where(Job.kind == kind)
+            statement = statement.where(Job.kind.icontains(kind, autoescape=True))
         if before_id is not None:
             statement = statement.where(Job.id < before_id)
         async with self._db.read_session() as session:

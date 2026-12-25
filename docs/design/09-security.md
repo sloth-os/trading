@@ -141,7 +141,9 @@ version 1.
 * Audit entries, which contain network addresses, are deleted after 365 days, read notifications after 180 and stored headlines
   that no source lists any more after 90 (`SQ_RETENTION_*_DAYS`; 0 keeps them).
 * Users can delete their account; deletion cascades to all tenant data. In the final standings of competitions the result remains for
-  the other members, without the name.
+  the other members, without the name. The audit log keeps the user name in the entry of the deletion, so that what administrators
+  did to the account, such as a password reset, still says whose it was; the page tells the user so before. What the user did, and
+  failed sign-ins to the account, stay without name and number.
 
 ## 10. Known limitations
 

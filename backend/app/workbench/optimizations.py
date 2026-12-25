@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import BrokenExecutor
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -233,6 +233,23 @@ class OptimizationService:
         luck = luck_of_search(row.summary, row.walk_forward, row.trials, row.own_tries + (row.earlier_tries or 0))
         return Tries(row.own_tries, row.earlier_tries, luck, origin)
 
+    async def searched_version(self, row: Optimization) -> int | None:
+        """The version of the strategy that was searched: the newest one with these rules when the search was created.
+
+        ``None`` for an unsaved spec, and when the strategy was deleted."""
+        before: int | None = None
+        while row.strategy_id is not None:
+            try:
+                versions, before = await self._strategies.versions(row.user_id, row.strategy_id, before_id=before)
+            except NotFound:
+                return None
+            for version in versions:
+                if version.created_at <= row.created_at and version.spec == row.spec:
+                    return version.version
+            if before is None:
+                return None
+        return None
+
     async def _reconciled(self, user_id: int, optimization_id: int, *, report: bool = False) -> Optimization:
         async with self._db.write_session() as session:
             row = await self._owned(session, user_id, optimization_id, report=report)
@@ -295,13 +312,15 @@ class OptimizationService:
         params: Mapping[str, float] | None = None,
         rank: int | None = None,
         note: str = "",
+        base: Literal["searched", "current"] = "searched",
     ) -> SavedStrategy:
         """Write a parameter set of a finished optimization back as a new strategy version.
 
         ``rank`` picks a trial (0 = best); ``params`` gives explicit values; with neither, the best
-        parameters are used. The version is built from the spec the optimization ran on. When the
+        parameters are used. The version is built from the spec the optimization ran on, or with ``base``
+        ``"current"`` from the strategy as it is now, which must still have the parameters. When the
         optimization is not bound to a strategy of the user (inline spec, strategy deleted), a new
-        strategy is created instead, which takes over the tries of the search.
+        strategy is created from the searched spec instead, which takes over the tries of the search.
         """
         row = await self.get(user_id, optimization_id, report=True)
         if row.status != "done":
@@ -319,15 +338,18 @@ class OptimizationService:
             chosen = row.summary.get("best_params")
         if not chosen:
             raise Conflict("The optimization found no usable parameter set.", code="no_parameters")
-        spec = _with_params(row.spec, chosen)
+        searched = _with_params(row.spec, chosen)
         note = note.strip() or f"Parameters from optimization {row.id}: " + ", ".join(
             f"{name}={value:g}" for name, value in sorted(chosen.items())
         )
         if row.strategy_id is not None:
             with contextlib.suppress(NotFound):
+                spec = searched
+                if base == "current":
+                    spec = _with_params((await self._strategies.get(user_id, row.strategy_id)).spec, chosen)
                 return await self._strategies.add_version(user_id, row.strategy_id, spec, source="optimizer", note=note)
         tried = row.own_tries + (row.earlier_tries or 0)
-        return await self._strategies.create(user_id, spec, source="optimizer", note=note, tries=tried)
+        return await self._strategies.create(user_id, searched, source="optimizer", note=note, tries=tried)
 
     # ------------------------------------------------------------------ the job
 

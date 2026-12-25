@@ -26,6 +26,7 @@ from app.db.models.sim import Order as OrderRow
 from app.db.models.sim import OrderEvent as OrderEventRow
 from app.engine import book
 from app.engine.costs import apply_slippage, commission_for
+from app.engine.matching import trailing_stop_level
 from app.engine.types import (
     CLOSED_STATUSES,
     OPEN_STATUSES,
@@ -76,6 +77,10 @@ _OPEN_VALUES: Final = tuple(status.value for status in OPEN_STATUSES)
 _CLOSED_VALUES: Final = tuple(status.value for status in CLOSED_STATUSES)
 _PRICE_FIELDS: Final = ("limit_price", "stop_price", "trail_amount", "trail_percent")
 
+#: What the preview says about an order whose stop the market has passed already.
+_STOP_REACHED: Final = "The stop is already reached: the order executes at the next price."
+_STOP_LIMIT_REACHED: Final = "The stop is already reached: the order works as a limit order from the next price on."
+
 _REJECT_MESSAGES: Final[dict[str, str]] = {
     RejectReason.ACCOUNT_CLOSED: "The account is closed.",
     RejectReason.WORLD_FINISHED: "This world has finished; no further orders are accepted.",
@@ -86,7 +91,10 @@ _REJECT_MESSAGES: Final[dict[str, str]] = {
     RejectReason.INVALID_ORDER: "The combination of order fields is not valid.",
     RejectReason.INVALID_QUANTITY: "The quantity is not valid.",
     RejectReason.FRACTIONAL_NOT_ALLOWED: "Fractional quantities are not allowed here.",
-    RejectReason.INVALID_PRICE: "A price of the order is missing or not valid.",
+    RejectReason.INVALID_PRICE: (
+        "A price of the order is missing or does not fit. For a purchase the take-profit must be above the entry price "
+        "and the stop-loss below it, for a sale the other way round."
+    ),
     RejectReason.INVALID_TIF: "This time in force is not available for the order type.",
     RejectReason.LIQUIDITY_GUARD: "The order is too large or the price too low for the liquidity guard.",
     RejectReason.INSUFFICIENT_POSITION: "The account does not hold enough to sell and cannot go short.",
@@ -179,7 +187,7 @@ class OrderPreview:
     reject_details: dict[str, Any]
     symbol: str
     ref_price: Decimal | None
-    #: Expected execution price per unit: the limit, or the reference price moved by the slippage.
+    #: Price per unit to expect (see :func:`_expected_price`).
     est_price: Decimal | None
     est_qty: Decimal | None
     est_notional: Decimal | None
@@ -242,6 +250,24 @@ def _check_request(request: OrderRequest) -> None:
         raise ValidationFailed("client_order_id must have 1 to 64 characters.", code="invalid_client_order_id")
     if len(request.source_ref) > _MAX_REF or len(request.note) > _MAX_NOTE:
         raise ValidationFailed("The order's note or source reference is too long.", code="invalid_order")
+
+
+def _expected_price(order: EngineOrder, ref_price: Decimal, slippage_bps: Decimal) -> tuple[Decimal, str]:
+    """The price per unit to expect of ``order`` with the market at ``ref_price``, and a remark when its stop is
+    reached already.
+
+    A limit counts as it is: the order accepts nothing worse. A stop counts at its price, a trailing one at the level
+    it has now. An order whose stop is reached executes at the market price instead.
+    """
+    if order.type is OrderType.TRAILING_STOP:
+        stop = trailing_stop_level(dataclasses.replace(order, trail_ref_price=ref_price))
+    else:
+        stop = order.stop_price if order.type in (OrderType.STOP, OrderType.STOP_LIMIT) else None
+    reached = stop is not None and (ref_price >= stop if order.side is Side.BUY else ref_price <= stop)
+    if order.type in (OrderType.LIMIT, OrderType.STOP_LIMIT) and order.limit_price is not None:
+        return order.limit_price, _STOP_LIMIT_REACHED if reached else ""
+    base = stop if stop and not reached else ref_price
+    return apply_slippage(base, order.side, slippage_bps), _STOP_REACHED if reached else ""
 
 
 def _page(limit: int) -> int:
@@ -381,13 +407,12 @@ class OrderService:
 
         info = loaded.instruments[prepared.instrument.symbol]
         req = prepared.request
+        warnings: list[str] = []
         est_price = est_qty = est_notional = est_commission = est_cash = None
         if prepared.ref_price is not None:
-            if req.type in (OrderType.LIMIT, OrderType.STOP_LIMIT) and req.limit_price is not None:
-                est_price = req.limit_price
-            else:
-                base = req.stop_price if req.type is OrderType.STOP and req.stop_price else prepared.ref_price
-                est_price = apply_slippage(base, req.side, info.slippage_bps(state.settings))
+            est_price, reached = _expected_price(order, prepared.ref_price, info.slippage_bps(state.settings))
+            if reached:
+                warnings.append(reached)
             if req.qty is not None:
                 est_qty = req.qty
             elif req.notional is not None and est_price > 0:
@@ -399,7 +424,6 @@ class OrderService:
                 est_cash = gross - est_commission
 
         view = context.world
-        warnings: list[str] = []
         if view.is_live:
             calendar = context.market.calendar_for(prepared.instrument)
             if calendar.is_open(view.now):

@@ -26,7 +26,13 @@ import numpy as np
 from app.core.text import counted
 from app.engine.types import InstrumentInfo
 from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_date
-from app.quant.backtest import BacktestCancelled, BacktestError, benchmark_curve, run_backtest
+from app.quant.backtest import (
+    BacktestCancelled,
+    BacktestError,
+    benchmark_curve,
+    run_backtest,
+    short_sales_note,
+)
 from app.quant.compiler import SpecError, require_spec
 from app.quant.metrics import (
     MIN_RATIO_RETURNS,
@@ -409,7 +415,11 @@ def run_optimization(
         progress(1.0)
 
     best = top[0] if top else None
-    notes = _diagnostics(best, ranked, grid, method, opt, grid_size, in_bars)
+    refused = short_sales_note(parsed, base)
+    notes = [
+        *([refused] if refused is not None else []),
+        *_diagnostics(best, ranked, grid, method, opt, grid_size, in_bars),
+    ]
     in_window = (in_config.start, in_config.end or in_config.start)
     out_window = None if out_config is None else (out_config.start, out_config.end or out_config.start)
     return OptimizationResult(

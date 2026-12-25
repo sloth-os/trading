@@ -15,6 +15,7 @@ from app.api.state import AppContext
 from app.core.caller import caller_id_var
 from app.marketdata.service import MarketDataService
 from app.marketdata.types import ActionData, BarData, ChartBars
+from app.workbench.screen import SYNTHETIC_PROXIES
 from tests.conftest import API, ApiClient
 from tests.integration.api_sim.support import SYMBOL, create_world, step
 
@@ -298,12 +299,11 @@ async def test_watchlists_crud_and_overview_movers(user_client: ApiClient) -> No
     taken = await user_client.patch(f"{lists}/{second['id']}", json={"name": "Core"})
     assert taken.status_code == 409
 
+    # Nobody has asked for one of these symbols yet: generated prices are there at once.
     world = await create_world(user_client)
-    quotes = {"symbols": "SYN-BYTE,SYN-ALFA,SYN-MKTX", "world_id": world["id"]}
-    await user_client.get(f"{MARKET}/quotes", params=quotes)
     overview = (await user_client.get(f"{MARKET}/overview", params={"world_id": world["id"]})).json()
     assert overview["now_ts"] == "2023-03-01T21:00:00Z"
-    assert [mover["symbol"] for mover in overview["indices"]] == ["SYN-MKTX"]
+    assert [mover["symbol"] for mover in overview["indices"]] == [symbol for symbol, _ in SYNTHETIC_PROXIES]
     movers = overview["watchlist"]
     assert {mover["symbol"] for mover in movers} == {"SYN-BYTE", SYMBOL}
     assert abs(movers[0]["change_pct"]) >= abs(movers[1]["change_pct"])
@@ -311,6 +311,16 @@ async def test_watchlists_crud_and_overview_movers(user_client: ApiClient) -> No
     deleted = await user_client.delete(f"{lists}/{second['id']}")
     assert deleted.status_code == 200
     assert [row["name"] for row in (await user_client.get(lists)).json()["items"]] == ["Core"]
+
+
+async def test_the_overview_of_a_replay_world_of_stand_ins_shows_the_indices_at_once(user_client: ApiClient) -> None:
+    created = await user_client.post(f"{API}/watchlists", json={"name": "Mine", "symbols": ["AAPL", "SPY"]})
+    assert created.status_code == 201, created.text
+    world = await create_world(user_client, data_mode="market")
+    overview = (await user_client.get(f"{MARKET}/overview", params={"world_id": world["id"]})).json()
+    assert {mover["symbol"] for mover in overview["indices"]} >= {"^SPX", "SPY", "BTC-USD"}
+    # A watchlist may hold hundreds of stand-ins: it shows those that somebody has used.
+    assert [mover["symbol"] for mover in overview["watchlist"]] == ["SPY"]
 
 
 async def test_the_overview_says_what_is_still_being_loaded(

@@ -523,13 +523,14 @@ async def get_fundamentals(symbol: str, sim: Sim, market: Market) -> Fundamental
 
 
 async def _cached_movers(
-    sim: Sim, market: WorldMarket, user_id: int, listed: Sequence[tuple[str, str]]
+    sim: Sim, market: WorldMarket, user_id: int, listed: Sequence[tuple[str, str]], *, generate: bool
 ) -> list[MoverOut]:
     """Prices for ``(symbol, name)`` pairs from data that is already at hand.
 
     Live world: the quotes in memory; the symbols are handed to the poller, so missing ones appear after
     its next round. Replay world: the last two cached bars up to the world clock. Neither path asks a
-    provider on behalf of this request.
+    provider on behalf of this request, but with ``generate`` a replay world makes the generated histories
+    that nobody has used so far: no source would ever deliver them.
     """
     movers: list[MoverOut] = []
     if market.view.is_live:
@@ -544,7 +545,7 @@ async def _cached_movers(
 
     async def closes(symbol: str) -> BarData | None:
         try:
-            return await market.bars(symbol, limit=2, allow_fetch=False)
+            return await market.bars(symbol, limit=2, allow_fetch=generate)
         except NotFound:
             return None
 
@@ -569,15 +570,17 @@ async def _cached_movers(
 @router.get("/overview", response_model=OverviewOut, dependencies=[_market_limit()])
 async def get_market_overview(user: ReadUser, ctx: Context, sim: Sim, market: Market) -> OverviewOut:
     """The main indices, broad-market proxies and the biggest moves on the caller's watchlists, from cached
-    data only. While `loading` is not 0, asking again soon returns more."""
+    or generated data only. While `loading` is not 0, asking again soon returns more."""
     synthetic_only = market.view.synthetic_only
     async with ctx.db.read_session() as session:
         watched = await watched_instruments(session, user.id)
     if synthetic_only:
         watched = [(symbol, name) for symbol, name in watched if is_synthetic_symbol(symbol)]
     proxies = SYNTHETIC_PROXIES if synthetic_only else (*MARKET_INDICES, *INDEX_PROXIES)
-    indices = await _cached_movers(sim, market, user.id, proxies)
-    watchlist = await _cached_movers(sim, market, user.id, watched)
+    generated = synthetic_only or sim.market_data.mode == "synthetic"
+    indices = await _cached_movers(sim, market, user.id, proxies, generate=generated)
+    # The generated market has a few dozen instruments. Two hundred stand-ins for real ones would take half a minute.
+    watchlist = await _cached_movers(sim, market, user.id, watched, generate=synthetic_only)
     watchlist.sort(key=lambda mover: abs(mover.change_pct or 0.0), reverse=True)
     listed = {symbol for symbol, _ in (*proxies, *watched)}
     loading = sim.market_data.loading(listed, history=not market.view.is_live)

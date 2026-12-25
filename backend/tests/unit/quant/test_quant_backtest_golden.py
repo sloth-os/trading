@@ -162,15 +162,37 @@ def test_short_sale_on_a_margin_account_with_borrow_fees():
     assert result.equity.exposure[1] == pytest.approx(5000 / 9995)
 
 
-def test_short_entry_is_rejected_on_a_cash_account():
+@pytest.mark.parametrize("kind", ["cash", "margin"])
+def test_short_entry_is_refused_where_short_selling_is_not_allowed(kind):
     bars = {"AAA": flat("AAA", [100, 100, 100])}
     spec = signal_spec(signals={"short_entry": "close > 99", "short_exit": "close < 85"})
-    result = run_backtest(spec, config(), bars)
+    result = run_backtest(spec, config(account_kind=kind), bars)
 
     assert {order.status for order in result.orders} == {"rejected"}
     assert {order.reason for order in result.orders} == {"insufficient_position"}
-    assert any("rejected: insufficient_position" in warning for warning in result.warnings)
+    assert (
+        "2 orders were refused: short selling was not allowed in this test. "
+        "It takes a margin account with “Allow short selling” switched on."
+    ) in result.warnings
+    assert not any("insufficient_position" in warning for warning in result.warnings)
     assert list(result.equity.equity) == [10000, 10000, 10000]
+
+
+def test_entries_that_are_too_small_are_named_in_the_remarks():
+    bars = {"AAA": flat("AAA", [100, 100, 100, 100])}
+    spec = signal_spec(sizing={"method": "fixed_notional", "value": 60, "max_positions": 1})
+    result = run_backtest(spec, config(settings=WHOLE_SHARES), bars)
+    assert result.fills == () and {order.status for order in result.orders} == {"canceled"}
+    assert (
+        "3 orders did not fill: the amount was too small for the smallest quantity the account may trade."
+    ) in result.warnings
+
+    # One share is affordable at the close of 9000, none at the open of 11000.
+    bars = {"AAA": flat("AAA", [9000, 11000, 11000])}
+    spec = signal_spec(signals={"long_entry": "close < 10000"}, sizing={"method": "fixed_qty", "value": 1})
+    result = run_backtest(spec, config(settings=WHOLE_SHARES), bars)
+    assert result.fills == ()
+    assert "1 order did not fill: the account could not pay for the smallest quantity it may trade." in result.warnings
 
 
 def test_fixed_weight_rebalance_restores_the_weights():

@@ -34,7 +34,7 @@ is SQLite by default and PostgreSQL on request (`10-operations.md` §1); the tes
 
 | Table | Columns (PK first) | Notes |
 |---|---|---|
-| `users` | `id`, `username` (unique, lowercase, 3–32 chars `[a-z0-9_.-]`), `email` (nullable, unique), `display_name`, `password_hash`, `must_change_password`, `temporary_password_expires_at`, `role` (`admin`\|`user`), `status` (`active`\|`disabled`), `locale`, `settings` JSON, `llm_daily_token_limit` (nullable; quota on system providers), `failed_logins`, `lock_rounds`, `locked_until`, `failed_since_login`, `last_login_at`, `created_at`, `updated_at` | the counters are those of unknown browsers; the bootstrap env user becomes `admin`; outside production the first registered user does too |
+| `users` | `id`, `username` (unique, lowercase, 3–32 chars `[a-z0-9_.-]`), `email` (nullable, unique), `display_name`, `password_hash`, `must_change_password`, `temporary_password_expires_at`, `role` (`admin`\|`user`), `status` (`active`\|`disabled`), `locale`, `settings` JSON, `llm_daily_token_limit` (quota on system providers; null = the default, 0 = no use), `failed_logins`, `lock_rounds`, `locked_until`, `failed_since_login`, `last_login_at`, `created_at`, `updated_at` | the counters are those of unknown browsers; the bootstrap env user becomes `admin`; outside production the first registered user does too |
 | `auth_sessions` | `id`, `user_id`, `token_hash` (unique SHA-256 of the cookie value), `csrf_token`, `created_at`, `expires_at`, `absolute_expires_at`, `last_seen_at`, `ip`, `user_agent`, `browser_id`, `revoked_at` | opaque server-side sessions |
 | `known_browsers` | `id`, `user_id`, `token_hash` (unique with `user_id`), `failed_logins`, `lock_rounds`, `locked_until`, `last_used_at`, `created_at` | browsers the user signed in with; each has its own lock |
 | `api_tokens` | `id`, `user_id`, `name`, `prefix`, `token_hash` (unique), `scopes` JSON, `created_at`, `last_used_at`, `expires_at`, `revoked_at` | bearer tokens for programmatic access; shown once |
@@ -42,7 +42,7 @@ is SQLite by default and PostgreSQL on request (`10-operations.md` §1); the tes
 | `invite_uses` | `id`, `invite_id`, `user_id` (unique), `created_at` | the account made with an invitation; goes with either |
 | `audit_log` | `id`, `ts`, `user_id` (nullable), `action`, `target_type`, `target_id`, `ip`, `meta` JSON | security-relevant events; deleted after `SQ_RETENTION_AUDIT_DAYS` |
 | `notifications` | `id`, `user_id`, `kind`, `title`, `body`, `ref_type`, `ref_id`, `read_at`, `created_at` | in-app notifications |
-| `app_settings` | `key`, `value` JSON, `updated_at`, `updated_by` | admin-editable runtime settings (registration mode, defaults, quotas) |
+| `app_settings` | `key`, `value` JSON, `updated_at`, `updated_by` | admin-editable runtime settings (registration mode, defaults, quotas) that differ from the configuration |
 
 ## 3. LLM
 
@@ -112,7 +112,7 @@ with it. Its accounts carry `competition_id`. The rules are in `03-simulator.md`
 |---|---|---|
 | `chat_threads` | `id`, `user_id`, `title`, `kind` (`copilot`; `strategy` is reserved), `context` JSON (account, symbol, strategy), `provider_id`, `model`, `summary`, `summary_upto_seq` (what the model receives instead of the older messages), `archived`, `created_at`, `updated_at` | |
 | `chat_messages` | `id`, `thread_id`, `seq`, `role` (`user`\|`assistant`\|`tool`), `parts` JSON (normalized), `provider_raw` JSON (verbatim assistant content for same-model replay), `provider_key`, `stop_reason`, `usage` JSON, `error`, `created_at`; unique (`thread_id`, `seq`) | append-only |
-| `analyses` | `id`, `user_id`, `world_id`, `instrument_id`, `symbol`, `as_of`, `provider_id`, `model`, `status`, `horizon`, `signal` JSON, `report_md`, `data_pack` JSON, `usage` JSON, `error`, `job_id`, `created_at`, `finished_at` | |
+| `analyses` | `id`, `user_id`, `world_id`, `instrument_id`, `symbol`, `as_of`, `provider_id`, `model`, `status` (`queued`\|`running`\|`done`\|`failed`\|`refused`\|`canceled`), `horizon`, `signal` JSON, `report_md`, `data_pack` JSON, `usage` JSON, `error`, `job_id`, `created_at`, `finished_at` | |
 | `analysis_outcomes` | `id`, `analysis_id` (`CASCADE`), `sessions` (5, 21 or 63), `status` (`done`\|`no_price`\|`other_prices`), `rating`, `confidence`, `entry_day`, `exit_day`, `entry_price`, `exit_price`, `symbol_return`, `benchmark_symbol`, `benchmark_return`, `created_at` | unique (`analysis_id`, `sessions`); written once when due |
 | `agents` | `id`, `user_id`, `account_id`, `name`, `instructions`, `provider_id`, `model`, `config` JSON (universe, schedule, autonomy, budgets, risk limits, tools), `status` (`active`\|`paused`\|`stopped`\|`error`), `next_run_at` (wall), `last_run_at`, `last_world_ts`, `peak_equity`, `consecutive_failures`, `error`, `created_at`, `updated_at` | at most one active automation (agent or deployment) per account |
 | `agent_runs` | `id`, `agent_id`, `user_id`, `account_id`, `trigger` (`schedule`\|`manual`\|`replay`), `world_ts`, `status` (`running`\|`done`\|`failed`\|`refused`\|`skipped`\|`canceled`), `summary`, `decision` JSON, `transcript` JSON, `order_ids` JSON, `usage` JSON, `steps`, `error`, `started_at`, `finished_at` | |

@@ -29,4 +29,5 @@ class JobOut(ApiModel):
 
 class AdminJobOut(JobOut):
     user_id: int | None
+    username: str | None
     attempts: int

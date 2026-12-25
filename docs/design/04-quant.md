@@ -111,7 +111,8 @@ when they exceed it. Rebalance mode is long-only in v1; an existing short positi
 ### 1.4 Validation
 
 `validate_spec(spec) → [issue]`, each issue with `level` (`error` | `warning`), a JSON path and a message
-precise enough for a model to repair the spec:
+precise enough for a model to repair the spec. Limits of fractions are given in percent, as the form shows them; whoever writes
+8 for 8% reads “less than 100% (got 800%)”:
 
 * schema errors (unknown fields are rejected), unknown symbols, more than 50 symbols, more than 20 parameters,
   more than 40 indicators;
@@ -237,8 +238,12 @@ for each bar date t:
 | `orders` / `fills` | the raw order log with rejections and their reasons |
 | `per_symbol` | P&L contribution and trade statistics per symbol |
 | `monthly_returns` | year × month table |
-| `series` | plotted indicator values and trade markers per symbol |
-| `warnings` | data and robustness warnings (§6) |
+| `series` | closes and plotted indicator values (at most 1,000 points per line) and trade markers per symbol |
+| `warnings` | data and robustness warnings (§6), and how many orders were refused or did not fill, with the reasons in words |
+
+The report draws the trades of a symbol on the daily bars of the test period, however many requests they take. When the stored bars
+begin later than the test, it draws the closes in `series` instead, and a fill on a day without a bar gets its own price: a
+marker never stands on another day.
 
 Limits: 50 symbols, 30 years of daily bars, wall-time budget per run; two concurrent quant jobs per user.
 Backtests run in the worker process pool; bars are loaded by the API process and passed in as arrays. A run whose
@@ -364,8 +369,9 @@ The question it answers: would searching the parameters again and again, each ti
   with 100 parameter sets and 8 rolling windows (three years of training) took 11 seconds with two workers and
   about 260 MB for all processes together; anchored windows took 18 seconds. The stored report was 67 kB.
 
-The optimizer never writes back to the strategy automatically: the user (or the copilot, as a proposal) applies
-a parameter set, which creates a new strategy version.
+The optimizer never writes back to the strategy automatically: the user applies a parameter set, which creates a new strategy
+version. By default it has the rules that were searched (`strategy_version` of the report); with `base: "current"` it has those of the
+strategy's current version, which must still declare the parameters. The page asks when the two differ and lists the differences.
 
 ## 7. Bots (deployments)
 
@@ -412,7 +418,8 @@ A deployment binds one strategy version, a symbol list and parameter values to o
 * Orders are idempotent per bot, bar and symbol: a run that is repeated after an interruption places exactly the
   orders that are still missing. Pausing, stopping or deleting a bot waits for a run in progress.
 * Each run stores what was evaluated (`deployment_runs`: bar time, signal values that fired, intents, resulting
-  order ids, rejections), so every bot order can be traced to the rule that produced it.
+  order ids, rejections with their code and the reason in words), so every bot order can be traced to the rule that produced it.
+* The list of a user's bots begins with the active ones and ends with the stopped ones, page by page.
 * Orders go through normal validation with `source = bot`. A bot never bypasses buying-power or margin rules.
 * The buys of one decision may count on the expected proceeds of its sells, valued at the decision bar’s close,
   exactly as in the backtester: a fully invested cash account rotates at one open, sells first, and the funds

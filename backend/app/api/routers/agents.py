@@ -21,6 +21,7 @@ from app.api.schemas.ai import (
     AgentOut,
     AgentPatch,
     AgentRunDetailOut,
+    AgentRunIn,
     AgentRunOut,
     TrainingOut,
 )
@@ -168,13 +169,15 @@ async def stop_agent(agent_id: int, user: Annotated[User, require_scope("ai")], 
     status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(rate_limit_user("model"))],
 )
-async def run_agent(agent_id: int, caller: AICaller, agents: Agents) -> AgentRunOut:
+async def run_agent(agent_id: int, caller: AICaller, agents: Agents, body: AgentRunIn | None = None) -> AgentRunOut:
     """Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling
     `GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in
     flight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by
-    another automation. An API token also needs the scope `trade` when the agent's autonomy is `execute`."""
+    another automation, 409 `provider_changed` when another provider than `expected_provider_id` would answer.
+    An API token also needs the scope `trade` when the agent's autonomy is `execute`."""
     _may_run(caller, AgentService.config_of(await agents.get(caller.user.id, agent_id)))
-    return AgentRunOut.model_validate(await agents.run_now(caller.user.id, agent_id))
+    expected = None if body is None else body.expected_provider_id
+    return AgentRunOut.model_validate(await agents.run_now(caller.user.id, agent_id, expected_provider_id=expected))
 
 
 @router.get("/{agent_id}/runs", response_model=Page[AgentRunOut])

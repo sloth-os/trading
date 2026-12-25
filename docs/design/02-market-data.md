@@ -70,6 +70,10 @@ as they are.
 the English name from the quote line, for which one batch request covers all results that need it. The instruments of
 the market overview and the main crypto pairs are listed in `marketdata/reference.py`; using them needs no lookup.
 
+**Generated symbols.** The generator has prices for any text. The search offers the instruments of its catalogue, and a
+stand-in for another ticker only when that ticker is typed completely. A stored row of another generated symbol is not
+offered: it may be the beginning of a symbol that somebody was typing.
+
 **Why Tencent and not Sina.** Tencent alone gives batch quotes with class shares, as-traded bars, dividends of
 NYSE listings and a split history. Sina's raw bars reach further back, but cannot be adjusted without a split table
 for that time, and its quote host answers only requests that carry a forged `Referer`; it would add load and no

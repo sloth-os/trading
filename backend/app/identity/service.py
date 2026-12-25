@@ -690,7 +690,9 @@ class IdentityService:
                     raise Conflict("The only administrator cannot delete their account.", code="last_admin")
             await self._leave_results(session, user_id)
             await session.delete(row)
-            self._audit(session, "user.delete", None, target_type="user", target_id=str(user_id), ip=ip)
+            # The name stays with the other audit entries: without it nobody could tell whose number that was.
+            meta = {"username": row.username}
+            self._audit(session, "user.delete", None, target_type="user", target_id=str(user_id), ip=ip, meta=meta)
 
     @staticmethod
     async def _leave_results(session: AsyncSession, user_id: int) -> None:
@@ -976,9 +978,8 @@ class IdentityService:
                     ended = await self._revoke_sessions(session, user_id, except_session_id=None)
                 else:
                     attempts.clear(user)
-            if "llm_daily_token_limit" in provided and changes.llm_daily_token_limit is not None:
-                user.llm_daily_token_limit = changes.llm_daily_token_limit or None
-                meta["llm_daily_token_limit"] = user.llm_daily_token_limit
+            if "llm_daily_token_limit" in provided and changes.llm_daily_token_limit != user.llm_daily_token_limit:
+                user.llm_daily_token_limit = meta["llm_daily_token_limit"] = changes.llm_daily_token_limit
             if meta:
                 self._audit(session, "admin.user_update", admin_id, "user", str(user_id), ip=ip, meta=meta)
         self._end_streams(ended)
@@ -1085,13 +1086,27 @@ class IdentityService:
     async def list_audit(
         self, *, limit: int, before_id: int | None = None, user_id: int | None = None, action: str = ""
     ) -> tuple[Sequence[AuditLog], int | None]:
+        """The audit trail, newest first. ``action`` is a part of an action's name, in any case."""
         statement = select(AuditLog)
         if user_id is not None:
             statement = statement.where(AuditLog.user_id == user_id)
         if action:
-            statement = statement.where(AuditLog.action == action)
+            statement = statement.where(AuditLog.action.icontains(action, autoescape=True))
         async with self._db.read_session() as session:
             return await _page(session, statement, AuditLog.id, limit, before_id)
+
+    async def usernames(self, user_ids: Iterable[int | None]) -> dict[int | None, str]:
+        """User names by id; those of deleted users come from the audit entry of the deletion."""
+        wanted = {user_id for user_id in user_ids if user_id is not None}
+        async with self._db.read_session() as session:
+            users = await session.execute(select(User.id, User.username).where(User.id.in_(wanted)))
+            names: dict[int | None, str] = {user_id: username for user_id, username in users}
+            if deleted := [str(user_id) for user_id in wanted - names.keys()]:
+                entries = await session.scalars(
+                    select(AuditLog).where(AuditLog.action == "user.delete", AuditLog.target_id.in_(deleted))
+                )
+                names |= {int(entry.target_id): entry.meta["username"] for entry in entries if "username" in entry.meta}
+        return names
 
     # --- notifications --------------------------------------------------------------------------
 

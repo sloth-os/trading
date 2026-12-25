@@ -223,6 +223,8 @@ async def test_a_live_rotation_on_a_cash_account_waits_for_its_sales(bench: Benc
         ("BBB", "insufficient_buying_power")
     ]
     assert len(run.order_ids) == 1 and "repeated on the next bar" in run.log
+    assert run.signals["rejections"][0]["message"] == "The buying power does not cover this order."
+    assert "buy BBB (rebalance): refused. The buying power does not cover this order." in run.log
     assert (await bench.bots.get(h.alice, bot.id)).state["last_rebalance_ts"] is None
 
 

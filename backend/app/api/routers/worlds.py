@@ -154,5 +154,5 @@ async def pause_world(world_id: int, user: Annotated[User, require_scope("trade"
 async def run_world_to(
     world_id: int, body: RunToIn, user: Annotated[User, require_scope("trade")], sim: Sim
 ) -> WorldOut:
-    """Advance in the background until the world's date reaches `date`; progress arrives as `world` events."""
+    """Advance in the background through every session up to and including `date`; progress arrives as `world` events."""
     return world_out(await sim.replay.run_to(user.id, world_id, body.date), user)

@@ -95,6 +95,43 @@ async def test_search_understands_the_spellings_a_symbol_may_have(
     assert [(hit.symbol, hit.known) for hit in hits] == [(symbol, True)]
 
 
+async def symbols(service: MarketDataService, query: str) -> list[str]:
+    return [hit.symbol for hit in await service.search(query)]
+
+
+@pytest.mark.parametrize("mode", ["synthetic", "live"])
+async def test_the_search_offers_no_beginnings_of_generated_symbols(clock: FakeClock, build: Build, mode: str) -> None:
+    """The generator has prices for any text: whoever asks for ``SYN-RE`` gets an instrument of that name."""
+    service = build([FakeProvider("one", ALL, clock=clock, known=[]), SyntheticProvider(7, clock)], mode=mode)
+    await service.seed_universe()
+    assert await symbols(service, "SYN-RE") == ["SYN-REIT"]
+    for typed in ("SYN-R", "SYN-RE", "SYN-REI", "SYN-CORE"):
+        assert (await service.resolve(typed)).symbol == typed
+    clock.advance(301)  # what a search found is kept for a while
+
+    assert await symbols(service, "SYN-R") == ["SYN-RAIL", "SYN-REIT"]
+    assert await symbols(service, "SYN-RE") == ["SYN-REIT"]
+    assert await symbols(service, "syn re") == await symbols(service, "SYN-CORE") == []
+    assert await symbols(service, "synthetic r") == []  # the name that such an instrument has
+    assert len(await symbols(service, "SYN-")) == 12
+    # An account that holds one keeps it.
+    assert set(await service.quotes(["SYN-CORE"])) == {"SYN-CORE"}
+
+
+async def test_a_stand_in_is_offered_to_whoever_types_the_whole_symbol(clock: FakeClock, build: Build) -> None:
+    service = build([SyntheticProvider(7, clock)], mode="synthetic")
+    await service.seed_universe()
+    for typed in ("S", "SY", "SYN", "AAP", "AAPL", "NFL", "NFLX"):
+        await service.resolve(typed)
+
+    for typed in ("S", "SY", "SYN"):
+        found = await symbols(service, typed)
+        assert len(found) == 12 and all(symbol.startswith("SYN-") for symbol in found)
+    assert await symbols(service, "AA") == ["AA", "AAPL"]
+    assert await symbols(service, "NF") == ["NF"]
+    assert await symbols(service, "nflx") == ["NFLX"]
+
+
 # ---------------------------------------------------------------------------------------- first-use lookups
 
 

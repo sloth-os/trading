@@ -272,6 +272,15 @@ class ResolvedProvider:
         """What a client may know about the endpoint that serves it."""
         return {"id": self.provider_id, "name": self.name, "protocol": self.protocol, "demo": self.demo}
 
+    def require(self, expected_id: int | None) -> None:
+        """409 ``provider_changed`` when the user was told that another provider answers (``None``: of none)."""
+        if expected_id not in (None, self.provider_id):
+            raise Conflict(
+                f"By now {self.name} would answer, not the model provider named before. Nothing was sent.",
+                code="provider_changed",
+                details={"provider": self.describe()},
+            )
+
 
 @dataclass(frozen=True, slots=True)
 class ProbeOutcome:
@@ -708,17 +717,24 @@ class ProviderService:
         """The endpoint for a call of ``user_id``.
 
         Order: the requested provider when the user owns it or it is a shared system provider; the
-        user's default (or first) provider; the default shared system provider; the demo provider when
-        enabled; otherwise 409 ``no_llm_provider``. With ``strict`` an unusable ``provider_id`` answers
-        404 instead of falling through (for ids that come straight from a request). ``model`` overrides
-        the provider's default model only for the requested provider.
+        user's default provider; the default (or first) shared system provider; the demo provider when
+        enabled; otherwise 409 ``no_llm_provider``. Only providers that are switched on count, and an own
+        provider that is not marked as the default is used only on request: what a user writes goes to no
+        endpoint the interface did not name. The web client applies the same order
+        (``frontend/src/features/providers/answering.ts``), and both are tested with the same table of cases.
+
+        With ``strict`` an unusable ``provider_id`` answers 404 instead of falling through (for ids that
+        come straight from a request). ``model`` overrides the provider's default model only for the
+        requested provider.
         """
         row, chosen = await self._select(user_id, provider_id)
         if strict and provider_id is not None and not chosen:
             raise NotFound("This provider does not exist or is disabled.", code="provider_not_found")
         if row is None:
             raise Conflict(
-                "No model is configured. Add a provider in Settings → Model providers.", code="no_llm_provider"
+                "No model answers by default. Add a provider in Settings → Model providers, or make one of yours "
+                "the default.",
+                code="no_llm_provider",
             )
         return self._resolved(row, model if chosen else None)
 
@@ -738,8 +754,8 @@ class ProviderService:
                     return row, True
             row = await session.scalar(
                 select(LLMProvider)
-                .where(LLMProvider.user_id == user_id, usable)
-                .order_by(LLMProvider.is_default.desc(), LLMProvider.id)
+                .where(LLMProvider.user_id == user_id, usable, LLMProvider.is_default.is_(True))
+                .order_by(LLMProvider.id)
                 .limit(1)
             )
             if row is None:

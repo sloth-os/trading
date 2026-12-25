@@ -465,7 +465,12 @@ class ChatService:
         if changes.context is not None:
             await self._tool_context(user_id, thread_id, changes.context, TradePermission.NONE)
         if changes.provider_id is not None and not changes.default_provider:
-            await self._llm.providers.resolve(user_id, changes.provider_id, model=changes.model or None, strict=True)
+            stored = (await self.get_thread(user_id, thread_id)).thread
+            # A form sends the choice along with every change: only a new one has to be usable.
+            if (changes.provider_id, changes.model or "") != (stored.provider_id, stored.model):
+                await self._llm.providers.resolve(
+                    user_id, changes.provider_id, model=changes.model or None, strict=True
+                )
         async with self._db.write_session() as session:
             row = await self._owned(session, user_id, thread_id)
             if changes.title is not None:
@@ -498,12 +503,19 @@ class ChatService:
     # ------------------------------------------------------------------ turns
 
     async def begin_turn(
-        self, user_id: int, thread_id: int, text: str, *, context: ThreadContext | None = None
+        self,
+        user_id: int,
+        thread_id: int,
+        text: str,
+        *,
+        context: ThreadContext | None = None,
+        expected_provider_id: int | None = None,
     ) -> ChatTurn:
         """Check everything that can fail before a stream starts and return the turn to run.
 
+        ``expected_provider_id`` is the provider the user was told would answer: the message goes to no other.
         Raises 404 (thread, world, account), 409 (``thread_busy``, ``thread_archived``, ``thread_full``,
-        ``no_llm_provider``), 422 (empty or oversized message) and 429 (allowance used up).
+        ``no_llm_provider``, ``provider_changed``), 422 (empty or oversized message) and 429 (allowance used up).
         """
         text = text.strip()
         if not text or len(text) > MAX_MESSAGE_CHARS:
@@ -528,6 +540,7 @@ class ChatService:
             ref_type="thread",
             ref_id=thread_id,
         )
+        call.provider.require(expected_provider_id)
         return ChatTurn(self, thread, selection, tool_context, call, text)
 
 

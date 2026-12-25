@@ -325,6 +325,20 @@ def test_an_analysis_without_any_valid_trial_reports_an_untouched_account():
     json.dumps(result.to_dict(), allow_nan=False)
 
 
+def test_an_analysis_of_refused_short_sales_names_the_reason_once():
+    refused = "short selling was not allowed in this test"
+    short = {"short_entry": "close < sma(close, n)", "short_exit": "close > sma(close, n)"}
+    never = run_walk_forward(spec(signals=short), CONFIG, options(), bars())
+    assert never.best_params is None and never.warnings[0].startswith(
+        f"The short entries of the strategy were refused: {refused}"
+    )
+    # With long entries there are parameters to trade on: the orders that were refused are counted.
+    both = run_walk_forward(spec(signals=spec()["signals"] | short), CONFIG, options(), bars())
+    assert both.best_params is not None
+    (counted,) = [text for text in both.warnings if refused in text]
+    assert "orders were refused" in counted
+
+
 # -------------------------------------------------------------------- figures, warnings, determinism
 
 

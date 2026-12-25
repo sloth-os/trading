@@ -131,6 +131,7 @@ _ROOT_PATHS = (
     ("names used for both", "$.indicators"),
 )
 _UNION_BRANCHES = frozenset({"constrained-str", "str", "IndicatorDef"})
+_LIMITS = frozenset({"greater_than", "greater_than_equal", "less_than", "less_than_equal"})
 
 
 def load_spec(raw: StrategySpec | Mapping[str, Any]) -> tuple[StrategySpec | None, list[Issue]]:
@@ -184,7 +185,11 @@ def _schema_issues(exc: ValidationError, raw: Mapping[str, Any]) -> list[Issue]:
             message = "not a valid symbol: use upper-case letters, digits and . - = ^ (for example AAPL or BRK.B)"
         elif kind not in ("value_error", "indicator_shape"):
             given = error.get("input")
-            if isinstance(given, str | int | float | bool) and len(repr(given)) <= 40:
+            if kind in _LIMITS and isinstance(given, int | float) and _is_fraction(loc, raw):
+                # In percent, as the form shows it. It also tells who wrote 8 for 8% how the number is read: as 800%.
+                limit = next(iter(error["ctx"].values()))
+                message = f"{message.removesuffix(f'{limit:g}')}{100 * limit:g}% (got {100 * given:g}%)"
+            elif isinstance(given, str | int | float | bool) and len(repr(given)) <= 40:
                 message = f"{message} (got {given!r})"
         if not loc:
             path = next((target for fragment, target in _ROOT_PATHS if fragment in message), "$")
@@ -196,6 +201,18 @@ def _schema_issues(exc: ValidationError, raw: Mapping[str, Any]) -> list[Issue]:
             seen.add((path, message))
             issues.append(Issue("error", path, message))
     return issues
+
+
+def _is_fraction(loc: tuple[Any, ...], raw: Mapping[str, Any]) -> bool:
+    """Whether the number at ``loc`` is a part of a whole, which people read and type as a percentage."""
+    if loc == ("sizing", "value"):
+        sizing = raw.get("sizing")
+        return isinstance(sizing, Mapping) and sizing.get("method", "percent_equity") in (
+            "percent_equity",
+            "risk_based",
+        )
+    field = str(loc[-1]) if loc else ""
+    return field.endswith("_pct") or field in ("max_weight", "cash_buffer", "drift_threshold")
 
 
 def _allowed_fields(loc: tuple[Any, ...]) -> list[str]:

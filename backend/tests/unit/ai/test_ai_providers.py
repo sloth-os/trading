@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -25,6 +28,11 @@ from app.llm.demo import ScriptStep
 from app.llm.types import LLMError, LLMErrorKind
 from tests.unit.ai.ai_support import API_KEY, BASE_URL, AIStack, make_stack
 from tests.unit.sim.fakes import make_user
+
+#: Which provider answers: the web client names it by the same rule, tested with the same table.
+ANSWERING_CASES: list[dict[str, Any]] = json.loads(
+    (Path(__file__).parents[4] / "frontend/src/features/providers/answering.cases.json").read_text(encoding="utf-8")
+)
 
 
 @pytest.fixture
@@ -194,8 +202,40 @@ async def test_resolution_order(stack: AIStack, alice: int, bob: int) -> None:
     await stack.providers.update(alice, second, ProviderUpdate(is_default=True))
     assert (await stack.providers.resolve(alice)).provider_id == second
     assert not (await stack.providers.get(alice, own)).is_default
+    # An own provider that is not the default is asked only when it is named, so the shared one answers.
     await stack.providers.update(alice, second, ProviderUpdate(enabled=False))
-    assert (await stack.providers.resolve(alice)).provider_id == own
+    assert (await stack.providers.resolve(alice)).provider_id == shared
+    assert (await stack.providers.resolve(alice, own)).provider_id == own
+
+
+@pytest.mark.parametrize("case", ANSWERING_CASES, ids=[case["case"] for case in ANSWERING_CASES])
+async def test_the_provider_that_answers(stack: AIStack, alice: int, case: dict[str, Any]) -> None:
+    async with stack.db.write_session() as session:
+        for provider in case["providers"]:
+            demo = provider["kind"] == "demo"
+            session.add(
+                LLMProvider(
+                    id=provider["id"],
+                    user_id=alice if provider["kind"] == "own" else None,
+                    name=f"Provider {provider['id']}",
+                    protocol="demo" if demo else "openai",
+                    base_url="" if demo else BASE_URL,
+                    default_model="model-x",
+                    shared=provider["kind"] != "own",
+                    is_default=provider.get("default", False),
+                    enabled=provider.get("enabled", True),
+                )
+            )
+    chosen, answers = case["chosen"], case["answers"]
+    if answers is None:
+        with pytest.raises(Conflict) as nobody:
+            await stack.providers.resolve(alice, chosen)
+        assert nobody.value.code == "no_llm_provider"
+    else:
+        assert (await stack.providers.resolve(alice, chosen)).provider_id == answers
+    if chosen not in (None, answers):
+        with pytest.raises(NotFound):
+            await stack.providers.resolve(alice, chosen, strict=True)
 
 
 @pytest.mark.settings(demo_llm_enabled=False)

@@ -128,7 +128,7 @@ async def test_a_broken_answer_and_the_attempts_before_success_are_counted(
     async with db.write_session() as session:
         user = await session.get(User, alice)
         assert user is not None
-        user.llm_daily_token_limit = 0  # unlimited
+        user.llm_daily_token_limit = 1_000_000  # enough for all of them
     request = LLMRequest(messages=[Message.user(PROMPT)])
     _serve(stack, settings, _stream(_chunk("z" * 80), BROKEN, hang=False))
     call = await stack.llm.begin(alice, "copilot", provider_id=shared)

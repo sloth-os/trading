@@ -60,6 +60,7 @@ def _fields(view: CompetitionView) -> dict[str, Any]:
         "first_session": view.first_session,
         "final_session": world.end,
         "last_session": world.last_session,
+        "calendar": None if world.is_live else world.calendar,
         "members": view.members,
         "max_members": view.max_members,
         "organizer": view.organizer,

@@ -891,6 +891,17 @@
               }
             ],
             "title": "User Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
           }
         },
         "required": [
@@ -908,6 +919,7 @@
           "started_at",
           "finished_at",
           "user_id",
+          "username",
           "attempts"
         ],
         "title": "AdminJobOut",
@@ -1055,6 +1067,7 @@
                 "type": "null"
               }
             ],
+            "description": "Daily token allowance on shared model providers: `0` means no use at all, `null` the server's default. Left out: unchanged.",
             "title": "Llm Daily Token Limit"
           },
           "role": {
@@ -1627,6 +1640,24 @@
           "transcript"
         ],
         "title": "AgentRunDetailOut",
+        "type": "object"
+      },
+      "AgentRunIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_provider_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Provider Id"
+          }
+        },
+        "title": "AgentRunIn",
         "type": "object"
       },
       "AgentRunOut": {
@@ -2433,7 +2464,8 @@
               "running",
               "done",
               "failed",
-              "refused"
+              "refused",
+              "canceled"
             ],
             "title": "Status",
             "type": "string"
@@ -2610,7 +2642,8 @@
               "running",
               "done",
               "failed",
-              "refused"
+              "refused",
+              "canceled"
             ],
             "title": "Status",
             "type": "string"
@@ -2913,6 +2946,17 @@
             "title": "Target Id",
             "type": "string"
           },
+          "target_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Name"
+          },
           "target_type": {
             "title": "Target Type",
             "type": "string"
@@ -2932,15 +2976,28 @@
               }
             ],
             "title": "User Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
           }
         },
         "required": [
           "id",
           "ts",
           "user_id",
+          "username",
           "action",
           "target_type",
           "target_id",
+          "target_name",
           "ip",
           "meta"
         ],
@@ -3781,6 +3838,17 @@
               }
             ]
           },
+          "expected_provider_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Provider Id"
+          },
           "text": {
             "maxLength": 8000,
             "minLength": 1,
@@ -4210,6 +4278,21 @@
             ],
             "title": "Account Id"
           },
+          "calendar": {
+            "anyOf": [
+              {
+                "enum": [
+                  "XNYS",
+                  "24x7"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calendar"
+          },
           "can_manage": {
             "title": "Can Manage",
             "type": "boolean"
@@ -4464,6 +4547,21 @@
               }
             ],
             "title": "Account Id"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "enum": [
+                  "XNYS",
+                  "24x7"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calendar"
           },
           "can_manage": {
             "title": "Can Manage",
@@ -7270,6 +7368,11 @@
             "title": "Data Mode",
             "type": "string"
           },
+          "default_starting_cash": {
+            "description": "What an account or a competition starts with when its `starting_cash` is left out.",
+            "title": "Default Starting Cash",
+            "type": "string"
+          },
           "disclaimers": {
             "items": {
               "type": "string"
@@ -7327,6 +7430,7 @@
           "features",
           "token_scopes",
           "password_min_length",
+          "default_starting_cash",
           "disclaimers"
         ],
         "title": "MetaOut",
@@ -7668,6 +7772,15 @@
         "additionalProperties": false,
         "description": "Which parameter set to apply: explicit ``params``, the trial at ``rank`` (0 = best), or the\nbest parameters when both are omitted.",
         "properties": {
+          "base": {
+            "default": "searched",
+            "enum": [
+              "searched",
+              "current"
+            ],
+            "title": "Base",
+            "type": "string"
+          },
           "note": {
             "default": "",
             "maxLength": 300,
@@ -7879,6 +7992,17 @@
             ],
             "title": "Strategy Id"
           },
+          "strategy_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Version"
+          },
           "summary": {
             "additionalProperties": true,
             "title": "Summary",
@@ -7928,7 +8052,8 @@
           "started_at",
           "finished_at",
           "trials",
-          "tries"
+          "tries",
+          "strategy_version"
         ],
         "title": "OptimizationDetailOut",
         "type": "object"
@@ -11955,6 +12080,9 @@
       },
       "RuntimeSettingsOut": {
         "properties": {
+          "configured": {
+            "$ref": "#/components/schemas/RuntimeSettingsValues"
+          },
           "default_starting_cash": {
             "title": "Default Starting Cash",
             "type": "string"
@@ -12029,14 +12157,15 @@
           "llm_default_daily_token_limit",
           "llm_max_concurrency_per_user",
           "demo_llm_enabled",
-          "overridden"
+          "overridden",
+          "configured"
         ],
         "title": "RuntimeSettingsOut",
         "type": "object"
       },
       "RuntimeSettingsUpdate": {
         "additionalProperties": false,
-        "description": "Administrator-editable settings. Omitted fields keep their value; ``null`` restores the\nvalue from the server configuration.",
+        "description": "Administrator-editable settings. Omitted fields keep their value; ``null``, and the value from the\nserver configuration, let the setting follow the server configuration again.",
         "properties": {
           "default_starting_cash": {
             "anyOf": [
@@ -12196,6 +12325,79 @@
           }
         },
         "title": "RuntimeSettingsUpdate",
+        "type": "object"
+      },
+      "RuntimeSettingsValues": {
+        "properties": {
+          "default_starting_cash": {
+            "title": "Default Starting Cash",
+            "type": "string"
+          },
+          "demo_llm_enabled": {
+            "title": "Demo Llm Enabled",
+            "type": "boolean"
+          },
+          "llm_default_daily_token_limit": {
+            "title": "Llm Default Daily Token Limit",
+            "type": "integer"
+          },
+          "llm_max_concurrency_per_user": {
+            "title": "Llm Max Concurrency Per User",
+            "type": "integer"
+          },
+          "max_accounts_per_user": {
+            "title": "Max Accounts Per User",
+            "type": "integer"
+          },
+          "max_agents_per_user": {
+            "title": "Max Agents Per User",
+            "type": "integer"
+          },
+          "max_concurrent_jobs_per_user": {
+            "title": "Max Concurrent Jobs Per User",
+            "type": "integer"
+          },
+          "max_deployments_per_user": {
+            "title": "Max Deployments Per User",
+            "type": "integer"
+          },
+          "max_open_orders_per_account": {
+            "title": "Max Open Orders Per Account",
+            "type": "integer"
+          },
+          "max_strategies_per_user": {
+            "title": "Max Strategies Per User",
+            "type": "integer"
+          },
+          "max_worlds_per_user": {
+            "title": "Max Worlds Per User",
+            "type": "integer"
+          },
+          "registration_mode": {
+            "enum": [
+              "open",
+              "invite",
+              "closed"
+            ],
+            "title": "Registration Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "registration_mode",
+          "max_accounts_per_user",
+          "max_worlds_per_user",
+          "max_agents_per_user",
+          "max_deployments_per_user",
+          "max_strategies_per_user",
+          "max_concurrent_jobs_per_user",
+          "max_open_orders_per_account",
+          "default_starting_cash",
+          "llm_default_daily_token_limit",
+          "llm_max_concurrency_per_user",
+          "demo_llm_enabled"
+        ],
+        "title": "RuntimeSettingsValues",
         "type": "object"
       },
       "SampleStatsOut": {
@@ -13242,6 +13444,10 @@
       },
       "SharedUsageRowOut": {
         "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
           "daily_limit": {
             "title": "Daily Limit",
             "type": "integer"
@@ -13302,7 +13508,8 @@
           "display_name",
           "status",
           "tokens_today",
-          "daily_limit"
+          "daily_limit",
+          "blocked"
         ],
         "title": "SharedUsageRowOut",
         "type": "object"
@@ -13671,6 +13878,15 @@
             "title": "Note",
             "type": "string"
           },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "ai"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
           "spec": {
             "anyOf": [
               {
@@ -13844,6 +14060,15 @@
             "default": "",
             "maxLength": 300,
             "title": "Note",
+            "type": "string"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "ai"
+            ],
+            "title": "Source",
             "type": "string"
           },
           "spec": {
@@ -15148,6 +15373,17 @@
               }
             ],
             "title": "End"
+          },
+          "expected_provider_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Provider Id"
           },
           "market": {
             "default": "history",
@@ -18473,11 +18709,13 @@
             }
           },
           {
+            "description": "A part of the action's name.",
             "in": "query",
             "name": "action",
             "required": false,
             "schema": {
               "default": "",
+              "description": "A part of the action's name.",
               "maxLength": 64,
               "title": "Action",
               "type": "string"
@@ -18841,6 +19079,7 @@
             }
           },
           {
+            "description": "A part of the kind.",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -18854,6 +19093,7 @@
                   "type": "null"
                 }
               ],
+              "description": "A part of the kind.",
               "title": "Kind"
             }
           },
@@ -19513,7 +19753,7 @@
         ]
       },
       "patch": {
-        "description": "Override settings at run time. A ``null`` value restores the server configuration.",
+        "description": "Override settings at run time, also for later starts. `null`, or the value of the server configuration, ends\nthe override.",
         "operationId": "update_settings",
         "requestBody": {
           "content": {
@@ -20675,7 +20915,7 @@
     },
     "/api/v1/agents/{agent_id}/run": {
       "post": {
-        "description": "Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling\n`GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in\nflight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by\nanother automation. An API token also needs the scope `trade` when the agent's autonomy is `execute`.",
+        "description": "Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling\n`GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in\nflight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by\nanother automation, 409 `provider_changed` when another provider than `expected_provider_id` would answer.\nAn API token also needs the scope `trade` when the agent's autonomy is `execute`.",
         "operationId": "run_agent",
         "parameters": [
           {
@@ -20688,6 +20928,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentRunIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {
@@ -20982,7 +21239,7 @@
     },
     "/api/v1/agents/{agent_id}/trials": {
       "post": {
-        "description": "Repeat the agent as it is now over one market, in the background. Each repetition runs on a simulated account\nof its own that appears nowhere else, and the agent places its orders itself, whatever its autonomy. Follow it by\npolling `GET /agent-trials/{id}` or through `job` events. 409 `trial_active` while another trial of the caller is\nnot finished, 429 `llm_quota_exceeded`, otherwise like the plan.",
+        "description": "Repeat the agent as it is now over one market, in the background. Each repetition runs on a simulated account\nof its own that appears nowhere else, and the agent places its orders itself, whatever its autonomy. Follow it by\npolling `GET /agent-trials/{id}` or through `job` events. 409 `trial_active` while another trial of the caller is\nnot finished, 409 `provider_changed` when another provider than `expected_provider_id` would answer, 429\n`llm_quota_exceeded`, otherwise like the plan.",
         "operationId": "create_agent_trial",
         "parameters": [
           {
@@ -22746,7 +23003,7 @@
     },
     "/api/v1/chat/threads/{thread_id}/messages": {
       "post": {
-        "description": "Send a message and stream the assistant's turn as Server-Sent Events: `message.start`\n`{message_id, thread_id, provider, model}`, `status` `{stage}` (`compacting`, `calling_model`),\n`text.delta` `{text}`, `tool.start` `{call_id, name, arguments}`, `tool.end` `{call_id, name, ok,\nsummary}`, `proposal.created` (the trade proposal), `usage`, `message.end` `{stop_reason,\nmessage_id, model}` with `stop_reason` `end_turn`, `max_tokens`, `refusal`, `tool_budget`,\n`timeout` or `canceled`; or `error` with the standard error object, after which the stream ends.\n\nProblems known before the model is called (unknown thread, thread busy, no provider, quota used\nup) answer with a normal JSON error. Closing the connection cancels the model request; tool rounds\nthat were completed stay in the thread.",
+        "description": "Send a message and stream the assistant's turn as Server-Sent Events: `message.start`\n`{message_id, thread_id, provider, model}`, `status` `{stage}` (`compacting`, `calling_model`),\n`text.delta` `{text}`, `tool.start` `{call_id, name, arguments}`, `tool.end` `{call_id, name, ok,\nsummary}`, `proposal.created` (the trade proposal), `usage`, `message.end` `{stop_reason,\nmessage_id, model}` with `stop_reason` `end_turn`, `max_tokens`, `refusal`, `tool_budget`,\n`timeout` or `canceled`; or `error` with the standard error object, after which the stream ends.\n\nProblems known before the model is called (unknown thread, thread busy, no provider, another provider\nthan `expected_provider_id`, quota used up) answer with a normal JSON error. Closing the connection\ncancels the model request; tool rounds that were completed stay in the thread.",
         "operationId": "send_chat_message",
         "parameters": [
           {
@@ -23414,7 +23671,7 @@
     },
     "/api/v1/deployments": {
       "get": {
-        "description": "The caller's bots, newest first.",
+        "description": "The caller's bots: active ones first, stopped ones last, each group newest first.",
         "operationId": "list_deployments",
         "parameters": [
           {
@@ -23977,6 +24234,7 @@
             }
           },
           {
+            "description": "A part of the kind.",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -23990,6 +24248,7 @@
                   "type": "null"
                 }
               ],
+              "description": "A part of the kind.",
               "title": "Kind"
             }
           },
@@ -25254,7 +25513,7 @@
     },
     "/api/v1/market/overview": {
       "get": {
-        "description": "The main indices, broad-market proxies and the biggest moves on the caller's watchlists, from cached\ndata only. While `loading` is not 0, asking again soon returns more.",
+        "description": "The main indices, broad-market proxies and the biggest moves on the caller's watchlists, from cached\nor generated data only. While `loading` is not 0, asking again soon returns more.",
         "operationId": "get_market_overview",
         "parameters": [
           {
@@ -26013,7 +26272,7 @@
     },
     "/api/v1/optimizations/{optimization_id}/apply": {
       "post": {
-        "description": "Write a parameter set back as a new version of the optimized strategy.\n\nNothing is applied automatically: this is the explicit step. An optimization of an unsaved spec\n(or of a strategy deleted since) creates a new strategy instead.",
+        "description": "Write a parameter set back as a new version of the optimized strategy.\n\nNothing is applied automatically: this is the explicit step. The new version has the rules that were searched\n(`strategy_version` of the optimization), so changes saved since are not in it; with `base: \"current\"` it has the\nrules of the strategy's current version, and 422 `invalid_parameters` names the parameters that one does not have.\nAn optimization of an unsaved spec (or of a strategy deleted since) creates a new strategy instead.",
         "operationId": "apply_optimization",
         "parameters": [
           {
@@ -27968,7 +28227,7 @@
     },
     "/api/v1/worlds/{world_id}/run-to": {
       "post": {
-        "description": "Advance in the background until the world's date reaches `date`; progress arrives as `world` events.",
+        "description": "Advance in the background through every session up to and including `date`; progress arrives as `world` events.",
         "operationId": "run_world_to",
         "parameters": [
           {

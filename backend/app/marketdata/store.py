@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime
 from typing import Any, Final
 
 import numpy as np
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, not_, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import Insert
@@ -37,6 +37,7 @@ from app.db.models.market import (
 )
 from app.db.session import Database
 from app.db.types import code_point_order
+from app.marketdata.synthetic import catalogue
 from app.marketdata.types import (
     TIMEFRAME_DAILY,
     ActionData,
@@ -330,17 +331,31 @@ class MarketStore:
                 .execution_options(synchronize_session=False)
             )
 
-    async def search_instruments(self, query: str, *, limit: int = 12) -> list[InstrumentRef]:
-        """Stored instruments matching by symbol (exact, then prefix), then by name."""
+    async def search_instruments(
+        self, query: str, *, spelling: str | None = None, limit: int = 12
+    ) -> list[InstrumentRef]:
+        """Stored instruments matching by symbol (exact, then prefix), then by name. ``spelling`` is the canonical
+        form of the query, when it has one: ``BRK.B`` for ``brk-b``.
+
+        A row that the generator made for a symbol outside its catalogue is left out, whoever caused it: it has
+        prices for any text, so the row may be the beginning of a symbol that somebody was typing.
+        """
         needle = " ".join(query.split())
         if not needle or limit <= 0:
             return []
-        visible = Instrument.exchange != INTERNAL_EXCHANGE
+        generated = or_(
+            Instrument.asset_class == "synthetic",
+            Instrument.meta["source"].as_string().is_not_distinct_from(SYNTHETIC_SOURCE),
+        )
+        visible = and_(
+            Instrument.exchange != INTERNAL_EXCHANGE, or_(Instrument.symbol.in_(catalogue()), not_(generated))
+        )
+        by_text = Instrument.symbol.startswith(needle.upper(), autoescape=True)
         async with self._db.read_session() as session:
             by_symbol = (
                 await session.execute(
                     select(Instrument)
-                    .where(visible, Instrument.symbol.startswith(needle.upper(), autoescape=True))
+                    .where(visible, by_text if spelling is None else or_(by_text, Instrument.symbol == spelling))
                     .order_by(func.length(Instrument.symbol), code_point_order(Instrument.symbol))
                     .limit(limit)
                 )

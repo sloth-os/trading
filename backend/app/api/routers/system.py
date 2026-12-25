@@ -60,5 +60,6 @@ async def get_meta(ctx: Context) -> MetaOut:
         features=features,
         token_scopes=list(TOKEN_SCOPES),
         password_min_length=settings.password_min_length,
+        default_starting_cash=settings.default_starting_cash,
         disclaimers=list(DISCLAIMERS),
     )

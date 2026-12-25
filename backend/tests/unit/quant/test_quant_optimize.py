@@ -202,6 +202,20 @@ def test_min_trades_excludes_candidates_and_can_leave_no_winner():
     )
 
 
+def test_a_search_over_refused_short_sales_names_the_reason_first():
+    short = spec() | {"signals": {"short_entry": "close < sma(close, n)", "short_exit": "close > sma(close, n)"}}
+    refused = run_optimization(short, CONFIG, options(), bars())
+    assert refused.best_params is None
+    assert refused.warnings[0].startswith(
+        "The short entries of the strategy were refused: short selling was not allowed in this test."
+    )
+    assert refused.warnings[1].startswith("No parameter set produced a defined sharpe")
+
+    allowed = CONFIG.model_copy(update={"account_kind": "margin", "settings": {**CONFIG.settings, "allow_short": True}})
+    result = run_optimization(short, allowed, options(), bars())
+    assert result.best_params is not None and not any("short" in warning for warning in result.warnings)
+
+
 def test_other_objectives_rank_by_their_own_metric():
     result = run_optimization(spec(), CONFIG, options(objective="total_return", oos_fraction=0), bars())
     returns = [trial.in_sample.total_return for trial in result.trials]

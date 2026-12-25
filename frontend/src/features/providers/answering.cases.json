@@ -1,0 +1,20 @@
+[
+  { "case": "nothing is configured", "providers": [], "chosen": null, "answers": null },
+  { "case": "only the demo model", "providers": [{ "id": 1, "kind": "demo" }], "chosen": null, "answers": 1 },
+  { "case": "a shared provider before the demo model", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "shared" }], "chosen": null, "answers": 2 },
+  { "case": "of several shared providers the default", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "shared" }, { "id": 3, "kind": "shared", "default": true }], "chosen": null, "answers": 3 },
+  { "case": "of several shared providers without a default the oldest", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "shared" }, { "id": 3, "kind": "shared" }], "chosen": null, "answers": 2 },
+  { "case": "the person's default before a shared default", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "shared", "default": true }, { "id": 3, "kind": "own", "default": true }], "chosen": null, "answers": 3 },
+  { "case": "an own provider that is not the default does not answer by itself", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "own" }], "chosen": null, "answers": 1 },
+  { "case": "nor before a shared one", "providers": [{ "id": 1, "kind": "own" }, { "id": 2, "kind": "shared" }], "chosen": null, "answers": 2 },
+  { "case": "nor when there is nothing else", "providers": [{ "id": 1, "kind": "own" }], "chosen": null, "answers": null },
+  { "case": "a default that is switched off does not answer, and no other own provider takes its place", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "own" }, { "id": 3, "kind": "own", "default": true, "enabled": false }], "chosen": null, "answers": 1 },
+  { "case": "a shared default that is switched off makes room for another shared one", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "shared", "default": true, "enabled": false }, { "id": 3, "kind": "shared" }], "chosen": null, "answers": 3 },
+  { "case": "the chosen one before the default", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "own", "default": true }, { "id": 3, "kind": "own" }], "chosen": 3, "answers": 3 },
+  { "case": "a shared one that is chosen", "providers": [{ "id": 1, "kind": "own", "default": true }, { "id": 2, "kind": "shared" }], "chosen": 2, "answers": 2 },
+  { "case": "the demo model when it is chosen", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "own", "default": true }], "chosen": 1, "answers": 1 },
+  { "case": "a chosen one that is switched off counts as not chosen", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "own", "default": true }, { "id": 3, "kind": "own", "enabled": false }], "chosen": 3, "answers": 2 },
+  { "case": "also when only the demo model is left, whatever other own providers there are", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "own" }, { "id": 3, "kind": "own", "enabled": false }], "chosen": 3, "answers": 1 },
+  { "case": "a chosen shared one that is switched off", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "shared", "enabled": false }, { "id": 3, "kind": "shared" }], "chosen": 2, "answers": 3 },
+  { "case": "a chosen one that is gone", "providers": [{ "id": 1, "kind": "demo" }, { "id": 2, "kind": "own", "default": true }], "chosen": 99, "answers": 2 }
+]

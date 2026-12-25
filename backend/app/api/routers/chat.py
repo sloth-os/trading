@@ -206,11 +206,13 @@ async def send_chat_message(
     message_id, model}` with `stop_reason` `end_turn`, `max_tokens`, `refusal`, `tool_budget`,
     `timeout` or `canceled`; or `error` with the standard error object, after which the stream ends.
 
-    Problems known before the model is called (unknown thread, thread busy, no provider, quota used
-    up) answer with a normal JSON error. Closing the connection cancels the model request; tool rounds
-    that were completed stay in the thread.
+    Problems known before the model is called (unknown thread, thread busy, no provider, another provider
+    than `expected_provider_id`, quota used up) answer with a normal JSON error. Closing the connection
+    cancels the model request; tool rounds that were completed stay in the thread.
     """
-    turn = await chat.begin_turn(user.id, thread_id, body.text, context=body.context)
+    turn = await chat.begin_turn(
+        user.id, thread_id, body.text, context=body.context, expected_provider_id=body.expected_provider_id
+    )
     return StreamingResponse(
         _turn_events(turn, ctx.stream_heartbeat_seconds), media_type="text/event-stream", headers=_STREAM_HEADERS
     )

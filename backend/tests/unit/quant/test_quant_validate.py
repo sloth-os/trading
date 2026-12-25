@@ -74,13 +74,35 @@ def test_schema_errors_carry_json_paths():
     assert "allowed fields: schema_version, name" in find(issues, "$.bogus").message
     assert "'signals' or 'rebalance'" in find(issues, "$.mode").message
     assert "not a valid symbol" in find(issues, "$.universe[3]").message
-    assert "fraction of equity" in find(issues, "$.sizing").message
-    assert "less than 1" in find(issues, "$.risk.stop_loss_pct").message
+    assert find(issues, "$.sizing.value").message == "Input should be less than or equal to 100% (got 300%)"
+    assert find(issues, "$.risk.stop_loss_pct").message == "Input should be less than 100% (got 150%)"
     assert "allowed fields: value, type, min, max, step, description" in find(issues, "$.params.fast.foo").message
     assert "expression string or an object" in find(issues, "$.indicators.broken").message
     assert "required field is missing" in find(issues, "$.indicators.market_up.expr").message
     assert "long_entry" in find(issues, "$.signals.exit").message  # lists the allowed rule names
     assert validate_spec([1, 2]) == [Issue("error", "$", "a strategy spec must be a JSON object")]
+
+
+def test_limits_of_fractions_are_given_in_percent_and_those_of_amounts_as_they_are():
+    def message(path, block, **values):
+        return find(issues_for(lambda spec: spec[block].update(values)), path).message
+
+    assert message("$.risk.stop_loss_pct", "risk", stop_loss_pct=-0.05) == "Input should be greater than 0% (got -5%)"
+    assert "or equal to 1000% (got 1200%)" in message("$.risk.take_profit_pct", "risk", take_profit_pct=12)
+    assert "less than 100% (got 800%)" in message("$.sizing.risk_pct", "sizing", method="risk_based", risk_pct=8)
+    assert "than 0 (got -5)" in message("$.sizing.value", "sizing", method="fixed_notional", value=-5)
+    assert "or equal to 50 (got 60)" in message("$.sizing.max_positions", "sizing", max_positions=60)
+    capped = message("$.sizing.max_position_pct", "sizing", value=0.25, max_position_pct=0.125)
+    assert capped.startswith("max_position_pct (12.5%) is below the position size (25%)")
+    needed = find(issues_for(lambda spec: spec["sizing"].update(value=0.125, max_positions=10)), "$.sizing").message
+    assert needed.startswith("10 positions of 12.5% of equity need 125% of equity")
+
+    rebalance = {"schedule": "monthly", "weighting": "fixed", "weights": {"AAPL": 0.9, "MSFT": 0.7}, "max_weight": 1.5}
+    allocation = issues_for(lambda spec: spec.update(mode="rebalance", rebalance=rebalance))
+    assert find(allocation, "$.rebalance.max_weight").message == "Input should be less than or equal to 100% (got 150%)"
+    del rebalance["max_weight"]
+    allocation = issues_for(lambda spec: spec.update(mode="rebalance", rebalance=rebalance))
+    assert find(allocation, "$.rebalance").message == "weights must sum to at most 100% (they sum to 160%)"
 
 
 def test_spec_wide_rules_point_at_the_block_to_fix():

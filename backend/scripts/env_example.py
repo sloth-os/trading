@@ -163,7 +163,10 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
             Entry("llm_allow_insecure_http", "Allow plain http:// base URLs for public hosts."),
             Entry("llm_request_timeout_seconds", "Timeout of one model request."),
             Entry("llm_max_concurrency_per_user", "Model requests in flight per user."),
-            Entry("llm_default_daily_token_limit", "Daily tokens per user on shared providers (0 = unlimited)."),
+            Entry(
+                "llm_default_daily_token_limit",
+                "Daily tokens per user on shared providers (0 = unlimited); administrators can give a user another number.",
+            ),
             Entry("system_llm_protocol", "Shared provider for all users: openai or anthropic; empty = none."),
             Entry("system_llm_base_url", "Its base URL."),
             Entry("system_llm_api_key", "Its API key.", SECRET),
@@ -198,6 +201,7 @@ HEADER = """\
 #
 # Commented lines show the default. Lines marked [required in production] must be set in production
 # mode, otherwise the server refuses to start; lines marked [secret] hold credentials.
+# What an administrator has changed on the page Registration and limits wins over this file.
 # The server must run as ONE process: never set WEB_CONCURRENCY or --workers above 1.
 """
 

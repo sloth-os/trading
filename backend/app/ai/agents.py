@@ -427,6 +427,8 @@ class _Outcome:
 class _Record:
     """What a run has produced so far, for the row written when it ends (however it ends)."""
 
+    #: The provider the owner was told would answer, for a run started by hand.
+    expected_provider_id: int | None = None
     ctx: ToolContext | None = None
     result: LoopResult | None = None
     system: str = ""
@@ -519,10 +521,13 @@ class AgentService:
         account = await self._sim.accounts.get(user_id, account_id)
         return await self._sim.worlds.view(user_id, account.world_id)
 
-    async def _check(self, user_id: int, account_id: int, data: AgentCreate | AgentUpdate) -> AgentConfig | None:
+    async def _check(
+        self, user_id: int, account_id: int, data: AgentCreate | AgentUpdate, stored: Agent | None = None
+    ) -> AgentConfig | None:
         """The account must be the user's, symbols must exist in its world and a named provider must be
-        usable (404 / 422). Returns the configuration to store: its symbols are the ones orders are booked
-        under, whatever spelling the owner used."""
+        usable (404 / 422), unless it is the choice already ``stored``: a form sends that along with every change.
+        Returns the configuration to store: its symbols are the ones orders are booked under, whatever spelling
+        the owner used."""
         view = await self._world_of(user_id, account_id)
         config = data.config
         if config is not None and config.universe.mode == "list" and not config.universe.symbols:
@@ -540,7 +545,8 @@ class AgentService:
             universe = config.universe.model_copy(update={"symbols": symbols})
             config = config.model_copy(update={"universe": universe})
         default = isinstance(data, AgentUpdate) and data.default_provider
-        if data.provider_id is not None and not default:
+        kept = stored is not None and (data.provider_id, data.model or "") == (stored.provider_id, stored.model)
+        if data.provider_id is not None and not default and not kept:
             await self._llm.providers.resolve(user_id, data.provider_id, model=data.model or None, strict=True)
         return config
 
@@ -562,6 +568,10 @@ class AgentService:
     async def _check_limit(self, user_id: int, session: AsyncSession | None = None) -> None:
         """409 ``agent_limit_reached`` when the user's agents that are not stopped fill the allowance."""
         limit = self._settings().max_agents_per_user
+        if limit == 0:
+            raise Conflict(
+                "Trading agents are turned off on this server.", code="agent_limit_reached", details={"limit": limit}
+            )
         statement = (
             select(func.count())
             .select_from(Agent)
@@ -624,7 +634,7 @@ class AgentService:
         """Change name, instructions, provider or configuration. A run in flight keeps the settings it
         started with; an active live-world agent is rescheduled when its schedule changed."""
         row = await self.get(user_id, agent_id)
-        config = await self._check(user_id, row.account_id, changes)
+        config = await self._check(user_id, row.account_id, changes, row)
         async with self._db.write_session() as session:
             stored = await self._owned(session, user_id, agent_id)
             if changes.name is not None:
@@ -901,7 +911,9 @@ class AgentService:
         self._publish_run(row.user_id, row.id, run_id, status, 0)
         return await self.run(row.user_id, row.id, run_id)
 
-    async def _begin(self, row: Agent, trigger: RunTrigger) -> tuple[AgentRun, asyncio.Task[AgentRun]]:
+    async def _begin(
+        self, row: Agent, trigger: RunTrigger, expected_provider_id: int | None = None
+    ) -> tuple[AgentRun, asyncio.Task[AgentRun]]:
         """Open a run of a reserved agent and start it in the background."""
 
         async def opened() -> tuple[AgentRun, asyncio.Task[AgentRun]]:
@@ -911,7 +923,8 @@ class AgentService:
                 self._running.discard(row.id)
                 raise
             # Eager: the run is inside its own error handling before anything can cancel it.
-            task = asyncio.Task(self._guarded(row, run), loop=asyncio.get_running_loop(), eager_start=True)
+            work = self._guarded(row, run, expected_provider_id)
+            task = asyncio.Task(work, loop=asyncio.get_running_loop(), eager_start=True)
             if not task.done():
                 self._tasks[row.id] = task
                 task.add_done_callback(lambda done: self._forget(row.id, done))
@@ -964,8 +977,9 @@ class AgentService:
                 raise
             return await self.run(row.user_id, agent_id, run.id)
 
-    async def run_now(self, user_id: int, agent_id: int) -> AgentRun:
-        """Run once, now, in the background (409 ``agent_stopped``, 409 ``agent_busy``).
+    async def run_now(self, user_id: int, agent_id: int, *, expected_provider_id: int | None = None) -> AgentRun:
+        """Run once, now, in the background (409 ``agent_stopped``, 409 ``agent_busy``, 409 ``provider_changed`` when
+        another provider than ``expected_provider_id`` would get the instructions).
 
         An agent that is not active borrows its account's automation slot for this one run (409
         ``automation_active`` when another automation holds it) and gives it back afterwards.
@@ -973,6 +987,8 @@ class AgentService:
         row = await self.get(user_id, agent_id)
         if row.status == "stopped":
             raise Conflict("The agent is stopped. Start it first.", code="agent_stopped")
+        if expected_provider_id is not None:
+            (await self._llm.providers.resolve(user_id, row.provider_id)).require(expected_provider_id)
         await self._sim.accounts.require_trading(row.account_id)
         if not self._reserve(agent_id):
             raise Conflict("The agent is running right now.", code="agent_busy")
@@ -984,7 +1000,7 @@ class AgentService:
             await uninterrupted(self._return_slot(row))
             raise
         try:
-            run, _task = await self._begin(row, "manual")
+            run, _task = await self._begin(row, "manual", expected_provider_id)
         except BaseException:
             await uninterrupted(self._return_slot(row))
             raise
@@ -1001,19 +1017,17 @@ class AgentService:
 
     # ------------------------------------------------------------------ the run
 
-    async def _guarded(self, row: Agent, run: AgentRun) -> AgentRun:
+    async def _guarded(self, row: Agent, run: AgentRun, expected_provider_id: int | None = None) -> AgentRun:
         """Perform an opened run and always store how it ended."""
         config = self.config_of(row)
         outcome: _Outcome
-        record = _Record()
+        record = _Record(expected_provider_id=expected_provider_id)
         try:
             async with asyncio.timeout(config.budgets.max_seconds + _RUN_GRACE_SECONDS):
                 outcome = await self._perform(row, run, config, record)
         except asyncio.CancelledError:
             with contextlib.suppress(NotFound):  # the run was deleted together with its owner
-                await uninterrupted(
-                    self._finish(row, run, _Outcome("canceled", error="The run was cancelled."), record)
-                )
+                await uninterrupted(self._finish(row, run, _Outcome("canceled", error="The run was canceled."), record))
             raise
         except AccountDisabled as exc:
             outcome = _Outcome("canceled", error=exc.message)
@@ -1119,6 +1133,7 @@ class AgentService:
             ref_id=run.id,
             background=True,
         )
+        call.provider.require(record.expected_provider_id)  # it may have changed while the snapshot was made
         record.call_usage = lambda: _run_usage(call)
         state = _RunState(agent_id=row.id)
         executor = ToolExecutor(
@@ -1196,7 +1211,7 @@ class AgentService:
         return _Outcome(
             "failed",
             decision=unreported,
-            error=result.notice or f"The run ended without a decision ({stop.value}).",
+            error=result.notice or "The run ended without a decision.",
             pause_reason=pause,
         )
 

@@ -43,6 +43,7 @@ from app.identity.schemas import (
     RevokedSessions,
     RuntimeSettingsOut,
     RuntimeSettingsUpdate,
+    RuntimeSettingsValues,
     invite_state,
 )
 from app.marketdata.api import MarketData
@@ -215,7 +216,8 @@ async def revoke_invite(invite_id: int, admin: AdminUser, ctx: Context) -> None:
 def _settings_out(ctx: AppContext) -> RuntimeSettingsOut:
     effective = ctx.effective_settings
     values = {name: getattr(effective, name) for name in EDITABLE_SETTINGS}
-    return RuntimeSettingsOut(**values, overridden=ctx.runtime.overridden)
+    configured = RuntimeSettingsValues.model_validate(ctx.runtime.base)
+    return RuntimeSettingsOut(**values, overridden=ctx.runtime.overridden, configured=configured)
 
 
 @router.get("/settings", response_model=RuntimeSettingsOut)
@@ -225,7 +227,8 @@ async def get_settings(ctx: Context) -> RuntimeSettingsOut:
 
 @router.patch("/settings", response_model=RuntimeSettingsOut)
 async def update_settings(body: RuntimeSettingsUpdate, admin: AdminUser, ctx: Context) -> RuntimeSettingsOut:
-    """Override settings at run time. A ``null`` value restores the server configuration."""
+    """Override settings at run time, also for later starts. `null`, or the value of the server configuration, ends
+    the override."""
     changes = body.model_dump(include=body.model_fields_set)
     if changes:
         await ctx.runtime.update(changes, updated_by=admin.id)
@@ -241,14 +244,16 @@ async def list_all_jobs(
     ctx: Context,
     page: Pagination,
     status: Annotated[JobStatus | None, Query()] = None,
-    kind: Annotated[str | None, Query(max_length=32)] = None,
+    kind: Annotated[str | None, Query(max_length=32, description="A part of the kind.")] = None,
     user_id: Annotated[int | None, Query()] = None,
 ) -> Page[AdminJobOut]:
     """Jobs of all users, newest first."""
     rows, next_id = await ctx.jobs.list_jobs(
         limit=page.limit, before_id=page.before_id, user_id=user_id, status=status, kind=kind
     )
-    return id_page([AdminJobOut.model_validate(row) for row in rows], next_id)
+    names = await ctx.identity.usernames(row.user_id for row in rows)
+    jobs = [AdminJobOut.model_validate({**row.as_dict(), "username": names.get(row.user_id)}) for row in rows]
+    return id_page(jobs, next_id)
 
 
 @router.get("/audit", response_model=Page[AuditEntryOut])
@@ -256,13 +261,19 @@ async def list_audit(
     ctx: Context,
     page: Pagination,
     user_id: Annotated[int | None, Query()] = None,
-    action: Annotated[str, Query(max_length=64)] = "",
+    action: Annotated[str, Query(max_length=64, description="A part of the action's name.")] = "",
 ) -> Page[AuditEntryOut]:
     """The audit trail, newest first."""
     rows, next_id = await ctx.identity.list_audit(
         limit=page.limit, before_id=page.before_id, user_id=user_id, action=action
     )
-    return id_page([AuditEntryOut.model_validate(row) for row in rows], next_id)
+    targets = {row.id: int(row.target_id) for row in rows if row.target_type == "user"}
+    names = await ctx.identity.usernames([*(row.user_id for row in rows), *targets.values()])
+    entries = []
+    for row in rows:
+        people = {"username": names.get(row.user_id), "target_name": names.get(targets.get(row.id))}
+        entries.append(AuditEntryOut.model_validate({**row.as_dict(), **people}))
+    return id_page(entries, next_id)
 
 
 # --- market data sources ----------------------------------------------------------------------------

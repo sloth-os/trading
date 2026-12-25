@@ -126,6 +126,8 @@ class TrialRequest:
     strategy_version: int | None = None
     #: Take market, days, rhythm and cash from this trial, so that the two can be laid over each other.
     same_market_as: int | None = None
+    #: The provider the plan named: the trial starts with no other.
+    expected_provider_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,7 +404,8 @@ class TrialService:
         rules = account_settings(account.settings).to_dict()
         return _Prepared(
             agent=agent,
-            provider=await self._provider(user_id, agent),
+            # Whoever would answer a run of the agent now; the trial then stays with that one.
+            provider=await self._llm.providers.resolve(user_id, agent.provider_id, model=agent.model or None),
             config=config,
             calendar=calendar,
             window=window,
@@ -416,11 +419,6 @@ class TrialService:
             account_kind=account.kind,
             account_settings=validate_settings(rules, kind=account.kind, limits=settings).to_dict(),
             strategy=await self._strategy(user_id, request, config.universe.symbols),
-        )
-
-    async def _provider(self, user_id: int, agent: Agent) -> ResolvedProvider:
-        return await self._llm.providers.resolve(
-            user_id, agent.provider_id, model=agent.model or None, strict=agent.provider_id is not None
         )
 
     async def _trial_config(
@@ -552,10 +550,12 @@ class TrialService:
 
     async def create(self, user_id: int, agent_id: int, request: TrialRequest) -> TrialView:
         """Freeze the agent, store the trial and enqueue its job (409 ``trial_active`` while another one of the
-        user's is not finished, 429 ``llm_quota_exceeded`` when a shared model's allowance is used up)."""
+        user's is not finished, 409 ``provider_changed``, 429 ``llm_quota_exceeded`` when a shared model's allowance
+        is used up)."""
         await self._check_free(user_id)
         prepared = await self._prepare(user_id, agent_id, request)
         agent, provider, window = prepared.agent, prepared.provider, prepared.window
+        provider.require(request.expected_provider_id)
         if provider.metered:
             await self._llm.meter.check_quota(user_id)
         async with self._db.write_session() as session:

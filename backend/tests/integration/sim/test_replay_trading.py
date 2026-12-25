@@ -160,6 +160,44 @@ async def test_preview_estimates_without_writing(h: Harness) -> None:
         assert await session.scalar(select(func.count()).select_from(OrderRow)) == 0
 
 
+STOP_REACHED = "The stop is already reached: the order executes at the next price."
+LIMIT_FROM_NOW_ON = "The stop is already reached: the order works as a limit order from the next price on."
+
+
+@pytest.mark.parametrize(
+    ("order", "price", "remarks"),
+    [
+        (buy(10, type=OrderType.STOP, stop_price=D(110)), "110", []),
+        (buy(10, type=OrderType.STOP, stop_price=D("12.50")), "100", [STOP_REACHED]),
+        (buy(10, type=OrderType.STOP, stop_price=D(100)), "100", [STOP_REACHED]),
+        (sell(10, type=OrderType.STOP, stop_price=D(90)), "90", []),
+        (sell(10, type=OrderType.STOP, stop_price=D(150)), "100", [STOP_REACHED]),
+        # The limit stays the worst price that these accept.
+        (buy(10, type=OrderType.STOP_LIMIT, stop_price=D(110), limit_price=D(111)), "111", []),
+        (buy(10, type=OrderType.STOP_LIMIT, stop_price=D(50), limit_price=D(101)), "101", [LIMIT_FROM_NOW_ON]),
+        (sell(10, type=OrderType.STOP_LIMIT, stop_price=D(150), limit_price=D(99)), "99", [LIMIT_FROM_NOW_ON]),
+        # A trailing stop counts at the level that it has now.
+        (sell(10, type=OrderType.TRAILING_STOP, trail_percent=D("0.05")), "95", []),
+        (buy(10, type=OrderType.TRAILING_STOP, trail_amount=D(3)), "103", []),
+    ],
+)
+async def test_the_preview_of_a_stop_order_shows_the_price_it_can_execute_at(
+    h: Harness, order: OrderRequest, price: str, remarks: list[str]
+) -> None:
+    """A stop that the market has passed is no price: such an order executes at once, wherever the market is."""
+    await scripted(h, [100.0, 100.0])
+    world = await replay_world(h, h.alice)
+    account_id = (await open_account(h, h.alice, world.id, kind="margin", settings={"allow_short": True})).account.id
+    preview = await h.sim.orders.preview(h.alice, account_id, order)
+    assert preview.accepted and preview.warnings == remarks
+    assert preview.est_price == D(price) and preview.est_notional == D(price) * 10
+
+    submitted = (await h.sim.orders.submit(h.alice, account_id, order)).order.id
+    await h.sim.replay.step(h.alice, world.id)
+    after = (await h.sim.orders.detail(h.alice, account_id, submitted)).order
+    assert (after.status, after.avg_fill_price) == (("filled", D(100)) if remarks else ("expired", None))
+
+
 async def test_bracket_order_across_steps(h: Harness) -> None:
     await scripted(h, [100.0, (101, 105, 99, 104, 1e6), (104, 111, 103, 110, 1e6), 110.0])
     world = await replay_world(h, h.alice)

@@ -173,6 +173,53 @@ async def test_optimization_job_with_out_of_sample_table_and_apply(user_client: 
     assert (await user_client.get(f"{API}/optimizations/{optimization_id}")).status_code == 404
 
 
+async def test_parameters_go_into_the_rules_that_were_searched_or_into_the_present_ones(
+    user_client: ApiClient,
+) -> None:
+    strategy = await create_strategy(user_client)
+    strategy_path = f"{API}/strategies/{strategy['id']}"
+    tighter = spec(risk={"stop_loss_pct": 0.05})
+    assert (await user_client.patch(strategy_path, json={"spec": tighter})).json()["version"] == 2
+    config = {"backtest": BACKTEST_CONFIG, "min_trades": 0, "oos_fraction": 0, "max_trials": 2, "seed": 7}
+    created = await user_client.post(
+        f"{API}/optimizations", json={"strategy_id": strategy["id"], "version": 1, "config": config}
+    )
+    assert created.status_code == 202, created.text
+    path = f"/optimizations/{created.json()['id']}"
+    done = await wait_done(user_client, path)
+    assert done["status"] == "done", done["error"]
+    assert done["strategy_version"] == 1
+
+    values = {"fast": 7, "slow": 33}
+
+    async def apply(**fields: Any) -> tuple[int, float, dict[str, float]]:
+        response = await user_client.post(f"{API}{path}/apply", json={"params": values, **fields})
+        assert response.status_code == 201, response.text
+        saved = response.json()
+        document = saved["spec"]
+        chosen = {name: item["value"] for name, item in document["params"].items()}
+        return saved["version"], document["risk"]["stop_loss_pct"], chosen
+
+    assert await apply(base="current") == (3, 0.05, values)
+    assert await apply() == (4, 0.15, values)
+    # The first version's rules again, saved after the search: the search still names the version it was started with.
+    assert (await user_client.patch(strategy_path, json={"spec": spec()})).json()["version"] == 5
+    assert (await user_client.get(f"{API}{path}")).json()["strategy_version"] == 1
+
+    fixed = spec(
+        params={"slow": spec()["params"]["slow"]}, indicators={"fast_ma": "close", "slow_ma": "sma(close, slow)"}
+    )
+    assert (await user_client.patch(strategy_path, json={"spec": fixed})).status_code == 200
+    refused = await user_client.post(f"{API}{path}/apply", json={"params": values, "base": "current"})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["details"] == {"unknown": ["fast"]}
+    assert await apply(base="searched") == (7, 0.15, values)
+
+    assert (await user_client.delete(strategy_path)).status_code == 204
+    assert (await user_client.get(f"{API}{path}")).json()["strategy_version"] is None
+    assert await apply(base="current") == (1, 0.15, values)
+
+
 async def test_optimization_of_an_unsaved_spec_and_refused_requests(user_client: ApiClient) -> None:
     config = {"backtest": BACKTEST_CONFIG, "min_trades": 0, "oos_fraction": 0, "max_trials": 4, "seed": 7}
     fixed = spec(params={}, indicators={"fast_ma": "sma(close, 5)", "slow_ma": "sma(close, 30)"})
@@ -184,7 +231,7 @@ async def test_optimization_of_an_unsaved_spec_and_refused_requests(user_client:
     done = await wait_done(user_client, f"/optimizations/{created.json()['id']}")
     assert done["status"] == "done", done["error"]
     assert done["summary"]["method"] == "random" and len(done["trials"]) == 4
-    assert done["summary"]["out_of_sample"] is None and done["strategy_id"] is None
+    assert done["summary"]["out_of_sample"] is None and done["strategy_id"] is done["strategy_version"] is None
 
     applied = await user_client.post(f"{API}/optimizations/{done['id']}/apply")
     assert applied.status_code == 201, applied.text

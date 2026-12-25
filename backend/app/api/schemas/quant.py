@@ -50,6 +50,8 @@ RunStatus = Literal["queued", "running", "done", "failed", "canceled"]
 DeploymentStatus = Literal["active", "paused", "stopped", "error"]
 Visibility = Literal["private", "public"]
 VersionSource = Literal["user", "ai", "template", "fork", "optimizer"]
+#: Who wrote a spec that is saved: ``ai`` for a draft of the strategy builder. The version history shows it.
+AuthorSource = Literal["user", "ai"]
 
 
 # --- reference and validation -----------------------------------------------------------------------
@@ -104,6 +106,7 @@ class StrategyIn(RequestModel):
     tags: list[str] = Field(default_factory=list, max_length=10)
     visibility: Visibility = "private"
     note: str = Field(default="", max_length=300)
+    source: AuthorSource = "user"
 
     @model_validator(mode="after")
     def _one_source(self) -> StrategyIn:
@@ -122,6 +125,7 @@ class StrategyPatch(RequestModel):
     archived: bool | None = None
     #: Describes the spec change in the version history.
     note: str = Field(default="", max_length=300)
+    source: AuthorSource = "user"
 
 
 class ForkIn(RequestModel):
@@ -377,15 +381,18 @@ class OptimizationDetailOut(OptimizationOut):
     walk_forward: WalkForwardReportOut | None = None
     #: Null until the search is done.
     tries: TriesOut | None
+    #: The version of the strategy whose rules were searched; null for an unsaved spec or a deleted strategy.
+    strategy_version: int | None
 
     @classmethod
-    def of(cls, row: Optimization, tries: Tries | None) -> OptimizationDetailOut:
+    def of(cls, row: Optimization, tries: Tries | None, strategy_version: int | None) -> OptimizationDetailOut:
         listed = OptimizationOut.model_validate(row).model_dump()
         return cls(
             **listed,
             trials=row.trials,
             walk_forward=row.walk_forward,
             tries=None if tries is None else TriesOut.model_validate(tries),
+            strategy_version=strategy_version,
         )
 
 
@@ -413,6 +420,9 @@ class OptimizationApplyIn(RequestModel):
     params: dict[str, float] | None = None
     rank: int | None = Field(default=None, ge=0)
     note: str = Field(default="", max_length=300)
+    #: The rules that get the values: the ones that were searched, or those of the strategy's current version, which
+    #: must still have the parameters.
+    base: Literal["searched", "current"] = "searched"
 
 
 # --- deployments ------------------------------------------------------------------------------------

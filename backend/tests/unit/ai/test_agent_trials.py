@@ -422,6 +422,22 @@ async def test_a_trial_stops_when_the_allowance_is_used_up(t: TrialEnv) -> None:
         await t.trials.create(t.alice, agent.id, request())
 
 
+async def test_a_trial_is_answered_like_its_agent_and_by_no_other_provider_than_the_one_named(t: TrialEnv) -> None:
+    default = t.provider_id
+    t.provider_id = chosen = await t.env.stack.add_provider(t.alice, name="Chosen")
+    t.brain(lambda run: [finish()])
+    agent = await t.agent()
+    assert (await t.trials.plan(t.alice, agent.id, request())).provider["id"] == chosen
+    await t.env.stack.providers.update(t.alice, chosen, ProviderUpdate(enabled=False))
+    # A provider that is switched off counts as not chosen, and the plan names the one that answers instead.
+    assert (await t.trials.plan(t.alice, agent.id, request())).provider["id"] == default
+    with pytest.raises(Conflict) as changed:
+        await t.trials.create(t.alice, agent.id, request(expected_provider_id=chosen))
+    assert changed.value.code == "provider_changed" and t.factory.runs == 0
+    trial = await t.finished(await t.trials.create(t.alice, agent.id, request(expected_provider_id=default)))
+    assert (trial.row.status, trial.row.provider_id) == ("done", default)
+
+
 async def test_a_trial_stops_when_its_provider_is_removed_or_changed(t: TrialEnv) -> None:
     trials = []
     for change in ("delete", "params"):

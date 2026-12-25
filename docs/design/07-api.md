@@ -45,7 +45,7 @@ A token without `trade` must not cause orders on a detour. These operations answ
 |---|---|
 | 400 | malformed request that is not a field error |
 | 401 | not authenticated (`not_authenticated`, `invalid_credentials`, `session_expired`) |
-| 403 | authenticated or known, but not allowed (`forbidden`, `insufficient_scope`, `token_not_allowed`, `csrf_failed`, `registration_closed`, `account_locked`, `account_disabled`, `temporary_password_expired`, `password_change_required`) |
+| 403 | authenticated or known, but not allowed (`forbidden`, `insufficient_scope`, `token_not_allowed`, `csrf_failed`, `registration_closed`, `account_locked`, `account_disabled`, `temporary_password_expired`, `password_change_required`, `shared_models_blocked`) |
 | 404 | not found or not yours |
 | 409 | state conflict or a per-user quota (`world_running`, `automation_active`, `account_limit_reached`, `no_llm_provider`, `already_exists`) |
 | 422 | validation: field errors in `details.fields`, order rejections with the simulator’s `reject_reason` as `code` |
@@ -63,7 +63,7 @@ Paths are relative to `/api/v1`. 🔓 = no authentication. 🛡 = admin.
 | Method & path | Purpose |
 |---|---|
 | 🔓 `GET /health` | liveness and database check; names the data mode and whether the price sources answer; neither decides whether the server is healthy |
-| 🔓 `GET /meta` | product name and version, registration mode, feature flags, data mode (`connecting` for the first seconds after a start in `auto` mode), whether the sources of prices answer (`sources_answering`), disclaimers |
+| 🔓 `GET /meta` | product name and version, registration mode, feature flags, data mode (`connecting` for the first seconds after a start in `auto` mode), whether the sources of prices answer (`sources_answering`), the starting cash of a new account (`default_starting_cash`), disclaimers |
 
 ### Authentication and profile
 
@@ -181,7 +181,7 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | `POST /ai/analyses` · `GET /ai/analyses` · `GET/DELETE /ai/analyses/{id}` | AI analyst reports (jobs). The detail route adds `outcomes`: what the price did after 5, 21 and 63 sessions |
 | `GET /ai/analyses/scorecard?sessions=&model=&world=&world_id=` | how the ratings of the caller's analyses turned out; `sessions` is 5, 21 or 63 (422 `invalid_sessions`), `world` is `all`, `live` or `replay` |
 | `GET /chat/threads` · `POST /chat/threads` · `GET/PATCH/DELETE /chat/threads/{id}` | copilot threads with their messages |
-| `POST /chat/threads/{id}/messages` | send a message. **Streams** the assistant turn |
+| `POST /chat/threads/{id}/messages` | send a message. **Streams** the assistant turn. `409 provider_changed` when another provider than `expected_provider_id` would answer (also for the run and the trial of an agent) |
 | `GET /proposals` · `POST /proposals/{id}/approve` · `POST /proposals/{id}/reject` | trade proposals awaiting the user |
 | `GET /agents` · `POST /agents` · `GET/PATCH/DELETE /agents/{id}` | trading agents |
 | `POST /agents/{id}/start` · `/pause` · `/stop` · `/run` | lifecycle; run once now |
@@ -203,17 +203,17 @@ answers 403 `competition_account`; renaming, extending or deleting the world of 
 | Method & path | Purpose |
 |---|---|
 | `GET /admin/stats` | users, accounts, orders, jobs, model usage |
-| `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, quotas; giving the role `admin` needs `current_password`, the administrator's own; disabling a user also cancels what is in progress for them (jobs, agent runs, model requests, event streams) |
+| `GET /admin/users` · `PATCH /admin/users/{id}` · `POST /admin/users/{id}/revoke-sessions` | roles, status, `llm_daily_token_limit` (the user's own allowance on shared providers: `null` the server's default, 0 no use of them at all); giving the role `admin` needs `current_password`, the administrator's own; disabling a user also cancels what is in progress for them (jobs, agent runs, model requests, event streams) |
 | `POST /admin/users/{id}/reset-password` | replaces a forgotten password by a temporary one (body: `current_password`, the administrator's own): `{temporary_password, expires_at, revoked_sessions, revoked_tokens, closed_streams}`. The password is part of this answer only. The administrator's own account answers `409 cannot_modify_self` |
 | `GET/POST /admin/invites` · `DELETE /admin/invites/{id}` | invitations; `max_uses` (1 to 500, default 1) says for how many accounts one is good, `uses` how many were made with it. A code that is used up, expired, revoked or wrong answers `403 invalid_invite` |
 | `GET /admin/invites/{id}/uses` | the accounts made with it, newest first; those deleted since are missing |
-| `GET/PATCH /admin/settings` | registration mode, defaults, limits |
+| `GET/PATCH /admin/settings` | registration mode, defaults, limits. A changed value wins over the server configuration, also after a restart; `null`, or the value of the configuration, ends that. `configured` has the values of the configuration, `overridden` the names of the settings that differ from it |
 | `GET/POST /admin/llm/providers` · `PATCH/DELETE /admin/llm/providers/{id}` · `POST /admin/llm/providers/{id}/test` | system-wide providers |
 | `GET /admin/llm/usage?days=` | who used the system-wide providers in the last 1 to 90 days (UTC): totals, and per user requests, failed requests, input and output tokens, today's tokens and the daily allowance; paged, most tokens first. Never use of the users' own providers, never content |
 | `GET /admin/market/providers` · `POST /admin/market/providers/{name}/reset` | data-provider health, cooldown reset |
 | `GET /admin/market/prices` | mode in effect and why, setting, number of accounts per kind of prices and of those that stand still |
 | `POST /admin/market/real-prices` | change from generated to real prices in `auto` mode, for good (`409 market_mode_configured`, `409 real_prices_unavailable`) |
-| `GET /admin/jobs` · `GET /admin/audit` | operations. Failed sign-ins are the actions `user.login_failed` and `user.password_refused` with `meta.attempts`; `?action=` filters |
+| `GET /admin/jobs` · `GET /admin/audit` | operations. Failed sign-ins are the actions `user.login_failed` and `user.password_refused` with `meta.attempts`; `?action=` and `?kind=` take a part of a name. `username`, and `target_name` for an entry about a user, stand beside the numbers, also for deleted users |
 
 Deferred, so not part of the API: `POST /ai/explain`.
 

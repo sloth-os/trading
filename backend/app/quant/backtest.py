@@ -39,6 +39,7 @@ from app.engine.types import (
     InstrumentInfo,
     Order,
     OrderStatus,
+    RejectReason,
     Side,
 )
 from app.marketdata.returns import total_return_closes
@@ -80,6 +81,27 @@ SURVIVORSHIP_NOTE = (
     "failed or were delisted are missing, so results tend to look better than they would have been in real time."
 )
 _CANCEL_CHECK_BARS = 32
+_NO_SHORT_SALES = (
+    "short selling was not allowed in this test. It takes a margin account with “Allow short selling” switched on"
+)
+#: Why the engine refused orders of a test, in words. The order log keeps the codes.
+_REFUSED_BECAUSE: Mapping[str, str] = {
+    # Short entries are the only sales that may exceed the position: the runner marks every other one reduce-only.
+    RejectReason.INSUFFICIENT_POSITION: _NO_SHORT_SALES,
+    RejectReason.NOT_SHORTABLE: "the instrument cannot be sold short",
+    RejectReason.INSUFFICIENT_BUYING_POWER: "the buying power did not cover the size of the position",
+    RejectReason.TOO_MANY_ORDERS: "the account had as many open orders as it may have",
+    RejectReason.LIQUIDITY_GUARD: "the price was below 1.00, or the order too large for the usual volume",
+    RejectReason.MARGIN_CALL: "in a margin call only orders that reduce a position are accepted",
+    RejectReason.NOT_TRADABLE: "the instrument can only be watched, like every index",
+    RejectReason.CURRENCY_MISMATCH: "the instrument is not quoted in the currency of the account",
+    RejectReason.NO_MARKET_DATA: "the instrument had no price",
+}
+#: Why entries that were accepted did not fill at the next open.
+_UNFILLED_BECAUSE: Mapping[str, str] = {
+    RejectReason.NOTIONAL_TOO_SMALL: "the amount was too small for the smallest quantity the account may trade",
+    RejectReason.INSUFFICIENT_FUNDS: "the account could not pay for the smallest quantity it may trade",
+}
 
 
 class BacktestError(ValueError):
@@ -578,6 +600,16 @@ class _Journal:
     def rejections(self) -> Counter[str]:
         return Counter(order.reject_reason for order in self.orders if order.status is OrderStatus.REJECTED)
 
+    def unfilled(self) -> Counter[str]:
+        """Accepted orders that were given up at the open without a fill, by reason."""
+        return Counter(
+            order.reject_reason
+            for order in self.orders
+            if order.status is OrderStatus.CANCELED
+            and not order.filled_qty
+            and order.reject_reason in _UNFILLED_BECAUSE
+        )
+
     def per_symbol(self, trades: Iterable[Trade], capital: float) -> list[SymbolSummary]:
         closed: Counter[str] = Counter()
         wins: Counter[str] = Counter()
@@ -689,7 +721,10 @@ def _warnings(
         out.append("The benchmark has no data at the start of the test; it is compared from its first bar.")
 
     for reason, number in journal.rejections().most_common():
-        out.append(f"{counted(number, 'order')} {'was' if number == 1 else 'were'} rejected: {reason}.")
+        because = _REFUSED_BECAUSE.get(reason) or reason.replace("_", " ")
+        out.append(f"{counted(number, 'order')} {'was' if number == 1 else 'were'} refused: {because}.")
+    for reason, number in journal.unfilled().most_common():
+        out.append(f"{counted(number, 'order')} did not fill: {_UNFILLED_BECAUSE[reason]}.")
     for text, number in journal.notes.most_common(8):
         out.append(f"{number}× {text}")
     if journal.notices["margin_call"]:
@@ -706,3 +741,12 @@ def _warnings(
     if not journal.fills:
         out.append("The strategy never traded in this window.")
     return out
+
+
+def short_sales_note(spec: StrategySpec, config: BacktestConfig) -> str | None:
+    """The remark on a strategy with short entries in a test that refuses them; ``None`` for any other."""
+    if spec.mode != "signals" or spec.signals is None or spec.signals.short_entry is None:
+        return None
+    if config.account_kind == "margin" and AccountSettings.from_dict(config.settings).allow_short:
+        return None
+    return f"The short entries of the strategy were refused: {_NO_SHORT_SALES}."

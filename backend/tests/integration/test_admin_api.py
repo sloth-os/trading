@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import pytest
 
@@ -165,10 +166,15 @@ async def test_runtime_settings_take_effect_immediately(admin_client: ApiClient,
     unknown = await admin_client.patch(f"{API}/admin/settings", json={"secret_key": "x"})
     assert invalid.status_code == unknown.status_code == 422
 
-    restored = await admin_client.patch(f"{API}/admin/settings", json={"registration_mode": None})
+    # Beside the value in effect stands what the configuration says; choosing that ends the difference, as null does.
+    assert changed.json()["configured"]["registration_mode"] == "open"
+    assert changed.json()["configured"]["max_accounts_per_user"] == before["max_accounts_per_user"]
+    restored = await admin_client.patch(f"{API}/admin/settings", json={"registration_mode": "open"})
     assert restored.json()["registration_mode"] == "open"
     assert restored.json()["overridden"] == ["max_accounts_per_user"]
     assert (await client.register("carol")).status_code == 201
+    cleared = await admin_client.patch(f"{API}/admin/settings", json={"max_accounts_per_user": None})
+    assert cleared.json() == before
 
 
 async def test_stats_and_job_overview(admin_client: ApiClient, user_client: ApiClient, context: AppContext) -> None:
@@ -187,6 +193,39 @@ async def test_stats_and_job_overview(admin_client: ApiClient, user_client: ApiC
     jobs = (await admin_client.get(f"{API}/admin/jobs", params={"status": "done"})).json()["items"]
     assert [(row["id"], row["user_id"], row["kind"]) for row in jobs] == [(job.id, user_client.user["id"], "noop")]
     assert (await admin_client.get(f"{API}/admin/jobs", params={"user_id": 424242})).json()["items"] == []
+
+
+async def test_the_audit_log_and_the_jobs_name_the_people(
+    admin_client: ApiClient, user_client: ApiClient, client: ApiClient, context: AppContext
+) -> None:
+    admin, user = admin_client.user["id"], user_client.user["id"]
+
+    async def log(part: str) -> list[tuple[Any, ...]]:
+        answer = await admin_client.get(f"{API}/admin/audit", params={"action": part})
+        columns = ("action", "user_id", "username", "target_id", "target_name")
+        return [tuple(row[column] for column in columns) for row in answer.json()["items"]]
+
+    async def noop(ctx: JobContext) -> None:
+        return None
+
+    context.jobs.register("noop", noop)
+    await context.jobs.enqueue("noop", user)
+    await context.jobs.enqueue("noop", None)
+    # A part of the kind or of the action finds them, in any case.
+    jobs = (await admin_client.get(f"{API}/admin/jobs", params={"kind": "NOO"})).json()["items"]
+    assert [(row["user_id"], row["username"]) for row in jobs] == [(None, None), (user, USER_NAME)]
+
+    assert (await admin_client.patch(f"{API}/admin/users/{user}", json={"llm_daily_token_limit": 5})).is_success
+    assert (await client.login(USER_NAME, "not-this-password")).status_code == 401
+    assert await log("user_update") == [("admin.user_update", admin, ADMIN_NAME, str(user), USER_NAME)]
+    assert await log("Login_F") == [("user.login_failed", user, USER_NAME, "", None)]
+    assert await log("%") == [] and len(await log("login")) > 1
+
+    # The name of a deleted user is still there to read: beside the deletion, and beside what was done to the account.
+    assert (await user_client.request("DELETE", f"{API}/auth/me", json={"password": PASSWORD})).status_code == 204
+    assert await log("delete") == [("user.delete", None, None, str(user), USER_NAME)]
+    assert await log("user_update") == [("admin.user_update", admin, ADMIN_NAME, str(user), USER_NAME)]
+    assert await log("login_failed") == [("user.login_failed", None, None, "", None)]
 
 
 async def test_market_sources_are_listed_and_reset(admin_client: ApiClient, context: AppContext) -> None:

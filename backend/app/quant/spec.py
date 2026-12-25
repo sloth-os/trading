@@ -12,7 +12,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationInfo, field_validator, model_validator
+from pydantic_core import PydanticKnownError
 
 SYMBOL_PATTERN = r"^[A-Z0-9^][A-Z0-9.\-=^]{0,31}$"
 NAME_PATTERN = r"^[a-z_][a-z0-9_]{0,39}$"
@@ -87,10 +88,15 @@ class Sizing(_Model):
     max_positions: int = Field(default=5, ge=1, le=MAX_SYMBOLS)
     max_position_pct: float | None = Field(default=None, gt=0, le=1)
 
+    @field_validator("value")
+    @classmethod
+    def _share(cls, value: float, info: ValidationInfo) -> float:
+        if info.data.get("method") == "percent_equity" and value > 1:
+            raise PydanticKnownError("less_than_equal", {"le": 1.0})
+        return value
+
     @model_validator(mode="after")
     def _check(self) -> Sizing:
-        if self.method == "percent_equity" and self.value > 1:
-            raise ValueError("percent_equity value is a fraction of equity (0-1]")
         if self.method == "risk_based" and self.risk_pct is None:
             raise ValueError("risk_based sizing needs risk_pct")
         return self
@@ -147,8 +153,8 @@ class Rebalance(_Model):
                 raise ValueError("fixed weighting needs a weights map")
             if any(w < 0 for w in self.weights.values()):
                 raise ValueError("weights must not be negative")
-            if sum(self.weights.values()) > 1.0 + 1e-9:
-                raise ValueError("weights must sum to at most 1")
+            if (total := sum(self.weights.values())) > 1.0 + 1e-9:
+                raise ValueError(f"weights must sum to at most 100% (they sum to {100 * total:g}%)")
         elif self.weighting == "score" and self.rank_by is None:
             raise ValueError("score weighting needs rank_by")
         if self.top_n is not None and self.rank_by is None and self.weighting != "fixed":

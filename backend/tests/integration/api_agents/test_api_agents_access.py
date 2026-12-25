@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from tests.conftest import API, ApiClient
-from tests.integration.api_ai.api_ai_support import bearer_client, sse_events
+from tests.integration.api_ai.api_ai_support import bearer_client, create_provider, sse_events
 from tests.integration.api_sim.support import replay_account
 
 AGENT_CONFIG = {"universe": {"symbols": ["SYN-ALFA"]}}
@@ -181,3 +181,36 @@ async def test_problems_known_before_the_stream_answer_as_json_errors(user_clien
     assert [item["id"] for item in listed] == [thread["id"]]
     assert (await user_client.delete(f"{API}/chat/threads/{thread['id']}")).status_code == 204
     assert (await user_client.get(f"{API}/chat/threads/{thread['id']}")).status_code == 404
+
+
+async def test_what_a_user_writes_goes_to_no_other_provider_than_the_one_named(user_client: ApiClient) -> None:
+    """The page names the provider that answers. When another tab or an administrator changed that meanwhile, the
+    request is refused instead of going elsewhere."""
+    world, account = await replay_account(user_client)
+    demo = (await user_client.get(f"{API}/llm/providers")).json()[0]
+    thread = await _thread(user_client, world["id"], account["id"])
+    body = {"name": "Agent", "account_id": account["id"], "instructions": "Buy strength.", "config": AGENT_CONFIG}
+    agent = (await user_client.post(f"{API}/agents", json=body)).json()["id"]
+    await create_provider(user_client)  # a user's first provider is the default
+
+    named = {"expected_provider_id": demo["id"]}
+    trial = {"market": "generated", "symbols": ["SYN-ALFA"], "sessions": 6, "decide_every": 3, **named}
+    for path, request in (
+        (f"/chat/threads/{thread['id']}/messages", {"text": "How is my account doing?", **named}),
+        (f"/agents/{agent}/run", named),
+        (f"/agents/{agent}/trials", trial),
+    ):
+        refused = await user_client.post(f"{API}{path}", json=request)
+        error = refused.json()["error"]
+        assert (refused.status_code, error["code"]) == (409, "provider_changed"), (path, refused.text)
+        assert error["details"]["provider"]["name"] == "Mine" and "Nothing was sent" in error["message"]
+    assert (await user_client.get(f"{API}/chat/threads/{thread['id']}")).json()["messages"] == []
+    assert (await user_client.get(f"{API}/agents/{agent}/runs")).json()["items"] == []
+    assert (await user_client.get(f"{API}/agent-trials")).json()["items"] == []
+
+    chosen = await user_client.patch(f"{API}/chat/threads/{thread['id']}", json={"provider_id": demo["id"]})
+    assert chosen.status_code == 200, chosen.text
+    answered = await user_client.post(
+        f"{API}/chat/threads/{thread['id']}/messages", json={"text": "How is my account doing?", **named}
+    )
+    assert answered.status_code == 200 and dict(sse_events(answered.text))["message.start"]["provider"]["demo"]

@@ -373,6 +373,12 @@ def universe() -> tuple[SyntheticListing, ...]:
     return tuple(_listing_of_canonical(symbol) for symbol in _BUILTIN)
 
 
+def catalogue() -> frozenset[str]:
+    """The symbols that the generator offers on its own: the built-in universe and the pinned stand-ins. It has prices
+    for any other symbol as well, and so for the first letters of every one."""
+    return frozenset((*_BUILTIN, *_STAND_INS))
+
+
 def calendar_name(symbol: str) -> str:
     """The trading calendar the generator uses for ``symbol``: ``24x7`` for crypto-like instruments
     (including the built-in ``SYN-COIN`` and ``SYN-TOKN``), ``XNYS`` for everything else."""
@@ -1029,7 +1035,7 @@ class SyntheticProvider(BaseProvider):
 
     async def search(self, query: str, *, limit: int = 12) -> list[SearchHit]:
         """Built-in instruments matching the query by symbol (exact, then prefix), then the stand-in for
-        the query itself when it is a valid symbol, then matches by name or sector."""
+        the query itself when it is a valid symbol of the real market, then matches by name or sector."""
         needle = " ".join(query.upper().split())
         if not needle or limit <= 0:
             return []
@@ -1049,7 +1055,7 @@ class SyntheticProvider(BaseProvider):
             exact = listing(query)
         except ValueError:
             exact = None
-        if exact is not None and not exact.builtin:
+        if exact is not None and exact.asset_class != "synthetic":
             ranked.append((2, 0, exact))
         hits = [_hit(info) for _, _, info in sorted(ranked, key=lambda item: item[:2])]
         return hits[:limit]

@@ -31,6 +31,9 @@ class MetaOut(ApiModel):
     features: dict[str, bool]
     token_scopes: list[str]
     password_min_length: int
+    default_starting_cash: str = Field(
+        description="What an account or a competition starts with when its `starting_cash` is left out."
+    )
     disclaimers: list[str]
 
 

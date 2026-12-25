@@ -135,7 +135,7 @@ def _consistency_issues(spec: StrategySpec) -> list[Issue]:
                         "error",
                         "$.risk.take_profit_pct",
                         "a short position cannot gain 100% or more; with short_entry the take-profit must be "
-                        "below 1 (for example 0.2 for 20%)",
+                        "less than 100%",
                     )
                 )
         if sizing.method == "percent_equity" and sizing.value * sizing.max_positions > 1.0 + 1e-9:
@@ -143,8 +143,8 @@ def _consistency_issues(spec: StrategySpec) -> list[Issue]:
                 Issue(
                     "warning",
                     "$.sizing",
-                    f"{sizing.max_positions} positions of {sizing.value:.0%} of equity need "
-                    f"{sizing.value * sizing.max_positions:.0%} of equity; on a cash account later entries are "
+                    f"{sizing.max_positions} positions of {100 * sizing.value:g}% of equity need "
+                    f"{100 * sizing.value * sizing.max_positions:g}% of equity; on a cash account later entries are "
                     "reduced or skipped. Lower value or max_positions",
                 )
             )
@@ -157,8 +157,8 @@ def _consistency_issues(spec: StrategySpec) -> list[Issue]:
                 Issue(
                     "warning",
                     "$.sizing.max_position_pct",
-                    f"max_position_pct ({sizing.max_position_pct}) is below the position size ({sizing.value}), "
-                    "so every position is cut to the cap",
+                    f"max_position_pct ({100 * sizing.max_position_pct:g}%) is below the position size "
+                    f"({100 * sizing.value:g}%), so every position is cut to the cap",
                 )
             )
     else:

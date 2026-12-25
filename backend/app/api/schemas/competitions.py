@@ -78,6 +78,9 @@ class CompetitionOut(ApiModel):
     first_session: date | None
     final_session: date | None
     last_session: date | None
+    #: The days a replay plays: those of the New York Stock Exchange, or every day. ``null`` in the live market, where
+    #: every instrument keeps its own hours.
+    calendar: Literal["XNYS", "24x7"] | None = None
     members: int
     max_members: int
     #: Display name of the organizer; ``null`` when the user no longer exists.

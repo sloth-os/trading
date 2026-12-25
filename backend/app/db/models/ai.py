@@ -67,7 +67,7 @@ class Analysis(Base, CreatedMixin):
     model: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     status: Mapped[str] = mapped_column(
         String(16), default="queued", nullable=False
-    )  # queued|running|done|failed|refused
+    )  # queued|running|done|failed|refused|canceled
     horizon: Mapped[str] = mapped_column(String(16), default="swing", nullable=False)
     signal: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
     report_md: Mapped[str] = mapped_column(Text, default="", nullable=False)

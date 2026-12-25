@@ -624,7 +624,8 @@ export interface paths {
         head?: never;
         /**
          * Update Settings
-         * @description Override settings at run time. A ``null`` value restores the server configuration.
+         * @description Override settings at run time, also for later starts. `null`, or the value of the server configuration, ends
+         *     the override.
          */
         patch: operations["update_settings"];
         trace?: never;
@@ -938,7 +939,8 @@ export interface paths {
          * @description Run the agent once, now. Answers 202 with the run in status `running`; follow it by polling
          *     `GET /agents/{id}/runs/{run_id}` or through `agent_run` events. 409 `agent_busy` while a run is in
          *     flight, 409 `agent_stopped`, 409 `automation_active` when a paused agent's account is traded by
-         *     another automation. An API token also needs the scope `trade` when the agent's autonomy is `execute`.
+         *     another automation, 409 `provider_changed` when another provider than `expected_provider_id` would answer.
+         *     An API token also needs the scope `trade` when the agent's autonomy is `execute`.
          */
         post: operations["run_agent"];
         delete?: never;
@@ -1043,7 +1045,8 @@ export interface paths {
          * @description Repeat the agent as it is now over one market, in the background. Each repetition runs on a simulated account
          *     of its own that appears nowhere else, and the agent places its orders itself, whatever its autonomy. Follow it by
          *     polling `GET /agent-trials/{id}` or through `job` events. 409 `trial_active` while another trial of the caller is
-         *     not finished, 429 `llm_quota_exceeded`, otherwise like the plan.
+         *     not finished, 409 `provider_changed` when another provider than `expected_provider_id` would answer, 429
+         *     `llm_quota_exceeded`, otherwise like the plan.
          */
         post: operations["create_agent_trial"];
         delete?: never;
@@ -1529,9 +1532,9 @@ export interface paths {
          *     message_id, model}` with `stop_reason` `end_turn`, `max_tokens`, `refusal`, `tool_budget`,
          *     `timeout` or `canceled`; or `error` with the standard error object, after which the stream ends.
          *
-         *     Problems known before the model is called (unknown thread, thread busy, no provider, quota used
-         *     up) answer with a normal JSON error. Closing the connection cancels the model request; tool rounds
-         *     that were completed stay in the thread.
+         *     Problems known before the model is called (unknown thread, thread busy, no provider, another provider
+         *     than `expected_provider_id`, quota used up) answer with a normal JSON error. Closing the connection
+         *     cancels the model request; tool rounds that were completed stay in the thread.
          */
         post: operations["send_chat_message"];
         delete?: never;
@@ -1735,7 +1738,7 @@ export interface paths {
         };
         /**
          * List Deployments
-         * @description The caller's bots, newest first.
+         * @description The caller's bots: active ones first, stopped ones last, each group newest first.
          */
         get: operations["list_deployments"];
         put?: never;
@@ -2236,7 +2239,7 @@ export interface paths {
         /**
          * Get Market Overview
          * @description The main indices, broad-market proxies and the biggest moves on the caller's watchlists, from cached
-         *     data only. While `loading` is not 0, asking again soon returns more.
+         *     or generated data only. While `loading` is not 0, asking again soon returns more.
          */
         get: operations["get_market_overview"];
         put?: never;
@@ -2463,8 +2466,10 @@ export interface paths {
          * Apply Optimization
          * @description Write a parameter set back as a new version of the optimized strategy.
          *
-         *     Nothing is applied automatically: this is the explicit step. An optimization of an unsaved spec
-         *     (or of a strategy deleted since) creates a new strategy instead.
+         *     Nothing is applied automatically: this is the explicit step. The new version has the rules that were searched
+         *     (`strategy_version` of the optimization), so changes saved since are not in it; with `base: "current"` it has the
+         *     rules of the strategy's current version, and 422 `invalid_parameters` names the parameters that one does not have.
+         *     An optimization of an unsaved spec (or of a strategy deleted since) creates a new strategy instead.
          */
         post: operations["apply_optimization"];
         delete?: never;
@@ -2964,7 +2969,7 @@ export interface paths {
         put?: never;
         /**
          * Run World To
-         * @description Advance in the background until the world's date reaches `date`; progress arrives as `world` events.
+         * @description Advance in the background through every session up to and including `date`; progress arrives as `world` events.
          */
         post: operations["run_world_to"];
         delete?: never;
@@ -3370,6 +3375,8 @@ export interface components {
             status: "queued" | "running" | "done" | "failed" | "canceled";
             /** User Id */
             user_id: number | null;
+            /** Username */
+            username: string | null;
         };
         /** AdminUserOut */
         AdminUserOut: {
@@ -3414,7 +3421,10 @@ export interface components {
              * @description The administrator's own; needed to give somebody the administrator role.
              */
             current_password?: string | null;
-            /** Llm Daily Token Limit */
+            /**
+             * Llm Daily Token Limit
+             * @description Daily token allowance on shared model providers: `0` means no use at all, `null` the server's default. Left out: unchanged.
+             */
             llm_daily_token_limit?: number | null;
             /** Role */
             role?: ("admin" | "user") | null;
@@ -3640,6 +3650,11 @@ export interface components {
              * Format: date-time
              */
             world_ts: string;
+        };
+        /** AgentRunIn */
+        AgentRunIn: {
+            /** Expected Provider Id */
+            expected_provider_id?: number | null;
         };
         /** AgentRunOut */
         AgentRunOut: {
@@ -3927,7 +3942,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "running" | "done" | "failed" | "refused";
+            status: "queued" | "running" | "done" | "failed" | "refused" | "canceled";
             /** Symbol */
             symbol: string;
             /** Usage */
@@ -3997,7 +4012,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "running" | "done" | "failed" | "refused";
+            status: "queued" | "running" | "done" | "failed" | "refused" | "canceled";
             /** Symbol */
             symbol: string;
             /** Usage */
@@ -4086,6 +4101,8 @@ export interface components {
             };
             /** Target Id */
             target_id: string;
+            /** Target Name */
+            target_name: string | null;
             /** Target Type */
             target_type: string;
             /**
@@ -4095,6 +4112,8 @@ export interface components {
             ts: string;
             /** User Id */
             user_id: number | null;
+            /** Username */
+            username: string | null;
         };
         /**
          * AuthState
@@ -4418,6 +4437,8 @@ export interface components {
         /** ChatMessageIn */
         ChatMessageIn: {
             context?: components["schemas"]["ThreadContext"] | null;
+            /** Expected Provider Id */
+            expected_provider_id?: number | null;
             /** Text */
             text: string;
         };
@@ -4580,6 +4601,8 @@ export interface components {
         CompetitionCreatedOut: {
             /** Account Id */
             account_id: number | null;
+            /** Calendar */
+            calendar?: ("XNYS" | "24x7") | null;
             /** Can Manage */
             can_manage: boolean;
             /**
@@ -4659,6 +4682,8 @@ export interface components {
         CompetitionOut: {
             /** Account Id */
             account_id: number | null;
+            /** Calendar */
+            calendar?: ("XNYS" | "24x7") | null;
             /** Can Manage */
             can_manage: boolean;
             /**
@@ -5718,6 +5743,11 @@ export interface components {
              * @description `live`, `hybrid` or `synthetic`; `connecting` while the server still waits for its data sources.
              */
             data_mode: string;
+            /**
+             * Default Starting Cash
+             * @description What an account or a competition starts with when its `starting_cash` is left out.
+             */
+            default_starting_cash: string;
             /** Disclaimers */
             disclaimers: string[];
             /** Features */
@@ -5866,6 +5896,12 @@ export interface components {
          */
         OptimizationApplyIn: {
             /**
+             * Base
+             * @default searched
+             * @enum {string}
+             */
+            base: "searched" | "current";
+            /**
              * Note
              * @default
              */
@@ -5954,6 +5990,8 @@ export interface components {
             status: "queued" | "running" | "done" | "failed" | "canceled";
             /** Strategy Id */
             strategy_id: number | null;
+            /** Strategy Version */
+            strategy_version: number | null;
             /** Summary */
             summary: {
                 [key: string]: unknown;
@@ -7208,6 +7246,7 @@ export interface components {
         };
         /** RuntimeSettingsOut */
         RuntimeSettingsOut: {
+            configured: components["schemas"]["RuntimeSettingsValues"];
             /** Default Starting Cash */
             default_starting_cash: string;
             /** Demo Llm Enabled */
@@ -7240,8 +7279,8 @@ export interface components {
         };
         /**
          * RuntimeSettingsUpdate
-         * @description Administrator-editable settings. Omitted fields keep their value; ``null`` restores the
-         *     value from the server configuration.
+         * @description Administrator-editable settings. Omitted fields keep their value; ``null``, and the value from the
+         *     server configuration, let the setting follow the server configuration again.
          */
         RuntimeSettingsUpdate: {
             /** Default Starting Cash */
@@ -7268,6 +7307,36 @@ export interface components {
             max_worlds_per_user?: number | null;
             /** Registration Mode */
             registration_mode?: ("open" | "invite" | "closed") | null;
+        };
+        /** RuntimeSettingsValues */
+        RuntimeSettingsValues: {
+            /** Default Starting Cash */
+            default_starting_cash: string;
+            /** Demo Llm Enabled */
+            demo_llm_enabled: boolean;
+            /** Llm Default Daily Token Limit */
+            llm_default_daily_token_limit: number;
+            /** Llm Max Concurrency Per User */
+            llm_max_concurrency_per_user: number;
+            /** Max Accounts Per User */
+            max_accounts_per_user: number;
+            /** Max Agents Per User */
+            max_agents_per_user: number;
+            /** Max Concurrent Jobs Per User */
+            max_concurrent_jobs_per_user: number;
+            /** Max Deployments Per User */
+            max_deployments_per_user: number;
+            /** Max Open Orders Per Account */
+            max_open_orders_per_account: number;
+            /** Max Strategies Per User */
+            max_strategies_per_user: number;
+            /** Max Worlds Per User */
+            max_worlds_per_user: number;
+            /**
+             * Registration Mode
+             * @enum {string}
+             */
+            registration_mode: "open" | "invite" | "closed";
         };
         /**
          * SampleStatsOut
@@ -7663,6 +7732,8 @@ export interface components {
         };
         /** SharedUsageRowOut */
         SharedUsageRowOut: {
+            /** Blocked */
+            blocked: boolean;
             /** Daily Limit */
             daily_limit: number;
             /** Display Name */
@@ -7828,6 +7899,12 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Source
+             * @default user
+             * @enum {string}
+             */
+            source: "user" | "ai";
             /** Spec */
             spec?: {
                 [key: string]: unknown;
@@ -7894,6 +7971,12 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Source
+             * @default user
+             * @enum {string}
+             */
+            source: "user" | "ai";
             /** Spec */
             spec?: {
                 [key: string]: unknown;
@@ -8372,6 +8455,8 @@ export interface components {
             decide_every: number;
             /** End */
             end?: string | null;
+            /** Expected Provider Id */
+            expected_provider_id?: number | null;
             /**
              * Market
              * @default history
@@ -9940,6 +10025,7 @@ export interface operations {
         parameters: {
             query?: {
                 user_id?: number | null;
+                /** @description A part of the action's name. */
                 action?: string;
                 /** @description Page size. */
                 limit?: number;
@@ -10153,6 +10239,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: ("queued" | "running" | "done" | "failed" | "canceled") | null;
+                /** @description A part of the kind. */
                 kind?: string | null;
                 user_id?: number | null;
                 /** @description Page size. */
@@ -11432,7 +11519,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentRunIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -13735,6 +13826,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: ("queued" | "running" | "done" | "failed" | "canceled") | null;
+                /** @description A part of the kind. */
                 kind?: string | null;
                 /** @description Page size. */
                 limit?: number;

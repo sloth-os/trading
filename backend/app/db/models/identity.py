@@ -25,7 +25,7 @@ class User(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)  # active | disabled
     locale: Mapped[str] = mapped_column(String(16), default="en", nullable=False)
     settings: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
-    #: Daily token allowance on shared system providers; NULL = application default.
+    #: Daily token allowance on shared system providers; NULL = application default, 0 = no use of them at all.
     llm_daily_token_limit: Mapped[int | None] = mapped_column(Integer)
     #: Wrong passwords in this round, the number of rounds that ended in a lock, and the lock itself. They concern
     #: browsers that never signed in to the account; the others count for themselves (:class:`KnownBrowser`).

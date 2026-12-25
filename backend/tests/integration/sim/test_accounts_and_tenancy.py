@@ -136,6 +136,14 @@ async def test_reset_starts_over_and_close_freezes_the_account(h: Harness) -> No
     assert len(await h.sim.accounts.equity(h.alice, account_id)) == 1
 
 
+@pytest.mark.settings(max_worlds_per_user=0)
+async def test_a_server_without_replay_worlds_says_that_replay_is_turned_off(h: Harness) -> None:
+    with pytest.raises(Conflict) as refused:
+        await replay_world(h, h.alice)
+    assert refused.value.code == "world_limit_reached"
+    assert refused.value.message == "Historical replay is turned off on this server."
+
+
 @pytest.mark.settings(max_worlds_per_user=2, max_accounts_per_user=2)
 async def test_quotas(h: Harness) -> None:
     first = await replay_world(h, h.alice)

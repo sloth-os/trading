@@ -170,7 +170,8 @@ async def create_agent_trial(
     """Repeat the agent as it is now over one market, in the background. Each repetition runs on a simulated account
     of its own that appears nowhere else, and the agent places its orders itself, whatever its autonomy. Follow it by
     polling `GET /agent-trials/{id}` or through `job` events. 409 `trial_active` while another trial of the caller is
-    not finished, 429 `llm_quota_exceeded`, otherwise like the plan."""
+    not finished, 409 `provider_changed` when another provider than `expected_provider_id` would answer, 429
+    `llm_quota_exceeded`, otherwise like the plan."""
     return _detail(await trials.create(user.id, agent_id, _request(body)))
 
 

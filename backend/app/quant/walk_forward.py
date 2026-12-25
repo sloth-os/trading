@@ -31,7 +31,7 @@ from typing import Any
 from app.core.text import counted
 from app.engine.types import InstrumentInfo
 from app.marketdata.types import ActionData, BarData, epoch_to_date
-from app.quant.backtest import ParameterChange, run_backtest
+from app.quant.backtest import ParameterChange, run_backtest, short_sales_note
 from app.quant.compiler import require_spec
 from app.quant.metrics import DAYS_PER_YEAR, MIN_RATIO_RETURNS, Metrics, compute_metrics
 from app.quant.optimize import (
@@ -383,7 +383,10 @@ def run_walk_forward(
     paths = tuple(_parameter_path(name, values, winners) for name, values in grid.items())
     known = [path.stability for path in paths if path.stability is not None]
     grid_size = math.prod(len(values) for values in grid.values())
+    # With parameters to trade on, the stitched account names the refused orders itself.
+    refused = short_sales_note(parsed, base) if not any(winners) else None
     warnings = [
+        *([refused] if refused is not None else []),
         *search_notes(searches[0], grid, method, opt, grid_size, opt.walk_forward.train_bars),
         *_diagnostics(windows, plan, opt, opt.walk_forward.test_bars, in_sample_annual, efficiency, paths),
         *stitched.warnings,

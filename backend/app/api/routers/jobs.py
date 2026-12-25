@@ -24,7 +24,7 @@ async def list_jobs(
     ctx: Context,
     page: Pagination,
     status: Annotated[JobStatus | None, Query()] = None,
-    kind: Annotated[str | None, Query(max_length=32)] = None,
+    kind: Annotated[str | None, Query(max_length=32, description="A part of the kind.")] = None,
 ) -> Page[JobOut]:
     """The caller's jobs, newest first."""
     rows, next_id = await ctx.jobs.list_jobs(

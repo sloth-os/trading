@@ -78,6 +78,7 @@ async def create_strategy(
             description=body.description,
             tags=body.tags,
             visibility=body.visibility,
+            source=body.source,
             note=body.note,
         )
     return _saved(saved)
@@ -119,6 +120,7 @@ async def update_strategy(
             visibility=body.visibility,
             archived=body.archived,
             note=body.note,
+            source=body.source,
         ),
     )
     return _saved(saved)

@@ -42,6 +42,8 @@ class TrialIn(RequestModel):
     #: Take market, days, rhythm and cash from this trial, to lay the two over each other. For a generated market
     #: this is the only way to use the same prices again.
     same_market_as_id: int | None = None
+    #: The provider the plan named: starting answers 409 `provider_changed` when another one would be used by now.
+    expected_provider_id: int | None = None
 
 
 class TokenEstimateOut(ApiModel):

@@ -27,13 +27,25 @@ that operator-side settings can never leak into requests to user-chosen hosts).
 
 ## 2. Provider resolution
 
-1. the provider named by the feature call (thread, agent or request), if the user may use it;
-2. the user's default provider;
-3. a **shared system provider** configured by an administrator (usable, never readable, by every user and
-   metered against a daily token allowance: every answer counts at once, and turns of one user that run at the same time
+1. the provider named by the feature call (thread, agent or request), if the user may use it and it is enabled;
+2. the user's own provider that is marked as the default (`is_default`; the first one a user adds is);
+3. a **shared system provider** configured by an administrator: the default one, else the oldest (usable, never readable, by
+   every user and metered against a daily token allowance: every answer counts at once, and turns of one user that run at the same time
    draw on the same rest, so that at most the requests under way go beyond it);
 4. the demo provider, when enabled (`SQ_DEMO_LLM_ENABLED`);
 5. otherwise `409 no_llm_provider`.
+
+What a person writes goes to no endpoint that the page did not name:
+
+* There is one rule for both sides. `ProviderService.resolve` applies it on the server and `features/providers/answering.ts` in the web
+  client, which names the provider before anything is sent. Both are tested with the same table of cases, `answering.cases.json`.
+* An own provider that is not the default answers only where it is named.
+* A stored choice (of a thread or an agent) whose provider is disabled or gone counts as not made, and the page says who answers
+  instead. A trial begins with the provider that would answer a run of its agent and stays with it. A provider that a request itself
+  names is never replaced: `404 provider_not_found`.
+* `POST /chat/threads/{id}/messages`, `/agents/{id}/run` and `/agents/{id}/trials` take `expected_provider_id`, the provider the page named.
+  When another one would answer by then, they send nothing and answer `409 provider_changed`; a run that has begun checks it again before
+  its first request. An analysis keeps the provider it was requested with and fails when that one is gone.
 
 A provider row stores the protocol, the normalized base URL, the encrypted key, a default model, optional
 per-provider parameters (output limit, effort, temperature) and capability flags.

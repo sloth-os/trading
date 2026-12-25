@@ -11,15 +11,34 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.api.deps import Pagination, ensure_scope, id_page, principal_with_scope, rate_limit_user, require_scope
+from app.api.deps import (
+    PageParams,
+    Pagination,
+    ensure_scope,
+    id_page,
+    principal_with_scope,
+    rate_limit_user,
+    require_scope,
+)
 from app.api.routers.quant import Bots
 from app.api.schemas.common import Page
 from app.api.schemas.quant import DeploymentIn, DeploymentOut, DeploymentPatch, DeploymentRunOut, DeploymentStatus
+from app.core.errors import AppError
 from app.db.models import User
 from app.identity.service import Principal
 from app.workbench.bots import DeploymentCreate, DeploymentUpdate
 
 router = APIRouter(prefix="/deployments", tags=["deployments"])
+
+
+def _list_position(page: PageParams) -> tuple[int, int] | None:
+    match page.position:
+        case None:
+            return None
+        case [int(group), int(deployment_id)] if 0 <= group < 3 and 0 <= deployment_id < 2**63:
+            return group, deployment_id
+        case _:
+            raise AppError("The cursor is not valid.", code="invalid_cursor")
 
 
 @router.get("", response_model=Page[DeploymentOut])
@@ -30,11 +49,11 @@ async def list_deployments(
     account_id: int | None = None,
     status_: Annotated[DeploymentStatus | None, Query(alias="status")] = None,
 ) -> Page[DeploymentOut]:
-    """The caller's bots, newest first."""
-    rows, next_id = await bots.list_deployments(
-        user.id, account_id=account_id, status=status_, limit=page.limit, before_id=page.before_id
+    """The caller's bots: active ones first, stopped ones last, each group newest first."""
+    rows, next_position = await bots.list_deployments(
+        user.id, account_id=account_id, status=status_, limit=page.limit, after=_list_position(page)
     )
-    return id_page([DeploymentOut.model_validate(row) for row in rows], next_id)
+    return id_page([DeploymentOut.model_validate(row) for row in rows], next_position)
 
 
 @router.post(

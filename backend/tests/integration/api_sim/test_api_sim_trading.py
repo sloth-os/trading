@@ -9,7 +9,15 @@ from typing import Any
 import pytest
 
 from tests.conftest import API, ApiClient
-from tests.integration.api_sim.support import SYMBOL, create_account, create_world, replay_account, step, submit
+from tests.integration.api_sim.support import (
+    SYMBOL,
+    create_account,
+    create_competition,
+    create_world,
+    replay_account,
+    step,
+    submit,
+)
 
 D = Decimal
 DECIMAL_TEXT = re.compile(r"^-?\d+(\.\d+)?$")
@@ -19,6 +27,22 @@ def assert_decimal_strings(payload: dict[str, Any], *fields: str) -> None:
     for name in fields:
         value = payload[name]
         assert isinstance(value, str) and DECIMAL_TEXT.fullmatch(value), f"{name} = {value!r} is not a decimal string"
+
+
+async def test_what_an_account_starts_with_can_be_read_before_it_is_made(
+    admin_client: ApiClient, user_client: ApiClient
+) -> None:
+    async def announced() -> str:
+        default: str = (await user_client.get(f"{API}/meta")).json()["default_starting_cash"]
+        return default
+
+    assert await announced() == "100000"
+    changed = await admin_client.patch(f"{API}/admin/settings", json={"default_starting_cash": "250000.5"})
+    assert changed.status_code == 200, changed.text
+
+    account = await create_account(user_client, starting_cash=None)
+    competition = await create_competition(user_client, starting_cash=None)
+    assert D(await announced()) == D(account["cash"]) == D(competition["rules"]["starting_cash"]) == D("250000.50")
 
 
 async def test_a_full_trading_session_in_a_replay_world(user_client: ApiClient) -> None:

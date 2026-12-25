@@ -190,9 +190,10 @@ class ReplayService:
         return await self._set_running(user_id, world_id, speed=speed, target=None)
 
     async def run_to(self, user_id: int | None, world_id: int, target: date) -> WorldView:
-        """Advance as fast as possible until the world's date reaches ``target``, then pause.
+        """Advance as fast as possible through every session up to and including ``target``, then pause.
 
-        Runs in the background; :meth:`wait` returns when it is done.
+        On a day without a session the last one before it is the end. Runs in the background; :meth:`wait` returns
+        when it is done.
         """
         return await self._set_running(user_id, world_id, speed=None, target=target)
 
@@ -260,6 +261,10 @@ class ReplayService:
             raise Conflict("Pause the world before stepping it manually.", code="world_running")
         return world
 
+    def _next_day(self, world: World, cursor: datetime) -> date:
+        """The session after the one at which the clock stands."""
+        return self._deps.market_data.calendar(world.calendar).next_session(ensure_utc(cursor).date())
+
     async def _check_kind(self, world_id: int) -> None:
         """A world with an account that stands still does not move: the account could not follow."""
         async with self._deps.db.read_session() as session:
@@ -292,8 +297,11 @@ class ReplayService:
                 raise RuntimeError(f"replay world {world_id} has no cursor")
             settings = {key: value for key, value in world.settings.items() if key != _RUN_TO_KEY}
             if target is not None:
-                if target <= ensure_utc(world.cursor_ts).date():
-                    raise ValidationFailed("The target date must be after the world's date.", code="invalid_date")
+                next_day = self._next_day(world, world.cursor_ts)
+                if target < next_day:
+                    raise ValidationFailed(
+                        f"The next session is on {next_day}. Choose that day or a later one.", code="invalid_date"
+                    )
                 settings[_RUN_TO_KEY] = target.isoformat()
             world.settings = settings
             if speed is not None:
@@ -361,7 +369,7 @@ class ReplayService:
                 if owner_status not in (None, "active"):  # disabled: the world waits for its owner
                     break
                 target = world.settings.get(_RUN_TO_KEY)
-                if target is not None and ensure_utc(world.cursor_ts).date() >= date.fromisoformat(target):
+                if target is not None and self._next_day(world, world.cursor_ts) > date.fromisoformat(target):
                     break
                 started = loop.time()
                 outcome = await self._advance(world_id)

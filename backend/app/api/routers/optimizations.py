@@ -84,7 +84,7 @@ async def get_optimization(
     walk-forward analysis, its windows, parameter paths and joined out-of-sample curve. `tries` says how often the
     strategy had been tried up to this report."""
     row = await optimizations.get(user.id, optimization_id, report=True)
-    return OptimizationDetailOut.of(row, await optimizations.tries(row))
+    return OptimizationDetailOut.of(row, await optimizations.tries(row), await optimizations.searched_version(row))
 
 
 @router.delete(
@@ -121,11 +121,13 @@ async def apply_optimization(
 ) -> StrategySavedOut:
     """Write a parameter set back as a new version of the optimized strategy.
 
-    Nothing is applied automatically: this is the explicit step. An optimization of an unsaved spec
-    (or of a strategy deleted since) creates a new strategy instead.
+    Nothing is applied automatically: this is the explicit step. The new version has the rules that were searched
+    (`strategy_version` of the optimization), so changes saved since are not in it; with `base: "current"` it has the
+    rules of the strategy's current version, and 422 `invalid_parameters` names the parameters that one does not have.
+    An optimization of an unsaved spec (or of a strategy deleted since) creates a new strategy instead.
     """
     choice = body or OptimizationApplyIn()
     saved = await optimizations.apply(
-        user.id, optimization_id, params=choice.params, rank=choice.rank, note=choice.note
+        user.id, optimization_id, params=choice.params, rank=choice.rank, note=choice.note, base=choice.base
     )
     return StrategySavedOut(**StrategyOut.model_validate(saved.strategy).model_dump(), issues=issues_out(saved.issues))

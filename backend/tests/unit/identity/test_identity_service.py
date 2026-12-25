@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from pydantic import SecretStr
@@ -256,6 +257,37 @@ async def test_invite_mode_consumes_single_use_codes(
     assert runtime.effective().registration_mode == "open"
 
 
+async def test_a_setting_that_is_set_back_to_the_configuration_follows_it_again(
+    db: Database, runtime: RuntimeSettings, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def restart(**configured: Any) -> RuntimeSettings:
+        """The server starts again, with another configuration."""
+        started = RuntimeSettings(runtime.base.model_copy(update=configured), db)
+        with caplog.at_level("INFO", logger="app.identity.runtime_settings"):
+            caplog.clear()
+            await started.load()
+        return started
+
+    for changes in (
+        {"registration_mode": "invite", "max_accounts_per_user": 20, "default_starting_cash": "5000"},
+        {"registration_mode": "open", "default_starting_cash": "100000.00"},  # what the configuration says
+    ):
+        await runtime.update(changes, updated_by=None)
+    assert runtime.overridden == ["max_accounts_per_user"]
+    assert runtime.effective().registration_mode == "open"
+
+    started = await restart(registration_mode="invite", max_accounts_per_user=3, default_starting_cash="7000")
+    effective = started.effective()
+    assert (effective.registration_mode, effective.default_starting_cash) == ("invite", "7000")
+    # What was changed and left so wins over the configuration, and the operator reads it in the log.
+    assert effective.max_accounts_per_user == 20 and started.overridden == ["max_accounts_per_user"]
+    assert "max_accounts_per_user=20" in caplog.text and "registration_mode" not in caplog.text
+
+    # A value the configuration has meanwhile, too, is no difference to it.
+    same = await restart(max_accounts_per_user=20)
+    assert same.overridden == [] and not caplog.records
+
+
 async def test_bootstrap_admin_is_created_once_and_existing_users_are_promoted(
     db: Database, settings: Settings, bus: EventBus
 ) -> None:
@@ -369,8 +401,27 @@ async def test_admin_can_disable_users_but_not_themselves(identity: IdentityServ
     assert unproven.value.details["fields"][0]["field"] == "body.current_password"
     proof = await identity.confirm_password(admin.id, PASSWORD)
     restored = await identity.admin_update_user(admin.id, grant.user.id, promotion, proof)
-    assert restored.role == "admin" and restored.llm_daily_token_limit is None
+    assert restored.role == "admin" and restored.llm_daily_token_limit == 0
     await identity.login("alice", PASSWORD)
+
+
+async def test_the_allowance_of_a_user_is_a_number_none_at_all_or_the_servers(
+    db: Database, identity: IdentityService
+) -> None:
+    admin = await identity.create_user("root", PASSWORD, role="admin")
+    alice = await identity.create_user("alice", PASSWORD)
+
+    async def give(**changes: Any) -> int | None:
+        user = await identity.admin_update_user(admin.id, alice.id, AdminUserUpdate.model_validate(changes))
+        return user.llm_daily_token_limit
+
+    assert await give(llm_daily_token_limit=5000) == 5000
+    assert await give(status="active") == 5000, "a change of something else leaves it alone"
+    assert await give(llm_daily_token_limit=0) == 0
+    assert await give(llm_daily_token_limit=None) is None
+    async with db.read_session() as session:
+        entries = (await session.scalars(select(AuditLog.meta).where(AuditLog.action == "admin.user_update"))).all()
+    assert entries == [{"llm_daily_token_limit": value} for value in (5000, 0, None)]
 
 
 async def test_notifications_are_listed_marked_and_announced(identity: IdentityService, bus: EventBus) -> None:

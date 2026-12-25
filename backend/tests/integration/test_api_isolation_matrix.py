@@ -95,7 +95,7 @@ class Reference:
     #: Builds the request for an id: query parameters or JSON body.
     build: Callable[[int], dict[str, Any]]
     #: ``not_found``: the id must resolve to a row of the caller. ``empty``: a list filter that matches
-    #: nothing. ``opaque``: only stored or ignored; a foreign id must be treated like an absent one.
+    #: nothing. ``opaque``: only stored, compared or ignored; a foreign id must be treated like an absent one.
     outcome: str = "not_found"
     #: What an ``empty`` answer holds: the field and its value.
     nothing: tuple[str, Any] = ("items", [])
@@ -175,6 +175,17 @@ for _route, _extra in (
     # The strategy on screen is a number for the model; its tools load it through the owned loader.
     REFERENCES[(_route, "context.strategy_id")] = Reference(
         "strategy_id", lambda value, extra=_extra: {"context": {"strategy_id": value}, **extra}, "opaque"
+    )
+
+for _route, _extra in (
+    (("POST", "/agents/{agent_id}/run"), {}),
+    (("POST", "/agents/{agent_id}/trials/plan"), TRIAL),
+    (("POST", "/agents/{agent_id}/trials"), TRIAL),
+    (("POST", "/chat/threads/{thread_id}/messages"), {"text": "Show the portfolio"}),
+):
+    # The provider that the user was told of is only compared with the one that would answer.
+    REFERENCES[(_route, "expected_provider_id")] = Reference(
+        "provider_id", _query("expected_provider_id", **_extra), "opaque"
     )
 
 #: Id-like names that are not references to somebody's row, or are covered by their own test.

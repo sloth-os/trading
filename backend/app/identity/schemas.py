@@ -145,8 +145,11 @@ class NotificationsRead(RequestModel):
 class AdminUserUpdate(RequestModel):
     role: Role | None = None
     status: UserStatus | None = None
-    #: Daily token allowance on shared model providers; ``0`` restores the application default.
-    llm_daily_token_limit: Annotated[int, Field(ge=0, le=1_000_000_000)] | None = None
+    llm_daily_token_limit: Annotated[int, Field(ge=0, le=1_000_000_000)] | None = Field(
+        default=None,
+        description="Daily token allowance on shared model providers: `0` means no use at all, `null` the server's "
+        "default. Left out: unchanged.",
+    )
     current_password: PasswordInput | None = Field(
         default=None, repr=False, description="The administrator's own; needed to give somebody the administrator role."
     )
@@ -159,8 +162,8 @@ class InviteCreate(RequestModel):
 
 
 class RuntimeSettingsUpdate(RequestModel):
-    """Administrator-editable settings. Omitted fields keep their value; ``null`` restores the
-    value from the server configuration."""
+    """Administrator-editable settings. Omitted fields keep their value; ``null``, and the value from the
+    server configuration, let the setting follow the server configuration again."""
 
     registration_mode: RegistrationMode | None = None
     max_accounts_per_user: Annotated[int, Field(ge=1, le=1000)] | None = None
@@ -171,6 +174,7 @@ class RuntimeSettingsUpdate(RequestModel):
     max_concurrent_jobs_per_user: Annotated[int, Field(ge=1, le=64)] | None = None
     max_open_orders_per_account: Annotated[int, Field(ge=1, le=10_000)] | None = None
     default_starting_cash: Annotated[str, StringConstraints(pattern=r"^[0-9]{1,12}(?:\.[0-9]{1,2})?$")] | None = None
+    #: ``0`` = no limit.
     llm_default_daily_token_limit: Annotated[int, Field(ge=0, le=1_000_000_000)] | None = None
     llm_max_concurrency_per_user: Annotated[int, Field(ge=1, le=32)] | None = None
     demo_llm_enabled: bool | None = None
@@ -257,6 +261,7 @@ class AdminUserOut(ApiModel):
     email: str | None
     role: Role
     status: UserStatus
+    #: ``None``: the server's default. ``0``: no use of shared model providers at all.
     llm_daily_token_limit: int | None
     locked_until: UtcDateTime | None
     created_at: UtcDateTime
@@ -304,7 +309,7 @@ class InviteCreated(InviteOut):
     code: str
 
 
-class RuntimeSettingsOut(ApiModel):
+class RuntimeSettingsValues(ApiModel):
     registration_mode: RegistrationMode
     max_accounts_per_user: int
     max_worlds_per_user: int
@@ -317,17 +322,26 @@ class RuntimeSettingsOut(ApiModel):
     llm_default_daily_token_limit: int
     llm_max_concurrency_per_user: int
     demo_llm_enabled: bool
+
+
+class RuntimeSettingsOut(RuntimeSettingsValues):
     #: Names of the settings an administrator changed from the server configuration.
     overridden: list[str]
+    #: What the server configuration says.
+    configured: RuntimeSettingsValues
 
 
 class AuditEntryOut(ApiModel):
     id: int
     ts: UtcDateTime
+    #: ``None``: nobody who was signed in, or a user deleted since.
     user_id: int | None
+    username: str | None
     action: str
     target_type: str
     target_id: str
+    #: The user name when the target is a user, also a deleted one.
+    target_name: str | None
     ip: str
     meta: dict[str, Any]
 

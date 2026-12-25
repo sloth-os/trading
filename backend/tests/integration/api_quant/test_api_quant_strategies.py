@@ -78,16 +78,22 @@ async def test_strategy_crud_creates_a_version_for_every_spec_change(user_client
     assert updated.json()["version"] == 2 and updated.json()["spec"]["params"]["fast"]["value"] == 10
     same = await user_client.patch(f"{API}/strategies/{strategy_id}", json={"spec": changed})
     assert same.json()["version"] == 2
+    drafted = await user_client.patch(f"{API}/strategies/{strategy_id}", json={"spec": spec(), "source": "ai"})
+    assert drafted.status_code == 200 and drafted.json()["version"] == 3
+    # Only the optimizer's own route marks a version as its own.
+    claimed = await user_client.patch(f"{API}/strategies/{strategy_id}", json={"spec": spec(), "source": "optimizer"})
+    assert claimed.status_code == 422, claimed.text
 
     invalid = await user_client.patch(f"{API}/strategies/{strategy_id}", json={"spec": spec(universe=[])})
     assert invalid.status_code == 422 and invalid.json()["error"]["code"] == "invalid_strategy"
 
     versions = (await user_client.get(f"{API}/strategies/{strategy_id}/versions")).json()["items"]
     assert [(v["version"], v["source"], v["note"]) for v in versions] == [
+        (3, "ai", ""),
         (2, "user", "slower fast average"),
         (1, "user", ""),
     ]
-    assert versions[1]["spec"]["params"]["fast"]["value"] == 5
+    assert versions[2]["spec"]["params"]["fast"]["value"] == 5
 
     archived = await user_client.patch(f"{API}/strategies/{strategy_id}", json={"archived": True})
     assert archived.json()["archived"] is True

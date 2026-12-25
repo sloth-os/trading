@@ -200,6 +200,27 @@ async def test_run_to_play_and_finish_at_the_end_date(h: Harness) -> None:
     assert (await h.sim.replay.step(h.alice, world.id, 5)).steps == 2
 
 
+async def test_run_to_a_day_plays_no_session_after_it(h: Harness) -> None:
+    await h.market.add_instrument("AAA")
+    h.market.set_bars("AAA", D0, [100.0] * 10)
+    world = await replay_world(h, h.alice)
+    friday, sunday, monday = date(2024, 6, 7), date(2024, 6, 9), date(2024, 6, 10)
+
+    async def ran_to(target: date) -> tuple[date | None, str]:
+        await h.sim.replay.run_to(h.alice, world.id, target)
+        await h.sim.replay.wait(world.id)
+        view = await h.sim.worlds.view(h.alice, world.id)
+        return view.last_session, view.status
+
+    assert await ran_to(sunday) == (friday, "paused")
+    for passed in (sunday, friday, D0):
+        with pytest.raises(ValidationFailed) as refused:
+            await ran_to(passed)
+        assert refused.value.code == "invalid_date" and str(monday) in refused.value.message
+    assert (await h.sim.worlds.view(h.alice, world.id)).status == "paused"
+    assert await ran_to(monday) == (monday, "paused")
+
+
 async def test_pause_stops_auto_play_and_a_world_stops_at_the_present(h: Harness) -> None:
     await h.market.add_instrument("AAA")
     h.market.set_bars("AAA", D0, [100.0] * 5)

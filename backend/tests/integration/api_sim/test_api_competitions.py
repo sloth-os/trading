@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -503,6 +504,24 @@ async def test_competitions_that_cannot_be_held(user_client: ApiClient, fields: 
     body = {"name": "Cup", "market": "generated", "start": "2023-03-06", "end": "2023-03-17", **fields}
     response = await user_client.post(f"{API}/competitions", json=body)
     assert (response.status_code, response.json()["error"]["code"]) == (422, code), response.text
+
+
+async def test_the_days_of_a_competition_are_told_before_joining(
+    user_client: ApiClient, other_client: ApiClient
+) -> None:
+    async def told(**fields: Any) -> str | None:
+        created = await create_competition(user_client, **fields)
+        found = await other_client.post(f"{API}/competitions/find", json={"code": created["join_code"]})
+        assert found.json()["calendar"] == created["calendar"]
+        calendar: str | None = created["calendar"]
+        return calendar
+
+    assert await told() == "XNYS"
+    assert await told(calendar="24x7") == "24x7"
+    # In the live market every instrument keeps its own hours.
+    start = datetime.now(UTC) + timedelta(hours=1)
+    window = {"start_at": start.isoformat(), "end_at": (start + timedelta(days=2)).isoformat()}
+    assert await told(market="live", start=None, end=None, **window) is None
 
 
 @pytest.mark.settings(max_competitions_per_user=1, max_competition_members=1)
