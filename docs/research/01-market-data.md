@@ -1737,7 +1737,9 @@ Polygon.io → Massive rename and free-tier limits.
    later in the session; behaviour on early-close days and holidays; the time at which today's daily bar appears in
    `chart`/`historical` after the close (the test ended in the first half hour of the session).
 4. **After-hours behaviour (16:00–20:00 ET)** of Nasdaq and Sina quotes was not observed; only the pre-market and
-   the start of the regular session were. That of Tencent is described in section 3.6.1.
+   the start of the regular session were. That of Tencent is described in section 3.6.1. In particular it is unknown
+   whether the previous close of a quote stays that of the day before or becomes the close of the day itself; the
+   market data service accepts both (`docs/design/02-market-data.md` §5).
 5. **Sina/Tencent**: batch-size limits beyond 20 symbols; the Sina `hq` code for class shares (`gb_brk.b` is empty);
    `getMinK` types 15 and 30; Nasdaq-100 index codes; the volume basis of Tencent `qfq` bars; reachability and
    latency from non-US regions; long-term stability of the `Referer` rule.

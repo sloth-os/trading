@@ -42,6 +42,7 @@ __all__ = [
     "prices_at_end",
     "reducing_only",
     "refusal",
+    "untraded_at_end",
     "with_prices_at_end",
 ]
 
@@ -56,6 +57,9 @@ RankBy = Literal["return", "excess_return"]
 #: Entry of ``competitions.rules`` from the end of a live competition on: ``{symbol: price}``.
 _AT_END: Final = "at_end"
 _AT_END_BASIS: Final = "at_end_basis"
+#: ``{symbol: [price, when it was made]}`` of what had not traded in the session of the end: as it was told, dividends
+#: included.
+_AT_END_UNTRADED: Final = "at_end_untraded"
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,16 +139,34 @@ def prices_at_end(rules: Mapping[str, Any], closing: Mapping[str, str] | None) -
 
 
 def with_prices_at_end(
-    rules: Mapping[str, Any], prices: Mapping[str, Decimal], basis: Mapping[str, datetime]
+    rules: Mapping[str, Any],
+    prices: Mapping[str, Decimal],
+    basis: Mapping[str, datetime],
+    untraded: Mapping[str, tuple[Decimal, datetime]],
 ) -> dict[str, Any]:
     """The document ``rules`` with ``prices`` noted, the first ones after the end. The later ones are none of the
     competition's, except for those that :func:`outdated_at_end` names. ``basis`` tells since when the latest split
-    before the end has been in effect, by symbol, as far as it is known now."""
+    before the end has been in effect, by symbol, as far as it is known now; ``untraded`` is what
+    :func:`untraded_at_end` gives back."""
     outdated = outdated_at_end(rules, basis)
-    kept = {symbol: price for symbol, price in rules.get(_AT_END, {}).items() if symbol not in outdated}
-    at_end = {symbol: str(price) for symbol, price in prices.items()} | kept
+
+    def kept(name: str) -> dict[str, Any]:
+        return {symbol: value for symbol, value in rules.get(name, {}).items() if symbol not in outdated}
+
+    at_end = {symbol: str(price) for symbol, price in prices.items()} | kept(_AT_END)
     known = {symbol: basis[symbol].isoformat() for symbol in at_end if symbol in basis}
-    return {**rules, _AT_END: at_end, _AT_END_BASIS: known}
+    older = {symbol: [str(price), made.isoformat()] for symbol, (price, made) in untraded.items()}
+    return {**rules, _AT_END: at_end, _AT_END_BASIS: known, _AT_END_UNTRADED: older | kept(_AT_END_UNTRADED)}
+
+
+def untraded_at_end(rules: Mapping[str, Any]) -> tuple[dict[str, Decimal], dict[str, datetime]]:
+    """Of the prices noted at the end those from before its session, with the dividends they contain, and when they were
+    made: some sources tell a dividend only after the prices have been noted."""
+    noted = rules.get(_AT_END_UNTRADED, {}).items()
+    return (
+        {symbol: Decimal(price) for symbol, (price, _) in noted},
+        {symbol: datetime.fromisoformat(made) for symbol, (_, made) in noted},
+    )
 
 
 def outdated_at_end(rules: Mapping[str, Any], basis: Mapping[str, datetime]) -> set[str]:

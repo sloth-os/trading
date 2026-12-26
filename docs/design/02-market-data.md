@@ -270,6 +270,11 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   bars have been asked since. An instrument never splits twice on one day: on the ex-date of a known split no other
   one is derived. When the first price of a day comes without a previous close, the price itself is compared: more than
   15 % away from the last close it waits in the same way, and after 15 minutes without word of a split it has moved.
+  A quote that follows from the last close ends the doubt, so a source that errs in the morning and again in the
+  afternoon has the whole wait before it each time.
+* **The row of the day before.** While a share has not traded yet on its ex-date, a source may go on showing the last
+  price per old share as if it were of now. When the split is known and the price goes with the old shares, it is
+  restated for them.
 * **After days without a price** (the server was off, or nobody asked for the symbol) the ex-date may lie in between. The previous
   close of the first quote is then compared with the last bar or price there is. When it is more than 15 % away from it, the quote waits, for 15
   minutes at most, until the split history and the missing daily bars have been asked for. They tell the way from the one price to the other: a
@@ -278,7 +283,16 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   weekend, or at four in the morning, for a split of Monday. The price that is known of Friday stays then. Without one
   the quote waits for the daily bar of that day, without a limit, because it cannot be told from the first price after
   an unnoticed split. A quote whose previous close is its own price belongs to a source that has moved on to a day on
-  which the share has not traded yet, and is taken.
+  which the share has not traded yet, and is taken. When an announced split explains it, a restated price is recognized
+  also where the previous close beside it is not restated.
+* **After the bell the change may count from the close of the day itself.** What the sources do then could not be
+  observed for all of them (`docs/research/01-market-data.md`, open point 4), so both ways are right: a previous close
+  that is the close of the day itself is no word of a split. The quote is taken with the previous close that was given
+  out during the session, so that the change of the day does not jump. A daily bar alone does not settle that when a
+  simple ratio explains the difference, because the server may have been off on an ex-date.
+* **A day without a session** has prices, too. The night before a session, that of a Sunday for example, belongs to the
+  next trading day, and its trades may come per new share before the ex-date. They are checked like the prices of a day
+  that is over.
 * **While a price is held back**, `awaits_split(symbol)` names its day. Pages value the symbol at the close before
   that day; no session from that day on is closed at an uncertain price, and no competition is settled with one,
   however long it takes.

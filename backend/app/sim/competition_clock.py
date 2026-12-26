@@ -63,6 +63,7 @@ from app.sim.competition_rules import (
     has_started,
     outdated_at_end,
     prices_at_end,
+    untraded_at_end,
     with_prices_at_end,
 )
 from app.sim.corporate import (
@@ -115,18 +116,25 @@ async def _latest(market: WorldMarket, symbols: Sequence[str], ends_at: datetime
     return await _ex_dividends(market, *await market.marks_and_times(symbols), ends_at)
 
 
+async def _untraded(market: WorldMarket, made: Mapping[str, datetime], ends_at: datetime) -> dict[str, datetime]:
+    """Those of prices ``made`` at these times that are from before the session of an end at ``ends_at``."""
+    calendars = {symbol: market.calendar_for(await market.resolve(symbol)) for symbol in made}
+    return {
+        symbol: at
+        for symbol, at in made.items()
+        if at < new_basis_from(calendars[symbol], session_of(calendars[symbol], ends_at))
+    }
+
+
 async def _ex_dividends(
     market: WorldMarket, prices: Mapping[str, Decimal], made: Mapping[str, datetime], ends_at: datetime
 ) -> dict[str, Decimal]:
     """``prices``, ``made`` at these times, for an end at ``ends_at``. That of a share which has not traded since it
     went ex still contains the dividend, although whoever holds it has got that already."""
     result = dict(prices)
-    for symbol, at in made.items():
+    for symbol, at in (await _untraded(market, made, ends_at)).items():
         calendar = market.calendar_for(await market.resolve(symbol))
-        last = session_of(calendar, ends_at)
-        if at >= new_basis_from(calendar, last):
-            continue
-        since = at.astimezone(calendar.tz).date()
+        since, last = at.astimezone(calendar.tz).date(), session_of(calendar, ends_at)
         for item in await market.actions(symbol, start=since, end=last, kinds=("dividend",)):
             if at < new_basis_from(calendar, item.ex_date):
                 result[symbol] = max(result[symbol] - D(item.value), LOWEST_PRICE)
@@ -556,12 +564,14 @@ class CompetitionClock:
             and trades_on(market.calendar_for(ref), ends_at, view.now)
             and market.answering(symbol)
         ]
-        prices = await _latest(market, moving, ends_at)
+        quoted, made = await market.marks_and_times(moving)
+        prices = await _ex_dividends(market, quoted, made, ends_at)
+        untraded = {symbol: (quoted[symbol], at) for symbol, at in (await _untraded(market, made, ends_at)).items()}
         fresh = mark if noted_mark is None and mark is not None and mark.certain else None
         if prices or outdated or fresh is not None:
             async with self._deps.db.write_session() as session:
                 competition = await self._unsettled(session, competition.id)
-                competition.rules = with_prices_at_end(competition.rules, prices, basis)
+                competition.rules = with_prices_at_end(competition.rules, prices, basis, untraded)
                 if fresh is not None:
                     competition.rules = with_note(competition.rules, fresh, "end")
             self.changed(competition.id)
@@ -590,6 +600,7 @@ class CompetitionClock:
         deps = self._deps
         market = market_for(deps, view)
         known = prices_at_end(competition.rules, None)
+        known |= await _ex_dividends(market, *untraded_at_end(competition.rules), ends_at)
         calendars = {symbol: market.calendar_for(ref) for symbol, ref in (await market.resolve_many(symbols)).items()}
         #: Their markets have not traded since the session of the end.
         resting = [

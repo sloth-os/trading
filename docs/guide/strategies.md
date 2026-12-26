@@ -104,13 +104,15 @@ skipped.
 | `rebalance.rank_order` | `desc` (default) or `asc` |
 | `plots` | up to 12 indicator names to draw on the chart |
 
-The timeframe is `1d`; strategies run on daily bars only. The editor validates while you type: unknown fields, unknown names, wrong types and
-impossible windows are reported with the place of the error. **Every save creates a new version**; backtests and bots
-refer to the version they were started with, so an edit never changes a running bot. A new name in the form renames the strategy
-with the save. A strategy you make public
-appears in the gallery, where others can read and fork it. When a newer version is saved elsewhere while the editor is open (another
-tab, the copilot, the optimizer), the editor says so: load that version, or go on with yours, which is then saved as the next one.
-Whatever you load into the editor, a version or an AI draft, sets your unsaved edits aside, and you can take them back.
+The timeframe is `1d`; strategies run on daily bars only. The editor validates while you type: unknown fields, unknown
+names, wrong types and impossible windows are reported with the place of the error. **Every save creates a new
+version**; backtests and bots refer to the version they were started with, so an edit never changes a running bot. A
+new name in the form renames the strategy with the save. A strategy you make public appears in the gallery, where
+others can read and fork it. When a newer version is saved elsewhere while the editor is open (another tab, the
+copilot, the optimizer), the editor says so: load that version, or go on with yours, which is then saved as the next
+one. When the strategy was deleted there, unsaved edits stay in the editor, and saving them creates a new strategy.
+Whatever you load into the editor, a version or an AI draft, sets your unsaved edits aside, and you can take them
+back.
 
 ## Expression language
 

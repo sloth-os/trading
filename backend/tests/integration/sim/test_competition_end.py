@@ -410,6 +410,30 @@ async def test_the_settlement_does_not_wait_for_slow_sources_inside_a_tick(
     assert await equity(h, competition, account) == D("10000.00")
 
 
+@pytest.mark.parametrize("told", ["before", "at the settlement", "after a silence"])
+async def test_a_share_without_a_trade_on_its_ex_date_when_the_competition_ends(h: Harness, told: str) -> None:
+    """Its price is that of the evening before and contains the dividend, which the members get as well: it is taken
+    out of the price also when the sources tell it only after the price has been noted."""
+    end_at = datetime(2024, 12, 3, 18, 0, tzinfo=UTC)
+    competition, account = await with_coins(h, end_at=end_at)
+    h.market.set_quote("AAA", 100.0, open=100.0, ts=CLOSE)
+    if told == "before":
+        h.market.add_action("AAA", TUESDAY, "dividend", 5.0)
+    await at(h, CLOSE + SETTLED + timedelta(seconds=5))
+    h.market.set_bar("AAA", MONDAY, 100.0)
+    if told != "before":
+        h.market.untold["AAA"] = [ActionData("AAA", TUESDAY, "dividend", 5.0)]
+    if told == "after a silence":
+        h.market.actions_unknown.add("AAA")
+    await at(h, end_at + timedelta(seconds=5))
+    assert await finished(h, competition) == (told != "after a silence")
+    assert await equity(h, competition, account) == D("10000.00")
+    h.market.actions_unknown.clear()
+    await after(h, 60)
+    assert await finished(h, competition)
+    assert await equity(h, competition, account) == D("10000.00")
+
+
 async def test_dividends_that_nobody_tells_are_not_waited_for_without_end(h: Harness) -> None:
     end_at = datetime(2024, 12, 3, 18, 0, tzinfo=UTC)
     competition, account = await with_coins(h, end_at=end_at)

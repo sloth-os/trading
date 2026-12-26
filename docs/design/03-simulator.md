@@ -614,25 +614,27 @@ settled twenty minutes after the bell, that of the benchmark too, which is waite
 price of it. What trades on meanwhile, coins for example, counts at the first price after the end: it is stored with
 the competition at once (`at_end` in the `rules` document, with the latest split that was known then), and from then
 on the standings, the pages of the accounts and the books use it. When a split before the end comes to light later,
-the price is noted anew: the first one may be that of an old share. While closing prices are missing or a session of
-an account has not been closed yet, the settlement waits and tries again with every tick, for at most 45 minutes
-(without a limit while the sources are silent, or while a price is held back because a split may be behind it); after
-that it goes on with the last known prices and says so in the log. It waits without a limit as long as a split is
-missing on the books of a member (§6). A dividend of the session of the end that became known on its ex-date only,
-after the last close of the accounts, is booked when they are closed. Some sources tell a split, too, on that day
-only. After the end they are therefore asked again for whatever the members hold or have traded within the last ten
-days (`MarketData.refresh_actions`), in the background: at their pace it takes minutes for many shares, and the live
-cycle goes on after the settlement only. Those that do not answer are waited for like prices. A split that comes to
-light is booked by the next pass of the live cycle, before the settlement goes on. What no source can tell any more
-counts at the price of its last valuation. A share that has not traded since the ex-date of a dividend that the books
-have counts without this dividend at the end, too (§6). The value of an account is the same on its page, in the list
-of accounts and in the standings, whether it goes on, has been left, stands still (§1) or is settled: a settled
-account keeps its final prices for good, whatever kind of prices the server offers later. Nothing that happens in the
-market after the end touches the accounts. A split after it is not applied: sessions closed later use the closing
-prices and dividends as they were on the old shares. In particular a dividend counts only if its ex-date is a session
-that began before the end: the closing prices before it still contain the dividend. An interruption at any point, also
-a stop of the server, is made up at the next start: what was stored is found and not done twice. Until the final
-standings are stored the state is `settling`.
+the price is noted anew: the first one may be that of an old share. For a share that has not traded in the session of
+the end, the price as it was told and its time are noted as well (`at_end_untraded`): a dividend that the sources tell
+only afterwards is still taken out of it. While closing prices are missing or a session of an account has not been
+closed yet, the settlement waits and tries again with every tick, for at most 45 minutes (without a limit while the
+sources are silent, or while a price is held back because a split may be behind it); after that it goes on with the
+last known prices and says so in the log. It waits without a limit as long as a split is missing on the books of a
+member (§6). A dividend of the session of the end that became known on its ex-date only, after the last close of the
+accounts, is booked when they are closed. Some sources tell a split, too, on that day only. After the end they are
+therefore asked again for whatever the members hold or have traded within the last ten days
+(`MarketData.refresh_actions`), in the background: at their pace it takes minutes for many shares, and the live cycle
+goes on after the settlement only. Those that do not answer are waited for like prices. A split that comes to light is
+booked by the next pass of the live cycle, before the settlement goes on. What no source can tell any more counts at
+the price of its last valuation. A share that has not traded since the ex-date of a dividend that the books have
+counts without this dividend at the end, too (§6). The value of an account is the same on its page, in the list of
+accounts and in the standings, whether it goes on, has been left, stands still (§1) or is settled: a settled account
+keeps its final prices for good, whatever kind of prices the server offers later. Nothing that happens in the market
+after the end touches the accounts. A split after it is not applied: sessions closed later use the closing prices and
+dividends as they were on the old shares. In particular a dividend counts only if its ex-date is a session that began
+before the end: the closing prices before it still contain the dividend. An interruption at any point, also a stop of
+the server, is made up at the next start: what was stored is found and not done twice. Until the final standings are
+stored the state is `settling`.
 
 **People.** The game does not depend on the organizer. When they delete their account, or it is disabled, the competition, its world and the
 accounts stay, and an administrator can do what the organizer could. The organizer can delete a competition before it starts, and later only

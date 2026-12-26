@@ -182,6 +182,8 @@ _SPLITS_TOLD: Final = timedelta(days=10)
 _BASIS_RETRY_TTL: Final = 330.0
 #: How far a previous close may be from the last price seen the day before when that was not the closing price.
 _GAP_TO_LAST_PRICE: Final = 0.15
+#: How many earlier previous closes of a day that do not follow from the last price are remembered.
+_ODD_CLOSES_KEPT: Final = 7
 _NEWS_TTL: Final = 600.0
 _NEWS_RECENT: Final = timedelta(days=2)
 _PROFILE_TTL: Final = timedelta(days=30)
@@ -311,6 +313,28 @@ class _KnownPrice:
         expected = self.price if expected is None else expected
         tolerance = MIN_SPLIT_CHANGE if self.exact else _GAP_TO_LAST_PRICE
         return expected > 0 and abs(math.log(value / expected)) < math.log1p(tolerance)
+
+
+def _is_about(one: float, other: float) -> bool:
+    """Whether two prices may belong to one day without a split in between."""
+    return abs(math.log(one / other)) < math.log1p(_GAP_TO_LAST_PRICE)
+
+
+def _is_nearer(price: float, one: float, other: float) -> bool:
+    """Whether ``price`` is nearer to ``one`` than to ``other``."""
+    return abs(math.log(price / one)) < abs(math.log(price / other))
+
+
+@dataclass(frozen=True, slots=True)
+class _OddClose:
+    """A previous close that is told for a day although it does not follow from the last price before, and that is no
+    word of a split."""
+
+    day: date
+    told: float
+    #: The right one, when it is the close of the day itself, which some sources count from after the bell.
+    #: ``None``: it is taken for what it is.
+    right: float | None = None
 
 
 def _carried(bars: BarData, splits: Sequence[ActionData], price: _KnownPrice | None) -> int | None:
@@ -687,6 +711,8 @@ class MarketDataService:
         self._splits_version = 0
         #: By symbol, a day on which its previous close could not be explained, and since when.
         self._unexplained: dict[str, tuple[date, datetime]] = {}
+        #: By symbol, the previous closes of a day that do not follow from the last price before, once that is settled.
+        self._odd_closes: dict[str, tuple[_OddClose, ...]] = {}
         #: By symbol, the day of its latest price when that is held back (:meth:`awaits_split`).
         self._held_back: _Expiring[str, date] = _Expiring(self._now)
         #: By instrument, when its sources last told which daily bars there are.
@@ -981,6 +1007,7 @@ class MarketDataService:
             self._unquoted,
             self._prev_close,
             self._unexplained,
+            self._odd_closes,
             self._held_back,
         ):
             cache.clear()
@@ -1734,6 +1761,7 @@ class MarketDataService:
         self._splits_version += 1
         self._uncarried.pop(instrument.id, None)
         self._prev_close.pop(instrument.symbol, None)
+        self._odd_closes.pop(instrument.symbol, None)
 
     def _series_changed(self, instrument: InstrumentRef, series: SeriesCoverage | None) -> None:
         self._series[instrument.id] = series
@@ -2877,30 +2905,47 @@ class MarketDataService:
         history was asked. It notes a split from the opening of the ex-date on. When it does not within
         :data:`_BASIS_PATIENCE`, a simple ratio is taken for a split and anything else for what it is.
 
+        On the ex-date of a known split a source may still show its row of the day before, per old share.
+
         After days without a price (the server was off, or nobody has asked for the instrument) the last one that is
         known takes its place. A split may have come in between, and the bars of these days tell it. The first price of
         a day that comes without a previous close is compared itself, in the same way.
 
         Once the session of that day is over, the price that is known of the day itself counts as well:
 
+        * Some sources count the change from it as from then on, and name it as the previous close.
         * It stays when the source shows another one: per new share already, ahead of an ex-date that is to come.
-        * With the same price the source may have moved on to a later day, on which the instrument has not traded: it
-          names the close of that day itself as the previous one.
         * As long as there is none, the quote waits for the bars of that day. It could be the one or the other.
+
+        The night before a session belongs to its trading day, also that of a Sunday, on which there is no session.
+        Prices of such a day may come per new share as well.
         """
         calendar = self.calendar_for(instrument)
         day, today = quote.ts.astimezone(calendar.tz).date(), self._local_today(instrument)
         session, told = calendar.session(day), quote.prev_close
-        if instrument.is_24x7 or instrument.asset_class == "index" or quote.source == SYNTHETIC or session is None:
+        if instrument.is_24x7 or instrument.asset_class == "index" or quote.source == SYNTHETIC:
+            return quote
+        over = session is None or self._now() >= session.close
+        #: What was given out for the day is on the basis of the books, and so is what agrees with it. A bar need not be.
+        given = self._given_out(instrument, day) if over else None
+        odd = None if told is None else await self._odd_close(instrument, day, told, given)
+        if odd is not None and odd.right is not None:
+            quote, told = replace(quote, prev_close=odd.right), odd.right
+            odd = self._noted_odd_close(instrument, day, told)
+        if odd is not None and odd.right is None:
+            self._ask_soon(instrument)  # a source may tell of a split hours after the opening
             return quote
         last = None
         if told is not None or not self._has_price_of(instrument, day):
             last = await self._last_price_before(instrument, quote, day)
         if last is not None and told is None:
             told, last = quote.price, replace(last, exact=False, latest=False)
-        if last is not None and told is not None and last.fits(told) and (last.series is None or day >= today):
-            return quote
-        over = self._now() >= session.close
+        #: Far from its previous close: a source may restate only the one of them for a split.
+        jumped = told is not None and not _is_about(quote.price, told)
+        if last is not None and told is not None and last.series is not None and last.fits(told) and day >= today:
+            if not jumped:
+                self._no_longer_in_doubt(instrument, day)
+                return quote
         seen = await self._price_of(instrument, day) if over else None
         if last is None and (seen is None or seen.fits(quote.price)):
             return quote  # there is nothing to compare it with, or it is what is known
@@ -2920,71 +2965,137 @@ class MarketDataService:
         ratios = list(itertools.accumulate((split.value for split in later), operator.mul))
         if last is None or told is None:
             assert seen is not None
-            return self._ahead_of_a_split(instrument, quote, _first(ratios, lambda by: seen.fits(quote.price * by)))
+            return self._ahead_of_a_split(instrument, quote, seen, ratios)
 
-        known = last.price
-        if last.series is not None:  # its bars also carry the splits since the day of the quote
-            known *= math.prod(split.value for split in later if split.ex_date <= today)
+        #: New shares per share from before the splits up to that day, and the last price known, per share of the day.
+        by = math.prod(split.value for split in until)
+        if last.series is None:
+            known = last.price / by
+        else:  # its bars also carry the splits since the day of the quote
+            known = last.price * math.prod(split.value for split in later if split.ex_date <= today)
         paid = sum(action.value for action in actions if action.kind == "dividend" and action.ex_date <= day)
+        if until and jumped and _is_nearly(quote.price, known * by):
+            return replace(quote.per_new_share(by), prev_close=known)  # still the row of the day before the split
+        if jumped and seen is not None and _first(ratios, lambda by: seen.fits(quote.price * by)) is not None:
+            return self._ahead_of_a_split(instrument, quote, seen, ratios)  # its previous close is not restated yet
         if last.fits(told, known) or last.fits(told, known - paid):
+            if not jumped:
+                self._no_longer_in_doubt(instrument, day)
             return quote
-        if until and last.fits(told, known / math.prod(split.value for split in until) - paid):
+        if until and last.series is not None and last.fits(told, known / by - paid):
             # The bars were refreshed on the ex-date or later, but before anybody knew of the split.
             await self._outdate(instrument, last.series, until[0].ex_date)
             return quote
-        if abs(math.log(quote.price / told)) >= abs(math.log(quote.price / known)):
+        if not _is_nearer(quote.price, told, known):
             return quote  # the price has not moved along with its previous close
+        if until and _is_nearer(quote.price, known * by, known):
+            return replace(quote.per_new_share(by), prev_close=known)  # the same, with another previous close
 
-        if seen is not None and not seen.fits(quote.price):
-            return self._ahead_of_a_split(instrument, quote, _first(ratios, lambda by: seen.fits(quote.price * by)))
+        if seen is not None and not seen.fits(quote.price) and not _is_nearly(told, seen.price):
+            return self._ahead_of_a_split(instrument, quote, seen, ratios)
+        simple = simple_split(known, told + paid) or simple_split(known - paid, told)
+        if seen is not None and (
+            (given is not None and _is_about(given.price, seen.price))
+            or (_is_nearly(told, seen.price) and simple is None)
+            or (_is_nearly(told, quote.price) and today >= calendar.next_session(day))
+        ):
+            right = (given and given.prev_close) or known
+            self._note_odd_close(instrument, _OddClose(day, told, None if _is_nearly(right, told) else right))
+            return replace(quote, prev_close=right)
         unseen = over and seen is None
         if unseen and (ratio := _first(ratios, lambda by: last.fits(told, (known - paid) / by))) is not None:
-            return self._ahead_of_a_split(instrument, quote, ratio)
-        if seen is not None and today >= calendar.next_session(day) and _is_nearly(told, quote.price):
-            return quote
-        previous = calendar.previous_session(day)
+            return self._per_old_share(instrument, quote, ratio)
+        bars_until = None if last.exact else calendar.previous_session(day)
         if self._awaits_split(
             instrument,
             day,
-            session.open,
-            bars_until=day if unseen else None if last.exact else previous,
+            self._now() if session is None else session.open,
+            bars_until=day if unseen and session is not None else bars_until,
             always=unseen and not self._has_bars_until(await self._series_of(instrument), day),
         ):
             self._held_back.put(instrument.symbol, day, _DAY.total_seconds())
             return None
-        if not self._attempts.has(("unexplained", instrument.id, day)):
-            self._attempts.put(("unexplained", instrument.id, day), True, _DAY.total_seconds())
-            logger.warning(
-                "the previous close of %s, %g from %s, does not follow from the last close known here, %g",
-                instrument.symbol,
-                told,
-                quote.source,
-                known,
-            )
-        simple = None
         is_known = any(split.ex_date == day for split in until)  # an instrument never splits twice on one day
-        if (last.exact or last.latest) and not unseen and not is_known:
-            # A dividend of the same day may be stated per new share or per old one.
-            simple = simple_split(known, told + paid) or simple_split(known - paid, told)
-        if simple is not None:
+        # A dividend of the same day may be stated per new share or per old one.
+        if simple is not None and (last.exact or last.latest) and not unseen and not is_known:
             split = ActionData(instrument.symbol, day, "split", simple, _INFERRED)
             await self._store.upsert_actions(instrument.id, [split])
             self._splits_changed(instrument)
             await self._outdate(instrument, last.series, day)
             await self._announce_split(split)
+            return quote
+        self._note_odd_close(instrument, _OddClose(day, told))
+        logger.warning(
+            "the previous close of %s, %g from %s, does not follow from the last close known here, %g",
+            instrument.symbol,
+            told,
+            quote.source,
+            known,
+        )
         return quote
 
-    def _ahead_of_a_split(self, instrument: InstrumentRef, quote: QuoteData, ratio: float | None) -> QuoteData | None:
-        """What to take for ``quote``, which comes per new share ahead of a split of ``ratio`` (``None``: nobody has told
-        of it): the price that is known of its moment, else the same price per share of its day."""
+    def _given_out(self, instrument: InstrumentRef, day: date) -> QuoteData | None:
+        """The last real quote that was given out, when it is one of ``day``."""
+        last = self._quotes.get(instrument.symbol)
+        if last is None or last.source == SYNTHETIC:
+            return None
+        return last if last.ts.astimezone(self.calendar_for(instrument).tz).date() == day else None
+
+    async def _odd_close(
+        self, instrument: InstrumentRef, day: date, told: float, given: QuoteData | None
+    ) -> _OddClose | None:
+        """What is known of ``told``, the previous close of a quote of ``day``, if it does not follow from the last price
+        before. After the session it may be the close of the day itself: then it is nearer to the prices of the day
+        than to the previous close that was ``given`` out with them."""
+        if (noted := self._noted_odd_close(instrument, day, told)) is not None:
+            return noted
+        if given is None or given.prev_close is None or _is_nearly(told, given.prev_close):
+            return None
+        seen = await self._price_of(instrument, day)
+        if seen is None or not _is_about(given.price, seen.price) or not seen.fits(told):
+            return None
+        if not _is_nearer(told, seen.price, given.prev_close):
+            return None
+        return self._note_odd_close(instrument, _OddClose(day, told, given.prev_close))
+
+    def _noted_odd_close(self, instrument: InstrumentRef, day: date, told: float) -> _OddClose | None:
+        noted = self._odd_closes.get(instrument.symbol, ())
+        return next((odd for odd in noted if odd.day == day and _is_nearly(told, odd.told)), None)
+
+    def _note_odd_close(self, instrument: InstrumentRef, odd: _OddClose) -> _OddClose:
+        """The sources need not agree, and the same one may name another previous close after the bell."""
+        others = [other for other in self._odd_closes.get(instrument.symbol, ()) if other.day == odd.day]
+        self._odd_closes[instrument.symbol] = (*others[-_ODD_CLOSES_KEPT:], odd)
+        return odd
+
+    def _no_longer_in_doubt(self, instrument: InstrumentRef, day: date) -> None:
+        """A quote of ``day`` follows from the last price before: what did not a while ago was a mistake of its source."""
+        since = self._unexplained.get(instrument.symbol)
+        if since is not None and since[0] == day:
+            del self._unexplained[instrument.symbol]
+
+    def _ahead_of_a_split(
+        self, instrument: InstrumentRef, quote: QuoteData, seen: _KnownPrice, ratios: Sequence[float]
+    ) -> QuoteData | None:
+        """What to take for ``quote``, whose day is over and had another price, the one that was ``seen``: it comes per
+        new share, ahead of a split that nobody has told of when none of the ``ratios`` explains it."""
+        ratio = _first(ratios, lambda by: seen.fits(quote.price * by))
+        if ratio is None:  # or the price seen was not the last one of its day
+            self._ask_soon(instrument, bars_until=None if seen.exact else seen.day)
+        return self._per_old_share(instrument, quote, ratio)
+
+    def _per_old_share(self, instrument: InstrumentRef, quote: QuoteData, ratio: float | None) -> QuoteData | None:
+        """The price that is known of the moment of ``quote``, else the same quote from before a split of ``ratio``."""
         self._held_back.discard(instrument.symbol)
-        if ratio is None:
-            self._ask_soon(instrument)
         last = self._quotes.get(instrument.symbol)
         if last is not None and last.source != SYNTHETIC and last.ts >= quote.ts:
             # Its source has answered, and nothing has changed.
             return replace(last, observed_at=max(last.observed_at, quote.observed_at))
-        return None if ratio is None else quote.per_new_share(1 / ratio)
+        if ratio is None:
+            return None
+        given = self._given_out(instrument, quote.ts.astimezone(self.calendar_for(instrument).tz).date())
+        quote = quote.per_new_share(1 / ratio)
+        return quote if given is None or given.prev_close is None else replace(quote, prev_close=given.prev_close)
 
     async def _last_price_before(self, instrument: InstrumentRef, quote: QuoteData, day: date) -> _KnownPrice | None:
         """The close of the session before ``day`` or, without it, the latest price that is known from before ``day``.
