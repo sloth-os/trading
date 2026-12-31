@@ -12,7 +12,7 @@ import pytest
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import Database
-from app.marketdata.providers.base import Capability, UnavailableError
+from app.marketdata.providers.base import Capability, NoDataError, UnavailableError
 from app.marketdata.service import MarketDataService
 from app.marketdata.synthetic import SyntheticProvider
 from app.marketdata.types import ActionData, InstrumentRef
@@ -160,6 +160,17 @@ async def test_sources_that_do_not_tell_dividends(build: Build, source: FakeProv
     del source.errors["dividends"]
     clock.advance(11 * 60)
     assert await paid(service, date(1990, 1, 1), LONG_AGO) == [date(1994, 6, 1)]
+
+    # Neither an answer nor a failure: the source has no data at the moment.
+    source.errors["dividends"] = NoDataError("nothing")
+    await service.bars("AAPL", start=date(1981, 1, 5))
+    known = await service.resolve("AAPL")
+    later = {**known.meta["dividend_history"], "from": "1995-01-01"}
+    await service._store.update_instrument(known.id, {"meta": {**known.meta, "dividend_history": later}})
+    third, asked = build(source), source.count("splits")
+    for _ in range(4):
+        assert await paid(third, date(1990, 1, 1), LONG_AGO) == [date(1994, 6, 1)]
+    assert source.count("splits") == asked + 1, "nor the others because of it"
 
     silent = FakeProvider("silent", SOURCE[:4], clock=clock)  # no source of dividends at all
     other = build(silent)

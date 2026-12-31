@@ -68,11 +68,12 @@ class Real:
     sim: Simulator
 
 
-@pytest.mark.parametrize("noted", [True, False], ids=["noted on the day", "not noted at all"])
+@pytest.mark.parametrize("known_by", ["the source", "its quotes", "the source, not its quotes"])
 @pytest.mark.parametrize("ratio", [10.0, 0.1])
 async def test_nothing_happens_to_the_accounts_on_the_day_of_a_split(
-    db: Database, settings: Settings, ratio: float, noted: bool
+    db: Database, settings: Settings, ratio: float, known_by: str
 ) -> None:
+    noted = known_by != "its quotes"
     clock = FakeClock(FRIDAY)
     vendor = Vendor("vendor", SOURCE, clock=clock)
     settings = settings.model_copy(update={"market_data_mode": "live"})
@@ -124,6 +125,8 @@ async def test_nothing_happens_to_the_accounts_on_the_day_of_a_split(
             name: (await sim.accounts.detail(user, account)).valuation.equity for name, account in accounts.items()
         }
         vendor.traded_splits = [(EX_DATE, ratio)]
+        vendor.forgets_previous_close = known_by == "the source, not its quotes"
+        vendor.lists_splits_from = OPENING
         if noted:
             vendor.split_list = [ActionData(symbol, EX_DATE, "split", ratio, "vendor") for symbol in ("AAPL", "SPY")]
         moments = [FRIDAY + timedelta(minutes=minutes) for minutes in (30, 60, 65, 81, 90)]

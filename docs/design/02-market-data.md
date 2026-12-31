@@ -275,6 +275,12 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   itself is compared: more than 15 % away from the last close it waits in the same way, and after 15 minutes without
   word of a split it has moved. A quote that follows from the last close ends the doubt, so a source that errs in the
   morning and again in the afternoon has the whole wait before it each time.
+* **A source may restate only the price** and leave the previous close as it was. Then nothing but the size of the move
+  tells of a split. When the price is more than 15 % away from a previous close that follows from the last one, the split
+  history is asked, and the price waits for the end of that question, once before the opening and once after it. That
+  takes seconds, also when no source answers, and is all that a real crash or leap costs. As long as the price stays
+  there, the question is repeated every quarter of an hour until the close. When the split is known, the previous close
+  is restated here.
 * **The stored close may be the wrong one.** Some hours after the close a source may correct its bar, and in the evening
   it may still show the close of the day before. While a quote does not follow from the last stored close, the last
   bars are therefore compared with their source once more. A share that has halved in a day is not taken for one that
@@ -298,7 +304,8 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   observed for all of them (`docs/research/01-market-data.md`, open point 4), so both ways are right: a previous close
   that is the close of the day itself is no word of a split. The quote is taken with the previous close that was given
   out during the session, so that the change of the day does not jump. A daily bar alone does not settle that when a
-  simple ratio explains the difference, because the server may have been off on an ex-date.
+  simple ratio explains the difference, because the server may have been off on an ex-date. The ratio has to fit within
+  0.1 % then: what the previous close shows is the move of a day, and that comes within 1 % of a simple ratio more often.
 * **A day without a session** has prices, too. The night before a session, that of a Sunday for example, belongs to the
   next trading day, and its trades may come per new share before the ex-date. They are checked like the prices of a day
   that is over.
@@ -342,10 +349,10 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   same world shows the same prices on every day. Bars, their basis and the splits are read in one transaction, or the
   last two from memory as long as nobody has begun to change them.
 * **History before the backfill.** A request that ends in the past, less than two years after the day the usual
-  history begins, loads the time before it: from the start it names, or without one at least two years more than was
-  asked for and as many bars as it counts (indicators and bots look back). A second request that starts still earlier
-  gets all there is from 1980 on. The dividends of these years are loaded with them; `Instrument.meta` notes from when
-  on they are known.
+  history begins, loads the time before it: from the start it names, or without one from two years before its end, or
+  from further back when it counts more bars than that (indicators and bots look back). A second request that starts
+  still earlier gets all there is from 1980 on. The dividends of these years are loaded with them; `Instrument.meta`
+  notes from when on they are known.
 * **Raw basis.** As-traded bars are divided by the ratios of all later effective splits before they are stored. They
   are refused while no source has delivered the split history, or when it was read before the close of their last
   session: the first bar after an unnoticed split would look like a crash. Dividend-adjusted series are never used

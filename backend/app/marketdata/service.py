@@ -121,6 +121,7 @@ from app.marketdata.types import (
     ProviderStatus,
     QuoteData,
     SearchHit,
+    SessionInfo,
     date_to_epoch,
     epoch_to_date,
 )
@@ -288,10 +289,10 @@ def _rounding_error(prices: Any) -> Any:
     return np.where(small & finer, 0.000051, 0.0051) / prices
 
 
-def simple_split(before: float, after: float) -> float | None:
+def simple_split(before: float, after: float, *, loosely: bool = True) -> float | None:
     """The split that restates a price of ``before`` as ``after``, when its ratio is a simple one (10, 3/2, 4/25) but
-    for the rounding of both prices. The ratios of most splits, whole numbers and 3/2, may be a percent off: the two
-    prices need not be from one source, and one of them may have been corrected."""
+    for the rounding of both prices. The ratios of most splits, whole numbers and 3/2, may be a percent off
+    (``loosely``): the two prices need not be from one source, and one of them may have been corrected."""
     if before <= 0:
         return None
     ratio = before / after
@@ -301,7 +302,7 @@ def simple_split(before: float, after: float) -> float | None:
     round_number = [5.0 * round(size / 5)] if size > 20 else []
     for simple in (*round_number, *(round(size * denominator) / denominator for denominator in (1, 2, 3, 4))):
         usual = simple in round_number or simple == 1.5 or (simple == round(simple) and size <= 20)
-        if simple >= 1.5 and abs(simple / size - 1) <= (max(exact, 0.01) if usual else exact):
+        if simple >= 1.5 and abs(simple / size - 1) <= (max(exact, 0.01) if usual and loosely else exact):
             return simple if ratio > 1 else 1 / simple
     return None
 
@@ -3212,22 +3213,31 @@ class MarketDataService:
             return replace(quote.per_new_share(by), prev_close=known)  # still the row of the day before the split
         if jumped and seen is not None and _first(ratios, lambda by: seen.fits(quote.price * by)) is not None:
             return self._ahead_of_a_split(instrument, quote, seen, ratios)  # its previous close is not restated yet
+        is_known = any(split.ex_date == day for split in until)  # an instrument never splits twice on one day
         if last.fits(told, known) or last.fits(told, known - paid):
+            #: After the session a price near the one that was given out for the day is nothing new.
+            news = given is None or not _is_about(quote.price, given.price)
             if not jumped:
                 self._no_longer_in_doubt(instrument, day)
+            elif news and not is_known and self._asks_about_jump(instrument, day, session):
+                self._held_back.put(instrument.symbol, day, _DAY.total_seconds())
+                return None
             return quote
         if until and last.series is not None and last.fits(told, known / by - paid):
             # The bars were refreshed on the ex-date or later, but before anybody knew of the split.
             await self._outdate(instrument, last.series, until[0].ex_date)
             return quote
         if not _is_nearer(quote.price, told, known):
-            return quote  # the price has not moved along with its previous close
+            # The price has not moved along with its previous close, which a source may have forgotten to restate.
+            return replace(quote, prev_close=known) if is_known and last.fits(told, known * by) else quote
         if until and _is_nearer(quote.price, known * by, known):
             return replace(quote.per_new_share(by), prev_close=known)  # the same, with another previous close
 
         if seen is not None and not seen.fits(quote.price) and not _is_nearly(told, seen.price):
             return self._ahead_of_a_split(instrument, quote, seen, ratios)
-        simple = simple_split(known, told + paid) or simple_split(known - paid, told)
+        # A previous close that is the close of the day itself tells of its move, and that may be nearly simple, too.
+        loosely = seen is None or not _is_nearly(told, seen.price)
+        simple = simple_split(known, told + paid, loosely=loosely) or simple_split(known - paid, told, loosely=loosely)
         if seen is not None and (
             (given is not None and _is_about(given.price, seen.price))
             or (_is_nearly(told, seen.price) and simple is None)
@@ -3249,7 +3259,6 @@ class MarketDataService:
         ):
             self._held_back.put(instrument.symbol, day, _DAY.total_seconds())
             return None
-        is_known = any(split.ex_date == day for split in until)  # an instrument never splits twice on one day
         # A dividend of the same day may be stated per new share or per old one.
         if simple is not None and (last.exact or last.latest) and not unseen and not is_known:
             split = ActionData(instrument.symbol, day, "split", simple, _INFERRED)
@@ -3406,6 +3415,24 @@ class MarketDataService:
             return False
         self._ask_soon(instrument, bars_until=bars_until, again_after=(opens - now).total_seconds(), renew=True)
         return True
+
+    def _asks_about_jump(self, instrument: InstrumentRef, day: date, session: SessionInfo | None) -> bool:
+        """Whether a price of ``day`` far from its previous close, which follows from the last one known, waits: a
+        source may restate only the price for a split of the day. The first one ahead of the opening and the first one
+        after it wait until the split history has been asked, whether or not it answers. While the price stays there,
+        it is asked every quarter of an hour until the close: a source may tell of a split hours after the opening."""
+        now, flight = self._now(), ("jump", instrument.id)
+        asked = (*flight, day, session is not None and now >= session.open)
+        if self._attempts.has(asked):
+            if session is not None and now < session.close:
+                self._ask_soon(instrument)
+        else:
+            self._attempts.put(asked, True, _DAY.total_seconds())
+            self._attempts.put(("basis", instrument.id), True, _BAR_RETRY_TTL)
+            question = self._spawn(self._ask_for_split(instrument, None, renew=False), "marketdata:split-of-today")
+            self._flights[flight] = question
+            question.add_done_callback(lambda _done: self._flights.pop(flight, None))
+        return flight in self._flights
 
     def _ask_soon(
         self,
@@ -3819,7 +3846,9 @@ class MarketDataService:
                 await self._announce_split(split)
         # The calendar of announced splits only matters when nobody knows the history.
         missing_splits = not split_answered and (split_errors or (not announced_answered and announced_errors))
-        if missing_splits or (not dividend_answered and dividend_errors):
+        # One that is not asked at the moment gives no error either, but the older dividends are still missing then.
+        lacks_dividends = self._lacks_dividends(instrument, await self._series_of(instrument))
+        if missing_splits or (not dividend_answered and (dividend_errors or lacks_dividends)):
             self._attempts.put(("actions", instrument.id), True, _RETRY_TTL)
             return False
         self._actions_asked.put(instrument.id, (mode, now), _ACTIONS_TTL.total_seconds())

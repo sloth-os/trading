@@ -298,6 +298,10 @@ class TradedProvider(FakeProvider):
         #: From then on its history is adjusted for the splits, whether or not their ex-date has come. Until then the
         #: bars are as traded, although the source says otherwise.
         self.rewrites: datetime | None = None
+        #: The previous close of its quotes stays per old share on the ex-date.
+        self.forgets_previous_close = False
+        #: When not at once, it lists its splits from then on.
+        self.lists_splits_from: datetime | None = None
 
     async def daily_bars(
         self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_INTERACTIVE
@@ -310,6 +314,12 @@ class TradedProvider(FakeProvider):
                 column[after] /= ratio
             bars.volume[after] *= ratio
         return bars
+
+    async def splits(
+        self, instrument: InstrumentRef, start: date, end: date, *, priority: str = PRIORITY_BACKFILL
+    ) -> list[ActionData]:
+        listed = await super().splits(instrument, start, end, priority=priority)
+        return [] if self.lists_splits_from is not None and self.clock() < self.lists_splits_from else listed
 
     def rewrites_history(self, since: datetime) -> None:
         self.bar_basis, self.rewrites = BASIS_SPLIT, since  # type: ignore[misc]
@@ -324,5 +334,6 @@ class TradedProvider(FakeProvider):
             if self.clock() >= (self.restates or session.open):
                 for symbol, quote in found.items():
                     assert quote.prev_close is not None
-                    found[symbol] = replace(quote, price=quote.price / ratio, prev_close=quote.prev_close / ratio)
+                    before = quote.prev_close if self.forgets_previous_close else quote.prev_close / ratio
+                    found[symbol] = replace(quote, price=quote.price / ratio, prev_close=before)
         return found

@@ -53,12 +53,17 @@ def closes_at(desk: Desk, day: date, close: float) -> None:
 
 
 async def told(
-    desk: Desk, service: MarketDataService, price: float, previous: float | None, **row: object
+    desk: Desk, service: MarketDataService, price: float, previous: float | None, *, jumps: bool = False, **row: object
 ) -> QuoteData:
-    """What is given out for a row of the source, once everything that it raised has been answered."""
+    """What is given out for a row of the source, once everything that it raised has been answered. The first price that
+    ``jumps`` from the close before waits for that."""
     desk.source.quote_overrides["AAPL"] = {"price": price, "prev_close": previous, **row}
     quote = await shown(service)
     await wait_until(lambda: not service._tasks)
+    if jumps:
+        assert quote is None or quote.price != price
+        desk.clock.advance(16)
+        quote = await shown(service)
     assert quote is not None
     return quote
 
@@ -76,7 +81,7 @@ async def test_an_evening_whose_change_counts_from_the_close_of_the_day(
     service = desk.service()
     assert await last_close(service) == THURSDAY
     clock.set(BELL - timedelta(seconds=40))
-    assert (await told(desk, service, close, THURSDAY)).price == close
+    assert (await told(desk, service, close, THURSDAY, jumps=abs(move - 1) > 0.15)).price == close
 
     asked = desk.asked()
     for step in range(40):  # from now on a row is asked for every five minutes
@@ -137,10 +142,13 @@ async def test_a_mistaken_row_does_not_count_hours_later(desk: Desk, clock: Fake
     assert not desk.heard
 
 
-async def test_after_an_afternoon_that_nobody_followed_the_bar_of_the_day_tells(desk: Desk, clock: FakeClock) -> None:
+@pytest.mark.parametrize("move", [0.64, 0.496, 0.504, 1.49, 2.015])
+async def test_after_an_afternoon_that_nobody_followed_the_bar_of_the_day_tells(
+    desk: Desk, clock: FakeClock, move: float
+) -> None:
     """Nobody asked for the share since noon, and it fell by a third. After the bell its source counts the change from
-    there."""
-    noon, close = round(THURSDAY * 1.01, 2), round(THURSDAY * 0.64, 2)
+    there. A move that is nearly a simple ratio is a move, too."""
+    noon, close = round(THURSDAY * 1.01, 2), round(THURSDAY * move, 2)
     closes_at(desk, FRIDAY, close)
     clock.set(BELL - timedelta(hours=4))
     service = desk.service()
@@ -155,6 +163,10 @@ async def test_after_an_afternoon_that_nobody_followed_the_bar_of_the_day_tells(
     clock.advance(301)
     quote = await told(desk, service, close, close)
     assert (quote.price, quote.prev_close) == (close, THURSDAY)
+    clock.advance(16 * 60)
+    await told(desk, service, close, close)
+    clock.advance(301)
+    assert (await told(desk, service, close, close)).price == close
     assert service.awaits_split("AAPL") is None and not desk.heard
 
 
@@ -270,6 +282,6 @@ async def test_a_price_of_a_night_without_a_split(
     assert (await told(desk, service, CLOSE * 0.99, THURSDAY)).price == CLOSE * 0.99
     clock.set(SUNDAY_NIGHT)
     assert await last_close(service) == CLOSE
-    quote = await told(desk, service, CLOSE * move, previous)
+    quote = await told(desk, service, CLOSE * move, previous, jumps=move == 0.8)
     assert (quote.price, quote.prev_close) == (CLOSE * move, previous or CLOSE)
     assert service.awaits_split("AAPL") is None and not desk.heard
