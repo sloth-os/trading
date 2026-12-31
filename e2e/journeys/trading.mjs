@@ -584,6 +584,42 @@ export async function run(h) {
     await trader.checkLayout('dashboard-live')
   })
 
+  await h.step('every tab trades its own account, and a ticket whose account has gone is emptied', async () => {
+    const live = page.getByRole('button', { name: 'Account: Live account' })
+    await live.waitFor()
+    const tab = await page.context().newPage()
+    h.watch(tab, 'tina in a second tab')
+    await tab.goto(`/trade?symbol=${SYMBOL}`)
+    // It begins with the account of the tab it was opened from. Then it goes back to the replay world.
+    await tab.getByRole('button', { name: 'Account: Live account' }).waitFor()
+    await tab.getByRole('button', { name: /^World:/ }).click()
+    await tab.getByRole('menuitem', { name: /Time machine/ }).click()
+    await tab.getByRole('button', { name: 'Account: Replay account' }).waitFor()
+    const quantity = tab.getByRole('form', { name: 'Order ticket' }).getByLabel('Quantity')
+    await quantity.fill('3')
+    await tab.getByRole('region', { name: 'Order preview' }).getByText('Estimated price').waitFor()
+
+    // The first tab still trades the live account, also after it was loaded again.
+    await trader.goto(`/trade?symbol=${LIVE_SYMBOL}`)
+    await live.waitFor()
+    await ticket.getByLabel('Quantity').fill('1')
+    const order = await submitTicket()
+    checkEqual((await trader.get(accountPath(`/orders/${order.id}`))).qty, '1', 'quantity of the order in the live account')
+
+    const replay = (await trader.list('/accounts')).find((item) => item.name === 'Replay account')
+    await h.expectingStatus(404, '/api/v1/', async () => {
+      await trader.call('DELETE', `/worlds/${world.id}`)
+      await tab.getByRole('region', { name: /Notifications/ }).getByText('Another world is selected').waitFor()
+      await tab.getByRole('button', { name: 'Account: Live account' }).waitFor()
+      checkEqual(await quantity.inputValue(), '', 'quantity left in the ticket of the deleted world')
+      await h.shot(tab, 'selection-gone')
+      await tab.goto(`/simulator/accounts/${replay.id}`)
+      await tab.getByText('This account does not exist').waitFor()
+      await tab.close()
+    })
+    checkEqual(await page.getByText('Another world is selected').count(), 0, 'notices in the tab that had the live account')
+  })
+
   await h.step('dark theme and tablet width', async () => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await trader.goto(`/markets/${LIVE_SYMBOL}`)
