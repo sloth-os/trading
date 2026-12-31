@@ -2,6 +2,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 
+import { isGone } from '@/lib/api'
 import { dec, formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, RefreshFailed, SegmentedControl, SkeletonText, Time, keepPlace, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
@@ -175,11 +176,13 @@ function eventText({ kind, data }: OrderEvent, currency: string): string {
 
 function OrderDetailDrawer({ accountId, orderId, currency, worldTime, readOnly, onClose, onReplace, onCancel }: { accountId: number; orderId: number; currency: string; worldTime: boolean; readOnly: boolean; onClose: () => void; onReplace: (order: Order | OrderLeg) => void; onCancel: (order: Order | OrderLeg) => void }) {
   const detail = useOrderDetail(accountId, orderId)
-  const order = detail.data
+  const gone = isGone(detail.error)
+  const order = gone ? undefined : detail.data
   return (
     <Drawer open onOpenChange={(open) => !open && onClose()} title={`Order #${orderId}`} description={order ? `${order.side === 'buy' ? 'Buy' : 'Sell'} ${order.symbol}, ${ORDER_TYPE_LABELS[order.type].toLowerCase()}` : undefined}>
       {detail.isPending ? <SkeletonText lines={8} /> : null}
-      {detail.error && !order ? <ErrorState error={detail.error} title="Could not load the order" onRetry={() => void detail.refetch()} compact /> : null}
+      {gone ? <EmptyState compact title="This order does not exist any more" description="A reset of the account erases its orders." /> : null}
+      {detail.error && !gone && !order ? <ErrorState error={detail.error} title="Could not load the order" onRetry={() => void detail.refetch()} compact /> : null}
       {order ? (
         <div className="flex flex-col gap-5">
           <RefreshFailed queries={[detail]} />

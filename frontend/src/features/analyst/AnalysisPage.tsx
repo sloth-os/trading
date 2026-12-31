@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
-import { isApiError } from '@/lib/api'
+import { isGone } from '@/lib/api'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, RefreshFailed, SkeletonText, Spinner, Time, useConfirm, useToast } from '@/ui'
 import { Markdown } from '@/ui/Markdown'
@@ -35,7 +35,8 @@ function AnalysisView({ id }: { id: number }) {
   const analysisId = Number.isInteger(id) && id > 0 ? id : null
   const analysis = useAnalysis(analysisId)
   const data = analysis.data
-  const running = isRunning(data)
+  const gone = isGone(analysis.error)
+  const running = !gone && isRunning(data)
   // This page opens under the pointer that pressed "Analyze": a double click must not cancel what it has started.
   const steady = useSteady(running, true)
   const job = useAnalysisJob(data?.job_id ?? null, running)
@@ -44,7 +45,7 @@ function AnalysisView({ id }: { id: number }) {
   const selection = useSelection()
   useProvidePageContext({ page: 'Analysis', symbol: data?.symbol })
 
-  if (analysisId === null || (isApiError(analysis.error) && analysis.error.status === 404)) {
+  if (analysisId === null || gone) {
     return (
       <AiPage>
         <EmptyState title="This analysis does not exist" description="It may have been deleted." action={<Button asChild><Link to="/ai/analyst">Back to the analyst</Link></Button>} />

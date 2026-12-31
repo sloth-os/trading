@@ -2,7 +2,7 @@
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
-import { isApiError } from '@/lib/api'
+import { isGone } from '@/lib/api'
 import { counted, formatPercent } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, DataTable, EmptyState, ErrorState, KeyValueList, PageHeader, Pagination, PauseIcon, PlayIcon, RefreshFailed, SkeletonText, Tabs, Time, TrashIcon, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
@@ -124,7 +124,7 @@ function AgentView({ id }: { id: number }) {
   const steady = useSteady(agent.data?.status, true)
   useProvidePageContext({ page: 'Trading agent', accountId: agent.data?.account_id })
 
-  if (agentId === null || (isApiError(agent.error) && agent.error.status === 404)) {
+  if (agentId === null || isGone(agent.error)) {
     return (
       <AiPage>
         <EmptyState title="This agent does not exist" description="It may have been deleted." action={<Button asChild><Link to="/ai/agents">Back to the agents</Link></Button>} />

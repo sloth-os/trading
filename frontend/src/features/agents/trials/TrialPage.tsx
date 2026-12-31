@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { TimeSeriesChart } from '@/charts'
-import { errorMessage, isApiError, isUnanswered } from '@/lib/api'
+import { errorMessage, isGone, isUnanswered } from '@/lib/api'
 import { counted, formatMoney, formatPrice, formatQty } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, Drawer, EmptyState, ErrorState, Field, KeyValueList, PageHeader, RefreshFailed, Select, SkeletonText, Spinner, StatTile, Time, useConfirm, useToast, type Column } from '@/ui'
@@ -299,7 +299,7 @@ function TrialView({ trialId }: { trialId: number | null }) {
   const { cancel } = useTrialMutations()
   const deleteTrial = useDeleteTrial()
   useProvidePageContext({ page: 'Trial of a trading agent' })
-  if (trialId === null || (isApiError(trial.error) && trial.error.status === 404)) {
+  if (trialId === null || isGone(trial.error)) {
     return (
       <AiPage>
         <EmptyState title="This trial does not exist" description="It may have been deleted." action={<Button asChild><Link to="/ai/agents/trials">Back to the trials</Link></Button>} />

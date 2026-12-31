@@ -58,7 +58,8 @@ export function TradePage() {
         <div className="flex flex-col gap-4">
           <AccountSummary accountId={accountId} />
           <div className="grid items-start gap-4 page-xl:grid-cols-[20rem_minmax(0,1fr)] page-2xl:grid-cols-[22rem_minmax(0,1fr)]">
-            <OrderTicket ref={ticket} accountId={accountId} worldId={worldId} currency={currency} competitionId={account?.competition_id ?? null} symbol={symbol} onSymbolChange={(next) => setParam('symbol', next)} positions={positions.data} still={still} />
+            {/* It stays when the user chooses another account, but not when the account it was written for is gone. */}
+            <OrderTicket key={`ticket ${selection.replaced}`} ref={ticket} accountId={accountId} worldId={worldId} currency={currency} competitionId={account?.competition_id ?? null} symbol={symbol} onSymbolChange={(next) => setParam('symbol', next)} positions={positions.data} still={still} />
             {/* Keyed by account: pages, filters and an open order belong to the account they were chosen in. */}
             <Card key={accountId} flush className="min-w-0">
               <Tabs

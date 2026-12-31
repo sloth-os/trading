@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { api, unwrap } from '@/lib/api/client'
 import { useEventStream } from '@/lib/hooks'
-import { createKeys } from '@/lib/query'
+import { createKeys, pollWhile } from '@/lib/query'
 
 import type { Paged } from '../strategies/types'
 import type { Bars } from '../trade/types'
@@ -49,7 +49,7 @@ export function useBacktests(params: BacktestListParams = {}) {
     queryFn: (): Promise<Paged<Backtest>> => unwrap(api.GET('/api/v1/backtests', { params: { query: { strategy_id: params.strategyId, status: params.status, limit: params.limit ?? 25, cursor: params.cursor } } })),
     placeholderData: keepPreviousData,
     // Events are hints; polling while something runs covers a stream that is reconnecting.
-    refetchInterval: (query) => (query.state.data?.items.some((row) => isActive(row.status)) ? 5000 : false),
+    refetchInterval: pollWhile(5000, (page) => page.items.some((row) => isActive(row.status))),
   })
 }
 
@@ -59,7 +59,7 @@ export function useBacktest(backtestId: number | null) {
     queryKey: backtestKeys.detail(backtestId ?? 0),
     queryFn: (): Promise<BacktestDetail> => unwrap(api.GET('/api/v1/backtests/{backtest_id}', { params: { path: { backtest_id: backtestId as number } } })),
     enabled: backtestId !== null,
-    refetchInterval: (query) => (query.state.data && isActive(query.state.data.status) ? 3000 : false),
+    refetchInterval: pollWhile(3000, (backtest) => isActive(backtest.status)),
   })
 }
 

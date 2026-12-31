@@ -1,7 +1,7 @@
 /** Competitions: the list, one competition with its standings, and everything a member or the organizer can do. */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
-import { isApiError } from '@/lib/api'
+import { isApiError, isGone } from '@/lib/api'
 import { api, unwrap } from '@/lib/api/client'
 import { accountKeys, competitionKeys, keepPreviousWithin, worldKeys } from '@/lib/query'
 
@@ -46,7 +46,7 @@ export function useCompetition(competitionId: number, playing = false) {
   return useQuery({
     queryKey: competitionKeys.detail(competitionId),
     queryFn: (): Promise<Competition> => unwrap(api.GET('/api/v1/competitions/{competition_id}', { params: { path: { competition_id: competitionId } } })),
-    refetchInterval: (query) => pollEvery(query.state.data, playing),
+    refetchInterval: ({ state }) => !isGone(state.error) && pollEvery(state.data, playing),
   })
 }
 

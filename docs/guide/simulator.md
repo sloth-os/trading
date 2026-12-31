@@ -34,11 +34,12 @@ valuations, backtests and the AI features never use preliminary bars.
 While Nasdaq does not answer, symbol pages of the live world have no sector, description, annual statements or headlines
 and say so. Everything else on them comes from a second source.
 
-Playing speed is 0.1 to 50 sessions per second; one step command advances at most 260 sessions. *Run to date* plays every session up to that
-day and none after it, so on a weekend it ends with the Friday before. The clock never moves backwards.
-The notice at the top gives the time in New York and, if your clock shows another time, yours as well; the pages below use yours. If you
-want another try, create another world: with the same start the same prices come back. Deleting a world deletes everything in it: its
-accounts, the closed ones as well, with their orders, bots and agents.
+The page plays a session every two seconds up to ten sessions per second (the API takes 0.1 to 50 per second); one
+step command advances at most 260 sessions. *Run to date* plays every session up to that day and none after it, so on
+a weekend it ends with the Friday before. The clock never moves backwards. The notice at the top gives the time in New
+York and, if your clock shows another time, yours as well; the pages below use yours. If you want another try, create
+another world: with the same start the same prices come back. Deleting a world deletes everything in it: its accounts,
+the closed ones as well, with their orders, bots and agents.
 
 **Nothing in a replay world can see the future.** The server filters every bar, quote, screen and AI tool by the
 world's clock. News later than the clock is left out, and present-day key figures are withheld because they would give the
@@ -46,9 +47,11 @@ ending away.
 
 ## Accounts
 
-An account is `cash` or `margin` and starts with between $1 and $1 billion of simulated money. If you leave the field empty, it gets the
-default of the server, which the form names: $100,000, unless the administrator has chosen another amount.
-Its rules can be edited later: under *Simulator > Accounts*, *Settings and rules* in the menu at the end of its row.
+An account is `cash` or `margin` and starts with between $1 and $1 billion of simulated money. If you leave the field
+empty, it gets the default of the server, which the form names: $100,000, unless the administrator has chosen another
+amount. Its rules can be edited later: under *Simulator > Accounts*, *Settings and rules* in the menu at the end of
+its row. Every page works with the world and the account that are selected at the top. Each browser tab has its own
+selection, so you can trade two accounts side by side.
 
 | Rule | Default |
 |---|---|

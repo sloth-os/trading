@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { api, unwrap } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
-import { createKeys } from '@/lib/query'
+import { createKeys, pollWhile } from '@/lib/query'
 import { eventStream } from '@/lib/stream/eventStream'
 
 import { providerKeys, usageKeys } from '../providers/api'
@@ -48,7 +48,7 @@ export function useAnalyses(params: { symbol?: string; cursor?: string; limit?: 
     queryFn: (): Promise<{ items: Analysis[]; next_cursor?: string | null }> => unwrap(api.GET('/api/v1/ai/analyses', { params: { query: { symbol: params.symbol || undefined, cursor: params.cursor, limit: params.limit ?? 25 } } })),
     placeholderData: keepPreviousData,
     // The event stream reports progress; polling covers a stream that is reconnecting.
-    refetchInterval: (query) => (query.state.data?.items.some((item) => isRunning(item)) ? 4000 : false),
+    refetchInterval: pollWhile(4000, (page) => page.items.some(isRunning)),
   })
 }
 
@@ -57,7 +57,7 @@ export function useAnalysis(analysisId: number | null) {
     queryKey: analysisKeys.detail(analysisId ?? 0),
     queryFn: (): Promise<AnalysisDetail> => unwrap(api.GET('/api/v1/ai/analyses/{analysis_id}', { params: { path: { analysis_id: analysisId as number } } })),
     enabled: analysisId !== null,
-    refetchInterval: (query) => (isRunning(query.state.data) ? 2000 : false),
+    refetchInterval: pollWhile(2000, isRunning),
   })
 }
 

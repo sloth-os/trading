@@ -7,7 +7,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
-import { isApiError } from '@/lib/api'
+import { isApiError, isGone } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Checkbox, Dialog, DropdownMenu, EmptyState, ErrorState, Field, Input, MoreIcon, PageHeader, PlayIcon, RefreshFailed, Skeleton, Tabs, Textarea, useConfirm, useToast, type MenuItem } from '@/ui'
@@ -246,6 +246,9 @@ export function StrategyEditor({ strategy, initialSpec, gone = false, notice, on
           onSuccess: (result) => {
             setBase({ version: result.version, spec })
             setOrigin(EDITED)
+            // When these were the edits of a strategy that has been deleted meanwhile, what was said about saving it is over.
+            setNoteOpen(false)
+            update.reset()
             onCreated?.(result.id)
             leaving.current = true
             void navigate(`/strategies/${result.id}`, { replace: true })
@@ -560,13 +563,13 @@ export function StrategyEditor({ strategy, initialSpec, gone = false, notice, on
         <Dialog
           open={noteOpen}
           onOpenChange={setNoteOpen}
-          title="Save a new version"
-          description={strategy ? `The current version is ${strategy.version}. Earlier versions stay available in the history.${newName ? ` The strategy is renamed to “${newName}”.` : ''}` : undefined}
+          title={strategy ? 'Save a new version' : 'Save as a new strategy'}
+          description={strategy ? `The current version is ${strategy.version}. Earlier versions stay available in the history.${newName ? ` The strategy is renamed to “${newName}”.` : ''}` : 'The strategy was deleted in the meantime.'}
           footer={
             <>
               <Button onClick={() => setNoteOpen(false)}>Cancel</Button>
               <Button variant="primary" loading={saving} onClick={save}>
-                Save version
+                {strategy ? 'Save version' : 'Save strategy'}
               </Button>
             </>
           }
@@ -632,7 +635,7 @@ export function StrategyEditorPage() {
       </div>
     )
   }
-  const gone = isApiError(strategy.error) && strategy.error.isNotFound
+  const gone = isGone(strategy.error)
   if (!strategy.data) return gone ? <StrategyMissing /> : <ErrorState error={strategy.error} title="Could not load the strategy" onRetry={() => void strategy.refetch()} />
   // What was left of a deleted strategy has just been saved as a new one: its address follows.
   const leaving = editor.created !== '' && editor.created !== address

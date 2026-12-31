@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useMeta } from '@/app/meta'
 import { useProvidePageContext } from '@/app/pageContext'
-import { errorMessage, isApiError } from '@/lib/api'
+import { errorMessage, isApiError, isGone } from '@/lib/api'
 import { useDebounce } from '@/lib/hooks'
 import { counted, formatMoney } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
@@ -270,7 +270,7 @@ export function NewTrialPage() {
   const agent = useAgent(agentId)
   const sameMarketAs = positive(search.get('market_of'))
   useProvidePageContext({ page: 'Repeat and compare', accountId: agent.data?.account_id })
-  if (agentId === null || (isApiError(agent.error) && agent.error.status === 404)) {
+  if (agentId === null || isGone(agent.error)) {
     return (
       <AiPage>
         <EmptyState title="This agent does not exist" description="It may have been deleted." action={<Button asChild><Link to="/ai/agents">Back to the agents</Link></Button>} />

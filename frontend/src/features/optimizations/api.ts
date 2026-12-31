@@ -2,7 +2,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api, unwrap } from '@/lib/api/client'
-import { createKeys } from '@/lib/query'
+import { createKeys, pollWhile } from '@/lib/query'
 
 import { useJobProgress } from '../backtests/api'
 import { isActive, type RunStatus } from '../backtests/types'
@@ -18,7 +18,7 @@ export function useOptimizations(params: { status?: RunStatus; cursor?: string; 
     queryKey: optimizationKeys.list(params),
     queryFn: (): Promise<Paged<Optimization>> => unwrap(api.GET('/api/v1/optimizations', { params: { query: { status: params.status, limit: params.limit ?? 25, cursor: params.cursor } } })),
     placeholderData: keepPreviousData,
-    refetchInterval: (query) => (query.state.data?.items.some((row) => isActive(row.status)) ? 5000 : false),
+    refetchInterval: pollWhile(5000, (page) => page.items.some((row) => isActive(row.status))),
   })
 }
 
@@ -28,7 +28,7 @@ export function useOptimization(optimizationId: number | null) {
     queryKey: optimizationKeys.detail(optimizationId ?? 0),
     queryFn: (): Promise<OptimizationDetail> => unwrap(api.GET('/api/v1/optimizations/{optimization_id}', { params: { path: { optimization_id: optimizationId as number } } })),
     enabled: optimizationId !== null,
-    refetchInterval: (query) => (query.state.data && isActive(query.state.data.status) ? 3000 : false),
+    refetchInterval: pollWhile(3000, (optimization) => isActive(optimization.status)),
   })
 }
 

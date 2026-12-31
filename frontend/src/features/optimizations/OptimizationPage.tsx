@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { HeatmapGrid } from '@/charts'
-import { isApiError } from '@/lib/api'
+import { isGone } from '@/lib/api'
 import { formatNumber, formatPercent, formatPeriod, MISSING_RATIO_REASON } from '@/lib/format'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, NotGiven, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
@@ -212,7 +212,8 @@ function OptimizationView({ id }: { id: number }) {
   const { cancel, remove } = useOptimizationMutations()
   const [target, setTarget] = useState<ApplyTarget | null>(null)
   const data = optimization.data
-  const jobMessage = useJobMessage(data && isActive(data.status) && data.config.walk_forward ? data.job_id : null)
+  const gone = isGone(optimization.error)
+  const jobMessage = useJobMessage(data && !gone && isActive(data.status) && data.config.walk_forward ? data.job_id : null)
 
   if (!valid) return <ErrorState error={new Error('This address does not name an optimization.')} title="Optimization not found" />
   if (optimization.isPending) {
@@ -224,7 +225,7 @@ function OptimizationView({ id }: { id: number }) {
       </div>
     )
   }
-  if (isApiError(optimization.error) && optimization.error.status === 404) {
+  if (gone) {
     return <EmptyState title="This optimization does not exist" description="It may have been deleted." action={<Button asChild><Link to="/backtests/optimizations">Back to the optimizations</Link></Button>} />
   }
   if (!data) return <ErrorState error={optimization.error} title="Could not load the optimization" onRetry={() => void optimization.refetch()} />

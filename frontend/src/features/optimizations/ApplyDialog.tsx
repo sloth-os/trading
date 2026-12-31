@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 
-import { isApiError } from '@/lib/api'
+import { isGone } from '@/lib/api'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Button, Callout, Dialog, ErrorState, Field, Input, RadioGroup, Skeleton, useToast } from '@/ui'
 
@@ -39,7 +39,7 @@ export function ApplyDialog({ optimization, target, onClose }: ApplyDialogProps)
   const [note, setNote] = useState('')
   const [choice, setChoice] = useState<'current' | 'searched'>('current')
 
-  const deleted = optimization.strategy_id === null || (isApiError(strategy.error) && strategy.error.isNotFound)
+  const deleted = optimization.strategy_id === null || isGone(strategy.error)
   const present = deleted ? undefined : strategy.data
   const params = target.trial.params
   const defaultNote = `Optimizer: ${paramsLabel(params)}`

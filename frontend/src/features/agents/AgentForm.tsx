@@ -19,7 +19,7 @@ import { AUTONOMY } from './Status'
 
 export interface AgentFormProps {
   initial: AgentFormState
-  /** Editing: the account of an existing agent cannot change. */
+  /** The account of an existing agent cannot change. When it has been deleted meanwhile, the same form creates a new one. */
   editing?: boolean
   submitLabel: string
   submitting?: boolean
@@ -33,18 +33,21 @@ const SERVER_FIELDS: Record<string, keyof AgentFormErrors> = { name: 'name', acc
 
 export function AgentForm({ initial, editing = false, submitLabel, submitting = false, onSubmit, onCancel }: AgentFormProps) {
   const id = useId()
-  const accounts = useAccounts()
+  const accounts = useAccounts(editing) // the account of an existing agent may be closed
   const worlds = useWorlds()
   const [state, setState] = useState<AgentFormState>(initial)
   const [errors, setErrors] = useState<AgentFormErrors>({})
   const form = useRefusedFocus(errors)
   const universe = useKeptFocus<HTMLDivElement>()
-  const [failure, setFailure] = useState<string | null>(null)
+  /** `editing`: what the form was to do then. The failure to save an agent that turns out to be deleted is told above the form. */
+  const [failure, setFailure] = useState<{ text: string; editing: boolean } | null>(null)
   const [symbolText, setSymbolText] = useState('')
   const [confirmExecute, setConfirmExecute] = useState(false)
 
   const set = (changes: Partial<AgentFormState>) => setState((current) => ({ ...current, ...changes }))
   const account = (accounts.data ?? []).find((item) => item.id === state.accountId)
+  // One that has been closed or deleted meanwhile cannot be chosen any more.
+  const accountId = editing || account || !accounts.data ? state.accountId : null
   const world = (worlds.data ?? []).find((item) => item.id === account?.world_id)
   const replay = account ? account.world_kind !== 'live' : false
   const worldName = (worldId: number) => (worlds.data ?? []).find((item) => item.id === worldId)?.name
@@ -58,13 +61,13 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
     event.preventDefault()
     setFailure(null)
     // A symbol that was typed and not added is one the user wants.
-    const entered = { ...state, symbols: addSymbols(state.symbols, symbolText) }
+    const entered = { ...state, accountId, symbols: addSymbols(state.symbols, symbolText) }
     setState(entered)
     setSymbolText('')
     const found = validateAgentForm(entered, replay)
     setErrors(found)
     if (Object.keys(found).length > 0) {
-      setFailure('Some fields need your attention before the agent can be saved.')
+      setFailure({ text: 'Some fields need your attention before the agent can be saved.', editing })
       return
     }
     try {
@@ -79,7 +82,8 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
         if (error.code === 'unknown_symbol') mapped.symbols = error.message
         if (Object.keys(mapped).length > 0) setErrors(mapped)
       }
-      setFailure(errorMessage(error, 'The agent could not be saved.', editing ? undefined : 'The agent may have been created. Look at the list of agents before you create it again.'))
+      const text = errorMessage(error, 'The agent could not be saved.', editing ? undefined : 'The agent may have been created. Look at the list of agents before you create it again.')
+      setFailure({ text, editing })
     }
   }
 
@@ -95,11 +99,14 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
             </Field>
             <Field label="Paper account" error={errors.accountId} required hint={editing ? 'The account of an existing agent cannot change.' : 'One automation per account: an account that a bot or another agent trades cannot be used while that one is active.'}>
               <Select
-                value={state.accountId === null ? '' : String(state.accountId)}
+                value={accountId === null ? '' : String(accountId)}
                 onValueChange={(value) => set({ accountId: value === '' ? null : Number(value) })}
                 disabled={editing || accounts.isPending}
                 placeholder={accounts.isPending ? 'Loading accounts…' : 'Choose an account'}
-                options={(accounts.data ?? []).map((item) => ({ value: String(item.id), label: `${item.name}${worldName(item.world_id) ? ` (${worldName(item.world_id)})` : ''}` }))}
+                options={[
+                  ...(editing && accounts.data && !account ? [{ value: String(state.accountId), label: `Account ${state.accountId}` }] : []),
+                  ...(accounts.data ?? []).map((item) => ({ value: String(item.id), label: `${item.name}${worldName(item.world_id) ? ` (${worldName(item.world_id)})` : ''}` })),
+                ]}
               />
             </Field>
           </div>
@@ -261,9 +268,9 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
         </div>
       </Card>
 
-      {failure ? (
+      {failure?.editing === editing ? (
         <div ref={showMessage}>
-          <Callout tone="danger">{failure}</Callout>
+          <Callout tone="danger">{failure.text}</Callout>
         </div>
       ) : null}
       <div className="flex flex-wrap gap-2">

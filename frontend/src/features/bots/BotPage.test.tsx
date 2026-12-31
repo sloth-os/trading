@@ -2,15 +2,19 @@ import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { mockApi } from '@/features/trade/testing'
+import { apiError, mockApi } from '@/features/trade/testing'
+import { eventStream } from '@/lib/stream/eventStream'
 import { createTestQueryClient, renderRoutes } from '@/test/render'
 
-import { deploymentKeys } from './api'
+import { deploymentKeys, registerBotStreamRules } from './api'
 import { BotPage } from './BotPage'
 import { BotsPage } from './BotsPage'
 import type { Deployment, DeploymentRun } from './types'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  eventStream.stop()
+  vi.unstubAllGlobals()
+})
 
 const bot: Deployment = {
   id: 5,
@@ -75,6 +79,35 @@ it('leads to the version it runs and to the orders of its own account, whichever
   await userEvent.setup().click(await screen.findByRole('button', { name: /No rule fired/ }))
   expect(screen.getByText('#41, #42')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: /account’s orders/ })).toHaveAttribute('href', '/simulator/accounts/12?tab=orders')
+})
+
+it('follows what is done to the bot elsewhere, and says when it was deleted with its account', async () => {
+  let stored: Deployment | null = bot
+  mockApi((call) => {
+    if (call.path === '/deployments/5') return stored ? { body: stored } : apiError(404, 'deployment_not_found', 'Bot not found.')
+    if (call.path === '/deployments/5/runs') return { body: { items: [run], next_cursor: null } }
+    if (call.path === '/accounts') return { body: [] }
+    return undefined
+  })
+  class SilentSource {
+    readyState = 1
+    onopen = null
+    onerror = null
+    addEventListener(): void {}
+    close(): void {}
+  }
+  vi.stubGlobal('EventSource', SilentSource)
+  const queryClient = createTestQueryClient()
+  registerBotStreamRules()
+  eventStream.start(queryClient)
+  renderRoutes([{ path: '/bots/:botId', element: <BotPage /> }], { path: '/bots/5', queryClient })
+  await screen.findByRole('button', { name: 'Pause' })
+  stored = { ...bot, status: 'paused' }
+  eventStream.dispatch('account', { account_id: 12, listed: true })
+  expect(await screen.findByRole('button', { name: 'Resume' })).toBeInTheDocument()
+  stored = null
+  eventStream.dispatch('account', { account_id: 12, listed: true })
+  expect(await screen.findByText('This bot does not exist')).toBeInTheDocument()
 })
 
 it('says in words why an order was refused, also for runs that were stored with the code only', async () => {

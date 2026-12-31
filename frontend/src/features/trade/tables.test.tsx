@@ -7,6 +7,7 @@ import { createTestQueryClient, renderRoutes } from '@/test/render'
 
 import { AccountSummary } from './AccountSummary'
 import { FillsTable, RoundTripsTable } from './ActivityTables'
+import { tradeKeys } from './api'
 import { OrdersTable } from './OrdersTable'
 import { PositionsTable } from './PositionsTable'
 import { apiError, makeAccount, makeFill, makeOrder, makeOrderDetail, makePosition, mockApi, type MockReply } from './testing'
@@ -160,6 +161,24 @@ describe('OrdersTable', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Cancel order' }))
     await waitFor(() => expect(calls.some((call) => call.method === 'DELETE' && call.path === '/accounts/12/orders/345')).toBe(true))
     expect(await screen.findByText('Order canceled')).toBeInTheDocument()
+  })
+
+  it('offers nothing any more for an order that a reset of the account has erased', async () => {
+    let erased = false
+    mockApi((call) => {
+      if (call.path === '/accounts/12/orders') return { body: { items: erased ? [] : [working], next_cursor: null } }
+      if (call.path === '/accounts/12/orders/345') return erased ? apiError(404, 'order_not_found', 'Order not found.') : { body: makeOrderDetail() }
+      return undefined
+    })
+    const queryClient = createTestQueryClient()
+    renderRoutes([{ path: '/', element: <OrdersTable accountId={12} /> }], { queryClient })
+    await userEvent.setup().click(await screen.findByText('Working', { selector: 'td *' }))
+    const drawer = await screen.findByRole('dialog', { name: /Order #345/ })
+    await within(drawer).findByRole('button', { name: 'Cancel order' })
+    erased = true
+    await act(() => queryClient.refetchQueries({ queryKey: tradeKeys.account(12) }))
+    expect(await within(drawer).findByText('This order does not exist any more')).toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: /Replace|Cancel order|Try again/ })).not.toBeInTheDocument()
   })
 
   it('says in the timeline in plain words what happened to an order, and why', async () => {

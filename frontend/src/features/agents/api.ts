@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { api, unwrap } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
-import { accountKeys, createKeys } from '@/lib/query'
+import { accountKeys, createKeys, pollWhile } from '@/lib/query'
 import { eventStream } from '@/lib/stream/eventStream'
 
 import { proposalKeys } from '../copilot/api'
@@ -27,11 +27,15 @@ export const agentKeys = createKeys('agents')
 
 let registered = false
 
-/** A run that starts, advances or ends refreshes the agent, its runs and its journal. */
+/**
+ * A run that starts, advances or ends refreshes the agent, its runs and its journal. When the agent was started, stopped
+ * or deleted elsewhere, also with its account, the automation of the account has changed.
+ */
 export function registerAgentStreamRules(): void {
   if (registered) return
   registered = true
   eventStream.invalidateOn('agent_run', (event) => [agentKeys.detail(event.agent_id), agentKeys.lists(), ...(event.status === 'running' ? [] : [proposalKeys.all, accountKeys.all])])
+  eventStream.invalidateOn('account', (event) => (event.listed === false ? [] : [agentKeys.all]))
 }
 
 export function useAgents(params: { cursor?: string; limit?: number } = {}) {
@@ -48,7 +52,7 @@ export function useAgent(agentId: number | null) {
     queryFn: (): Promise<Agent> => unwrap(api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId as number } } })),
     enabled: agentId !== null,
     // A scheduled run can start while nobody watches the event stream.
-    refetchInterval: (query) => (query.state.data?.status === 'active' ? 30_000 : false),
+    refetchInterval: pollWhile(30_000, (agent) => agent.status === 'active'),
   })
 }
 
@@ -58,7 +62,7 @@ export function useAgentRuns(agentId: number | null, params: { cursor?: string; 
     queryFn: (): Promise<Paged<AgentRun>> => unwrap(api.GET('/api/v1/agents/{agent_id}/runs', { params: { path: { agent_id: agentId as number }, query: { cursor: params.cursor, limit: params.limit ?? 20 } } })),
     enabled: agentId !== null,
     placeholderData: keepPreviousData,
-    refetchInterval: (query) => (query.state.data?.items.some((run) => run.status === 'running') ? 2000 : false),
+    refetchInterval: pollWhile(2000, (page) => page.items.some((run) => run.status === 'running')),
   })
 }
 
@@ -67,7 +71,7 @@ export function useAgentRun(agentId: number | null, runId: number | null) {
     queryKey: agentKeys.detail(agentId ?? 0, 'run', runId ?? 0),
     queryFn: (): Promise<AgentRunDetail> => unwrap(api.GET('/api/v1/agents/{agent_id}/runs/{run_id}', { params: { path: { agent_id: agentId as number, run_id: runId as number } } })),
     enabled: agentId !== null && runId !== null,
-    refetchInterval: (query) => (query.state.data?.status === 'running' ? 2000 : false),
+    refetchInterval: pollWhile(2000, (run) => run.status === 'running'),
   })
 }
 

@@ -10,7 +10,7 @@ import { Link } from 'react-router'
 import { useSelection } from '@/app/selection'
 import { SelectionError } from '@/app/SelectionError'
 import { counted, formatNumber } from '@/lib/format'
-import { errorMessage, isApiError } from '@/lib/api'
+import { errorMessage, isGone } from '@/lib/api'
 import { NO_ANSWER } from '@/lib/api/errors'
 import { cn } from '@/lib/cn'
 import { useUser } from '@/lib/hooks'
@@ -204,7 +204,7 @@ export function Conversation({ threadId: openThreadId, onThreadCreated, onThread
   }, [])
 
   const archived = detail?.archived === true
-  const notFound = isApiError(thread.error) && thread.error.status === 404
+  const notFound = isGone(thread.error)
   const tooLong = text.length > MAX_MESSAGE_CHARS
   const steady = useSteady(refused)
   // Until the selection is known, a message would go to the live market without an account. A refused message is

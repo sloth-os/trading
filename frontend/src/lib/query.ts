@@ -11,7 +11,7 @@
  */
 import { MutationCache, QueryClient, type DefaultOptions, type QueryKey } from '@tanstack/react-query'
 
-import { ApiError, isUnanswered } from './api/errors'
+import { ApiError, isGone, isUnanswered } from './api/errors'
 
 export interface ResourceKeys<Name extends string> {
   /** Prefix of every key of the resource. */
@@ -66,16 +66,23 @@ function shouldRetry(failureCount: number, error: unknown): boolean {
   return failureCount < 1
 }
 
+/** For `refetchInterval`: ask again after `ms` as long as `waits` holds for the answer, but not for something that is gone. */
+export function pollWhile<T>(ms: number, waits: (answer: T) => boolean) {
+  return ({ state }: { state: { data: T | undefined; error: Error | null } }): number | false => (state.data !== undefined && !isGone(state.error) && waits(state.data) ? ms : false)
+}
+
 /** The failure of an action without an answer waits so long for what is read again, at most. */
 const REREAD_MS = 3_000
 
 /**
- * When an action got no answer, nobody knows whether it was carried out. What is on the screen is read again before the
- * failure is told, so that it appears together with the state of now and nothing is repeated before that. Every mutation
- * does it; the session, whose requests are none, asks for it.
+ * When an action got no answer, nobody knows whether it was carried out. When it was refused because its object is gone
+ * (404) or in another state (409), the screen shows something else than there is. What is on it is then read again before
+ * the failure is told, so that it appears together with the state of now and nothing is repeated before that. Every
+ * mutation does it; the session, whose requests are none, asks for it.
  */
 export async function readAgain(client: QueryClient, error: unknown): Promise<void> {
-  if (isUnanswered(error)) await Promise.race([client.invalidateQueries(), new Promise((resolve) => setTimeout(resolve, REREAD_MS))])
+  const outdated = isUnanswered(error) || isGone(error) || (error instanceof ApiError && error.status === 409)
+  if (outdated) await Promise.race([client.invalidateQueries(), new Promise((resolve) => setTimeout(resolve, REREAD_MS))])
 }
 
 const DEFAULTS: DefaultOptions = {

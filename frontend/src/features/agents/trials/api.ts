@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { api, unwrap } from '@/lib/api/client'
 import type { components } from '@/lib/api/schema'
-import { createKeys } from '@/lib/query'
+import { createKeys, pollWhile } from '@/lib/query'
 import { eventStream } from '@/lib/stream/eventStream'
 
 import type { Paged } from '../api'
@@ -46,7 +46,7 @@ export function useTrials(params: TrialListParams = {}, enabled = true) {
     queryFn: (): Promise<Paged<Trial>> => unwrap(api.GET('/api/v1/agent-trials', { params: { query: { agent_id: params.agentId, comparable_to_id: params.comparableTo, cursor: params.cursor, limit: params.limit ?? 20 } } })),
     enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: (query) => (query.state.data?.items.some((trial) => isAtWork(trial.status)) ? 3000 : false),
+    refetchInterval: pollWhile(3000, (page) => page.items.some((trial) => isAtWork(trial.status))),
   })
 }
 
@@ -55,7 +55,7 @@ export function useTrial(trialId: number | null) {
     queryKey: trialKeys.detail(trialId ?? 0),
     queryFn: (): Promise<TrialDetail> => unwrap(api.GET('/api/v1/agent-trials/{trial_id}', { params: { path: { trial_id: trialId as number } } })),
     enabled: trialId !== null,
-    refetchInterval: (query) => (query.state.data && isAtWork(query.state.data.status) ? 1500 : false),
+    refetchInterval: pollWhile(1500, (trial) => isAtWork(trial.status)),
   })
 }
 

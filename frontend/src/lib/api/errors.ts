@@ -66,6 +66,11 @@ export function isApiError(value: unknown): value is ApiError {
   return value instanceof ApiError
 }
 
+/** The server says that what the request was about does not exist, or not any more. It does not come back. */
+export function isGone(error: unknown): boolean {
+  return isApiError(error) && error.isNotFound
+}
+
 /** The server has not decided on the request: no answer at all, or a failure on its way. A change may have been made all the same. */
 export function isUnanswered(error: unknown): boolean {
   return !isApiError(error) || error.isNetwork || error.status >= 500

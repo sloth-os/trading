@@ -16,7 +16,7 @@ client’s TypeScript types are generated from it and checked in, and CI fails w
 | CSRF | Cookie-authenticated requests with an unsafe method must send `X-CSRF-Token` (value from `GET /auth/me`); the server also checks `Origin`. Bearer-authenticated requests are exempt. |
 | Authorization | Ownership is enforced by owned loaders; a resource that is not yours answers `404`. Admin routes require `role = admin`. |
 | Token scopes | `read`, `trade` (orders, accounts, worlds, competitions, watchlists), `quant` (strategies, backtests, bots), `ai` (analyses, chat, agents, trials). Whatever makes the platform place orders needs `trade` as well (table below). Credentials, sessions, tokens, LLM keys and admin routes are **never** reachable with an API token. |
-| Pagination | `?limit=` (default 50, max 200) and `?cursor=`; responses are `{"items": [...], "next_cursor": "…" \| null}`, newest first. |
+| Pagination | `?limit=` (default 50, max 200) and `?cursor=`; responses are `{"items": [...], "next_cursor": "…" \| null}`, newest first where the route does not say otherwise (bots: active ones first). Accounts (oldest first), worlds and watchlists have the same form but always come whole. |
 | Idempotency | `client_order_id` on orders. Other creations are not idempotent. |
 | Rate limits | Token buckets per IP (authentication routes; right passwords do not use up what is left for wrong ones, [09](09-security.md)) and per user (writes, expensive reads, model calls). `429` with `Retry-After`. |
 | Long work | Backtests, optimizations, analyses and agent trials are **jobs**: the creating call returns `202` with the resource in status `queued`; progress arrives over the event stream and by polling the resource. When the server ends between storing such a resource and queueing its job, the next start marks it `failed`. An agent run answers `202` with the run in status `running`; it has `agent_run` events and is not listed under `/jobs`. |
@@ -52,7 +52,7 @@ A token without `trade` must not cause orders on a detour. These operations answ
 | 429 | rate limit or quota (`rate_limited`, `llm_quota_exceeded`) |
 | 502 / 503 | upstream failure (`llm_upstream_error`, `market_data_unavailable`) — the message says which upstream; `database_unavailable` with `Retry-After` while the database is away: the change may or may not have been made |
 
-Error codes are stable API; messages are for people.
+Error codes are stable API; messages are for people. `details` is left out where there are none.
 
 ## 2. Resources
 
@@ -228,7 +228,7 @@ refreshes everything it shows. A reader that is too slow for its events loses th
 | `quote` | `{symbol, price, change_pct, ts, world_id}` | users who recently requested the symbol or hold it |
 | `order` | `{account_id, order_id, status, symbol}` | the account owner |
 | `fill` | `{account_id, order_id, fill_id, symbol, side, qty, price}` | the account owner |
-| `account` | `{account_id, listed}` (cash, margin state or positions changed; `listed`: also what a list says about the account, such as name, status or automation) | the account owner |
+| `account` | `{account_id, listed}` (cash, margin state or positions changed; `listed`: also what a list says about the account, such as name, status or automation, and that it was deleted, alone or with its world or competition) | the account owner |
 | `world` | `{world_id, name, cursor_ts, now_ts, last_session, end, speed, status, phase}`: everything about a world that can change, as `GET /worlds/{id}` gives it. After a session it follows the events of the orders and accounts, and all of them come once the clock has moved | the owner of the world; for a competition its members and its organizer |
 | `lists` | `{}`; a world or a competition was created, renamed or deleted, or somebody joined or left one | the user who did it, so that their other windows follow; the organizer of the competition; its members when it is changed or deleted, and when somebody joins or leaves while it runs, which changes the ranking |
 | `job` | `{job_id, kind, status, progress, ref_type, ref_id}` | the job owner |

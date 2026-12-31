@@ -1,7 +1,8 @@
 # Web Client
 
-A single-page application served by the API process. It is a client of the public HTTP API only — everything it
-can do, a script with an API token can do too.
+A single-page application served by the API process. It uses the public HTTP API and nothing else. A script with an
+API token can do the same, except for what no token may do ([09](09-security.md)): reading and changing model
+providers, tokens and sessions, changing the user account, and administration.
 
 ## 1. Stack
 
@@ -46,6 +47,11 @@ account) and a form library. Internationalization is **deferred**: all interface
   date of a replay world on every page; the clock controls are at the top of the Dashboard, Trade and Simulator
   worlds pages. While the worlds or accounts could not be loaded, the header says so, and neither the copilot nor the
   analyst sends anything: a question about a replay world would otherwise be answered from the live market (`SelectionError`).
+* **Every browser tab has its own selection.** What is chosen in one tab never changes the account that a ticket in
+  another tab trades; a new tab begins with the selection of the tab that was used last (`useLocalSetting` with
+  `perTab`; the conversation in the copilot panel is kept in the same way). When the selected account or world has
+  gone (closed or deleted elsewhere, a competition left), another one takes its place, a notice says which one, and
+  the order ticket is emptied: what stood in it was meant for the other account.
 * A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply, and `Connecting to market data`
   after a start of the server until its sources have answered.
 * While no source of prices answers, one sentence below the header of every page says so (`GET /meta`, asked every
@@ -84,8 +90,8 @@ account) and a form library. Internationalization is **deferred**: all interface
 | Settings | profile and password; **model providers** (presets, protocol, base URL with the effective request URL, key, model, connection test, capability check, default); API tokens with their end; sessions; the password again for a token, a new e-mail address and the password itself, with the reason; appearance, with the switch for remarks in the order ticket |
 | Admin | users (role, status, token allowance, sessions, password reset) and invites (for one or many accounts, with the list of who used one), registration mode, shared model providers, their use per user and quotas, market-data source status, jobs, audit log with failed sign-ins. Resetting a password and giving the administrator role ask for the administrator's own |
 
-Every long operation (backtest, optimization, analysis, agent run, trial) is a job: the page shows progress from the
-event stream and stays usable; results are addressable by URL.
+Every long operation (backtest, optimization, analysis, trial) is a job, and a run of an agent is followed in the same
+way: the page shows progress from the event stream and stays usable; results are addressable by URL.
 
 ## 4. Data flow
 
@@ -100,7 +106,7 @@ event stream and stays usable; results are addressable by URL.
   | `quote`, the live world | values of the accounts that hold the symbol (detail, positions), the estimate of an open order ticket; nothing in a tab in the background until it is looked at again | the price in watchlists, on the symbol page and in the ticket | |
   | `world`, a replay | values of the accounts in that world (detail, positions, equity, performance, habits, order preview), its prices; unless it plays also the competition and its standings | the world in the list and in the header | lists of accounts |
   | `order`, `fill` | everything about that account | | lists of accounts |
-  | `account` | everything about that account; with `listed` also the lists of accounts | | lists of accounts |
+  | `account` | everything about that account; with `listed` also the lists of accounts, the bots and the agents: they may have been paused, stopped or deleted with it | | lists of accounts |
   | `lists` | competitions, worlds, lists of accounts | | |
   | `notification` of a competition | competitions, worlds, accounts | | |
   | `market_mode`, `missed`, a reconnect | everything | | |
@@ -148,20 +154,26 @@ event stream and stays usable; results are addressable by URL.
 * An action is sent when it is pressed or not at all. A browser that sees no network does not keep it for later (`networkMode:
   'always'` in `lib/query.ts`): an order would otherwise be placed hours afterwards without a word, and a server on the same
   computer could not be used without a network.
-* An action that got no answer (connection lost, server failure, a proxy that gave up) may have been carried out. An answer that breaks
-  off, or that a proxy gives in the server's place, counts as none (`apiFetch`). No notice claims
-  that it failed: it says that there was no answer and that one has to look first (`ApiError.maybeDone`, used by `toast.error` and
-  `ErrorState`). Before the notice appears, everything on the page is read again (`readAgain` in `lib/query.ts`), for at most three seconds,
-  so it stands beside the state of now, and until then the button takes no second press. The requests of the session (sign-in,
-  registration, a new password, sign-out, the deletion of the user account) follow the same rule and read the session first: when it
-  shows that the action was carried out, it counts as done. In the simulator (closing a position, changing
-  or canceling an order, moving cash, resetting an account, creating or joining something, moving a clock), when an account is
-  registered, when a password is changed and wherever something is created that the page does not show (a bot, strategy, backtest,
-  optimization, trial, analysis, agent, provider, token or invitation), the notice names what may have happened and where to look.
-  Two places find out by themselves. The strategy editor compares: when the version on the server holds what stands in the editor, it
-  was saved (the server stores a document in a form of its own, which the check of the document returns as `normalized`). The copilot
-  looks for the message in its conversation: it is shown as sent, or as not sent, and only when nobody can tell it goes back into its
-  field with the advice to look first.
+* An action that got no answer (connection lost, server failure, a proxy that gave up) may have been carried out. An
+  answer that breaks off, or that a proxy gives in the server's place, counts as none (`apiFetch`). No notice claims
+  that it failed: it says that there was no answer and that one has to look first (`ApiError.maybeDone`, used by
+  `toast.error` and `ErrorState`). Before the notice appears, everything on the page is read again (`readAgain` in
+  `lib/query.ts`), for at most three seconds, so it stands beside the state of now, and until then the button takes no
+  second press. The same happens when the server refuses with 404 or 409: the page showed something that is no longer
+  so. The requests of the session (sign-in, registration, a new password, sign-out, the deletion of the user account)
+  follow the same rule and read the session first: when it shows that the action was carried out, it counts as done.
+  In the simulator (closing a position, changing or canceling an order, moving cash, resetting an account, creating or
+  joining something, moving a clock), when an account is registered, when a password is changed and wherever something
+  is created that the page does not show (a bot, strategy, backtest, optimization, trial, analysis, agent, provider,
+  token or invitation), the notice names what may have happened and where to look. Two places find out by themselves.
+  The strategy editor compares: when the version on the server holds what stands in the editor, it was saved (the
+  server stores a document in a form of its own, which the check of the document returns as `normalized`). The copilot
+  looks for the message in its conversation: it is shown as sent, or as not sent, and only when nobody can tell it
+  goes back into its field with the advice to look first.
+* What was deleted elsewhere is recognized by a 404 (`isGone` in `lib/api/errors.ts`). Its page says that it does not
+  exist any more, in place of data that would be old, and stops asking for it, also in the middle of a run
+  (`pollWhile` in `lib/query.ts`). A form stays open with everything that was typed: a strategy or an agent that was
+  deleted meanwhile is saved as a new one.
 * Questions that carry a document are asked by POST as well (the estimate of an order, the check of a strategy, a plan, a screen, a
   test of a provider). They change nothing that one would have to look for (a test is noted with its provider), so without an answer
   they say only that the server could not be reached (`QUESTIONS` in `lib/api/client.ts` lists them; a new route of this kind has to

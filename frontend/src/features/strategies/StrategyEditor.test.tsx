@@ -108,7 +108,7 @@ describe('StrategyEditor', () => {
   describe('when the strategy is deleted while it is open', () => {
     const SAVED = { ...STARTER_SPEC, universe: ['AAPL'] }
     const saved = (id: number, spec: unknown = SAVED) => ({ id, name: 'Trend', version: 1, tags: [], spec })
-    /** The strategy is open. `gone` deletes it elsewhere; `lost`: its own deletion is carried out without an answer. */
+    /** The strategy is open. `gone` deletes it elsewhere, and the page finds out unless it has `heard` nothing; `lost`: its own deletion is carried out without an answer. */
     async function openStrategy({ lost = false } = {}) {
       let there = true
       let created: unknown = null
@@ -131,8 +131,9 @@ describe('StrategyEditor', () => {
       const queryClient = createTestQueryClient()
       renderRoutes([{ path: '/strategies/:strategyId', element: <StrategyEditorPage /> }], { path: '/strategies/4', queryClient })
       const name = await screen.findByRole('textbox', { name: 'Name' })
-      const gone = async () => {
+      const gone = async ({ heard = true } = {}) => {
         there = false
+        if (!heard) return
         await act(async () => {
           await queryClient.refetchQueries({ queryKey: strategyKeys.detail(4), exact: true })
           await new Promise((resolve) => setTimeout(resolve, 0))
@@ -171,6 +172,33 @@ describe('StrategyEditor', () => {
       expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(`${STARTER_SPEC.name} two`)
       expect(calls.filter((call) => call.method === 'POST' && call.path === '/strategies').map((call) => call.body)).toMatchObject([{ spec: { name: `${STARTER_SPEC.name} two` } }])
       expect(calls.filter((call) => call.method === 'PATCH')).toEqual([])
+    })
+
+    it('finds out when a version is refused, and forgets the failure with the new strategy', async () => {
+      const { user, name, gone } = await openStrategy()
+      await append(user, name, ' two')
+      await gone({ heard: false })
+      await user.click(screen.getByRole('button', { name: 'Save new version' }))
+      await user.click(within(await screen.findByRole('dialog', { name: 'Save a new version' })).getByRole('button', { name: 'Save version' }))
+      expect(await screen.findByText('This strategy was deleted')).toBeInTheDocument()
+      expect(screen.getByText('Could not save the strategy')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Save strategy' }))
+      expect(await screen.findByText('Strategy saved')).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByText('Version 1')).toBeInTheDocument())
+      expect(screen.queryByText('Could not save the strategy')).not.toBeInTheDocument()
+    })
+
+    it('says in the open dialog that a new strategy is created, and closes it then', async () => {
+      const { user, name, gone } = await openStrategy()
+      await append(user, name, ' two')
+      await user.click(screen.getByRole('button', { name: 'Save new version' }))
+      await screen.findByRole('dialog', { name: 'Save a new version' })
+      await gone()
+      const dialog = await screen.findByRole('dialog', { name: 'Save as a new strategy' })
+      expect(dialog).toHaveTextContent('The strategy was deleted in the meantime.')
+      await user.click(within(dialog).getByRole('button', { name: 'Save strategy' }))
+      expect(await screen.findByText('Strategy saved')).toBeInTheDocument()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
   })
 

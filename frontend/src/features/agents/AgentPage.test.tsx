@@ -2,16 +2,29 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/lib/api'
+import { eventStream } from '@/lib/stream/eventStream'
 import { createTestQueryClient, renderRoutes } from '@/test/render'
 
-import { apiError, mockApi } from '../trade/testing'
+import { apiError, makeAccount, makeWorld, mockApi } from '../trade/testing'
 import { EditAgentPage } from './AgentEditPage'
 import { AgentPage } from './AgentPage'
 import { AgentsPage } from './AgentsPage'
-import { agentKeys, type Agent } from './api'
+import { agentKeys, registerAgentStreamRules, type Agent } from './api'
 import { defaultAgentForm, toAgentConfig } from './form'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  eventStream.stop()
+  vi.unstubAllGlobals()
+})
+
+class SilentSource {
+  readyState = 1
+  onopen = null
+  onerror = null
+  addEventListener(): void {}
+  close(): void {}
+}
 
 const agent = (id: number, name: string, extra: Partial<Agent> = {}) =>
   ({ id, account_id: 3, name, instructions: 'Buy strength', provider_id: null, model: '', status: 'active', error: '', consecutive_failures: 0, next_run_at: null, last_run_at: null, created_at: '2026-03-01T09:00:00Z', updated_at: '2026-03-01T09:00:00Z', config: toAgentConfig({ ...defaultAgentForm(3), name, symbols: ['AAPL'] }), ...extra }) as unknown as Agent
@@ -104,6 +117,70 @@ it('keeps what is typed when the agent is changed elsewhere, says so, and loads 
   observer.disconnect()
   expect(told.filter(Boolean)).toHaveLength(0)
   expect(calls.find((call) => call.method === 'PATCH')?.body).toMatchObject({ name: 'Renamed', instructions: 'Buy strength, sell weakness' })
+})
+
+it('follows what is done to the agent elsewhere, and says when it was deleted with its account', async () => {
+  let stored: Agent | null = agent(5, 'Momentum')
+  mockApi((call) => {
+    if (call.path === '/agents/5') return stored ? { body: stored } : apiError(404, 'agent_not_found', 'Agent not found.')
+    if (call.path === '/accounts' || call.path === '/llm/providers') return { body: [] }
+    return { body: { items: [], next_cursor: null } }
+  })
+  vi.stubGlobal('EventSource', SilentSource)
+  const queryClient = createTestQueryClient()
+  registerAgentStreamRules()
+  eventStream.start(queryClient)
+  renderRoutes([{ path: '/ai/agents/:agentId', element: <AgentPage /> }], { path: '/ai/agents/5', queryClient })
+  await screen.findByRole('button', { name: 'Pause' })
+  stored = { ...stored, status: 'paused' }
+  eventStream.dispatch('account', { account_id: 3, listed: true })
+  expect(await screen.findByRole('button', { name: 'Start' })).toBeInTheDocument()
+  stored = null
+  eventStream.dispatch('account', { account_id: 3, listed: true })
+  expect(await screen.findByText('This agent does not exist')).toBeInTheDocument()
+})
+
+it('keeps what is typed when the agent is deleted elsewhere, and saves it as a new agent', async () => {
+  let there = true
+  let accounts = [makeAccount({ id: 3, name: 'Crash test', world_id: 2 }), makeAccount({ id: 4, name: 'Practice', world_id: 1 })]
+  const calls = mockApi((call) => {
+    if (call.path === '/agents' && call.method === 'POST') return { status: 201, body: { ...agent(6, 'Momentum'), ...(call.body as object), id: 6 } }
+    if (call.path === '/agents/5') return there ? { body: agent(5, 'Momentum') } : apiError(404, 'agent_not_found', 'Agent not found.')
+    if (call.path === '/accounts') return { body: accounts }
+    if (call.path === '/worlds') return { body: [makeWorld({ id: 1, kind: 'live', name: 'Live' })] }
+    if (call.path === '/llm/providers') return { body: [] }
+    return undefined
+  })
+  renderRoutes([{ path: '/ai/agents/:agentId/edit', element: <EditAgentPage /> }, { path: '/ai/agents/:agentId', element: <p>The agent</p> }], { path: '/ai/agents/5/edit' })
+  const user = userEvent.setup()
+  await user.type(await screen.findByLabelText(/^Instructions/), ' only')
+  expect(screen.getByLabelText(/^Paper account/)).toBeDisabled()
+
+  // Its world was deleted, and with it the account and the agent. The page finds out when it wants to save.
+  there = false
+  accounts = accounts.slice(1)
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(await screen.findByText('This agent was deleted')).toBeInTheDocument()
+  expect(screen.queryByText('Agent not found.')).not.toBeInTheDocument()
+  expect(screen.getByLabelText(/^Instructions/)).toHaveValue('Buy strength only')
+
+  await waitFor(() => expect(screen.getByLabelText(/^Paper account/)).toHaveValue(''))
+  await user.click(screen.getByRole('button', { name: 'Create agent' }))
+  expect(await screen.findByText('Choose the paper account the agent trades.')).toBeInTheDocument()
+  await user.selectOptions(screen.getByLabelText(/^Paper account/), 'Practice (Live)')
+  await user.click(screen.getByRole('button', { name: 'Create agent' }))
+  expect(await screen.findByText('The agent')).toBeInTheDocument()
+  expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toMatchObject([{ name: 'Momentum', account_id: 4, instructions: 'Buy strength only' }])
+})
+
+it('does not offer the form of an agent that was deleted before', async () => {
+  mockApi((call) => (call.path === '/agents/5' ? apiError(404, 'agent_not_found', 'Agent not found.') : undefined))
+  const queryClient = createTestQueryClient()
+  // This page may know the agent from an earlier visit.
+  queryClient.setQueryData(agentKeys.detail(5), agent(5, 'Momentum'))
+  await queryClient.fetchQuery({ queryKey: agentKeys.detail(5), queryFn: () => Promise.reject(new ApiError({ status: 404, code: 'agent_not_found', message: 'Agent not found.' })), staleTime: 0 }).catch(() => {})
+  renderRoutes([{ path: '/ai/agents/:agentId/edit', element: <EditAgentPage /> }], { path: '/ai/agents/5/edit', queryClient })
+  expect(await screen.findByText('This agent does not exist')).toBeInTheDocument()
 })
 
 const demo = { id: 1, name: 'Demo', demo: true, system: true, enabled: true, is_default: false, default_model: 'demo', models: [] }

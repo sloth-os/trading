@@ -7,7 +7,7 @@ import { Link } from 'react-router'
 
 import type { SidePanelProps } from '@/app/feature'
 import { usePageContext } from '@/app/pageContext'
-import { isApiError } from '@/lib/api'
+import { isGone } from '@/lib/api'
 import { useLocalSetting, useUser } from '@/lib/hooks'
 import { Button, ExternalLinkIcon, PlusIcon, Select } from '@/ui'
 
@@ -20,12 +20,12 @@ const OLDER = 'older'
 export function CopilotPanel(_props: SidePanelProps) {
   const user = useUser()
   const page = usePageContext()
-  const [threadId, setThreadId] = useLocalSetting<number | null>('copilot.panelThread', null, { userId: user.id, validate: (value): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 })
+  const [threadId, setThreadId] = useLocalSetting<number | null>('copilot.panelThread', null, { userId: user.id, perTab: true, validate: (value): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 })
   const threads = useThreads(false)
   const items = threads.data?.items ?? []
   const thread = useThread(threadId)
   // Where the stored conversation was deleted a new one starts, with what was written and not sent.
-  const gone = isApiError(thread.error) && thread.error.status === 404
+  const gone = isGone(thread.error)
   const settings = thread.data ? settingsOf(thread.data) : null
   useEffect(() => {
     if (!gone) return

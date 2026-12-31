@@ -2,7 +2,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api, unwrap } from '@/lib/api/client'
-import { accountKeys, createKeys } from '@/lib/query'
+import { accountKeys, createKeys, pollWhile } from '@/lib/query'
 import { eventStream } from '@/lib/stream/eventStream'
 
 import type { Paged } from '../strategies/types'
@@ -13,14 +13,16 @@ export const deploymentKeys = createKeys('deployments')
 let registered = false
 
 /**
- * A bot evaluates when its world moves and its orders change the account: both events make the bot's
- * status, last signals and run log stale. Registered once, when the route module is loaded.
+ * A bot evaluates when its world moves and its orders change the account: both events make the bot's status, last
+ * signals and run log stale. When it was started, stopped or deleted elsewhere, also with its account, the automation of
+ * the account has changed. Registered once, when the route module is loaded.
  */
 export function registerBotStreamRules(): void {
   if (registered) return
   registered = true
   eventStream.invalidateOn('world', () => [deploymentKeys.all])
   eventStream.invalidateOn('order', () => [deploymentKeys.all])
+  eventStream.invalidateOn('account', (event) => (event.listed === false ? [] : [deploymentKeys.all]))
 }
 
 export function useDeployments(params: { status?: DeploymentStatus; cursor?: string; limit?: number } = {}) {
@@ -37,7 +39,7 @@ export function useDeployment(deploymentId: number | null) {
     queryFn: (): Promise<Deployment> => unwrap(api.GET('/api/v1/deployments/{deployment_id}', { params: { path: { deployment_id: deploymentId as number } } })),
     enabled: deploymentId !== null,
     // The live world's bots run after the close without a world event reaching an idle tab.
-    refetchInterval: (query) => (query.state.data?.status === 'active' ? 30_000 : false),
+    refetchInterval: pollWhile(30_000, (bot) => bot.status === 'active'),
   })
 }
 

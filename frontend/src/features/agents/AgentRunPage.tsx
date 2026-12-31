@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
-import { isApiError } from '@/lib/api'
+import { isGone } from '@/lib/api'
 import { formatPercent, formatPrice, formatQty } from '@/lib/format'
 import { Badge, Button, Callout, Card, EmptyState, ErrorState, KeyValueList, PageHeader, RefreshFailed, SkeletonText, Spinner, Time } from '@/ui'
 
@@ -157,7 +157,7 @@ export function AgentRunPage() {
   const proposals = useProposals({ status: 'all', source: reference, limit: 100 }, run.data !== undefined)
   useProvidePageContext({ page: 'Agent run', accountId: run.data?.account_id })
 
-  if (agentId === null || runId === null || (isApiError(run.error) && run.error.status === 404)) {
+  if (agentId === null || runId === null || isGone(run.error)) {
     return (
       <AiPage>
         <EmptyState title="This run does not exist" action={<Button asChild><Link to="/ai/agents">Back to the agents</Link></Button>} />

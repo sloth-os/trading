@@ -63,11 +63,12 @@ If the user exists already, replace `/auth/register` with `/auth/login`.
   (`"1250.00"`). Parse them with a decimal type. Market data and statistics are ordinary JSON numbers.
 - **Two clocks.** Fields ending in `_ts` are the time of the simulated world; fields ending in `_at` are wall-clock
   time. All times are UTC.
-- **Lists** are `{"items": [...], "next_cursor": ...}`, newest first; pass `cursor=` for the next page and
-  `limit=` for its size (at most 200). A few short lists, such as scenarios and model providers, are plain arrays.
+- **Lists** are `{"items": [...], "next_cursor": ...}`, newest first; pass `cursor=` for the next page and `limit=`
+  for its size (at most 200). Your bots come with the active ones first. Accounts (oldest first), worlds and
+  watchlists always come whole. A few short lists, such as scenarios and model providers, are plain arrays.
 - **Unknown request fields are refused** with `422`, so a typing error does not go unnoticed.
-- **Errors** always look like `{"error": {"code", "message", "details"}}`. Program against `code`; `message` is for
-  people. A resource that is not yours answers `404`.
+- **Errors** always look like `{"error": {"code", "message", "details"}}`, without `details` when there are none.
+  Program against `code`; `message` is for people. A resource that is not yours answers `404`.
 
 | Status | Meaning |
 |---|---|
@@ -79,9 +80,9 @@ If the user exists already, replace `/auth/register` with `/auth/login`.
 | 502 / 503 | a model endpoint or a market-data source failed |
 
 **Rate limits** per user and minute: 300 market-data units (an indicator request costs three), 120 writes, 30
-expensive requests (backtests, optimizations, screens, performance reports) and 20 requests that call a model.
-Sign-in is limited per address: 30 failed and 300 attempts
-altogether in five minutes, and 120 registrations per hour.
+expensive requests (backtests, optimizations, screens, performance reports) and 20 requests that call a model. A
+competition can be looked up or joined with a code ten times in a row, then once a minute. Sign-in is limited per
+address: 30 failed and 300 attempts altogether in five minutes, and 120 registrations per hour.
 
 ## Market data
 
@@ -190,8 +191,9 @@ api -N "$BASE/chat/threads/$THREAD/messages" -d '{"text": "What is the price of 
 ```
 
 The answer arrives as `message.start`, `status`, any number of `text.delta`, `tool.start` and `tool.end`, then `usage`
-and `message.end` with the stop reason; a failure ends the stream with `error`. Closing the connection cancels the
-model request.
+and `message.end` with the stop reason; a failure ends the stream with `error`. A trade that the model prepares comes
+as `proposal.created`, and the strategy builder sends its strategy as `draft`, with its explanation and what the check
+of it found. Closing the connection cancels the model request.
 
 A thread created without `"trade_permission": "propose"` cannot prepare trades. A proposal is approved with
 `POST /proposals/{id}/approve`, which needs the scope `trade`.
@@ -211,11 +213,12 @@ wait
 | Event | Data |
 |---|---|
 | `quote` | `symbol`, `price`, `change_pct`, `ts`, `world_id`; only for symbols you requested recently or hold |
-| `order`, `fill`, `account` | ids and state of what changed in one of your accounts |
+| `order`, `fill`, `account` | ids and state of what changed in one of your accounts; `account` comes also when it was deleted |
 | `world` | `world_id`, `cursor_ts`, `status`, `phase` |
 | `lists` | nothing; a world or a competition of yours was created, renamed or deleted, or somebody joined or left it: read the lists again |
 | `job` | `job_id`, `kind`, `status`, `progress`, and which resource it belongs to |
 | `agent_run`, `proposal`, `notification` | ids and status |
 | `market_mode` | `data_mode`; the server changed between generated and real prices, so read every price again |
+| `missed` | nothing; your program reads too slowly and events were dropped, so read again whatever you follow |
 
 Lines that start with a colon are heartbeats, sent every 15 seconds. A user may hold five streams at a time.

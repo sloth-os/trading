@@ -660,5 +660,8 @@ class WorldService:
                 raise Conflict("This world belongs to a competition: delete the competition.", code="competition_world")
             if world.status == "running":
                 raise Conflict("Pause the world before deleting it.", code="world_running")
+            accounts = list(await session.scalars(select(Account.id).where(Account.world_id == world_id)))
             await session.delete(world)
+        for account_id in accounts:  # their pages, and those of their bots and agents, may be open elsewhere
+            self._deps.bus.emit("account", user_id, account_id=account_id, listed=True)
         self._deps.bus.emit(LISTS_EVENT, user_id)

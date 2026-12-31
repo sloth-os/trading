@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ApiError, networkError } from '@/lib/api/errors'
 import { renderWithProviders } from '@/test/render'
 
-import { createQueryClient } from './query'
+import { createQueryClient, pollWhile } from './query'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -29,8 +29,10 @@ const bot = () => screen.getByRole('button')
 it.each([
   { answer: 'none', error: networkError(undefined, true), reads: 2, shows: /^paused, No answer from the server/ },
   { answer: 'a failure of the server', error: new ApiError({ status: 503, code: 'database_unavailable', message: 'No database.' }), reads: 2, shows: 'paused, No database.' },
-  { answer: 'a refusal', error: new ApiError({ status: 409, code: 'conflict', message: 'Not now.' }), reads: 1, shows: 'active, Not now.' },
-])('reads again what is on the screen when it is not known whether an action was carried out (answer: $answer)', async ({ error, reads, shows }) => {
+  { answer: 'its object is in another state', error: new ApiError({ status: 409, code: 'conflict', message: 'Not now.' }), reads: 2, shows: 'paused, Not now.' },
+  { answer: 'its object is gone', error: new ApiError({ status: 404, code: 'not_found', message: 'No such bot.' }), reads: 2, shows: 'paused, No such bot.' },
+  { answer: 'its values are wrong', error: new ApiError({ status: 422, code: 'validation_failed', message: 'Not so.' }), reads: 1, shows: 'active, Not so.' },
+])('reads again what is on the screen when an action has shown that it may be outdated (answer: $answer)', async ({ error, reads, shows }) => {
   const read = vi.fn<() => Promise<string>>().mockResolvedValue('paused').mockResolvedValueOnce('active')
   renderWithProviders(<Bot read={read} pause={() => Promise.reject(error)} />)
   await waitFor(() => expect(bot()).toHaveTextContent('active'))
@@ -39,6 +41,15 @@ it.each([
   await waitFor(() => expect(bot()).toHaveTextContent(error.message))
   expect(bot()).toHaveTextContent(shows)
   expect(read).toHaveBeenCalledTimes(reads)
+})
+
+it('asks again while an answer says that it is worth it, but not for something that is gone', () => {
+  const every = pollWhile(2_000, (status: string) => status === 'running')
+  expect(every({ state: { data: undefined, error: null } })).toBe(false)
+  expect(every({ state: { data: 'done', error: null } })).toBe(false)
+  expect(every({ state: { data: 'running', error: null } })).toBe(2_000)
+  expect(every({ state: { data: 'running', error: networkError() } })).toBe(2_000)
+  expect(every({ state: { data: 'running', error: new ApiError({ status: 404, code: 'not_found', message: 'No such run.' }) } })).toBe(false)
 })
 
 it('tells the failure after three seconds when nothing can be read either', async () => {

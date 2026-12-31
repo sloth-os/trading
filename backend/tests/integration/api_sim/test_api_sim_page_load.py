@@ -219,6 +219,25 @@ async def test_other_windows_learn_which_worlds_and_competitions_there_are(
     assert told() == (True, False)
 
 
+async def test_open_pages_learn_that_an_account_went_with_its_world_or_its_competition(
+    context: AppContext, user_client: ApiClient, other_client: ApiClient
+) -> None:
+    clients = (user_client, other_client)
+    inboxes = [context.bus.subscribe(int(client.user["id"])) for client in clients]
+
+    def told() -> list[list[dict[str, Any]]]:
+        return [[event.data for event in received(inbox) if event.kind == "account"] for inbox in inboxes]
+
+    world, account = await replay_account(other_client)
+    game = await create_competition(user_client)
+    own, others = [(await join(client, game["id"], game["join_code"]))["account_id"] for client in clients]
+    told()
+    assert (await other_client.delete(f"{API}/worlds/{world['id']}")).status_code == 200
+    assert told() == [[], [{"account_id": account["id"], "listed": True}]]
+    assert (await user_client.delete(f"{API}/competitions/{game['id']}")).status_code == 204
+    assert told() == [[{"account_id": own, "listed": True}], [{"account_id": others, "listed": True}]]
+
+
 async def test_all_members_hear_of_a_new_ranking_when_somebody_comes_or_leaves_while_the_clock_stands(
     context: AppContext, user_client: ApiClient, other_client: ApiClient, admin_client: ApiClient
 ) -> None:

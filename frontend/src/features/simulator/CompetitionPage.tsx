@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
-import { isApiError } from '@/lib/api'
+import { isGone } from '@/lib/api'
 import { usePageTitle } from '@/lib/hooks'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, ConfirmDialog, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, RefreshFailed, Skeleton, Time, useToast, type MenuItem } from '@/ui'
@@ -205,7 +205,7 @@ export function CompetitionPage() {
   const id = Number(competitionId)
   const query = useCompetition(id)
   if (query.isPending) return <Skeleton className="h-64 w-full" />
-  if (isApiError(query.error) && query.error.status === 404) {
+  if (isGone(query.error)) {
     return <EmptyState title="This competition does not exist" description="It may have been deleted, or it is private and you do not take part." action={<Button asChild><Link to="/simulator/competitions">Back to the competitions</Link></Button>} />
   }
   if (!query.data) return <ErrorState title="Could not open the competition" error={query.error} onRetry={() => void query.refetch()} />

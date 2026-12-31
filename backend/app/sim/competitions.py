@@ -570,12 +570,16 @@ class CompetitionService:
             await self._check_deletable(session, user_id, view)
             members = await self._member_ids(session, competition_id)
             accounts = await self._account_ids(session, competition_id)
+            owners = select(Account.user_id, Account.id).where(Account.id.in_(accounts))
+            gone = (await session.execute(owners)).all()
             await session.execute(delete(Account).where(Account.id.in_(accounts)))
             await session.execute(delete(Competition).where(Competition.id == competition_id))
             if view.world.is_replay:
                 await session.execute(delete(World).where(World.id == view.world.id))
         self._cache.pop(competition_id, None)
         self.clock.forget(competition_id)
+        for owner, account_id in gone:
+            deps.bus.publish(account_event(owner, account_id))
         self._lists_changed(user_id, view.competition.created_by, *members)
         await self.clock.tell(
             view.competition,

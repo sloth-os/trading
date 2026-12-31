@@ -90,9 +90,10 @@ This also means that a stranger who knows a user name can keep its owner from si
 
 New passwords are compared with a list of common ones on the server, not with collections of stolen passwords. There is no second factor.
 
-**Many people behind one address**, as in a school or an office, share these limits: 30 failed sign-ins in five minutes, 300 sign-ins in
-five minutes altogether, and 120 registrations per hour. Successful sign-ins do not count towards the 30, and registrations with an
-invitation not towards the 120. Whoever is over a limit reads *Too many requests* and can try again a little later.
+**Many people behind one address**, as in a school or an office, share these limits: 30 failed sign-ins in five
+minutes, 300 sign-ins in five minutes altogether, and 120 registrations per hour. Successful sign-ins do not count
+towards the 30, and while registration is by invitation, registrations with one do not count towards the 120. Whoever
+is over a limit reads *Too many requests* and can try again a little later.
 
 **Admin → Audit log** shows the attempts: filter by `login_failed`. One entry counts the attempts on one account from one address in a quarter
 of an hour. Many entries with *Unknown name* or many accounts from few addresses mean that somebody is trying names and passwords; block the addresses at the
@@ -159,8 +160,11 @@ run it again. Backups made before the change still need the old key, so keep it 
 Run `make audit` now and then: it looks the exact versions of all dependencies up in the public vulnerability databases. When it names a
 package, get a newer version of the platform or update that package in the lockfile.
 
-The days and hours of the New York Stock Exchange come with the platform: a table until the end of 2027, and the standing holiday rules after it.
-Closures that nobody planned, such as a day of mourning, are unknown to it until `backend/scripts/gen_calendar.py` has been run again; do that once a year.
+The days and hours of the New York Stock Exchange come with the platform: a table until the end of 2027, and the
+standing holiday rules after it. Closures that nobody planned, such as a day of mourning, are unknown to it until
+`backend/scripts/gen_calendar.py` has been run again; do that once a year. The script needs the package
+`exchange_calendars`, which the platform does not install; its first lines show the two commands that run it in an
+environment of its own.
 
 ## Health
 
