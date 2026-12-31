@@ -957,7 +957,7 @@ class TrialService:
             if await session.get(AgentTrial, trial.id) is None:
                 raise JobCanceled()  # deleted, perhaps with its owner
             world = window.world(cursor=window.start, name="Trial")
-            world.trial_id = trial.id
+            world.trial_id, world.created_at = trial.id, self._clock()
             session.add(world)
             await session.flush()
             account = Account(

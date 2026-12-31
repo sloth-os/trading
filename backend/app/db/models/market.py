@@ -78,6 +78,9 @@ class CorporateAction(Base):
     #: split: ratio new/old shares; dividend: cash per share on the split-adjusted basis.
     value: Mapped[float] = mapped_column(Float, nullable=False)
     source: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    #: split: since when the bars that are given out carry it, when that was not midnight of the ex-date in New York:
+    #: nobody knew of it then, or there were no bars before (1970: they have always carried it). NULL: since midnight.
+    carried_from: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class QuoteSnapshot(Base):

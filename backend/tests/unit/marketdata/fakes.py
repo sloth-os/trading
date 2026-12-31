@@ -308,6 +308,7 @@ class TradedProvider(FakeProvider):
             after = (bars.ts >= date_to_epoch(ex_date)) | everywhere
             for column in (bars.open, bars.high, bars.low, bars.close):
                 column[after] /= ratio
+            bars.volume[after] *= ratio
         return bars
 
     def rewrites_history(self, since: datetime) -> None:

@@ -4,7 +4,9 @@
 world it passes requests on to the market data facade. In a replay world it clips everything to the world
 clock: bars end at the last completed session, quotes are synthesized from the cursor bar, news and
 corporate actions stop at the world's present, and figures that are not stored point in time are withheld.
-A world with a generated market of its own gets its prices from there (:func:`price_source`).
+A replay world keeps the basis of the day it was created: a share that splits today has other prices for all
+of its past from then on, but nobody in the world has got new shares for old ones. A world with a generated
+market of its own gets its prices from there (:func:`price_source`).
 """
 
 from __future__ import annotations
@@ -18,8 +20,8 @@ from typing import Any, Final
 from zoneinfo import ZoneInfo
 
 from app.core.errors import NotFound
-from app.marketdata.api import MarketData, TradingCalendar
-from app.marketdata.private import PriceSource, PrivateMarket
+from app.marketdata.api import MarketData, PriceSource, TradingCalendar
+from app.marketdata.private import PrivateMarket
 from app.marketdata.returns import total_return_closes
 from app.marketdata.symbols import is_synthetic_symbol
 from app.marketdata.types import (
@@ -90,7 +92,9 @@ class WorldClock:
 
 def price_source(market_data: MarketData, view: WorldView) -> PriceSource:
     """Where the bars, volumes and corporate actions of a world come from."""
-    return market_data if view.market_seed is None else PrivateMarket(market_data, view.market_seed)
+    if view.market_seed is not None:
+        return PrivateMarket(market_data, view.market_seed)
+    return market_data.prices_as_of(view.created_at) if view.is_replay and view.created_at else market_data
 
 
 class WorldMarket:

@@ -263,6 +263,7 @@ class WorldView:
     start: date | None = None
     end: date | None = None
     speed: float = 1.0
+    #: A replay world counts in shares of this moment, whatever has been split since (:func:`app.sim.market_view.price_source`).
     created_at: datetime | None = None
     #: Live world: the latest splits the books carry, by symbol.
     split_bases: Mapping[str, Sequence[SplitBasis]] = field(default_factory=dict)
@@ -608,6 +609,7 @@ class WorldService:
                 speed=speed,
                 seed=self._deps.settings().synthetic_seed,
                 settings={} if data.scenario is None else {"scenario": data.scenario},
+                created_at=self._deps.clock(),
             )
             session.add(world)
             await session.flush()

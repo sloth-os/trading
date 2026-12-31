@@ -356,6 +356,8 @@ async def test_a_trial_can_be_canceled_during_a_model_request(t: TrialEnv) -> No
     assert second.value.code == "trial_active"
     running = await t.trials.get(t.alice, trial.row.id)
     assert running.row.current_repetition == 2 and running.usage["runs"] == 4
+    (world,) = await t.hidden_worlds()
+    assert world.created_at == t.env.h.clock(), "its prices are per share of that moment"
     await t.trials.cancel(t.alice, trial.row.id)
     view = await t.finished(trial, seconds=5)
     assert view.row.status == "canceled" and view.row.finished_at is not None

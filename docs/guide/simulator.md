@@ -107,8 +107,8 @@ An order that cannot be accepted is refused with its reason and stored as *rejec
 | Reason | What to do |
 |---|---|
 | `insufficient_buying_power` | reduce the size. Orders without a limit price are estimated 2% above the current price, and open buy orders reserve money |
-| `insufficient_position` | you are selling more than you hold, or other sell orders already cover the shares |
-| `shorting_disabled`, `not_shortable` | use a margin account with short selling enabled, or another instrument |
+| `insufficient_position` | you are selling more than you hold, or other sell orders already cover the shares. Selling short takes a margin account with short selling enabled |
+| `not_shortable` | the instrument cannot be sold short; choose another one |
 | `fractional_not_allowed` | use a whole quantity |
 | `invalid_price` | a price is missing, or an exit of the bracket is on the wrong side of the entry price: the target belongs where the trade gains, the protective stop where it loses |
 | `nothing_to_reduce` | there is no position that a reduce-only order could shrink; turn off *Reduce only* to open one |
@@ -216,15 +216,18 @@ It is something else when no source answers for a while. One sentence at the top
 
 ## Dividends and splits
 
-Prices are adjusted for splits and **not for dividends**. A dividend arrives as cash before the open of its ex-date (a company pays it
-weeks later) and is charged to short positions. In the live world it is in your cash from the evening before, while quotes contain it
-until the share trades without it. Your position is then shown and valued without the dividend, so its price can be below the quote; your equity
-does not change by it. Some dividends become known here only on their ex-date or a few days later: your equity dips until then, and your curve
-and your return are put right afterwards. In the live world a split changes quantities and the prices of open orders, and an account
-that holds whole shares only is paid a remaining fraction at the closing price before the split. That includes orders which you give on the morning
-of a split that nobody has announced: until it is known, you see the old price. Replay worlds and backtests
-use history that is adjusted already. Mergers, symbol changes and delistings are not automated: a position in an instrument without
-new data keeps its last price.
+Prices are adjusted for splits and **not for dividends**. A dividend arrives as cash before the open of its ex-date (a
+company pays it weeks later) and is charged to short positions. In the live world it is in your cash from the evening
+before, while quotes contain it until the share trades without it. Your position is then shown and valued without the
+dividend, so its price can be below the quote; your equity does not change by it. Some dividends become known here
+only on their ex-date or a few days later: your equity dips until then, and your curve and your return are put right
+afterwards. In the live world a split changes quantities and the prices of open orders, and an account that holds
+whole shares only is paid a remaining fraction at the closing price before the split. That includes orders which you
+give on the morning of a split that nobody has announced: until it is known, you see the old price. Backtests use
+history that is adjusted already. So do replay worlds, and they keep the prices they were created with: when a share
+splits in the real market afterwards, nothing changes in your world, but its prices are no longer those of the live
+market. Mergers, symbol changes and delistings are not automated: a position in an instrument without new data keeps
+its last price.
 
 ## Performance
 

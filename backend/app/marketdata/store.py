@@ -12,9 +12,11 @@ is built by :func:`upsert_statement`.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+import contextlib
+from collections import Counter
+from collections.abc import AsyncIterator, Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, tzinfo
 from typing import Any, Final
 
 import numpy as np
@@ -50,6 +52,8 @@ from app.marketdata.types import (
 #: Exchange code of rows the service keeps for its own bookkeeping; they never show up in a search.
 INTERNAL_EXCHANGE: Final = "INTERNAL"
 SYNTHETIC_SOURCE: Final = "synthetic"
+#: ``carried_from`` of a split that was in the bars as long as there have been any.
+ALWAYS: Final = datetime(1970, 1, 1, tzinfo=UTC)
 
 _BAR_CHUNK: Final = 1000
 _ROW_CHUNK: Final = 500
@@ -141,9 +145,12 @@ class ProviderStateRecord:
     cooldown_until: datetime | None = None
 
 
-def upsert_statement(dialect: str, model: type[Base], conflict: Sequence[str], update: Sequence[str] = ()) -> Insert:
+def upsert_statement(
+    dialect: str, model: type[Base], conflict: Sequence[str], update: Sequence[str] = (), *, known: Sequence[str] = ()
+) -> Insert:
     """``INSERT … ON CONFLICT (conflict) DO UPDATE SET update = excluded.update`` for the dialect
-    (``DO NOTHING`` when ``update`` is empty). Execute it with a list of row dictionaries."""
+    (``DO NOTHING`` when ``update`` is empty). The columns ``known`` are changed only by values that are not null.
+    Execute it with a list of row dictionaries."""
     statement: sqlite.Insert | postgresql.Insert
     if dialect == "sqlite":
         statement = sqlite.insert(model)
@@ -153,9 +160,9 @@ def upsert_statement(dialect: str, model: type[Base], conflict: Sequence[str], u
         raise ValueError(f"unsupported database dialect {dialect!r}")
     if not update:
         return statement.on_conflict_do_nothing(index_elements=list(conflict))
-    return statement.on_conflict_do_update(
-        index_elements=list(conflict), set_={name: statement.excluded[name] for name in update}
-    )
+    changes: dict[str, Any] = {name: statement.excluded[name] for name in update}
+    changes |= {name: func.coalesce(statement.excluded[name], getattr(model, name)) for name in known}
+    return statement.on_conflict_do_update(index_elements=list(conflict), set_=changes)
 
 
 def _chunks[T](items: Sequence[T], size: int) -> Iterator[Sequence[T]]:
@@ -225,9 +232,21 @@ def _action_rows(instrument_id: int, actions: Iterable[ActionData]) -> list[dict
             "kind": action.kind,
             "value": float(action.value),
             "source": action.source[:32],
+            "carried_from": action.carried_from,
         }
         for action in unique.values()
     ]
+
+
+def _action(symbol: str, row: CorporateAction) -> ActionData:
+    return ActionData(
+        symbol=symbol,
+        ex_date=row.ex_date,
+        kind=row.kind,
+        value=row.value,
+        source=row.source,
+        carried_from=row.carried_from,
+    )
 
 
 class MarketStore:
@@ -236,9 +255,27 @@ class MarketStore:
     def __init__(self, db: Database) -> None:
         self._db = db
         self._dialect = "sqlite" if db.is_sqlite else "postgresql"
+        #: By instrument, what :meth:`read_series` tells besides the bars, as long as nobody changes any of it, and how
+        #: many changes have begun and ended.
+        self._headers: dict[int, tuple[SeriesCoverage, list[ActionData]]] = {}
+        self._begun: Counter[int] = Counter()
+        self._ended: Counter[int] = Counter()
 
-    def _upsert(self, model: type[Base], conflict: Sequence[str], update: Sequence[str] = ()) -> Insert:
-        return upsert_statement(self._dialect, model, conflict, update)
+    @contextlib.asynccontextmanager
+    async def _rewriting(self, instrument_id: int) -> AsyncIterator[AsyncSession]:
+        """The transaction of whoever changes the bars of an instrument, what they are as of, or its splits."""
+        self._begun[instrument_id] += 1
+        self._headers.pop(instrument_id, None)
+        try:
+            async with self._db.write_session() as session:
+                yield session
+        finally:
+            self._ended[instrument_id] += 1
+
+    def _upsert(
+        self, model: type[Base], conflict: Sequence[str], update: Sequence[str] = (), *, known: Sequence[str] = ()
+    ) -> Insert:
+        return upsert_statement(self._dialect, model, conflict, update, known=known)
 
     # ------------------------------------------------------------------ instruments
 
@@ -381,7 +418,7 @@ class MarketStore:
         rows = _bar_rows(instrument_id, bars)
         statement = self._upsert(Bar, ["instrument_id", "timeframe", "ts"], ["open", "high", "low", "close", "volume"])
         for chunk in _chunks(rows, _BAR_CHUNK):
-            async with self._db.write_session() as session:
+            async with self._rewriting(instrument_id) as session:
                 await session.execute(statement, list(chunk))
         return len(rows)
 
@@ -391,15 +428,22 @@ class MarketStore:
         bars: BarData,
         *,
         actions: Sequence[ActionData] = (),
+        now: datetime | None = None,
+        tz: tzinfo = UTC,
     ) -> None:
-        """Atomically replaces the stored series of ``coverage.instrument_id`` with ``bars``, writes the
-        coverage row as given and records ``actions`` (for example the split that made the re-download
-        necessary). Readers see either the old or the new series, never a mixture."""
+        """Atomically replaces the stored series of ``coverage.instrument_id`` with ``bars``, writes the coverage row as
+        given and records ``actions``: the splits that made the download necessary, because the present bars lack them.
+        Readers see either the old or the new series, never a mixture.
+
+        The bars that are given out carry those of them from ``now`` on that they have not been adjusted for when they
+        were read: a split that nobody knew, or that they were thought to carry. Ex-dates begin at midnight in ``tz``."""
         if bars.timeframe != coverage.timeframe:
             raise ValueError("bars and coverage have different timeframes")
         rows = _bar_rows(coverage.instrument_id, bars)
         statement = self._upsert(Bar, ["instrument_id", "timeframe", "ts"], ["open", "high", "low", "close", "volume"])
-        async with self._db.write_session() as session:
+        async with self._rewriting(coverage.instrument_id) as session:
+            if actions and now is not None:
+                actions = await self._carried_from_now(session, coverage.instrument_id, actions, now, tz)
             await session.execute(
                 delete(Bar).where(Bar.instrument_id == coverage.instrument_id, Bar.timeframe == coverage.timeframe)
             )
@@ -407,6 +451,27 @@ class MarketStore:
                 await session.execute(statement, list(chunk))
             await self._write_coverage(session, coverage)
             await self._write_actions(session, coverage.instrument_id, actions)
+
+    @staticmethod
+    async def _carried_from_now(
+        session: AsyncSession, instrument_id: int, splits: Sequence[ActionData], now: datetime, tz: tzinfo
+    ) -> list[ActionData]:
+        refreshed_at = await session.scalar(
+            select(BarSeries.refreshed_at).where(
+                BarSeries.instrument_id == instrument_id, BarSeries.timeframe == TIMEFRAME_DAILY
+            )
+        )
+        query = select(CorporateAction.ex_date).where(
+            CorporateAction.instrument_id == instrument_id, CorporateAction.kind == "split"
+        )
+        known, today = set(await session.scalars(query)), now.astimezone(tz).date()
+        presumed = date.min if refreshed_at is None else refreshed_at.astimezone(tz).date()
+        return [
+            replace(split, carried_from=now)
+            if split.ex_date <= today and (split.ex_date not in known or split.ex_date <= presumed)
+            else split
+            for split in splits
+        ]
 
     async def read_bars(
         self,
@@ -420,6 +485,20 @@ class MarketStore:
         source: str = "",
     ) -> BarData:
         """Stored bars keyed in ``[start, end]`` ascending; with ``limit`` the last ``limit`` of them."""
+        async with self._db.read_session() as session:
+            return await self._bars(session, instrument_id, symbol, timeframe, start, end, limit, source)
+
+    @staticmethod
+    async def _bars(
+        session: AsyncSession,
+        instrument_id: int,
+        symbol: str,
+        timeframe: str,
+        start: date | None,
+        end: date | None,
+        limit: int | None,
+        source: str,
+    ) -> BarData:
         query = select(Bar.ts, Bar.open, Bar.high, Bar.low, Bar.close, Bar.volume).where(
             Bar.instrument_id == instrument_id, Bar.timeframe == timeframe
         )
@@ -433,8 +512,7 @@ class MarketStore:
             query = query.order_by(Bar.ts.desc()).limit(limit)
         else:
             query = query.order_by(Bar.ts)
-        async with self._db.read_session() as session:
-            rows = (await session.execute(query)).all()
+        rows = (await session.execute(query)).all()
         if not rows:
             return BarData(symbol=symbol, timeframe=timeframe, source=source)
         if limit is not None:
@@ -452,9 +530,45 @@ class MarketStore:
             source=source,
         )
 
+    async def read_series(
+        self,
+        instrument_id: int,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        limit: int | None = None,
+    ) -> tuple[SeriesCoverage | None, BarData, list[ActionData]]:
+        """What the daily bars are as of, the bars of :meth:`read_bars`, and the real splits of the instrument in their
+        order: all three as of one moment."""
+        header = self._headers.get(instrument_id)
+        if header is not None:
+            bars = await self.read_bars(
+                instrument_id, symbol, start=start, end=end, limit=limit, source=header[0].source
+            )
+            if self._headers.get(instrument_id) is header:  # nobody has begun to change them meanwhile
+                return header[0], bars, header[1]
+        begun = self._begun[instrument_id]
+        quiet = begun == self._ended[instrument_id]
+        splits = select(CorporateAction).where(
+            CorporateAction.instrument_id == instrument_id,
+            CorporateAction.kind == "split",
+            CorporateAction.source != SYNTHETIC_SOURCE,
+        )
+        async with self._db.read_session() as session:
+            row = await session.get(BarSeries, (instrument_id, TIMEFRAME_DAILY))
+            if row is None:
+                return None, BarData(symbol=symbol), []
+            bars = await self._bars(session, instrument_id, symbol, TIMEFRAME_DAILY, start, end, limit, row.source)
+            found = await session.scalars(splits.order_by(CorporateAction.ex_date))
+            header = (_coverage(row), [_action(symbol, split) for split in found])
+        if quiet and begun == self._begun[instrument_id]:
+            self._headers[instrument_id] = header
+        return header[0], bars, header[1]
+
     async def delete_bars(self, instrument_id: int, timeframe: str = TIMEFRAME_DAILY) -> int:
         """Drops the stored series and its coverage row (before a re-download). Returns the bar count."""
-        async with self._db.write_session() as session:
+        async with self._rewriting(instrument_id) as session:
             result = await session.execute(
                 delete(Bar).where(Bar.instrument_id == instrument_id, Bar.timeframe == timeframe)
             )
@@ -480,7 +594,7 @@ class MarketStore:
         actions_checked_at: datetime | _Unset | None = UNSET,
     ) -> SeriesCoverage:
         """Creates the coverage row if necessary and changes the given fields only."""
-        async with self._db.write_session() as session:
+        async with self._rewriting(instrument_id) as session:
             row = await session.get(BarSeries, (instrument_id, timeframe))
             if row is None:
                 row = BarSeries(instrument_id=instrument_id, timeframe=timeframe, source="")
@@ -499,21 +613,49 @@ class MarketStore:
             return _coverage(row)
 
     async def redate_series(
-        self, instrument_id: int, *, seen: datetime, refreshed_at: datetime, ratio: float = 1.0
+        self,
+        instrument_id: int,
+        *,
+        seen: datetime,
+        refreshed_at: datetime,
+        now: datetime,
+        tz: tzinfo,
+        ratio: float = 1.0,
     ) -> SeriesCoverage | None:
         """Changes the time that the daily bars are as of, unless they have been refreshed again since ``seen``. Of
-        bars that were adjusted for a split too early, ``ratio`` takes it back: new shares per share that they are of."""
-        async with self._db.write_session() as session:
+        bars that were adjusted for a split too early, ``ratio`` takes it back: new shares per share that they are of.
+
+        When the time turns out to be an earlier one, the splits in between were thought to be in the bars. They are
+        adjusted for them only from ``now`` on. Ex-dates begin at midnight in ``tz``."""
+        async with self._rewriting(instrument_id) as session:
             row = await session.get(BarSeries, (instrument_id, TIMEFRAME_DAILY))
             if row is None or row.refreshed_at != seen:
                 return None
             if ratio != 1.0:
-                prices = {name: getattr(Bar, name) * ratio for name in ("open", "high", "low", "close")}
-                bars = (Bar.instrument_id == instrument_id, Bar.timeframe == TIMEFRAME_DAILY)
-                await session.execute(update(Bar).where(*bars).values(**prices, volume=Bar.volume / ratio))
+                await self._count_in_old_shares(session, instrument_id, ratio)
             row.refreshed_at = refreshed_at
+            carried, presumed = refreshed_at.astimezone(tz).date(), seen.astimezone(tz).date()
+            missing = (
+                CorporateAction.instrument_id == instrument_id,
+                CorporateAction.kind == "split",
+                CorporateAction.source != SYNTHETIC_SOURCE,
+                CorporateAction.ex_date > carried,
+                CorporateAction.ex_date <= presumed,
+            )
+            await session.execute(update(CorporateAction).where(*missing).values(carried_from=now))
             await session.flush()
             return _coverage(row)
+
+    @staticmethod
+    async def _count_in_old_shares(
+        session: AsyncSession, instrument_id: int, ratio: float, *, before: date | None = None
+    ) -> None:
+        """Puts the daily bars, or those before a day, on the basis of a share that has been split into ``ratio`` ones."""
+        prices = {name: getattr(Bar, name) * ratio for name in ("open", "high", "low", "close")}
+        bars = [Bar.instrument_id == instrument_id, Bar.timeframe == TIMEFRAME_DAILY]
+        if before is not None:
+            bars.append(Bar.ts < day_start(before))
+        await session.execute(update(Bar).where(*bars).values(**prices, volume=Bar.volume / ratio))
 
     async def _write_coverage(self, session: AsyncSession, coverage: SeriesCoverage) -> None:
         statement = self._upsert(
@@ -540,7 +682,9 @@ class MarketStore:
 
     async def _write_actions(self, session: AsyncSession, instrument_id: int, actions: Iterable[ActionData]) -> int:
         rows = _action_rows(instrument_id, actions)
-        statement = self._upsert(CorporateAction, ["instrument_id", "ex_date", "kind"], ["value", "source"])
+        statement = self._upsert(
+            CorporateAction, ["instrument_id", "ex_date", "kind"], ["value", "source"], known=["carried_from"]
+        )
         for chunk in _chunks(rows, _ROW_CHUNK):
             await session.execute(statement, list(chunk))
         return len(rows)
@@ -550,12 +694,45 @@ class MarketStore:
         items = list(actions)
         if not items:
             return 0
-        async with self._db.write_session() as session:
+        async with self._rewriting(instrument_id) as session:
             return await self._write_actions(session, instrument_id, items)
+
+    async def add_splits(
+        self,
+        instrument_id: int,
+        actions: Iterable[ActionData],
+        late: Collection[date],
+        *,
+        as_traded: Collection[str],
+        now: datetime,
+        tz: tzinfo,
+    ) -> None:
+        """Stores ``actions`` as :meth:`upsert_actions` does, among them splits that nobody knew here when their
+        ex-dates, those of ``late``, began. The bars that are given out carry them from this moment on: those that
+        are as of an earlier day are adjusted when they are read, and those of sources that tell prices ``as_traded``,
+        which were adjusted for the splits known so far, are adjusted now. Other bars have carried them all along, as
+        well as those that are yet to come. Ex-dates begin at midnight in ``tz``."""
+        noted: list[ActionData] = []
+        async with self._rewriting(instrument_id) as session:
+            row = await session.get(BarSeries, (instrument_id, TIMEFRAME_DAILY))
+            as_of = None
+            if row is not None and row.coverage_end is not None and row.source != SYNTHETIC_SOURCE:
+                as_of = None if row.refreshed_at is None else row.refreshed_at.astimezone(tz).date()
+            for action in actions:
+                if action.kind == "split" and action.ex_date in late:
+                    if row is None or as_of is None or (action.ex_date <= as_of and row.source not in as_traded):
+                        action = replace(action, carried_from=ALWAYS)
+                    else:
+                        if action.ex_date <= as_of:
+                            ratio = 1.0 / action.value
+                            await self._count_in_old_shares(session, instrument_id, ratio, before=action.ex_date)
+                        action = replace(action, carried_from=now)
+                noted.append(action)
+            await self._write_actions(session, instrument_id, noted)
 
     async def delete_actions(self, instrument_id: int, actions: Iterable[ActionData]) -> None:
         """Removes actions that will not happen."""
-        async with self._db.write_session() as session:
+        async with self._rewriting(instrument_id) as session:
             for action in actions:
                 await session.execute(
                     delete(CorporateAction).where(
@@ -590,10 +767,7 @@ class MarketStore:
             query = query.where(CorporateAction.source != SYNTHETIC_SOURCE)
         async with self._db.read_session() as session:
             rows = (await session.execute(query.order_by(CorporateAction.ex_date, CorporateAction.kind))).scalars()
-            return [
-                ActionData(symbol=symbol, ex_date=row.ex_date, kind=row.kind, value=row.value, source=row.source)
-                for row in rows
-            ]
+            return [_action(symbol, row) for row in rows]
 
     async def splits_between(self, start: date, end: date) -> list[ActionData]:
         """The real splits of all instruments with an ex-date in ``[start, end]``, ascending."""
@@ -608,10 +782,7 @@ class MarketStore:
             .order_by(CorporateAction.ex_date, Instrument.symbol)
         )
         async with self._db.read_session() as session:
-            return [
-                ActionData(symbol=symbol, ex_date=row.ex_date, kind=row.kind, value=row.value, source=row.source)
-                for symbol, row in await session.execute(query)
-            ]
+            return [_action(symbol, row) for symbol, row in await session.execute(query)]
 
     # ------------------------------------------------------------------ quote snapshots
 

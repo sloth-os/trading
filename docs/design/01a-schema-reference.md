@@ -255,6 +255,7 @@ OHLCV bar. Canonical basis: split-adjusted, not dividend-adjusted.
 | `kind` | String(16) | no |  |
 | `value` | Float | no |  |
 | `source` | String(32) | no |  |
+| `carried_from` | UTCDateTime | yes |  |
 
 Constraints and indexes: unique (`instrument_id`, `ex_date`, `kind`).
 
@@ -967,7 +968,7 @@ Constraints and indexes: index (`user_id`, `status`).
 
 ### `jobs`
 
-A unit of background work (backtest, optimization, analysis, agent run).
+A unit of background work (backtest, optimization, analysis, agent trial).
 
 | Column | Type | Null | Notes |
 |---|---|---|---|

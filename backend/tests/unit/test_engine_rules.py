@@ -160,6 +160,22 @@ def test_a_reverse_split_leaves_no_order_without_quantity() -> None:
     assert (order.status, order.reject_reason) == (OrderStatus.CANCELED, "split")
 
 
+def test_an_order_whose_time_was_over_before_the_session_does_not_fill() -> None:
+    """The days of an order usually end between two sessions: it waited for the last one before."""
+    state = account("20000.00")
+    ends = {"over": day(5) - timedelta(hours=9), "last": day(5) + timedelta(hours=9)}
+    orders = {
+        name: submit(state, OrderRequest("AAA", Side.BUY, qty=D(1), tif=TimeInForce.GTC, expires_ts=until))
+        for name, until in ends.items()
+    }
+    effects = step(state, 5, AAA=bar(5, 100, 100, 100, 100))
+    assert {name: order.status for name, order in orders.items()} == {
+        "over": OrderStatus.EXPIRED,
+        "last": OrderStatus.FILLED,
+    }
+    assert state.positions["AAA"].qty == 1 and len(effects.fills) == 1
+
+
 def test_a_cash_account_never_owes_a_commission() -> None:
     """The fee of a sale is taken from its proceeds and the cash at hand; it cannot create a debt."""
     state = account("0.00", commission=CommissionModel(kind="flat", rate=D(10)))

@@ -12,11 +12,11 @@ import asyncio
 import secrets
 from collections.abc import Sequence
 from datetime import date, timedelta
-from typing import Final, Protocol
+from typing import Final
 
 from app.core.errors import NotFound
 from app.marketdata import synthetic
-from app.marketdata.api import MarketData
+from app.marketdata.api import MarketData, PriceSource
 from app.marketdata.types import TIMEFRAME_DAILY, ActionData, BarData
 
 __all__ = ["EARLIEST_SECRET_SESSION", "PriceSource", "PrivateMarket", "new_market_seed"]
@@ -39,42 +39,6 @@ _tails: Final[dict[tuple[str, str, date, int], BarData]] = {}
 def new_market_seed() -> str:
     """A random seed of 128 bits: the prices one has seen do not allow finding it by trying."""
     return secrets.token_hex(_SEED_BYTES)
-
-
-class PriceSource(Protocol):
-    """The part of :class:`~app.marketdata.api.MarketData` that depends on the seed of a generated market."""
-
-    async def bars(
-        self,
-        symbol: str,
-        *,
-        start: date | None = None,
-        end: date | None = None,
-        timeframe: str = "1d",
-        limit: int | None = None,
-        allow_fetch: bool = True,
-    ) -> BarData: ...
-
-    async def bars_many(
-        self,
-        symbols: Sequence[str],
-        *,
-        start: date | None = None,
-        end: date | None = None,
-        timeframe: str = "1d",
-        allow_fetch: bool = True,
-    ) -> dict[str, BarData]: ...
-
-    async def avg_daily_volume(self, symbol: str, *, end: date | None = None, window: int = 20) -> float | None: ...
-
-    async def actions(
-        self,
-        symbol: str,
-        *,
-        start: date | None = None,
-        end: date | None = None,
-        kinds: Sequence[str] = ("split", "dividend"),
-    ) -> list[ActionData]: ...
 
 
 class PrivateMarket:

@@ -174,6 +174,17 @@ class BarData:
             volume=self.volume * factor,
         )
 
+    def per_old_share(self, ratio: float) -> BarData:
+        """The same counted in shares of which a split makes ``ratio`` new ones, whenever it was."""
+        return replace(
+            self,
+            open=self.open * ratio,
+            high=self.high * ratio,
+            low=self.low * ratio,
+            close=self.close * ratio,
+            volume=self.volume / ratio,
+        )
+
     def index_at_or_before(self, day: date) -> int:
         """Index of the last bar keyed on or before ``day``; ``-1`` when there is none."""
         return int(np.searchsorted(self.ts, date_to_epoch(day), side="right")) - 1
@@ -293,6 +304,8 @@ class ActionData:
     kind: str
     value: float
     source: str = ""
+    #: Of a stored split: since when the bars that are given out carry it. ``None``: since its ex-date began.
+    carried_from: datetime | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

@@ -323,6 +323,19 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   same way when a split becomes known later, before anybody is told of it. When the last bar goes with none of the
   known splits, the split history is asked at once. Older history that is added to a stored series is aligned with it
   by the first ten stored sessions, which are downloaded once more for that.
+* **Prices as of a moment.** A replay world must not change its past when a share is split today: its accounts hold a
+  number of shares, and prices per new share would divide what they own by the ratio. `prices_as_of(moment)` therefore
+  gives bars, volumes and dividends per share *of that moment*: the ratios of all splits that the bars did not carry
+  then are taken back. A world uses the moment it was created. Every split notes since when the bars that are given
+  out carry it (`corporate_actions.carried_from`): nothing for the normal case, midnight of its ex-date in New York;
+  the moment the series was rewritten for one that was told or found later; and *always* for a split that was already
+  in the first download. So it does not matter when a source rewrites its history or who tells of the split first: the
+  same world shows the same prices on every day. Bars, their basis and the splits are read in one transaction, or the
+  last two from memory as long as nobody has begun to change them.
+* **History before the backfill.** A request that ends in the past, less than two years after the day the usual
+  history begins, loads the time before it: at least two years more than was asked for, and as many bars as the
+  request counts (indicators and bots look back). A second request that starts still earlier gets all there is from
+  1980 on. The dividends of these years are loaded with them; `Instrument.meta` notes from when on they are known.
 * **Raw basis.** As-traded bars are divided by the ratios of all later effective splits before they are stored. They
   are refused while no source has delivered the split history, or when it was read before the close of their last
   session: the first bar after an unnoticed split would look like a crash. Dividend-adjusted series are never used

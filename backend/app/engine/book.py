@@ -856,8 +856,9 @@ def process_bar(
 
     ``marks`` are the prices used for affordability checks on *other* holdings (previous closes).
     Fills at the open are stamped ``open_ts``; everything else ``close_ts``. Orders accepted at or
-    after ``open_ts`` are not eligible for this bar.
+    after ``open_ts`` are not eligible for this bar, and those whose time was over by then expire.
     """
+    expire_orders(state, open_ts, effects)
     todo = sorted(
         (o for o in state.orders.values() if o.is_working and o.symbol in bars and o.submitted_ts < open_ts),
         key=lambda order: _bar_sort_key(state, order),
@@ -927,7 +928,7 @@ def end_of_bar(state: AccountState, ts: datetime, effects: Effects, *, closed: C
 
 
 def expire_orders(state: AccountState, now: datetime, effects: Effects) -> None:
-    """Clock-driven worlds: expire orders whose ``expires_ts`` has passed."""
+    """Expire orders whose ``expires_ts`` has passed."""
     for order in list(state.orders.values()):
         if order.is_working and order.expires_ts is not None and order.expires_ts <= now:
             _cancel(state, order, now, effects, "expired", OrderStatus.EXPIRED)

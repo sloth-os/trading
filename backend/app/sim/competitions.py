@@ -483,6 +483,7 @@ class CompetitionService:
             speed=1.0,
             market_seed=new_market_seed() if generated else None,
             settings={},
+            created_at=deps.clock(),
         )
 
     async def _checked_symbols(self, data: CompetitionCreate) -> tuple[str, ...] | None:

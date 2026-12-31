@@ -33,8 +33,9 @@ A replay world is created from a start date, an optional end date, a data mode (
 *2008 financial crisis*, *2020 pandemic crash*, *2022 bear market*) are just named date ranges.
 
 Everything a replay account, bot or agent can read is filtered by `as_of = world.now`. The market-data service
-enforces this at the query level, so a chart, a screen, an indicator or an agent tool can never return a bar
-after the world clock.
+enforces this at the query level, so a chart, a screen, an indicator or an agent tool can never return a bar after the
+world clock. Prices, volumes and dividends are per share of the moment the world was created (`02-market-data.md` §5,
+*Prices as of a moment*): a split that takes effect in the real market later on changes nothing in the world.
 
 ### World step (replay)
 
@@ -42,8 +43,9 @@ after the world clock.
 
 1. Load the *d+1* bars of every instrument that any account in the world holds or has a working order for.
 2. For each account, inside its account guard and one write transaction:
-   1. apply corporate actions with ex-date *d+1* (§6);
-   2. match working orders against the *d+1* bars (§3.2), sells before buys;
+   1. pay the dividends with ex-date *d+1* (§6);
+   2. expire the orders whose days were over before the open, then match the others against the *d+1* bars (§3.2),
+      sells before buys;
    3. accrue financing for the day (§5.3);
    4. evaluate margin (§5.2) — forced liquidations become market orders for *d+2*;
    5. expire `day` orders; write the end-of-day equity snapshot marked at the *d+1* closes.
@@ -419,22 +421,24 @@ continuous across splits and dividends appear as explicit cash events.
   dividends since the day of that price: what has been booked of them is deducted, and none is paid on the fraction
   later. The ledger row of the split names that day. A dividend that is put off or given up before its ex-date is
   never paid (`02-market-data.md` §5).
-* **Split, ex-date *x*** — relevant in the live world only, because replay worlds and backtests already use
-  split-adjusted history: when trading on *x* begins (its pre-market, or its open where there is none; never
-  earlier, because quotes are on the old basis until then), position quantities are multiplied by the ratio (cost basis
-  unchanged, fractional remainders paid out in cash at the previous close when the account does not allow
-  fractions), and the quantities and prices of working orders are adjusted. Announced splits wait in the live world's
-  settings and are confirmed before they are booked: one that was put off is dropped, one whose ratio has changed is booked with the
-  new ratio (`02-market-data.md` §5). A split noticed late adjusts only shares bought and orders accepted before *x*. That holds
-  also when they were all sold since: the shares the split added come back, their cost having been charged to that sale. Orders accepted on *x* before the
-  split was known count as orders for old shares, too, as long as there was no price of that day: whoever gave them could see only the old one
-  (`ordered_before` of the engine). Stored bars are refreshed with the
-  new adjustment. A quote whose price was made before *x* (the previous close, until the first trade) is restated for
-  valuation wherever the books already carry the split. While the split cannot be booked on an account, its orders on the
-  symbol are not matched, no order on it is accepted or changed (`split_pending`; canceling is possible), and the account is not valued by the live cycle.
-  The same holds for all accounts in the seconds between the first price on the new basis (or the start of a server that was off then) and the pass of
-  the live cycle that books an announced split (`WorldView.due`): prices count per old share until then, at payments too.
-  An order or payment that has read its prices before the split is booked on the account, and comes after it, reads them again (`access.mutation`).
+* **Split, ex-date *x*** — relevant in the live world only, because backtests use split-adjusted history and a replay
+  world keeps the prices it was created with (§1): when trading on *x* begins (its pre-market, or its open where there
+  is none; never earlier, because quotes are on the old basis until then), position quantities are multiplied by the
+  ratio (cost basis unchanged, fractional remainders paid out in cash at the previous close when the account does not
+  allow fractions), and the quantities and prices of working orders are adjusted. Announced splits wait in the live
+  world's settings and are confirmed before they are booked: one that was put off is dropped, one whose ratio has
+  changed is booked with the new ratio (`02-market-data.md` §5). A split noticed late adjusts only shares bought and
+  orders accepted before *x*. That holds also when they were all sold since: the shares the split added come back,
+  their cost having been charged to that sale. Orders accepted on *x* before the split was known count as orders for
+  old shares, too, as long as there was no price of that day: whoever gave them could see only the old one
+  (`ordered_before` of the engine). Stored bars are refreshed with the new adjustment. A quote whose price was made
+  before *x* (the previous close, until the first trade) is restated for valuation wherever the books already carry
+  the split. While the split cannot be booked on an account, its orders on the symbol are not matched, no order on it
+  is accepted or changed (`split_pending`; canceling is possible), and the account is not valued by the live cycle.
+  The same holds for all accounts in the seconds between the first price on the new basis (or the start of a server
+  that was off then) and the pass of the live cycle that books an announced split (`WorldView.due`): prices count per
+  old share until then, at payments too. An order or payment that has read its prices before the split is booked on
+  the account, and comes after it, reads them again (`access.mutation`).
 * **The books hear of a split before they see its first price.** When a day begins in New York the live cycle looks up the stored splits of the last ten
   days that are not on all books (`MarketData.splits_between`): one may have become known after the last close, or concern a share that nobody held then
   and somebody has ordered since. After a start the simulator does so before the server answers its first request. A split that comes to light on *x* itself,

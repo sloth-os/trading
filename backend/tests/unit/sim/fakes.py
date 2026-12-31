@@ -20,7 +20,7 @@ from app.db.models.identity import User
 from app.db.models.market import Instrument
 from app.db.session import Database
 from app.main import ensure_live_world
-from app.marketdata.api import QuoteListener, TradingCalendar
+from app.marketdata.api import PriceSource, QuoteListener, TradingCalendar
 from app.marketdata.calendar import get_calendar
 from app.marketdata.types import (
     ActionData,
@@ -252,6 +252,9 @@ class FakeMarketData:
     ) -> dict[str, BarData]:
         found = await self.resolve_many(symbols)
         return {ref.symbol: await self.bars(ref.symbol, start=start, end=end) for ref in found.values()}
+
+    def prices_as_of(self, moment: datetime) -> PriceSource:
+        return self  # the scripted bars stay as they are
 
     async def awaited_bars(self, symbols: Iterable[str], day: date) -> set[str]:
         return self.late_bars.intersection(symbols)

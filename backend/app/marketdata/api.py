@@ -99,6 +99,43 @@ class TradingCalendar(Protocol):
         ...
 
 
+class PriceSource(Protocol):
+    """The part of :class:`MarketData` that depends on whose prices they are: those of the server, as of today or of a
+    past moment (:meth:`MarketData.prices_as_of`), or those of a generated market with a seed of its own."""
+
+    async def bars(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = "1d",
+        limit: int | None = None,
+        allow_fetch: bool = True,
+    ) -> BarData: ...
+
+    async def bars_many(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = "1d",
+        allow_fetch: bool = True,
+    ) -> dict[str, BarData]: ...
+
+    async def avg_daily_volume(self, symbol: str, *, end: date | None = None, window: int = 20) -> float | None: ...
+
+    async def actions(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        kinds: Sequence[str] = ("split", "dividend"),
+    ) -> list[ActionData]: ...
+
+
 @runtime_checkable
 class MarketData(Protocol):
     # ------------------------------------------------------------------ lifecycle and status
@@ -202,6 +239,12 @@ class MarketData(Protocol):
         allow_fetch: bool = True,
     ) -> dict[str, BarData]:
         """Bars for several symbols keyed by canonical symbol. Unknown symbols are omitted."""
+        ...
+
+    def prices_as_of(self, moment: datetime) -> PriceSource:
+        """The same bars, volumes and corporate actions per share of ``moment``: a split that the bars have come to
+        carry since then changes nothing. For whoever keeps shares and prices of that time and has no part in the
+        split: with :meth:`bars` they would see all prices jump on its ex-date, those of long ago too."""
         ...
 
     async def awaited_bars(self, symbols: Iterable[str], day: date) -> set[str]:

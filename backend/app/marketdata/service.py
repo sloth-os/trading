@@ -34,9 +34,19 @@ import logging
 import math
 import operator
 import random
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Hashable, Iterable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Coroutine,
+    Hashable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any, Final, Protocol, cast
 
 import numpy as np
@@ -49,7 +59,7 @@ from app.core.events import EventBus
 from app.core.logging import redact
 from app.db.session import Database
 from app.marketdata import synthetic
-from app.marketdata.api import ModeListener, ModeRule, QuoteListener, TradingCalendar
+from app.marketdata.api import ModeListener, ModeRule, PriceSource, QuoteListener, TradingCalendar
 from app.marketdata.calendar import get_calendar
 from app.marketdata.mode import (
     GENERATED,
@@ -162,16 +172,23 @@ _ACTIONS_TTL: Final = timedelta(hours=20)
 _ACTIONS_LOOKAHEAD: Final = timedelta(days=60)
 #: A source that delivered the whole history of an instrument is asked for the time since then only.
 _ACTIONS_OVERLAP: Final = timedelta(days=30)
+#: The usual histories of bars and dividends begin a few days apart: at the last session and at the present day.
+_DIVIDENDS_SLACK: Final = timedelta(days=7)
 #: Splits are needed for as long as any source has bars or dividends, whatever the backfill length is.
 _SPLITS_START: Final = date(1980, 1, 1)
 #: No daily history is asked for before this day: no source has any.
 _HISTORY_FLOOR: Final = date(1980, 1, 1)
+#: What a reader of the newest bars up to a day before the usual backfill gets at least.
+_BEFORE_A_DAY: Final = timedelta(days=2 * 366)
+_CALENDAR_DAYS_PER_BAR: Final = 1.6
+_MOST_BARS_BEFORE: Final = 10_000
 #: A source may rewrite its history shortly before the announced ex-date.
 _SPLIT_ANNOUNCED: Final = timedelta(days=7)
 #: ``Instrument.meta`` keys: which source delivered the history of this kind and when it was last asked.
 _SPLIT_HISTORY: Final = "split_history"
 _SPLIT_CALENDAR: Final = "split_calendar"
 _DIVIDEND_HISTORY: Final = "dividend_history"
+_GENERATED_DIVIDENDS: Final = "generated_dividends"
 #: The source of a split that nobody has told: prices or a rewritten history show it. No calendar can take it back.
 _INFERRED: Final = "inferred"
 #: How long a quote whose previous close does not follow from the last one waits for word of a split.
@@ -410,17 +427,31 @@ def before_splits(bars: BarData, splits: Iterable[ActionData]) -> BarData:
     return adjust_for_splits(bars, [replace(split, value=1.0 / split.value) for split in splits])
 
 
-def restate_dividends(actions: Iterable[ActionData], splits: Sequence[ActionData], today: date) -> list[ActionData]:
+def restate_dividends(
+    actions: Iterable[ActionData], splits: Sequence[ActionData], today: date, *, since: float = 1.0
+) -> list[ActionData]:
     """Puts dividends paid per share of their day on the split-adjusted basis: each amount is divided by the
-    ratios of the later splits that are effective ``today``. Generated dividends are on that basis already."""
+    ratios of the later splits that are effective ``today``. Generated dividends are on that basis already.
+    ``since``: how many shares of today take the place of one of those that the amounts are to be per share of."""
     restated: list[ActionData] = []
     for action in actions:
         if action.kind == "dividend" and action.source != SYNTHETIC:
-            factor = math.prod(split.value for split in splits if action.ex_date < split.ex_date <= today)
+            factor = math.prod(split.value for split in splits if action.ex_date < split.ex_date <= today) / since
             restated.append(action if factor == 1.0 else replace(action, value=action.value / factor))
         else:
             restated.append(action)
     return restated
+
+
+def _was_carried(split: ActionData, moment: datetime, day: date) -> bool:
+    """Whether the bars that were given out at ``moment``, on ``day`` in New York, carried ``split``."""
+    return split.ex_date <= day if split.carried_from is None else split.carried_from <= moment
+
+
+def _split_since(splits: Iterable[ActionData], moment: datetime, tz: tzinfo) -> float:
+    """New shares per share of ``moment`` by those of the effective ``splits`` that the bars have come to carry since."""
+    day = moment.astimezone(tz).date()
+    return math.prod(split.value for split in splits if not _was_carried(split, moment, day))
 
 
 def without_known_splits(
@@ -624,6 +655,63 @@ async def _first_name(probes: Iterable[asyncio.Task[str]]) -> str:
 
 
 # --------------------------------------------------------------------------- the service
+
+
+class _PricesAsOf:
+    """See :meth:`MarketDataService.prices_as_of`."""
+
+    def __init__(self, service: MarketDataService, moment: datetime) -> None:
+        self._service = service
+        self._moment = moment
+
+    async def bars(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = TIMEFRAME_DAILY,
+        limit: int | None = None,
+        allow_fetch: bool = True,
+    ) -> BarData:
+        return await self._service._bars(
+            symbol,
+            start=start,
+            end=end,
+            timeframe=timeframe,
+            limit=limit,
+            allow_fetch=allow_fetch,
+            moment=self._moment,
+        )
+
+    async def bars_many(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        timeframe: str = TIMEFRAME_DAILY,
+        allow_fetch: bool = True,
+    ) -> dict[str, BarData]:
+        return await self._service._bars_many(
+            symbols, start=start, end=end, timeframe=timeframe, allow_fetch=allow_fetch, moment=self._moment
+        )
+
+    async def avg_daily_volume(self, symbol: str, *, end: date | None = None, window: int = 20) -> float | None:
+        if window <= 0:
+            return None
+        bars = await self.bars(symbol, end=end, limit=window)
+        return None if bars.is_empty else float(bars.volume.mean())
+
+    async def actions(
+        self,
+        symbol: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        kinds: Sequence[str] = ("split", "dividend"),
+    ) -> list[ActionData]:
+        return await self._service._actions(symbol, start=start, end=end, kinds=kinds, moment=self._moment)
 
 
 class MarketDataService:
@@ -2008,6 +2096,26 @@ class MarketDataService:
             logger.warning("%s no longer lists the dividend of %s on %s", source, instrument.symbol, days)
             await self._store.delete_actions(instrument.id, gone)
 
+    async def _add_actions(
+        self, instrument: InstrumentRef, actions: Sequence[ActionData], unheard: Collection[date] = ()
+    ) -> None:
+        """Stores corporate actions, among them the splits of the ex-dates ``unheard``, which nobody knew here. From this
+        moment on the bars that are given out carry those that have taken effect, unless they have done so before."""
+        today = self._local_today(instrument)
+        if unheard:  # what the bars have carried so far
+            await self._check_basis(instrument, also=[action for action in actions if action.kind == "split"])
+        await self._store.add_splits(
+            instrument.id,
+            actions,
+            {day for day in unheard if day <= today},
+            as_traded={item.name for item in self._providers if item.bar_basis == BASIS_RAW},
+            now=self._now(),
+            tz=self.calendar_for(instrument).tz,
+        )
+        self._splits_changed(instrument)
+        if unheard:  # bars that were downloaded meanwhile are thought to carry them
+            await self._check_basis(instrument)
+
     async def _outdate(self, instrument: InstrumentRef, series: SeriesCoverage | None, ex_date: date) -> None:
         """Notes that the bars of ``series`` do not carry the split of ``ex_date`` although they were refreshed since
         then: nobody knew of it. Whoever reads them gets them adjusted from now on."""
@@ -2020,20 +2128,26 @@ class MarketDataService:
     async def _redate(
         self, instrument: InstrumentRef, seen: datetime, refreshed_at: datetime, *, ratio: float = 1.0
     ) -> None:
-        updated = await self._store.redate_series(instrument.id, seen=seen, refreshed_at=refreshed_at, ratio=ratio)
+        tz = self.calendar_for(instrument).tz
+        updated = await self._store.redate_series(
+            instrument.id, seen=seen, refreshed_at=refreshed_at, ratio=ratio, now=self._now(), tz=tz
+        )
         if updated is not None:
             self._series_changed(instrument, updated)
 
-    async def _check_basis(self, instrument: InstrumentRef, quote: QuoteData | None = None) -> bool:
+    async def _check_basis(
+        self, instrument: InstrumentRef, quote: QuoteData | None = None, *, also: Sequence[ActionData] = ()
+    ) -> bool:
         """Compares the stored bars with the price that is known of their last day, or with ``quote``, whether they
-        carry the splits up to the day of their download, as is presumed. ``True`` when they did not: they do now."""
+        carry the splits up to the day of their download, as is presumed, ``also`` those that are about to be stored.
+        ``True`` when they did not: they do now."""
         series = await self._series_of(instrument)
         if series is None or series.refreshed_at is None or series.source == SYNTHETIC or self._is_as_traded(series):
             return False
         if ("bars", instrument.id) in self._flights:
             return False  # a download is about to change them
         last = await self._store.read_bars(instrument.id, instrument.symbol, limit=1)
-        splits = await self._splits_since(instrument, last.last_date)
+        splits = await self._splits_since(instrument, last.last_date, also=also)
         refreshed = series.refreshed_at.astimezone(self.calendar_for(instrument).tz).date()
         expected, effective = (
             sum(split.ex_date <= day for split in splits) for day in (refreshed, self._local_today(instrument))
@@ -2112,7 +2226,8 @@ class MarketDataService:
             # Adjusting as-traded bars may just have refreshed the actions.
             actions_checked_at=current.actions_checked_at if current is not None and same_kind else None,
         )
-        await self._store.replace_series(coverage, bars, actions=splits)
+        tz = self.calendar_for(instrument).tz
+        await self._store.replace_series(coverage, bars, actions=splits, now=self._now(), tz=tz)
         self._series_changed(instrument, coverage)
         self._bars_answered[instrument.id] = self._now()
         due = last if provider.name == SYNTHETIC else self._last_final(instrument, last)
@@ -2318,7 +2433,8 @@ class MarketDataService:
                 bars = adjust_for_splits(bars, await self._known_splits(instrument, cast(date, bars.last_date)))
             return bars
 
-        # An empty answer is an answer: the source has no older history.
+        # An empty answer is an answer: the source has no older history. The dividends of these years are asked for
+        # when somebody wants to know them (:meth:`_dividends_from`).
         answer = await self._first(Capability.DAILY_BARS, chain, call, symbol=instrument.symbol, scope=want_start)
         if answer.provider is None or answer.value is None:
             retry = _BAR_RETRY_TTL if answer.errors else _BAR_RETRY_SLOW_TTL
@@ -2413,6 +2529,22 @@ class MarketDataService:
         limit: int | None = None,
         allow_fetch: bool = True,
     ) -> BarData:
+        return await self._bars(
+            symbol, start=start, end=end, timeframe=timeframe, limit=limit, allow_fetch=allow_fetch, moment=None
+        )
+
+    async def _bars(
+        self,
+        symbol: str,
+        *,
+        start: date | None,
+        end: date | None,
+        timeframe: str,
+        limit: int | None,
+        allow_fetch: bool,
+        moment: datetime | None,
+    ) -> BarData:
+        """:meth:`bars`, per share as they were given out at ``moment`` (``None``: now)."""
         if timeframe not in TIMEFRAMES:
             raise ValidationFailed(f"Unsupported timeframe {timeframe[:16]!r}", code="invalid_timeframe")
         instrument = await self.resolve(symbol)
@@ -2421,18 +2553,63 @@ class MarketDataService:
             if intraday.timeframe != timeframe:
                 return BarData(symbol=instrument.symbol, timeframe=timeframe)
             window = intraday.window(start, end)
-            return _copy_bars(window if limit is None else window.tail(max(0, limit)))
+            bars = _copy_bars(window if limit is None else window.tail(max(0, limit)))
+            return bars if moment is None else await self._traded_as_of(instrument, bars, moment)
         last = self.calendar_for(instrument).last_completed_session(self._now())
         if last is None:
             return BarData(symbol=instrument.symbol)
+        # The session in progress is never served as a bar.
+        upper = last if end is None else min(end, last)
         if allow_fetch:
-            await self._ensure_daily(instrument, last, None if start is None else max(start, _HISTORY_FLOOR))
+            await self._ensure_daily(instrument, last, self._wanted_from(start, upper, limit, last))
+        if moment is not None:
+            return await self._read_as_of(instrument, moment, start=start, end=upper, limit=limit)
         series = await self._series_of(instrument)
         if series is None or not self._kind_fits(instrument.symbol, series.source):
             return BarData(symbol=instrument.symbol)
-        # The session in progress is never served as a bar.
-        upper = last if end is None else min(end, last)
         return await self._read_series(instrument, series, start=start, end=upper, limit=limit)
+
+    def _wanted_from(self, start: date | None, end: date, limit: int | None, last: date) -> date | None:
+        """The first day that a request needs from before the usual backfill, if any. Whoever asks for the newest bars up
+        to a day long ago, as a replay world does with its present, names no start: it gets the years before that day."""
+        if start is None:
+            if end >= last or end - _BEFORE_A_DAY >= self._backfill_start(last):
+                return None
+            bars = 0 if limit is None else min(limit, _MOST_BARS_BEFORE)
+            start = end - max(_BEFORE_A_DAY, _DAY * round(bars * _CALENDAR_DAYS_PER_BAR))
+        return max(start, _HISTORY_FLOOR)
+
+    def prices_as_of(self, moment: datetime) -> PriceSource:
+        return _PricesAsOf(self, moment)
+
+    async def _read_as_of(
+        self, instrument: InstrumentRef, moment: datetime, *, start: date | None, end: date, limit: int | None
+    ) -> BarData:
+        """The stored bars per share as they were given out at ``moment``: without the splits that they have come to
+        carry since. Whoever keeps shares and prices of that time next to them would see a jump that is none."""
+        series, bars, splits = await self._store.read_series(
+            instrument.id, instrument.symbol, start=start, end=end, limit=limit
+        )
+        if series is None or not self._kind_fits(instrument.symbol, series.source):
+            return BarData(symbol=instrument.symbol)
+        if not splits or series.source == SYNTHETIC or series.refreshed_at is None:
+            return bars
+        tz = self.calendar_for(instrument).tz
+        carried, today = series.refreshed_at.astimezone(tz).date(), self._local_today(instrument)
+        effective = [split for split in splits if split.ex_date <= today]
+        bars = adjust_for_splits(bars, [split for split in effective if split.ex_date > carried])
+        since = _split_since(effective, moment, tz)
+        return bars if since == 1.0 else bars.per_old_share(since)
+
+    async def _traded_as_of(self, instrument: InstrumentRef, bars: BarData, moment: datetime) -> BarData:
+        """Intraday bars, which come as traded, on the basis of :meth:`_read_as_of`."""
+        if bars.is_empty or bars.source == SYNTHETIC:
+            return bars
+        tz = self.calendar_for(instrument).tz
+        splits = await self._effective_splits(instrument)
+        for split in splits:
+            bars = bars.per_new_share(split.value, self._just_before(instrument, split.ex_date))
+        return bars.per_old_share(_split_since(splits, moment, tz))
 
     async def chart_bars(self, symbol: str, *, end: date | None = None, limit: int | None = None) -> ChartBars:
         instrument = await self.resolve(symbol)
@@ -2471,13 +2648,35 @@ class MarketDataService:
         timeframe: str = TIMEFRAME_DAILY,
         allow_fetch: bool = True,
     ) -> dict[str, BarData]:
+        return await self._bars_many(
+            symbols, start=start, end=end, timeframe=timeframe, allow_fetch=allow_fetch, moment=None
+        )
+
+    async def _bars_many(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None,
+        end: date | None,
+        timeframe: str,
+        allow_fetch: bool,
+        moment: datetime | None,
+    ) -> dict[str, BarData]:
         gate = asyncio.Semaphore(_BARS_MANY_CONCURRENCY)
         found: dict[str, BarData] = {}
 
         async def one(symbol: str) -> None:
             async with gate:
                 try:
-                    data = await self.bars(symbol, start=start, end=end, timeframe=timeframe, allow_fetch=allow_fetch)
+                    data = await self._bars(
+                        symbol,
+                        start=start,
+                        end=end,
+                        timeframe=timeframe,
+                        limit=None,
+                        allow_fetch=allow_fetch,
+                        moment=moment,
+                    )
                 except NotFound:
                     return
                 found[data.symbol] = data
@@ -3019,9 +3218,8 @@ class MarketDataService:
         # A dividend of the same day may be stated per new share or per old one.
         if simple is not None and (last.exact or last.latest) and not unseen and not is_known:
             split = ActionData(instrument.symbol, day, "split", simple, _INFERRED)
-            await self._store.upsert_actions(instrument.id, [split])
-            self._splits_changed(instrument)
             await self._outdate(instrument, last.series, day)
+            await self._add_actions(instrument, [split], {day})
             await self._announce_split(split)
             return quote
         self._note_odd_close(instrument, _OddClose(day, told))
@@ -3381,6 +3579,28 @@ class MarketDataService:
             return "", None
         return str(mark["source"]), datetime.fromisoformat(mark["checked_at"])
 
+    def _dividends_from(self, instrument: InstrumentRef, series: SeriesCoverage | None) -> date:
+        """The first day whose dividends belong to the bars: some readers have asked for older ones than usual."""
+        start = self._backfill_start(self._local_today(instrument))
+        return start if series is None or series.coverage_start is None else min(start, series.coverage_start)
+
+    def _dividends_known(self, instrument: InstrumentRef, key: str, start: date) -> date | None:
+        """The first day that this history of dividends was asked for, if that includes those since ``start``."""
+        mark = self._instruments.get(instrument.symbol, instrument).meta.get(key)
+        if not isinstance(mark, Mapping):
+            return None
+        # Marks from before the day was noted belong to the usual history, which began up to a year earlier then.
+        usual = self._backfill_start(datetime.fromisoformat(mark["checked_at"]).date()) - 366 * _DAY
+        known = date.fromisoformat(mark["from"]) if "from" in mark else usual
+        return known if known <= start + _DIVIDENDS_SLACK else None
+
+    def _lacks_dividends(self, instrument: InstrumentRef, series: SeriesCoverage | None) -> bool:
+        """Whether the bars reach further back than the dividends that a source has told."""
+        key = _GENERATED_DIVIDENDS if self._wants_synthetic(instrument) else _DIVIDEND_HISTORY
+        if key not in self._instruments.get(instrument.symbol, instrument).meta:
+            return False
+        return self._dividends_known(instrument, key, self._dividends_from(instrument, series)) is None
+
     async def refresh_actions(self, symbol: str, *, since: datetime) -> bool:
         return await self._refresh_actions(await self.resolve(symbol), since=since)
 
@@ -3399,7 +3619,8 @@ class MarketDataService:
             checked = asked[1]
         if checked is not None and self._now() - checked < _ACTIONS_TTL and (since is None or checked >= since):
             history_checked = self._history_mark(instrument, _SPLIT_HISTORY)[1]
-            if splits_since is None or (history_checked is not None and history_checked >= splits_since):
+            current = splits_since is None or (history_checked is not None and history_checked >= splits_since)
+            if current and not self._lacks_dividends(instrument, series):
                 return True
         if self._attempts.has(("actions", instrument.id)):
             return False
@@ -3454,9 +3675,13 @@ class MarketDataService:
             kind = "split" if capability is Capability.SPLITS else "dividend"
             known_source, known_at = self._history_mark(instrument, mark)
 
+            known_from: date | None = first
+            if capability is Capability.DIVIDENDS:
+                known_from = self._dividends_known(instrument, mark, first)
+
             async def call(provider: MarketDataProvider) -> list[ActionData]:
                 start = first
-                if known_at is not None and known_source == provider.name:
+                if known_at is not None and known_source == provider.name and known_from is not None:
                     start = max(first, known_at.date() - _ACTIONS_OVERLAP)
                 if capability is Capability.SPLITS:
                     return await provider.splits(instrument, start, end)
@@ -3465,8 +3690,14 @@ class MarketDataService:
             answer = await self._first(capability, chain, call, symbol=instrument.symbol)
             if answer.provider is None:
                 return [], "", answer.errors
+            told = {"source": answer.provider.name, "checked_at": now.isoformat()}
+            if capability is Capability.DIVIDENDS:
+                since = first if known_from is None or known_source != answer.provider.name else min(known_from, first)
+                told["from"] = since.isoformat()
             if answer.provider.name != SYNTHETIC:
-                marks[mark] = {"source": answer.provider.name, "checked_at": now.isoformat()}
+                marks[mark] = told
+            elif capability is Capability.DIVIDENDS:
+                marks[_GENERATED_DIVIDENDS] = told
             found = [
                 replace(action, symbol=instrument.symbol, source=action.source or answer.provider.name)
                 for action in answer.value or []
@@ -3487,7 +3718,7 @@ class MarketDataService:
         dividends, dividend_answered, dividend_errors = await ask(
             Capability.DIVIDENDS,
             self._chain(Capability.DIVIDENDS, instrument),
-            backfill_start,
+            self._dividends_from(instrument, await self._series_of(instrument)),
             _DIVIDEND_HISTORY,
         )
 
@@ -3517,27 +3748,20 @@ class MarketDataService:
         new_splits += without_known_splits(announced, dated, guessed=False)
         if dividend_answered:
             await self._forget_dividends(instrument, dividend_answered, dividends, after=today, until=end)
-        await self._store.upsert_actions(instrument.id, [*new_splits, *dividends])
-        self._splits_changed(instrument)
+        unheard = {split.ex_date for split in new_splits} - {split.ex_date for split in stored}
+        await self._add_actions(instrument, [*new_splits, *dividends], unheard)
         self._told_of_day.pop(instrument.id, None)
         if marks:
             current = self._instruments.get(instrument.symbol, instrument)
             updated = await self._store.update_instrument(instrument.id, {"meta": {**current.meta, **marks}})
             if updated is not None:
                 self._remember(updated)
-        unheard = {split.ex_date for split in new_splits} - {split.ex_date for split in stored}
         # The simulator looks up the splits of a day when it begins (:meth:`splits_between`): this one came after that.
+        # Those of the days before are told with the next price (:meth:`_tell_of_the_day`).
         today = self._local_today(instrument)
-        if today in unheard:
-            series = await self._series_of(instrument)
-            if series is not None and self._is_as_traded(series):
-                await self._outdate(instrument, series, today)  # its bars were adjusted for the splits known then
-        if unheard:
-            await self._check_basis(instrument)
-        if today in unheard:
-            for split in new_splits:
-                if split.ex_date == today:
-                    await self._announce_split(split)
+        for split in new_splits:
+            if split.ex_date == today and today in unheard:
+                await self._announce_split(split)
         # The calendar of announced splits only matters when nobody knows the history.
         missing_splits = not split_answered and (split_errors or (not announced_answered and announced_errors))
         if missing_splits or (not dividend_answered and dividend_errors):
@@ -3555,6 +3779,12 @@ class MarketDataService:
         end: date | None = None,
         kinds: Sequence[str] = ("split", "dividend"),
     ) -> list[ActionData]:
+        return await self._actions(symbol, start=start, end=end, kinds=kinds, moment=None)
+
+    async def _actions(
+        self, symbol: str, *, start: date | None, end: date | None, kinds: Sequence[str], moment: datetime | None
+    ) -> list[ActionData]:
+        """:meth:`actions`, per share as they were given out at ``moment`` (``None``: now)."""
         instrument = await self.resolve(symbol)
         await self._refresh_actions(instrument)
         found = await self._store.read_actions(
@@ -3565,9 +3795,15 @@ class MarketDataService:
             kinds=kinds,
             synthetic=self._source_filter(instrument),
         )
+        today, tz = self._local_today(instrument), self.calendar_for(instrument).tz
+        if moment is not None:  # the bars of that moment do not carry a split that came after it
+            day = moment.astimezone(tz).date()
+            found = [action for action in found if action.kind != "split" or _was_carried(action, moment, day)]
         if not any(action.kind == "dividend" for action in found):
             return found
-        return restate_dividends(found, await self._effective_splits(instrument), self._local_today(instrument))
+        splits = await self._effective_splits(instrument)
+        since = 1.0 if moment is None else _split_since(splits, moment, tz)
+        return restate_dividends(found, splits, today, since=since)
 
     # ------------------------------------------------------------------ news
 
