@@ -145,9 +145,11 @@ market, uses tools, trades within its limits, keeps a journal and ends with a su
 | Schedule, replay world | every N bars | every bar |
 | Budget per run | model rounds, tokens, seconds | 12, 200,000, 180 |
 
-Try an agent in a **replay world** first: press play and it lives through months in minutes. Be careful with the result. A model may
-remember what happened in a historical period, so its record there is too good, and telling it to forget does not help. A synthetic world does not have
-that problem, nor does a period that begins after the model was trained.
+Try an agent in a **replay world** first: press play and it lives through months in minutes. Choose *execute* for
+that. A proposal expires as soon as the clock of its world moves, so an agent that only proposes can
+trade there only if you step the world by hand and approve before the next step. Be careful with the result. A model may
+remember what happened in a historical period, so its record there is too good, and telling it to forget does not
+help. A synthetic world does not have that problem, nor does a period that begins after the model was trained.
 
 **One run through a period is one sample.** Studies that repeated the same model with the same prompt on the same data got very different trades and
 returns. Before you believe a result, use *Repeat and compare* (below) and look at the spread. An agent that does not beat simply holding the index has only cost

@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import Conflict, ValidationFailed
+from app.core.text import day_text
 from app.db.models.identity import User
 from app.db.models.sim import Account, Position, World
 from app.db.models.sim import Order as OrderRow
@@ -300,7 +301,8 @@ class ReplayService:
                 next_day = self._next_day(world, world.cursor_ts)
                 if target < next_day:
                     raise ValidationFailed(
-                        f"The next session is on {next_day}. Choose that day or a later one.", code="invalid_date"
+                        f"The next session is on {day_text(next_day)}. Choose that day or a later one.",
+                        code="invalid_date",
                     )
                 settings[_RUN_TO_KEY] = target.isoformat()
             world.settings = settings

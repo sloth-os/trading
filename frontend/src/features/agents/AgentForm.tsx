@@ -4,7 +4,9 @@
  * without asking.
  */
 import { useId, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
 
+import { useUnsavedGuard } from '@/app/unsaved'
 import { ApiError } from '@/lib/api/errors'
 import { counted, formatNumber } from '@/lib/format'
 import { errorMessage } from '@/lib/api'
@@ -23,7 +25,8 @@ export interface AgentFormProps {
   editing?: boolean
   submitLabel: string
   submitting?: boolean
-  onSubmit: (input: AgentInput) => Promise<unknown> | void
+  /** Saves the agent. The answer is the address of the page that comes after the form. */
+  onSubmit: (input: AgentInput) => Promise<string>
   onCancel: () => void
 }
 
@@ -43,6 +46,9 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
   const [failure, setFailure] = useState<{ text: string; editing: boolean } | null>(null)
   const [symbolText, setSymbolText] = useState('')
   const [confirmExecute, setConfirmExecute] = useState(false)
+  const navigate = useNavigate()
+  const [untouched] = useState(() => JSON.stringify(initial))
+  const saved = useUnsavedGuard(symbolText.trim() !== '' || JSON.stringify(state) !== untouched, 'What you changed in this form is not saved yet.')
 
   const set = (changes: Partial<AgentFormState>) => setState((current) => ({ ...current, ...changes }))
   const account = (accounts.data ?? []).find((item) => item.id === state.accountId)
@@ -71,7 +77,9 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
       return
     }
     try {
-      await onSubmit(toAgentInput(entered, replay))
+      const next = await onSubmit(toAgentInput(entered, replay))
+      saved.current = true
+      void navigate(next)
     } catch (error) {
       if (error instanceof ApiError && error.isValidation) {
         const mapped: AgentFormErrors = {}
@@ -212,13 +220,17 @@ export function AgentForm({ initial, editing = false, submitLabel, submitting = 
               else set({ autonomy })
             }}
             options={[
-              { value: 'propose', label: `${AUTONOMY.propose?.label} (recommended)`, description: AUTONOMY.propose?.description },
+              { value: 'propose', label: `${AUTONOMY.propose?.label}${replay ? '' : ' (recommended)'}`, description: AUTONOMY.propose?.description },
               { value: 'execute', label: AUTONOMY.execute?.label, description: AUTONOMY.execute?.description },
             ]}
           />
           {state.autonomy === 'execute' ? (
             <Callout tone="warning" title="This agent places orders without asking">
               Every order still passes the simulator’s rules and the risk limits below, and uses simulated money only.
+            </Callout>
+          ) : replay ? (
+            <Callout tone="info" title="A proposal does not outlive its bar">
+              It expires as soon as the clock of the replay world moves. To approve one, step the world by hand and look at the proposals before the next step. While the world plays by itself, only an agent that executes can trade.
             </Callout>
           ) : null}
         </div>

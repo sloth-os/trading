@@ -28,7 +28,7 @@ from typing import Any
 import numpy as np
 
 from app.core.money import D, div, money, mul
-from app.core.text import counted
+from app.core.text import counted, day_text
 from app.engine import book
 from app.engine.types import (
     AccountSettings,
@@ -317,8 +317,9 @@ def _window(prepared: Prepared, config: BacktestConfig) -> tuple[int, int]:
     first = prepared.index_on_or_after(config.start)
     last = prepared.index_at_or_before(config.end) if config.end is not None else len(prepared) - 1
     if first > last:
-        available = f"{epoch_to_date(int(prepared.ts[0]))} to {epoch_to_date(int(prepared.ts[-1]))}"
-        raise BacktestError(f"no bars between {config.start} and {config.end or 'the end'}; data covers {available}")
+        start, end = day_text(config.start), "the end" if config.end is None else day_text(config.end)
+        available = " to ".join(day_text(epoch_to_date(int(prepared.ts[index]))) for index in (0, -1))
+        raise BacktestError(f"no bars between {start} and {end}; data covers {available}")
     if last - first + 1 > MAX_BARS:
         raise BacktestError(f"the window has {last - first + 1} bars; the limit is {MAX_BARS} (30 years of daily bars)")
     return first, last
@@ -699,14 +700,14 @@ def _warnings(
         own_first, own_last = int(series.ts[0]), int(series.ts[-1])
         history = int(np.searchsorted(series.ts, start_ts, side="left"))
         if own_first > start_ts:
-            out.append(f"{symbol}: data starts on {epoch_to_date(own_first)}, after the start of the test.")
+            out.append(f"{symbol}: data starts on {day_text(epoch_to_date(own_first))}, after the start of the test.")
         elif history < runner.warmup_bars:
             out.append(
                 f"{symbol}: only {history} bars of history before the start; the indicators need "
                 f"{runner.warmup_bars}, so its first decisions come later."
             )
         if own_last < end_ts:
-            out.append(f"{symbol}: data ends on {epoch_to_date(own_last)}, before the end of the test.")
+            out.append(f"{symbol}: data ends on {day_text(epoch_to_date(own_last))}, before the end of the test.")
         lo = int(np.searchsorted(prepared.ts, max(own_first, start_ts), side="left"))
         hi = int(np.searchsorted(prepared.ts, min(own_last, end_ts), side="right"))
         missing = (hi - lo) - int(prepared.data[symbol].has_bar[lo:hi].sum()) if hi > lo else 0

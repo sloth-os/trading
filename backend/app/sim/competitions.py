@@ -28,6 +28,7 @@ from app.core.clock import day_start, ensure_utc
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from app.core.money import ZERO
 from app.core.security import constant_time_equals, hash_join_code, new_join_code
+from app.core.text import day_text
 from app.db.models.identity import User
 from app.db.models.sim import LIVE_WORLD_ID, Account, Competition, CompetitionMember, World
 from app.engine import book
@@ -455,11 +456,15 @@ class CompetitionService:
         # tell the members where the market is heading.
         earliest = EARLIEST_SECRET_SESSION + timedelta(days=1) if generated else EARLIEST_START
         if data.start < earliest:
-            raise _invalid("start", f"The first day must not be before {earliest}.", "invalid_start")
+            raise _invalid("start", f"The first day must not be before {day_text(earliest)}.", "invalid_start")
         calendar = deps.market_data.calendar(data.calendar)
         last = calendar.last_completed_session(deps.clock())
-        if last is None or data.end > last:
-            raise _invalid("end", f"The last day must not be after {last}, the last completed session.", "invalid_end")
+        if last is None:
+            raise _invalid("end", "This calendar has no completed session yet.", "invalid_end")
+        if data.end > last:
+            raise _invalid(
+                "end", f"The last day must not be after {day_text(last)}, the last completed session.", "invalid_end"
+            )
         if data.end < data.start or (data.end - data.start).days > MAX_REPLAY_DAYS:
             raise _invalid(
                 "end", f"The last day must follow the first one within {MAX_REPLAY_DAYS} days.", "invalid_end"

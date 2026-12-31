@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from app.core.text import counted
+from app.core.text import counted, day_text
 from app.engine.types import InstrumentInfo
 from app.marketdata.types import ActionData, BarData, date_to_epoch, epoch_to_date
 from app.quant.backtest import (
@@ -474,7 +474,8 @@ def _split(
     window = session_window(runner, config, bars)
     if len(window) < MIN_IN_SAMPLE_BARS:
         raise BacktestError(
-            f"the window from {config.start} has {len(window)} bars; an optimization needs at least {MIN_IN_SAMPLE_BARS}"
+            f"the window from {day_text(config.start)} has {len(window)} bars; "
+            f"an optimization needs at least {MIN_IN_SAMPLE_BARS}"
         )
     first, last = epoch_to_date(int(window[0])), epoch_to_date(int(window[-1]))
     if oos_fraction <= 0:

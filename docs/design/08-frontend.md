@@ -230,7 +230,7 @@ important ones of them in a second line of a cell (`narrow`), such as quantity, 
 still too wide, its longest words break, which are mostly names and addresses without a space; short words and figures stay whole.
 Only the comparison of the best parameters in and out of sample, the bars in an analysis, the data tables of the charts and the
 heat maps (monthly returns, results of an optimization) scroll sideways in their card, and any table may on a screen narrower than 360 px.
-Figures that do not fit a tile are set in smaller type, never cut off. Dates are written in one way, `Jan 2, 2020`; the form
+Figures that do not fit a tile are set in smaller type, never cut off. Dates are written in one way, `Jan 2, 2020`, also in the sentences of the server (`day_text`); the form
 `2020-01-02` stays with input fields, exports and the data pack of an analysis, which is shown as the model received it. Destructive or irreversible actions (account reset, world deletion, agent autonomy
 `execute`) require confirmation. A dialog starts in the field it is about, also when it was opened from a menu, and a menu
 that is longer than the window scrolls. An overlay gives the focus back to the control it was opened from (for a menu item: the

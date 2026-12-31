@@ -43,7 +43,7 @@ export function NewAgentPage() {
         onSubmit={async (input) => {
           const agent = await create.mutateAsync(input)
           toast.success(`${agent.name} created`, STARTS_PAUSED)
-          void navigate(`/ai/agents/${agent.id}`)
+          return `/ai/agents/${agent.id}`
         }}
       />
     </AiPage>
@@ -130,7 +130,7 @@ function EditForm({ agent, gone }: { agent: Agent; gone: boolean }) {
             const saved = await (gone ? create.mutateAsync(input) : update.mutateAsync({ id: agent.id, input }))
             if (gone) toast.success(`${saved.name} created`, STARTS_PAUSED)
             else toast.success('Agent saved')
-            void navigate(`/ai/agents/${saved.id}`)
+            return `/ai/agents/${saved.id}`
           }}
         />
       </div>

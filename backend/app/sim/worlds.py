@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from app.core.text import day_text
 from app.db.models.identity import User
 from app.db.models.sim import Account, Competition, World
 from app.engine.costs import to_price
@@ -596,7 +597,7 @@ class WorldService:
                 )
             world = World(
                 kind="replay",
-                name=name or f"Replay from {cursor_day.isoformat()}",
+                name=name or f"Replay from {day_text(cursor_day)}",
                 owner_user_id=user_id,
                 data_mode=data.data_mode,
                 calendar=data.calendar,

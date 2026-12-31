@@ -4,9 +4,10 @@
  * form field its JSON path names.
  */
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
-import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
+import { useUnsavedGuard } from '@/app/unsaved'
 import { isApiError, isGone } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
 import { announce, useWhenGone } from '@/lib/mutations'
@@ -183,23 +184,10 @@ export function StrategyEditor({ strategy, initialSpec, gone = false, notice, on
   const isNew = strategy === null
   // Edits that were set aside are not saved anywhere either.
   const unsaved = dirty || setAside.length > 0
-  useEffect(() => {
-    if (!unsaved) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [unsaved])
-
-  // Leaving inside the application discards the edits as surely as closing the tab does.
-  const leaving = useRef(false)
+  const leaving = useUnsavedGuard(unsaved, 'The strategy has edits that are not saved as a version yet.')
   useEffect(() => {
     leaving.current = false
-  }, [strategy?.id])
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !leaving.current && currentLocation.pathname !== nextLocation.pathname)
-  useEffect(() => {
-    if (blocker.state !== 'blocked') return
-    void confirm({ title: 'Discard the unsaved changes?', description: 'The strategy has edits that are not saved as a version yet.', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', tone: 'danger' }).then((ok) => (ok ? blocker.proceed() : blocker.reset()))
-  }, [blocker, confirm])
+  }, [leaving, strategy?.id])
 
   const change = (action: Parameters<typeof dispatch>[0]) => {
     setSaveIssues(null)

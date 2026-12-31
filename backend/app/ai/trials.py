@@ -43,6 +43,7 @@ from app.core.clock import day_start, ensure_utc, iso_z, utcnow
 from app.core.config import Settings
 from app.core.errors import AppError, Conflict, NotFound, RateLimited, ValidationFailed
 from app.core.money import to_text
+from app.core.text import day_text
 from app.db.models import Agent, AgentRun, AgentTrial, AgentTrialRepetition, LLMProvider, User
 from app.db.models.sim import Account, CashTransaction, World
 from app.db.models.sim import Order as OrderRow
@@ -488,19 +489,22 @@ class TrialService:
         # Every generated market closes at the same price on one published date, see EARLIEST_SECRET_SESSION.
         earliest = EARLIEST_SECRET_SESSION + timedelta(days=1) if generated else EARLIEST_START
         if not earliest <= wanted <= last:
-            raise _invalid("start", f"The first day must lie between {earliest} and {last}.")
+            raise _invalid("start", f"The first day must lie between {day_text(earliest)} and {day_text(last)}.")
         first = calendar.session_on_or_after(wanted)
         if first > last:
-            raise _invalid("start", f"The first day must not be after {last}, the last completed session.")
+            raise _invalid("start", f"The first day must not be after {day_text(last)}, the last completed session.")
         if request.sessions is not None:
             # Counted before looking it up: the calendar ends in a few years.
             if len(calendar.sessions_between(first, last)) < request.sessions:
-                raise _invalid("sessions", f"There are fewer than {request.sessions} sessions from {first} to {last}.")
+                raise _invalid(
+                    "sessions",
+                    f"There are fewer than {request.sessions} sessions from {day_text(first)} to {day_text(last)}.",
+                )
             end = calendar.add_sessions(first, request.sessions - 1)
         else:
             assert request.end is not None
             if request.end > last:
-                raise _invalid("end", f"The last day must not be after {last}, the last completed session.")
+                raise _invalid("end", f"The last day must not be after {day_text(last)}, the last completed session.")
             if request.end < first:
                 raise _invalid("end", "The last day must follow the first one.")
             end = calendar.session_on_or_before(request.end)
@@ -520,7 +524,7 @@ class TrialService:
         if missing:
             raise _invalid(
                 "start",
-                f"{', '.join(missing)}: no prices are known on {window.start}. Choose a later first day.",
+                f"{', '.join(missing)}: no prices are known on {day_text(window.start)}. Choose a later first day.",
                 "no_price_history",
             )
 

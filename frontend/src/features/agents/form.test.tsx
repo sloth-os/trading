@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Link } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, networkError } from '@/lib/api/errors'
@@ -8,7 +9,7 @@ import { renderRoutes } from '@/test/render'
 import { mockApi } from '../trade/testing'
 import { AgentForm } from './AgentForm'
 import { AgentsPage } from './AgentsPage'
-import type { Agent } from './api'
+import type { Agent, AgentInput } from './api'
 import { addSymbols, defaultAgentForm, describeSchedule, formFromAgent, fractionToPercent, toAgentConfig, toAgentInput, validateAgentForm, type AgentFormState } from './form'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -85,17 +86,42 @@ describe('agent form rules', () => {
 })
 
 describe('AgentForm', () => {
-  function setup(initial: AgentFormState, onSubmit = vi.fn()) {
+  function setup(initial: AgentFormState, onSubmit = vi.fn(async (_input: AgentInput) => '/agents/5'), kind: 'live' | 'replay' = 'live') {
     mockApi((call) => {
-      if (call.path === '/accounts') return { body: { items: [{ id: 3, name: 'Paper one', world_id: 1, world_kind: 'live' }], next_cursor: null } }
-      if (call.path === '/worlds') return { body: { items: [{ id: 1, name: 'Live market', kind: 'live' }], next_cursor: null } }
+      if (call.path === '/accounts') return { body: { items: [{ id: 3, name: 'Paper one', world_id: 1, world_kind: kind }], next_cursor: null } }
+      if (call.path === '/worlds') return { body: { items: [{ id: 1, name: 'A market', kind }], next_cursor: null } }
       if (call.path === '/llm/providers') return { body: [] }
       if (call.path === '/market/search') return { body: call.query.get('q')?.toLowerCase() === 'alfa' ? [{ symbol: 'SYN-ALFA', name: 'Alfa Robotics', exchange: 'SYN', asset_class: 'synthetic', currency: 'USD' }] : [] }
       return undefined
     })
-    renderRoutes([{ path: '/', element: <AgentForm initial={initial} submitLabel="Create agent" onSubmit={onSubmit} onCancel={vi.fn()} /> }])
+    const form = (
+      <>
+        <Link to="/agents">All agents</Link>
+        <AgentForm initial={initial} submitLabel="Create agent" onSubmit={onSubmit} onCancel={vi.fn()} />
+      </>
+    )
+    renderRoutes([{ path: '/', element: form }, { path: '/agents', element: <p>List of agents</p> }, { path: '/agents/:id', element: <p>Saved agent</p> }])
     return onSubmit
   }
+
+  it('asks before what was typed is left behind, and not when there is nothing or it was saved', async () => {
+    const user = userEvent.setup()
+    setup({ ...defaultAgentForm(3), name: 'Momentum', instructions: 'Buy', symbols: ['SYN-ALFA'] })
+    const instructions = await screen.findByLabelText(/^Instructions/)
+    await user.type(instructions, ' strength')
+    await user.click(screen.getByRole('link', { name: 'All agents' }))
+    const question = await screen.findByRole('alertdialog', { name: 'Discard the unsaved changes?' })
+    await user.click(within(question).getByRole('button', { name: 'Keep editing' }))
+    expect(instructions).toHaveValue('Buy strength')
+    await user.click(screen.getByRole('button', { name: 'Create agent' }))
+    expect(await screen.findByText('Saved agent')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+
+    cleanup()
+    setup(defaultAgentForm(3))
+    await user.click(await screen.findByRole('link', { name: 'All agents' }))
+    expect(await screen.findByText('List of agents')).toBeInTheDocument()
+  })
 
   it('shows the errors and does not submit an invalid agent', async () => {
     const user = userEvent.setup()
@@ -121,11 +147,11 @@ describe('AgentForm', () => {
   })
 
   it('takes over a symbol that was typed and not added', async () => {
-    const onSubmit = setup(valid)
+    const onSubmit = setup(valid, vi.fn((_input: AgentInput) => new Promise<string>(() => undefined)))
     await userEvent.type(screen.getByLabelText('Symbols'), 'spy')
     await userEvent.click(screen.getByRole('button', { name: 'Create agent' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalled())
-    expect(onSubmit.mock.calls[0]?.[0].config.universe.symbols).toEqual(['AAPL', 'MSFT', 'SPY'])
+    expect(onSubmit.mock.calls[0]?.[0].config.universe?.symbols).toEqual(['AAPL', 'MSFT', 'SPY'])
     expect(within(screen.getByRole('list', { name: 'Universe symbols' })).getByText('SPY')).toBeInTheDocument()
     expect(screen.getByLabelText('Symbols')).toHaveValue('')
   })
@@ -171,6 +197,17 @@ describe('AgentForm', () => {
     await screen.findByRole('option', { name: /Paper one/ })
     await userEvent.click(screen.getByRole('button', { name: 'Create agent' }))
     expect(await screen.findByText('No answer from the server. The agent may have been created. Look at the list of agents before you create it again.')).toBeVisible()
+  })
+
+  it('says of a replay world that a proposal expires with the next step', async () => {
+    setup(valid)
+    expect(await screen.findByRole('radio', { name: 'Propose (recommended)' })).toBeChecked()
+    expect(screen.queryByText(/expires as soon as the clock/)).not.toBeInTheDocument()
+
+    cleanup()
+    setup(valid, undefined, 'replay')
+    expect(await screen.findByText(/expires as soon as the clock of the replay world moves/)).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Propose' })).toBeChecked()
   })
 
   it('asks for an explicit confirmation before autonomy "execute"', async () => {
