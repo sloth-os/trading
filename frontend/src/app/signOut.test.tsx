@@ -1,4 +1,3 @@
-import { QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
@@ -6,10 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { apiError, mockApi } from '@/features/trade/testing'
 import { api, unwrap } from '@/lib/api/client'
-import { SessionProvider, useSession } from '@/lib/session'
+import { useSession } from '@/lib/session'
 import { createTestQueryClient, makeUser } from '@/test/render'
+import { useConfirm, useToast } from '@/ui'
 
 import { RequireAnonymous, RequireAuth } from './guards'
+import { AppProviders } from './providers'
 
 const users = { alice: makeUser({ id: 1, username: 'alice' }), bob: makeUser({ id: 2, username: 'bob' }) }
 type Name = keyof typeof users
@@ -31,10 +32,15 @@ beforeEach(() => vi.stubGlobal('EventSource', Source))
 afterEach(() => vi.unstubAllGlobals())
 
 function Page({ name }: { name: string }) {
-  const { signOut } = useSession()
+  const { signOut, deleteAccount } = useSession()
+  const toast = useToast()
+  const confirm = useConfirm()
   return (
     <>
       <p>{name}</p>
+      <button onClick={() => toast.info('Bought 10 AAPL')}>Buy</button>
+      <button onClick={() => void confirm({ title: 'Close the position in AAPL?' })}>Close</button>
+      <button onClick={() => void deleteAccount('x').then(() => toast.success('Your account was deleted'))}>Leave for good</button>
       <button onClick={() => void signOut().catch(() => {})}>Sign out</button>
       <button onClick={() => void unwrap(api.GET('/api/v1/watchlists')).catch(() => {})}>Read</button>
     </>
@@ -59,7 +65,7 @@ function open(path: string) {
       current = (call.body as { username: Name }).username
       return answer()
     }
-    if (call.path === '/auth/logout') {
+    if (call.path === '/auth/logout' || call.method === 'DELETE') {
       current = null
       // The server ends the streams of the session with it, and a page hears of that before it has the answer.
       Source.current?.onerror?.(new Event('error'))
@@ -76,11 +82,9 @@ function open(path: string) {
     { initialEntries: [path] },
   )
   render(
-    <QueryClientProvider client={createTestQueryClient()}>
-      <SessionProvider>
-        <RouterProvider router={router} />
-      </SessionProvider>
-    </QueryClientProvider>,
+    <AppProviders queryClient={createTestQueryClient()}>
+      <RouterProvider router={router} />
+    </AppProviders>,
   )
   return { router, expire: () => (current = null) }
 }
@@ -127,4 +131,28 @@ it('returns a user whose session expired after they had signed out and in again'
   await userEvent.click(screen.getByRole('button', { name: 'Read' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Sign in as alice' }))
   expect(await screen.findByText('Bot')).toBeInTheDocument()
+})
+
+it('takes the notices and the open question of a user away with the session', async () => {
+  const { expire } = open('/')
+  await screen.findByText('Dashboard')
+  await userEvent.click(screen.getByRole('button', { name: 'Buy' }))
+  expect(await screen.findByText('Bought 10 AAPL')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(await screen.findByRole('alertdialog', { name: 'Close the position in AAPL?' })).toBeInTheDocument()
+  // Signed out in another tab: this one hears of it from the server.
+  expire()
+  act(() => Source.current?.onerror?.(new Event('error')))
+  expect(await screen.findByRole('button', { name: 'Sign in as bob' })).toBeInTheDocument()
+  expect(screen.queryByText(/AAPL/)).not.toBeInTheDocument()
+})
+
+it('goes on showing that an account was deleted', async () => {
+  open('/')
+  await screen.findByText('Dashboard')
+  await userEvent.click(screen.getByRole('button', { name: 'Buy' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Leave for good' }))
+  expect(await screen.findByRole('button', { name: 'Sign in as bob' })).toBeInTheDocument()
+  expect(screen.getByText('Your account was deleted')).toBeInTheDocument()
+  expect(screen.queryByText('Bought 10 AAPL')).not.toBeInTheDocument()
 })

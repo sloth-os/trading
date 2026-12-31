@@ -24,7 +24,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from sqlalchemy import func, select
 from starlette.responses import FileResponse, Response
 
@@ -312,15 +312,17 @@ def _install_static_client(app: FastAPI, static_dir: Path) -> None:
     root = static_dir.resolve()
     index = root / "index.html"
 
-    async def serve_client(full_path: str) -> Response:
+    async def serve_client(full_path: str, request: Request) -> Response:
         if full_path == "api" or full_path.startswith("api/"):
             raise NotFound("Not found.")
+        built = full_path.startswith("assets/")
         if (candidate := _file_below(root, full_path)) is not None:
-            immutable = full_path.startswith("assets/")
-            cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
+            cache = "public, max-age=31536000, immutable" if built else "no-cache"
             return FileResponse(candidate, headers={"Cache-Control": cache})
-        if "." in full_path.rsplit("/", 1)[-1]:
-            raise NotFound("Not found.")  # a missing file, not a client-side route
+        # A name with a dot is a missing file, unless a browser opens it as a page: /markets/BRK.B.
+        page = "text/html" in request.headers.get("accept", "")
+        if built or ("." in full_path.rsplit("/", 1)[-1] and not page):
+            raise NotFound("Not found.")
         return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
     app.add_api_route("/{full_path:path}", serve_client, methods=["GET"], include_in_schema=False)

@@ -38,6 +38,13 @@ it('follows what another tab stores', () => {
   expect(readSetting(stored)).toBeNull()
 })
 
+it('keeps "nothing" where the tab began with it', () => {
+  render(<Choice perTab />)
+  expect(shown()).toBe('null')
+  elsewhere('5')
+  expect(shown()).toBe('null')
+})
+
 it('keeps the value of its own tab, "nothing" included, and hands it on when the tab is used again', () => {
   elsewhere('5')
   render(<Choice perTab />)

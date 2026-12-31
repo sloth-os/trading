@@ -11,7 +11,7 @@ Versions were resolved together on 2026-12-10 (`docs/research/06-web-stack-archi
 | Concern | Choice | Notes |
 |---|---|---|
 | Language, build | TypeScript 7, Vite 8, React 19 | `pnpm`; strict TypeScript |
-| Routing | `react-router` 8 | client-side routes; the server falls back to `index.html` |
+| Routing | `react-router` 8 | client-side routes; the server falls back to `index.html`, also for a name with a dot that a browser opens as a page (`/markets/BRK.B`); other missing files are 404 |
 | Server state | `@tanstack/react-query` 5 | one query key factory per resource; the event stream invalidates queries |
 | API types | `openapi-typescript` + `openapi-fetch` | generated from the backend's OpenAPI document and checked in |
 | Styling | Tailwind CSS 4 with design tokens as CSS variables | light and dark themes are both designed, not derived |
@@ -49,9 +49,9 @@ account) and a form library. Internationalization is **deferred**: all interface
   analyst sends anything: a question about a replay world would otherwise be answered from the live market (`SelectionError`).
 * **Every browser tab has its own selection.** What is chosen in one tab never changes the account that a ticket in
   another tab trades; a new tab begins with the selection of the tab that was used last (`useLocalSetting` with
-  `perTab`; the conversation in the copilot panel is kept in the same way). When the selected account or world has
-  gone (closed or deleted elsewhere, a competition left), another one takes its place, a notice says which one, and
-  the order ticket is emptied: what stood in it was meant for the other account.
+  `perTab`; the conversation in the copilot panel is kept in the same way, and so is that there is none). When the
+  selected account or world has gone (closed or deleted elsewhere, a competition left), another one takes its place, a
+  notice says which one, and the order ticket is emptied: what stood in it was meant for the other account.
 * A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply, and `Connecting to market data`
   after a start of the server until its sources have answered.
 * While no source of prices answers, one sentence below the header of every page says so (`GET /meta`, asked every
@@ -150,7 +150,9 @@ way: the page shows progress from the event stream and stays usable; results are
 * When a refresh in the background fails, a page keeps its data and says so in one quiet line with the time of the data
   and a retry (`RefreshFailed` in `ui/`). Only a page without data shows the error in its place.
 * The outcome of an action is announced wherever the user is by then: notices go through `announce`
-  (`lib/mutations.ts`), because callbacks passed to `mutate` are dropped with their component.
+  (`lib/mutations.ts`), because callbacks passed to `mutate` are dropped with their component. In a tab that nobody
+  looks at, notices wait. They go when their user leaves, whatever ended the session (`onUserLeft` in
+  `lib/session.tsx`), and so does a question that is still open: the next person must not read them.
 * An action is sent when it is pressed or not at all. A browser that sees no network does not keep it for later (`networkMode:
   'always'` in `lib/query.ts`): an order would otherwise be placed hours afterwards without a word, and a server on the same
   computer could not be used without a network.

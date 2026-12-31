@@ -99,9 +99,20 @@ async function fetchMe(signal: AbortSignal): Promise<Me | null> {
   }
 }
 
+const leaving = new Set<() => void>()
+
+/** `listener` runs when the user of this page leaves, whatever ended the session, before anybody else can be signed in. */
+export function onUserLeft(listener: () => void): () => void {
+  leaving.add(listener)
+  return () => void leaving.delete(listener)
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
-  const dropPrivateData = useCallback(() => queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'meta' && q.queryKey !== ME_KEY }), [queryClient])
+  const dropPrivateData = useCallback(() => {
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'meta' && q.queryKey !== ME_KEY })
+    for (const listener of leaving) listener()
+  }, [queryClient])
   /** Reads the session again. The cookie is shared by all tabs, so the answer can be another user's session. */
   const loadMe = useCallback(async ({ signal }: { signal: AbortSignal }): Promise<Me | null> => {
     const previous = queryClient.getQueryData<Me | null>(ME_KEY)

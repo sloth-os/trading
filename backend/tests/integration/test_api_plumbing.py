@@ -203,7 +203,15 @@ async def test_static_client_is_served_with_fallback_but_never_for_api_paths(
         index = await http.get("/")
         deep_link = await http.get("/portfolio/accounts/3")
         asset = await http.get("/assets/app-abc123.js")
-        missing_asset = await http.get("/assets/gone.js")
+        as_page = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+        symbol_page = await http.get("/markets/BRK.B", headers=as_page)
+        missing = [
+            await http.get("/assets/gone.js"),
+            await http.get("/assets/gone.js", headers=as_page),
+            await http.get("/assets/gone"),
+            await http.get("/favicon.ico", headers={"Accept": "image/avif,image/webp,*/*;q=0.8"}),
+            await http.get("/robots.txt"),
+        ]
         traversal = await http.get("/..%2Fsecret.txt")
         api_unknown = await http.get("/api/v1/unknown")
         api_root = await http.get("/api")
@@ -211,11 +219,12 @@ async def test_static_client_is_served_with_fallback_but_never_for_api_paths(
 
     assert index.status_code == deep_link.status_code == 200
     assert "SlothQuant" in index.text and deep_link.text == index.text
+    assert symbol_page.status_code == 200 and symbol_page.text == index.text
     assert index.headers["content-type"].startswith("text/html")
     assert index.headers["cache-control"] == "no-cache"
     assert "script-src 'self'" in index.headers["content-security-policy"]
     assert asset.status_code == 200 and "immutable" in asset.headers["cache-control"]
-    assert missing_asset.status_code == 404
+    assert [answer.status_code for answer in missing] == [404] * len(missing)
     assert traversal.status_code == 404 and "outside" not in traversal.text
     for response in (api_unknown, api_root):
         assert response.status_code == 404

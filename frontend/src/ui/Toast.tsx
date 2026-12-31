@@ -28,13 +28,15 @@ export interface ToastApi {
    */
   error: (title: ReactNode, error?: unknown, unsure?: string) => number
   dismiss: (id: number) => void
+  /** Dismiss all that are shown. */
+  clear: () => void
 }
 
 interface ToastEntry extends ToastOptions {
   id: number
 }
 
-const noop: ToastApi = { toast: () => 0, success: () => 0, info: () => 0, error: () => 0, dismiss: () => {} }
+const noop: ToastApi = { toast: () => 0, success: () => 0, info: () => 0, error: () => 0, dismiss: () => {}, clear: () => {} }
 const ToastContext = createContext<ToastApi>(noop)
 
 const ICONS = { info: InfoIcon, success: SuccessIcon, warning: WarningIcon, danger: ErrorIcon } as const
@@ -45,6 +47,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(1)
 
   const dismiss = useCallback((id: number) => setToasts((list) => list.filter((entry) => entry.id !== id)), [])
+  const clear = useCallback(() => setToasts([]), [])
   const toast = useCallback((options: ToastOptions) => {
     const id = nextId.current++
     // Keep the stack short: the oldest toast makes room.
@@ -56,6 +59,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     () => ({
       toast,
       dismiss,
+      clear,
       success: (title, description) => toast({ title, description, tone: 'success' }),
       info: (title, description) => toast({ title, description, tone: 'info' }),
       error: (title, error, unsure = NO_ANSWER.message) => {
@@ -65,7 +69,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         return toast({ title, description: detail ? `${detail}${code}` : undefined, tone: 'danger' })
       },
     }),
-    [toast, dismiss],
+    [toast, dismiss, clear],
   )
 
   return (

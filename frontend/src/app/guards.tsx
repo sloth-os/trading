@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation, type Location } from 'react-router'
 
 import type { User } from '@/lib/api/types'
 import { useSession } from '@/lib/session'
-import { EmptyState, ErrorState, LockIcon, Spinner } from '@/ui'
+import { ConfirmProvider, EmptyState, ErrorState, LockIcon, Spinner } from '@/ui'
 
 export const SIGN_IN_PATH = '/sign-in'
 export const NEW_PASSWORD_PATH = '/new-password'
@@ -52,7 +52,15 @@ function SessionPending() {
 export function RequireAuth() {
   const { status, user, ended } = useSession()
   const location = useLocation()
-  if (status === 'authenticated') return user?.must_change_password ? <Navigate to={NEW_PASSWORD_PATH} replace /> : <Outlet />
+  if (status === 'authenticated') {
+    if (user?.must_change_password) return <Navigate to={NEW_PASSWORD_PATH} replace />
+    // A question that is still open goes with the page of the user it was put to.
+    return (
+      <ConfirmProvider>
+        <Outlet />
+      </ConfirmProvider>
+    )
+  }
   if (status === 'anonymous') {
     if (ended?.signedOut) return <Navigate to={SIGN_IN_PATH} replace />
     const from = `${location.pathname}${location.search}${location.hash}`

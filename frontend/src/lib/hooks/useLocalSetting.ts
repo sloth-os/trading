@@ -58,7 +58,7 @@ function keepOwn(fullKey: string, raw: string | null): void {
   }
 }
 
-/** The value of this tab. It begins with that of the tab that was used last. */
+/** The value of this tab. It begins with that of the tab that was used last, also where that one has none. */
 function readOwn(fullKey: string): string | null {
   let own: string | null
   try {
@@ -68,7 +68,7 @@ function readOwn(fullKey: string): string | null {
   }
   if (own !== null) return own === NOTHING ? null : own
   const latest = readSetting(fullKey)
-  if (latest !== null) keepOwn(fullKey, latest)
+  keepOwn(fullKey, latest)
   return latest
 }
 

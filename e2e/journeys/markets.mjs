@@ -200,6 +200,17 @@ export async function run(h) {
     await page.setViewportSize(window)
   })
 
+  await h.step('the page of a symbol with a dot in its name opens from a bookmark', async () => {
+    await page.getByRole('button', { name: /^World: / }).click()
+    await page.getByRole('menuitem', { name: /Live market/ }).click()
+    await page.getByRole('button', { name: 'World: Live market' }).waitFor()
+    const heading = page.getByRole('heading', { level: 1, name: /BRK\.B/ })
+    await user.goto('/markets/BRK.B')
+    await heading.waitFor()
+    await page.reload()
+    await heading.waitFor()
+  })
+
   await h.step('the administrator sees the market data sources and resets one', async () => {
     await user.goto('/admin/market-data')
     const sources = await user.get('/admin/market/providers')

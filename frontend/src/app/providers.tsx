@@ -1,6 +1,6 @@
 /**
  * Application-wide providers, outermost first: server state, the session, preferences (theme, up / down
- * colours, time zone), toasts and confirmations. The router is rendered inside them.
+ * colours, time zone) and toasts. The router is rendered inside them.
  */
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -8,9 +8,9 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { applyWorld } from '@/lib/lists'
 import { PreferencesProvider } from '@/lib/preferences'
 import { accountKeys, competitionKeys, createQueryClient, notificationKeys, worldKeys } from '@/lib/query'
-import { SessionProvider } from '@/lib/session'
+import { onUserLeft, SessionProvider } from '@/lib/session'
 import { eventStream } from '@/lib/stream/eventStream'
-import { ConfirmProvider, ToastProvider } from '@/ui'
+import { ToastProvider, useToast } from '@/ui'
 
 /** Which queries the foundation's resources refresh on which server event. Features register their own. */
 export function registerCoreInvalidations(): () => void {
@@ -27,6 +27,13 @@ export function registerCoreInvalidations(): () => void {
   return () => off.forEach((remove) => remove())
 }
 
+/** Notices are for the user who is signed in. In a tab that nobody looks at they wait, and the next user must not read them. */
+function ClearNotices() {
+  const { clear } = useToast()
+  useEffect(() => onUserLeft(clear), [clear])
+  return null
+}
+
 export function AppProviders({ children, queryClient }: { children: ReactNode; queryClient?: QueryClient }) {
   const [client] = useState(() => queryClient ?? createQueryClient())
   useEffect(() => registerCoreInvalidations(), [])
@@ -35,7 +42,8 @@ export function AppProviders({ children, queryClient }: { children: ReactNode; q
       <SessionProvider>
         <PreferencesProvider>
           <ToastProvider>
-            <ConfirmProvider>{children}</ConfirmProvider>
+            <ClearNotices />
+            {children}
           </ToastProvider>
         </PreferencesProvider>
       </SessionProvider>
