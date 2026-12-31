@@ -318,6 +318,7 @@ describe('the page of a trial', () => {
     await user.click(await screen.findByRole('button', { name: 'Cancel trial' }))
     await user.click(await screen.findByRole('button', { name: 'Cancel the trial' }))
     await screen.findAllByText(notice)
+    await waitFor(() => expect(document.querySelector('body > span[role="status"]')).toHaveTextContent(notice)) // what is read out does not count
     expect(screen.getAllByText(notice)).toHaveLength(times)
     expect(screen.queryAllByText('Canceled')).toHaveLength(after === 'canceled' ? 1 : 0)
   })

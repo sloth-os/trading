@@ -3,8 +3,12 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
-// A wait ends as soon as its condition holds: the limit only has to be longer than a busy machine needs.
-configure({ asyncUtilTimeout: 5_000 })
+configure({
+  // A wait ends as soon as its condition holds: the limit only has to be longer than a busy machine needs.
+  asyncUtilTimeout: 5_000,
+  // A frame after a notice appears, a hidden copy of it is there for a second, to be read out. Tests count what is seen.
+  defaultIgnore: 'script, style, body > span[role="status"]',
+})
 
 afterEach(() => {
   cleanup()

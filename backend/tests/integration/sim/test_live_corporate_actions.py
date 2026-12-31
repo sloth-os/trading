@@ -13,10 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ServiceUnavailable
 from app.db.models.sim import EquitySnapshot
 from app.db.models.sim import Order as OrderRow
-from app.engine.types import OrderRequest, OrderType, Side, TimeInForce
+from app.engine.types import BracketLeg, OrderRequest, OrderType, Side, TimeInForce
 from app.marketdata.types import CALENDAR_24X7, ActionData, InstrumentRef
 from app.sim import corporate
 from app.sim import live as live_module
+from app.sim.orders import OrderReplace
 from app.sim.service import Simulator
 from tests.integration.sim.support import open_account
 from tests.integration.sim.test_competitions import compete, enter
@@ -119,6 +120,42 @@ async def test_a_split_noticed_late_leaves_the_trades_of_its_ex_date_alone(h: Ha
     assert await holding(h, account_id) == D(24)
     order = (await h.sim.orders.detail(h.alice, account_id, order_id)).order
     assert (order.qty, order.limit_price) == (D(1), D(40))
+
+
+async def test_a_waiting_leg_keeps_the_price_it_was_given_on_the_ex_date(h: Harness) -> None:
+    """The entry and the other leg are from the evening before; only what was changed is a price of the new basis."""
+    await listed(h)
+    account_id = (await open_account(h, h.alice, LIVE)).account.id
+    await h.sim.live.tick()
+    h.clock.set(CLOSED)
+    await h.sim.live.tick()
+    entry = OrderRequest(
+        "AAA",
+        Side.BUY,
+        OrderType.LIMIT,
+        qty=D(10),
+        limit_price=D(80),
+        tif=TimeInForce.GTC,
+        stop_loss=BracketLeg(price=D(70)),
+        take_profit=BracketLeg(price=D(130)),
+    )
+    placed = await h.sim.orders.submit(h.alice, account_id, entry)
+    stop, target = (next(leg for leg in placed.legs if leg.type == kind) for kind in ("stop", "limit"))
+
+    h.clock.set(NEXT_OPEN)
+    h.market.set_quote("AAA", 50.0, open=50.0)
+    await h.sim.orders.replace(h.alice, account_id, stop.id, OrderReplace(stop_price=D(36)))
+    await h.market.announce_split(ActionData("AAA", EX_DATE, "split", 2.0))
+    h.clock.advance(20)
+    assert (await h.sim.live.tick()).splits == 1
+
+    async def order(order_id: int) -> OrderRow:
+        return (await h.sim.orders.detail(h.alice, account_id, order_id)).order
+
+    parent = await order(placed.order.id)
+    assert (parent.status, parent.qty, parent.limit_price) == ("new", D(20), D(40))
+    assert (await order(stop.id)).stop_price == D(36)
+    assert (await order(target.id)).limit_price == D(65)
 
 
 async def test_a_split_noticed_after_everything_was_sold_restores_the_missing_shares(h: Harness) -> None:

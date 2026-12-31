@@ -709,9 +709,11 @@ class OrderService:
             if not changed:
                 return loaded.order_rows[order_id]
             if order.status is OrderStatus.HELD:
-                if changed.keys() & {"limit_price", "stop_price"}:
-                    # An absolute price replaces the offset from the parent's fill price.
+                if changed.keys() & set(_PRICE_FIELDS):
+                    # An absolute price replaces the offset from the parent's fill price. It is one of this moment:
+                    # a split that is told later leaves it alone.
                     order.meta = {key: value for key, value in order.meta.items() if key != "pct"}
+                    order.submitted_ts = view.now
             else:
                 ref_price = context.quoted.get(order.symbol) or order.ref_price
                 order.submitted_ts = view.now
