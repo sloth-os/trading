@@ -24,9 +24,17 @@ describe('ApiError mapping', () => {
   })
 
   it('falls back to a code and message per status when the body is not an envelope', () => {
-    expect(errorFromBody(404, null)).toMatchObject({ code: 'not_found', status: 404 })
+    expect(errorFromBody(409, null)).toMatchObject({ code: 'conflict', status: 409 })
     expect(errorFromBody(500, '<html>')).toMatchObject({ code: 'server_error' })
     expect(errorFromBody(429, {}, '7')).toMatchObject({ code: 'rate_limited', retryAfter: 7, isRateLimited: true })
+  })
+
+  it('takes a 404 for the word of the server only when the server has said it', () => {
+    expect(errorFromBody(404, { error: { code: 'not_found', message: 'Strategy not found.' } }).isNotFound).toBe(true)
+    expect(errorFromBody(404, { detail: 'Not Found' }).isNotFound).toBe(true)
+    // `404 page not found` of a proxy that knows no way to the server yet: nothing was deleted, and nothing was done.
+    const lost = errorFromBody(404, null, null, true)
+    expect([lost.isNotFound, lost.isNetwork, lost.maybeDone]).toEqual([false, true, false])
   })
 
   it('parses Retry-After as seconds or as a date', () => {

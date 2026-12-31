@@ -134,7 +134,10 @@ export function errorFromBody(status: number, body: unknown, retryAfterHeader?: 
   if (isRecord(body) && typeof body.detail === 'string') {
     return new ApiError({ status, code: fallback[0], message: body.detail, retryAfter })
   }
-  // Not the platform's own words: a proxy in front of the server that waited in vain, for example.
+  // Not the platform's own words, but those of a proxy in front of the server. One that knows no way to it, because the server
+  // is just starting for example, answers 404: that says nothing about what was asked for, and nobody has received it.
+  if (status === 404) return networkError()
+  // Or it has waited in vain.
   const maybeDone = changes && status >= 500
   return new ApiError({ status, code: fallback[0], message: maybeDone ? unsure : fallback[1], retryAfter, maybeDone })
 }

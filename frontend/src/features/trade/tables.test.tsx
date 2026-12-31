@@ -43,6 +43,7 @@ describe('PositionsTable', () => {
     await user.click(within(microsoft).getByRole('button', { name: 'Close MSFT position' }))
     const dialog = await screen.findByRole('alertdialog').catch(() => screen.findByRole('dialog'))
     expect(dialog).toHaveTextContent('Close the MSFT position?')
+    expect(dialog).toHaveTextContent('All other open orders for MSFT are canceled, protective stops included.')
     expect(calls.some((call) => call.path.endsWith('/close'))).toBe(false)
     await user.click(within(dialog).getByRole('button', { name: 'Close position' }))
     await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/accounts/12/positions/MSFT/close')).toBe(true))

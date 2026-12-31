@@ -45,7 +45,8 @@ export function PositionsTable({ accountId, currency = 'USD', compact = false, r
   const closePosition = async (position: Position) => {
     const ok = await confirm({
       title: `Close the ${position.symbol} position?`,
-      description: `A market order for ${formatQty(dec.abs(position.qty))} ${position.symbol} will be submitted to flatten the position.`,
+      // No quantity: the order is for all that is held when it is given, which may have changed while the question stood here.
+      description: `A market order for the whole position is submitted. All other open orders for ${position.symbol} are canceled, protective stops included.`,
       confirmLabel: 'Close position',
       tone: 'danger',
     })

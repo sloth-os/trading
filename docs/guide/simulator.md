@@ -94,13 +94,16 @@ one of now: compare them before you send it again.
 | Time in force | Meaning |
 |---|---|
 | `day` | the current session, or the next one when submitted while the market is closed |
-| `gtc` | until cancelled, at most 90 days |
+| `gtc` | until canceled, at most 90 days |
 | `ioc`, `fok` | the first eligible price only; `fok` fills completely or not at all |
 
 A market order can be given as an amount of money instead of a quantity. A **bracket** attaches a protective stop, a
-target, or both to an entry: they wait until the entry fills, and when one of them fills the other is cancelled. A
+target, or both to an entry: they wait until the entry fills, and when one of them fills the other is canceled. A
 percentage is measured from the price at which the entry filled; the target of a purchase can be up to 1,000% above
 it. A **reduce-only** order can shrink a position and never open or reverse one.
+
+*Close* in the table of positions sends a market order for the whole position. All other open orders for that symbol
+are canceled with it, also purchases that still wait and orders of a bot or an agent.
 
 The ticket shows a preview before you send the order: the expected price, the value, the commission and what is left of the buying power. A
 limit or stop-limit order counts at its limit, a stop order at its stop, a trailing stop at the level it has now. When the stop is
@@ -172,8 +175,8 @@ A daily bar does not tell what happened first, so the doubtful cases are decided
 - a stop-limit order that triggers inside the bar and cannot fill at the stop waits for the next bar;
 - a trailing stop is tested before it is moved, so after a bar that rises and falls back it can fill one day late, at the next open.
 
-Funds are checked again when a buy fills. If the price jumped and the money is not enough, the affordable part fills and the rest
-is cancelled.
+Funds are checked again when a buy fills. If the price jumped and the money is not enough, the affordable part fills
+and the rest is canceled.
 
 ## Costs
 
@@ -292,7 +295,8 @@ In a competition everybody starts with the same simulated cash in the same marke
      them with the market since they joined. In a live competition that begins with the next price of a session: whoever joins at night starts at the opening.
 2. Private competitions get a **join code**. Copy it: it is shown only once. *Manage > New join code* makes another one, and the old one
    stops working.
-3. You do not take part automatically. Press *Join* if you want to play. Bear in mind that you then also decide when the clock moves.
+3. You do not take part automatically. Press *Join* if you want to play. Bear in mind that you then also decide when
+   the clock moves. A competition takes up to 100 members, unless the operator of the server has set another number.
 4. In a generated or historic market, wait until everybody has joined, then press *Step 1 day*. That starts the competition. Tell the others
    before you move on: orders fill on the next step, and whoever has not placed theirs by then misses the day.
 

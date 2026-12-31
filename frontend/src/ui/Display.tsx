@@ -107,8 +107,6 @@ export interface StatTileProps {
   delta?: ReactNode
   /** What the delta compares with: "today", "vs benchmark". */
   deltaLabel?: ReactNode
-  /** A small trend, usually a `<Sparkline />`. */
-  trend?: ReactNode
   hint?: ReactNode
   loading?: boolean
   className?: string
@@ -137,24 +135,21 @@ function Figure({ children }: { children: ReactNode }) {
     return () => observer.disconnect()
   }, [])
   return (
-    <div ref={element} className="min-w-0 flex-1 overflow-x-auto text-2xl leading-7 font-semibold whitespace-nowrap text-fg">
+    <div ref={element} className="min-w-0 overflow-x-auto text-2xl leading-7 font-semibold whitespace-nowrap text-fg">
       {children}
     </div>
   )
 }
 
-/** A headline number: label, value, optional change and trend. Proportional figures, same sans as the rest. */
-export function StatTile({ label, value, delta, deltaLabel, trend, hint, loading = false, className }: StatTileProps) {
+/** A headline number: label, value and optional change. Proportional figures, same sans as the rest. */
+export function StatTile({ label, value, delta, deltaLabel, hint, loading = false, className }: StatTileProps) {
   return (
     <div className={cn('flex min-w-0 flex-col gap-1 rounded-lg border border-line bg-surface p-4 shadow-sm', className)}>
       <div className="text-xs font-medium text-muted">{label}</div>
       {loading ? (
         <Skeleton className="h-7 w-28" />
       ) : (
-        <div className="flex items-end justify-between gap-3">
-          <Figure>{value}</Figure>
-          {trend ? <div className="shrink-0">{trend}</div> : null}
-        </div>
+        <Figure>{value}</Figure>
       )}
       {!loading && (delta || deltaLabel) ? (
         <div className="flex flex-wrap items-baseline gap-x-1.5 text-xs">

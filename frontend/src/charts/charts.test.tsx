@@ -8,7 +8,6 @@ import { BarList } from './BarList'
 import { HeatmapGrid } from './HeatmapGrid'
 import { CHART_PALETTES } from './palette'
 import { PriceChart } from './PriceChart'
-import { Sparkline } from './Sparkline'
 import { indexSeries, TimeSeriesChart } from './TimeSeriesChart'
 
 const MINUS = '\u2212'
@@ -99,21 +98,6 @@ describe('TimeSeriesChart', () => {
     expect(within(screen.getByRole('list', { name: 'Legend' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Each of the 2 repetitions', 'Median'])
     const table = await openTable(/Trial/)
     expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Date', 'Repetition 1', 'Repetition 2', 'Median'])
-  })
-})
-
-describe('Sparkline', () => {
-  it('names the trend and carries the points in a hidden table', () => {
-    render(<Sparkline label="Equity, last 5 days" data={[100, 101.5, 99, 104, 103.25]} />)
-    expect(screen.getByRole('img', { name: 'Equity, last 5 days: from 100.00 to 103.25, low 99.00, high 104.00' })).toBeInTheDocument()
-    const table = screen.getByRole('table', { name: 'Equity, last 5 days' })
-    expect(within(table).getAllByRole('row')).toHaveLength(6)
-    expect(within(table).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['100.00', '101.50', '99.00', '104.00', '103.25'])
-  })
-
-  it('says when there is not enough data', () => {
-    render(<Sparkline label="Equity" data={[1]} />)
-    expect(screen.getByLabelText('Equity: not enough data')).toBeInTheDocument()
   })
 })
 

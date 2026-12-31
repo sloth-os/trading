@@ -16,7 +16,7 @@ Versions were resolved together on 2026-12-10 (`docs/research/06-web-stack-archi
 | API types | `openapi-typescript` + `openapi-fetch` | generated from the backend's OpenAPI document and checked in |
 | Styling | Tailwind CSS 4 with design tokens as CSS variables | light and dark themes are both designed, not derived |
 | Components | a small in-repo kit (button, input, select, dialog, tabs, table, toast, tooltip) on Radix primitives | no component framework lock-in |
-| Charts | `lightweight-charts` 5 for every time series (candles, equity, drawdown); plain SVG/CSS for bars, heat maps and sparklines | attribution shown as its licence requires |
+| Charts | `lightweight-charts` 5 for every time series (candles, equity, drawdown); plain SVG/CSS for bars and heat maps | attribution shown as its licence requires |
 | Markdown | `react-markdown` + `remark-gfm` | no raw HTML: model output is rendered safely |
 | Tests | Vitest + Testing Library for units, Playwright for end-to-end flows against the demo provider and synthetic data | |
 
@@ -51,7 +51,8 @@ account) and a form library. Internationalization is **deferred**: all interface
   another tab trades; a new tab begins with the selection of the tab that was used last (`useLocalSetting` with
   `perTab`; the conversation in the copilot panel is kept in the same way, and so is that there is none). When the
   selected account or world has gone (closed or deleted elsewhere, a competition left), another one takes its place, a
-  notice says which one, and the order ticket is emptied: what stood in it was meant for the other account.
+  notice says which one, and the order ticket is emptied: what stood in it was meant for the other account. When it went
+  while the tab was not loaded, nothing is said: the ticket is empty then, and header and ticket name the account.
 * A data-mode badge shows `Live data (delayed)`, `Synthetic data` or `Demo AI` whenever those apply, and `Connecting to market data`
   after a start of the server until its sources have answered.
 * While no source of prices answers, one sentence below the header of every page says so (`GET /meta`, asked every
@@ -194,6 +195,8 @@ way: the page shows progress from the event stream and stays usable; results are
 * An open strategy editor looks for a newer version saved elsewhere (every 20 seconds and when the window gets the
   focus) and offers to load it or to go on. Unsaved edits are set aside, not lost. When the strategy itself was deleted, the page
   says so; unsaved edits stay, and saving them creates a new strategy.
+* The two long forms, the strategy editor and that of an agent, ask before a link, *Back* or a closed tab would lose
+  what has not been saved (`useUnsavedGuard`).
 * An answer of the copilot that ends without a word says so, live and in the stored conversation.
 * The registration page follows the mode of the server: when a request is refused because the mode was changed meanwhile, it
   asks for the invitation code or says that registration is closed.

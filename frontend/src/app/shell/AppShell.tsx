@@ -92,14 +92,15 @@ export function AppShell({ registry }: { registry: Registry }) {
 
   // The keyboard goes on in the new page when the control that led there went away with the old one, and after a link outside the
   // page (in the navigation, in a menu), where the keys that scroll do nothing. Any other control that is still there keeps the focus.
-  const shown = useRef(location)
+  // Signing in and registering lead here as well: this shell is new then, and their button has gone.
+  const shown = useRef(navigator.userActivation?.hasBeenActive ? null : location)
   const outside = useRef(false)
   useEffect(() => {
     // What is in front of the page holds the focus: this runs again when it is closed.
     if (shown.current === location || navOpen || inFront) return
     // A menu gives the focus back to its button first.
     const timer = setTimeout(() => {
-      const turned = shown.current.pathname !== location.pathname
+      const turned = shown.current?.pathname !== location.pathname
       const byLink = outside.current
       shown.current = location
       outside.current = false

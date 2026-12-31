@@ -72,6 +72,11 @@ function CapabilityDialog({ provider, report, pending, error, onClose }: { provi
               </li>
             ))}
           </ul>
+          {report.flags.tools === false ? (
+            <Callout tone="warning">
+              The copilot and the agents need a model that calls tools. They will not work with {provider.default_model}; another model of this provider may do.
+            </Callout>
+          ) : null}
           <p className="text-xs text-muted">{report.requests} test requests were sent.</p>
         </div>
       ) : null}

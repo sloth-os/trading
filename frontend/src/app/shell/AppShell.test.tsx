@@ -151,6 +151,13 @@ describe('the keyboard after a change of page', () => {
     expect(screen.getByRole('main')).toHaveFocus()
   })
 
+  it('begins in the page after signing in, where the button that led there is gone', async () => {
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as object, { userActivation: { hasBeenActive: true } }))
+    open('/result')
+    await screen.findByText('The result')
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus())
+  })
+
   it('starts at the top when a page that was opened directly leads on to another one by itself', async () => {
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as object, { userActivation: { hasBeenActive: false } }))
     const { router } = open('/form')

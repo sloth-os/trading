@@ -55,7 +55,7 @@ export const EXAMPLES: readonly ScreenExample[] = [
     id: 'oversold',
     title: 'Oversold',
     description: 'The 14-day relative strength index is below 35; the weakest first.',
-    screen: { filter: 'rsi(close, 14) < 35', rank: 'rsi(close, 14)', direction: 'asc', columns: [{ label: '% from 52-week high', expr: '100 * (close / highest(high, 252) - 1)' }] },
+    screen: { filter: 'rsi(close, 14) < 35', rank: 'rsi(close, 14)', direction: 'asc', columns: [{ label: '% from 252-day high', expr: '100 * (close / highest(high, 252) - 1)' }] },
   },
   {
     id: 'trend',
