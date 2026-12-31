@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 
 import { isGone } from '@/lib/api'
 import { dec, formatMoney, formatPercent, formatPrice, formatQty } from '@/lib/format'
+import { useKept } from '@/lib/kept'
 import { announce, useWhenGone } from '@/lib/mutations'
 import { Badge, Button, Callout, Change, DataTable, Dialog, Drawer, EmptyState, ErrorState, Field, KeyValueList, NumberInput, RefreshFailed, SegmentedControl, SkeletonText, Time, keepPlace, useConfirm, useCursorPagination, useToast, type Column, type Tone } from '@/ui'
 
@@ -309,8 +310,8 @@ export interface OrdersTableProps {
 type StatusFilter = 'open' | 'closed' | 'all'
 
 export function OrdersTable({ accountId, currency = 'USD', worldTime = false, compact = false, readOnly = false }: OrdersTableProps) {
-  const [status, setStatus] = useState<StatusFilter>(readOnly ? 'all' : 'open')
-  const pager = useCursorPagination(compact ? 10 : 25)
+  const [status, setStatus] = useKept<StatusFilter>(`orders ${accountId}: status`, readOnly ? 'all' : 'open')
+  const pager = useCursorPagination(`orders ${accountId}`, compact ? 10 : 25)
   const orders = useOrders(accountId, { status: compact ? 'open' : status, cursor: pager.cursor, limit: pager.limit })
   const cancel = useCancelOrder(accountId)
   const cancelAll = useCancelAllOrders(accountId)

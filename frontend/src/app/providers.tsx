@@ -5,6 +5,7 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 
+import { forgetKept } from '@/lib/kept'
 import { applyWorld } from '@/lib/lists'
 import { PreferencesProvider } from '@/lib/preferences'
 import { accountKeys, competitionKeys, createQueryClient, notificationKeys, worldKeys } from '@/lib/query'
@@ -34,6 +35,12 @@ function ClearNotices() {
   return null
 }
 
+/** Where a user was in the lists is nobody else's business either. */
+function ForgetPlaces() {
+  useEffect(() => onUserLeft(forgetKept), [])
+  return null
+}
+
 export function AppProviders({ children, queryClient }: { children: ReactNode; queryClient?: QueryClient }) {
   const [client] = useState(() => queryClient ?? createQueryClient())
   useEffect(() => registerCoreInvalidations(), [])
@@ -43,6 +50,7 @@ export function AppProviders({ children, queryClient }: { children: ReactNode; q
         <PreferencesProvider>
           <ToastProvider>
             <ClearNotices />
+            <ForgetPlaces />
             {children}
           </ToastProvider>
         </PreferencesProvider>

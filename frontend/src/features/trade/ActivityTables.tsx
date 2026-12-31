@@ -37,7 +37,7 @@ function Costs({ name, value, currency }: { name: string; value: string; currenc
 }
 
 export function FillsTable({ accountId, currency = 'USD', worldTime = false, compact = false }: ActivityTableProps) {
-  const pager = useCursorPagination(compact ? 8 : 25)
+  const pager = useCursorPagination(`fills ${accountId}`, compact ? 8 : 25)
   const fills = useFills(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<Fill>[] = [
     { id: 'ts', header: 'Time', nowrap: true, times: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
@@ -92,7 +92,7 @@ const LEDGER_LABELS: Record<string, string> = {
 }
 
 export function LedgerTable({ accountId, currency = 'USD', worldTime = false }: ActivityTableProps) {
-  const pager = useCursorPagination(25)
+  const pager = useCursorPagination(`ledger ${accountId}`, 25)
   const ledger = useLedger(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<LedgerEntry>[] = [
     { id: 'ts', header: 'Time', nowrap: true, times: true, cell: (row) => <Time value={row.ts} world={worldTime} /> },
@@ -119,7 +119,7 @@ export function LedgerTable({ accountId, currency = 'USD', worldTime = false }: 
 }
 
 export function RoundTripsTable({ accountId, currency = 'USD', worldTime = false }: ActivityTableProps) {
-  const pager = useCursorPagination(25)
+  const pager = useCursorPagination(`trips ${accountId}`, 25)
   const trades = useRoundTrips(accountId, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<RoundTrip>[] = [
     { id: 'symbol', header: 'Symbol', nowrap: true, cell: (row) => <SymbolLink symbol={row.symbol} />, narrow: (row) => `${row.direction === 'long' ? 'Long' : 'Short'} ${formatQty(row.qty)} at ${formatPrice(row.entry_price, { currency })}` },

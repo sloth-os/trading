@@ -39,7 +39,7 @@ export function AnalystPage() {
   const [failure, setFailure] = useState<string | null>(null)
   const whenGone = useWhenGone()
   const worlds = useWorldNames()
-  const pager = useCursorPagination(25)
+  const pager = useCursorPagination('analyses', 25)
   const analyses = useAnalyses({ cursor: pager.cursor, limit: pager.limit })
   const { create, remove } = useAnalysisMutations()
   // The report would be about the live market, whichever world is selected.

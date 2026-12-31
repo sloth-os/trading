@@ -17,7 +17,7 @@ export function OptimizationsPage() {
   const navigate = useNavigate()
   const toast = useToast()
   const confirm = useConfirm()
-  const pager = useCursorPagination(25)
+  const pager = useCursorPagination('optimizations', 25)
   const optimizations = useOptimizations({ cursor: pager.cursor, limit: pager.limit })
   const { cancel, remove } = useOptimizationMutations()
 

@@ -1,7 +1,7 @@
 /** What the shared model providers are used for by whom: the total of a period and one row per user. */
-import { useState } from 'react'
 
 import { formatCompact, formatNumber } from '@/lib/format'
+import { useKept } from '@/lib/kept'
 import { Badge, Card, DataTable, EmptyState, SegmentedControl, StatTile, Time, useCursorPagination, type Column } from '@/ui'
 
 import { AllowanceMeter } from '../providers/AllowanceMeter'
@@ -49,8 +49,8 @@ const COLUMNS: Column<SharedUsageRow>[] = [
 ]
 
 export function SharedUsagePanel() {
-  const [period, setPeriod] = useState<Period>('30')
-  const pager = useCursorPagination(50)
+  const [period, setPeriod] = useKept<Period>('usage: period', '30')
+  const pager = useCursorPagination('usage', 50)
   const usage = useSharedUsage({ days: Number(period), cursor: pager.cursor, limit: pager.limit })
   const totals = usage.data?.totals
   return (

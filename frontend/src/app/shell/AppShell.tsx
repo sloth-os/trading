@@ -9,6 +9,7 @@ import { NotificationBell } from '@/features/notifications'
 import { cn } from '@/lib/cn'
 import { useLocalSetting } from '@/lib/hooks/useLocalSetting'
 import { ROOM_FOR_PANEL, useMediaQuery, WIDE_SCREEN } from '@/lib/hooks/useMediaQuery'
+import { useKeptPlace } from '@/lib/kept'
 import { useSession } from '@/lib/session'
 import { CloseIcon, Drawer, IconButton, LogoMark, MenuIcon, SkeletonText, SymbolInput } from '@/ui'
 
@@ -83,9 +84,9 @@ export function AppShell({ registry }: { registry: Registry }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [inFront])
 
-  // After a navigation, start reading at the top of the new page, with nothing in front of it.
+  // After a navigation, start reading at the top of the new page (`useKeptPlace`), with nothing in front of it.
+  const onScroll = useKeptPlace(main)
   useEffect(() => {
-    main.current?.scrollTo?.({ top: 0 })
     setNavOpen(false)
     setCovering(false)
   }, [location.pathname])
@@ -154,7 +155,7 @@ export function AppShell({ registry }: { registry: Registry }) {
             <aside className="hidden w-14 shrink-0 overflow-y-auto border-r border-line bg-surface md:block lg:w-52">
               <SidebarNav entries={registry.nav} variant="rail" />
             </aside>
-            <main id="main" ref={main} tabIndex={-1} className="relative flex min-w-0 flex-1 flex-col overflow-y-auto outline-none">
+            <main id="main" ref={main} tabIndex={-1} onScroll={onScroll} className="relative flex min-w-0 flex-1 flex-col overflow-y-auto outline-none">
               {wide ? null : <DataModeBadges className="px-4 pt-3" />}
               <div className="@container/page mx-auto w-full max-w-[90rem] flex-1 p-4 lg:p-6">
                 <ErrorBoundary resetKey={location.key}>

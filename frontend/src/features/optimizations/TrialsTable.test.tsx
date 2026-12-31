@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
-import { renderWithProviders } from '@/test/render'
+import { renderRoutes } from '@/test/render'
 
 import { TrialsTable } from './OptimizationPage'
 import type { Trial } from './types'
@@ -13,7 +13,7 @@ it.each([
   { objective: 'total_return', headers: ['Rank', 'Parameters', 'Total return', 'Sharpe', 'Max drawdown', 'Trades'] },
   { objective: 'calmar', headers: ['Rank', 'Parameters', 'Calmar ratio', 'Return', 'Sharpe', 'Max drawdown', 'Trades'] },
 ])('shows every statistic of the trials once when the objective is $objective', ({ objective, headers }) => {
-  renderWithProviders(<TrialsTable trials={[trial]} objective={objective} onApply={() => {}} />)
+  renderRoutes([{ path: '/', element: <TrialsTable trials={[trial]} objective={objective} onApply={() => {}} /> }])
   const shown = screen.getAllByRole('columnheader').map((cell) => cell.textContent?.replace(/, not sorted.*/, '').trim())
   expect(shown.filter((label) => label && label !== 'Actions')).toEqual(headers)
 })

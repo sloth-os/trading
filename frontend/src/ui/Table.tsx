@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 
 import { cn } from '@/lib/cn'
 import { isSameClock, zoneLabel } from '@/lib/format/datetime'
+import { useKept } from '@/lib/kept'
 import { usePreferences } from '@/lib/preferences'
 
 import { Button, IconButton } from './Button'
@@ -164,20 +165,23 @@ export interface CursorPager {
 
 /**
  * State for the API's cursor envelope (`{items, next_cursor}`): remembers the cursors already visited so
- * "Previous" works.
+ * "Previous" works. With a name, which no other list of the page has, Back returns to the page that was shown (`useKept`).
  *
- *   const pager = useCursorPagination(50)
+ *   const pager = useCursorPagination('orders', 50)
  *   const query = useQuery({ queryKey: keys.list({ cursor: pager.cursor, limit: pager.limit }), ... })
  *   <DataTable rows={query.data?.items} pagination={pager.bind(query.data, query.isFetching)} ... />
  */
-export function useCursorPagination(initialLimit = 50): CursorPager {
-  const [limit, setLimitState] = useState(initialLimit)
-  const [stack, setStack] = useState<string[]>([])
-  const reset = useCallback(() => setStack([]), [])
-  const setLimit = useCallback((next: number) => {
-    setLimitState(next)
-    setStack([])
-  }, [])
+export function useCursorPagination(name: string | null, initialLimit = 50): CursorPager {
+  const [limit, setLimitState] = useKept(name && `${name}: rows`, initialLimit)
+  const [stack, setStack] = useKept<string[]>(name && `${name}: page`, [])
+  const reset = useCallback(() => setStack([]), [setStack])
+  const setLimit = useCallback(
+    (next: number) => {
+      setLimitState(next)
+      setStack([])
+    },
+    [setLimitState, setStack],
+  )
   return useMemo(
     () => ({
       cursor: stack[stack.length - 1],
@@ -200,7 +204,7 @@ export function useCursorPagination(initialLimit = 50): CursorPager {
         busy,
       }),
     }),
-    [stack, limit, setLimit, reset],
+    [stack, limit, setLimit, setStack, reset],
   )
 }
 

@@ -197,6 +197,11 @@ way: the page shows progress from the event stream and stays usable; results are
   says so; unsaved edits stay, and saving them creates a new strategy.
 * The two long forms, the strategy editor and that of an agent, ask before a link, *Back* or a closed tab would lose
   what has not been saved (`useUnsavedGuard`).
+* Back and Forward return to the place where the reader was: the page of a list, its filter and search text
+  (`useKept`, `useCursorPagination`) and how far the page was scrolled (`useKeptPlace`). Each entry of the browser's
+  history has its own, so a link that opens the same page once more starts afresh. It is kept in the memory of the
+  tab, not in the address, and forgotten with a reload and when the user leaves. What belongs to the selected account
+  carries its number in the name.
 * An answer of the copilot that ends without a word says so, live and in the stored conversation.
 * The registration page follows the mode of the server: when a request is refused because the mode was changed meanwhile, it
   asks for the invitation code or says that registration is closed.

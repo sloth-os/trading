@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useDebounce } from '@/lib/hooks'
+import { useKept } from '@/lib/kept'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, Checkbox, CodeBlock, DataTable, Dialog, EmptyState, ErrorState, Input, PageHeader, PlusIcon, SearchIcon, Skeleton, Tabs, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
@@ -38,10 +39,10 @@ function MyStrategies() {
   const navigate = useNavigate()
   const toast = useToast()
   const confirm = useConfirm()
-  const [query, setQuery] = useState('')
-  const [includeArchived, setIncludeArchived] = useState(false)
+  const [query, setQuery] = useKept('strategies: search', '')
+  const [includeArchived, setIncludeArchived] = useKept('strategies: archived', false)
   const q = useDebounce(query.trim(), 300)
-  const pager = useCursorPagination(25)
+  const pager = useCursorPagination('strategies', 25)
   const strategies = useStrategies({ q, includeArchived, cursor: pager.cursor, limit: pager.limit })
   const { update, fork, remove } = useStrategyMutations()
   const filtered = q !== '' || includeArchived
@@ -237,9 +238,9 @@ function Templates() {
 function Gallery() {
   const navigate = useNavigate()
   const toast = useToast()
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useKept('gallery: search', '')
   const q = useDebounce(query.trim(), 300)
-  const pager = useCursorPagination(25)
+  const pager = useCursorPagination('gallery', 25)
   const gallery = useGallery({ q, cursor: pager.cursor, limit: pager.limit })
   const { fork } = useStrategyMutations()
   const [preview, setPreview] = useState<GalleryStrategy | null>(null)

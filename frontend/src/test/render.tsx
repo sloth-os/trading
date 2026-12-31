@@ -6,6 +6,7 @@ import { createMemoryRouter, type RouteObject } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 
 import type { User } from '@/lib/api/types'
+import { forgetKept } from '@/lib/kept'
 import { StaticPreferencesProvider, type PreferencesValue } from '@/lib/preferences'
 import { createQueryClient } from '@/lib/query'
 import { StaticSessionProvider, type SessionValue } from '@/lib/session'
@@ -55,8 +56,9 @@ export function renderWithProviders(ui: ReactElement, options: ProviderOptions =
   return render(<TestProviders {...options}>{ui}</TestProviders>)
 }
 
-/** Render routes in a memory router: `renderRoutes([{ path: '/', element: <Page /> }], { path: '/' })`. */
+/** Render routes in a memory router, as a new tab does: `renderRoutes([{ path: '/', element: <Page /> }], { path: '/' })`. */
 export function renderRoutes(routes: RouteObject[], options: ProviderOptions & { path?: string } = {}) {
+  forgetKept()
   const router = createMemoryRouter(routes, { initialEntries: [options.path ?? '/'] })
   const result = render(
     <TestProviders {...options}>

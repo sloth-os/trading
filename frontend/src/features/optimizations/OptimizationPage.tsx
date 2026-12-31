@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { HeatmapGrid } from '@/charts'
 import { isGone } from '@/lib/api'
 import { formatNumber, formatPercent, formatPeriod, MISSING_RATIO_REASON } from '@/lib/format'
+import { useKept } from '@/lib/kept'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, DataTable, DropdownMenu, EmptyState, ErrorState, KeyValueList, MoreIcon, NotGiven, PageHeader, RefreshFailed, Skeleton, useConfirm, useToast, type Column, type MenuItem, type SortState } from '@/ui'
 
@@ -23,7 +24,7 @@ const TRIALS_PER_PAGE = 25
 
 /** The objective has its own column, so the statistic it is computed from does not get a second one. */
 export function TrialsTable({ trials, objective, onApply }: { trials: readonly Trial[]; objective: string | undefined; onApply: (target: ApplyTarget) => void }) {
-  const [sort, setSort] = useState<SortState | null>(null)
+  const [sort, setSort] = useKept<SortState | null>('sort', null)
   const [page, setPage] = useState(0)
   const ranked = useMemo(() => trials.map((trial, rank) => ({ trial, rank })), [trials])
   const percent = isPercentObjective(objective)

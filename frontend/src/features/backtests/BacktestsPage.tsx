@@ -27,7 +27,7 @@ export function BacktestsPage() {
   const toast = useToast()
   const confirm = useConfirm()
   const [filter, setFilter] = useState<Filter>('all')
-  const pager = useCursorPagination(25)
+  const pager = useCursorPagination('backtests', 25)
   const backtests = useBacktests({ status: filter === 'all' ? undefined : filter, cursor: pager.cursor, limit: pager.limit })
   const { cancel, remove } = useBacktestMutations()
 

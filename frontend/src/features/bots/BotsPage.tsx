@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { useSelection } from '@/app/selection'
+import { useKept } from '@/lib/kept'
 import { announce } from '@/lib/mutations'
 import { Button, Card, DataTable, EmptyState, PageHeader, PlusIcon, Select, useCursorPagination, useToast, type Column } from '@/ui'
 
@@ -29,8 +30,8 @@ export function BotsPage() {
   const deployVersion = positiveInt(searchParams.get('version'))
   const [deployOpen, setDeployOpen] = useState(deployStrategy !== null)
   const [removing, setRemoving] = useState<Deployment | null>(null)
-  const [filter, setFilter] = useState<Filter>('all')
-  const pager = useCursorPagination(25)
+  const [filter, setFilter] = useKept<Filter>('bots: filter', 'all')
+  const pager = useCursorPagination('bots', 25)
   const deployments = useDeployments({ status: filter === 'all' ? undefined : filter, cursor: pager.cursor, limit: pager.limit })
   const accounts = useAccounts(true)
   const { update, runNow } = useDeploymentMutations()

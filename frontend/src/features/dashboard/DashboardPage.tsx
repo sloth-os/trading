@@ -1,11 +1,12 @@
 /** Dashboard: the selected account at a glance, with its equity curve, positions, orders, fills and watchlist. */
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link } from 'react-router'
 
 import { useProvidePageContext } from '@/app/pageContext'
 import { useSelection } from '@/app/selection'
 import { TimeSeriesChart, type SeriesPoint } from '@/charts'
 import { DEFAULT_EXCHANGE_ZONE, formatMoney, toIsoDate } from '@/lib/format'
+import { useKept } from '@/lib/kept'
 import { Button, Card, EmptyState, PageHeader, RefreshFailed, SegmentedControl } from '@/ui'
 
 import { useAgent } from '../agents/api'
@@ -79,7 +80,7 @@ function TradedBy({ automation }: { automation: NonNullable<AccountDetail['autom
 export function DashboardPage() {
   const selection = useSelection()
   const { accountId, worldId, account, world, isReplay } = selection
-  const [chosen, setChosen] = useState<EquityRange | null>(null)
+  const [chosen, setChosen] = useKept<EquityRange | null>('equity: range', null)
   const detail = useAccountDetail(accountId)
   const closes = useEquityCurve(accountId, 'all')
   const young = !isReplay && closes.data !== undefined && closes.data.points.length < FEW_CLOSES

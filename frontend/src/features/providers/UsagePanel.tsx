@@ -2,10 +2,11 @@
  * Model usage: tokens per day (one series, one axis), and the same total broken down by feature and by
  * model as ranked bars. Every chart has its table; the daily allowance on shared providers is a meter.
  */
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 import { BarList, TimeSeriesChart } from '@/charts'
 import { counted, formatCompact, formatNumber } from '@/lib/format'
+import { useKept } from '@/lib/kept'
 import { Card, ErrorState, SegmentedControl, StatTile, Time } from '@/ui'
 
 import { AllowanceMeter } from './AllowanceMeter'
@@ -48,7 +49,7 @@ export function dailyTokens(buckets: readonly UsageBucket[], start: string, end:
 const tokens = (value: number) => counted(value, 'token')
 
 export function UsagePanel() {
-  const [range, setRange] = useState<UsageRange>('30d')
+  const [range, setRange] = useKept<UsageRange>('usage: range', '30d')
   const usage = useUsage(range)
   const data = usage.data
   const totals = (data?.totals ?? {}) as Record<string, number>

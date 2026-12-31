@@ -1,9 +1,9 @@
 /** Every user's background jobs: status, progress, timing and the error of the failed ones. */
-import { useState } from 'react'
 
 import { formatDuration } from '@/lib/format'
 import { Badge, Card, DataTable, EmptyState, Input, Select, Time, useCursorPagination, type Column, type Tone } from '@/ui'
 import { useDebounce } from '@/lib/hooks'
+import { useKept } from '@/lib/kept'
 
 import { useAdminJobs, type AdminJob, type JobStatus } from './api'
 import { UserName } from './UserName'
@@ -35,10 +35,10 @@ export function jobDuration(job: Pick<AdminJob, 'started_at' | 'finished_at'>, n
 const owner = (job: AdminJob) => (job.user_id === null ? <span className="text-muted">System</span> : <UserName id={job.user_id} name={job.username} />)
 
 export function JobsPanel() {
-  const [status, setStatus] = useState<(typeof STATUS_OPTIONS)[number]['value']>('all')
-  const [kindText, setKindText] = useState('')
+  const [status, setStatus] = useKept<(typeof STATUS_OPTIONS)[number]['value']>('jobs: status', 'all')
+  const [kindText, setKindText] = useKept('jobs: kind', '')
   const kind = useDebounce(kindText.trim(), 300)
-  const pager = useCursorPagination(50)
+  const pager = useCursorPagination('jobs', 50)
   const jobs = useAdminJobs({ status: status === 'all' ? '' : status, kind, cursor: pager.cursor, limit: pager.limit })
 
   const columns: Column<AdminJob>[] = [

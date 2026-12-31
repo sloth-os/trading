@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
+import { useKept } from '@/lib/kept'
 import { Badge, Button, Card, DataTable, EmptyState, PlusIcon, SegmentedControl, useCursorPagination, type Column } from '@/ui'
 
 import type { Competition } from '../trade/types'
@@ -13,9 +14,9 @@ import { JoinCodeDialog, JoinWithCodeDialog } from './JoinCode'
 type DialogState = { kind: 'create' } | { kind: 'join' } | { kind: 'code'; code: string; competitionId: number } | null
 
 export function CompetitionsPage() {
-  const [filter, setFilter] = useState<'all' | 'mine'>('all')
+  const [filter, setFilter] = useKept<'all' | 'mine'>('competitions: filter', 'all')
   const [dialog, setDialog] = useState<DialogState>(null)
-  const pager = useCursorPagination(50)
+  const pager = useCursorPagination('competitions', 50)
   const competitions = useCompetitions({ mine: filter === 'mine', cursor: pager.cursor, limit: pager.limit })
   const navigate = useNavigate()
   const open = (competitionId: number) => void navigate(`/simulator/competitions/${competitionId}`)

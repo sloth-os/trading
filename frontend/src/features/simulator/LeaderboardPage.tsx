@@ -1,7 +1,7 @@
 /** The opt-in ranking of live accounts by time-weighted return. */
-import { useState } from 'react'
 
 import { formatNumber, MIN_RATIO_RETURNS, MISSING_RATIO_REASON, shortHistoryReason } from '@/lib/format'
+import { useKept } from '@/lib/kept'
 import { Badge, Callout, Card, Change, DataTable, EmptyState, NotGiven, SegmentedControl, Time, type Column } from '@/ui'
 
 import type { LeaderboardEntry, LeaderboardPeriod } from '../trade/types'
@@ -16,7 +16,7 @@ const PERIODS: { value: LeaderboardPeriod; label: string; title?: string }[] = [
 ]
 
 export function LeaderboardPage() {
-  const [period, setPeriod] = useState<LeaderboardPeriod>('all')
+  const [period, setPeriod] = useKept<LeaderboardPeriod>('period', 'all')
   const board = useLeaderboard(period)
   const data = board.data
   const columns: Column<LeaderboardEntry>[] = [

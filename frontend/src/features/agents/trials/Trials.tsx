@@ -42,7 +42,7 @@ export function useDeleteTrial(): (trial: Trial, onDeleted?: () => void) => Prom
 
 export function TrialsTable({ agentId }: { agentId?: number }) {
   const navigate = useNavigate()
-  const pager = useCursorPagination(20)
+  const pager = useCursorPagination('trials', 20)
   const trials = useTrials({ agentId, cursor: pager.cursor, limit: pager.limit })
   const deleteTrial = useDeleteTrial()
   const columns: Column<Trial>[] = [

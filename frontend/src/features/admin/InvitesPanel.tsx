@@ -120,7 +120,7 @@ function CreateDialog({ onClose }: { onClose: () => void }) {
 const nameOf = (invite: Invite) => invite.note || `invitation ${invite.id}`
 
 function UsesDialog({ invite, onClose }: { invite: Invite; onClose: () => void }) {
-  const pager = useCursorPagination(50)
+  const pager = useCursorPagination(null, 50)
   const uses = useInviteUses(invite.id, { cursor: pager.cursor, limit: pager.limit })
   const everything = uses.data !== undefined && pager.cursor === undefined && !uses.data.next_cursor
   const missing = everything ? invite.uses - uses.data.items.length : 0
@@ -165,7 +165,7 @@ function UsesDialog({ invite, onClose }: { invite: Invite; onClose: () => void }
 
 export function InvitesPanel() {
   const meta = useMeta()
-  const pager = useCursorPagination(50)
+  const pager = useCursorPagination('invitations', 50)
   const invites = useInvites({ cursor: pager.cursor, limit: pager.limit })
   const { revoke } = useInviteMutations()
   const confirm = useConfirm()

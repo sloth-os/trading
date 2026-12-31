@@ -11,6 +11,7 @@ import { DEFAULT_RANGES, PriceChart, TimeSeriesChart, type Candle, type OverlayS
 import { isApiError } from '@/lib/api'
 import { formatCompact, formatNumber, formatPercent, formatPrice } from '@/lib/format'
 import { useLocalSetting, useSession } from '@/lib/hooks'
+import { useKept } from '@/lib/kept'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, Change, CloseIcon, DropdownMenu, EmptyState, ErrorState, Field, IconButton, Input, KeyValueList, PageHeader, PlusIcon, RefreshFailed, Skeleton, SkeletonText, Time, keepPlace, useToast, type KeyValueItem } from '@/ui'
 
@@ -347,7 +348,7 @@ export function SymbolPage() {
   const symbol = (params.symbol ?? '').toUpperCase()
   const { worldId, world, isReplay } = useSelection()
   const { user } = useSession()
-  const [rangeKey, setRangeKey] = useState('6M')
+  const [rangeKey, setRangeKey] = useKept('chart: range', '6M')
   const [stored, setStored] = useLocalSetting<IndicatorExpression[]>('markets.indicators', DEFAULT_INDICATORS, { userId: user?.id, validate: isExpressionList })
   const expressions = useMemo(() => withOwnNames(stored), [stored])
   const limit = BARS_FOR_RANGE[rangeKey] ?? 400

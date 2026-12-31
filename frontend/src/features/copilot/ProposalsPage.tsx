@@ -1,7 +1,7 @@
 /** Every trade proposal of the copilot and the agents: the inbox of decisions that wait for the user. */
-import { useState } from 'react'
 
 import { useProvidePageContext } from '@/app/pageContext'
+import { useKept } from '@/lib/kept'
 import { Callout, Card, EmptyState, ErrorState, PageHeader, Pagination, SegmentedControl, SkeletonText, useCursorPagination } from '@/ui'
 
 import { AiPage } from './AiNav'
@@ -11,8 +11,8 @@ import { ProposalCard } from './ProposalCard'
 type Filter = 'pending' | 'all'
 
 export function ProposalsPage() {
-  const [filter, setFilter] = useState<Filter>('pending')
-  const pager = useCursorPagination()
+  const [filter, setFilter] = useKept<Filter>('proposals: filter', 'pending')
+  const pager = useCursorPagination('proposals')
   const proposals = useProposals({ status: filter, cursor: pager.cursor, limit: pager.limit })
   useProvidePageContext({ page: 'Trade proposals' })
   const items = proposals.data?.items ?? []

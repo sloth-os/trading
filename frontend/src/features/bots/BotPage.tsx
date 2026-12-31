@@ -197,7 +197,7 @@ function BotView({ id }: { id: number }) {
   const valid = Number.isInteger(id) && id > 0
   const navigate = useNavigate()
   const toast = useToast()
-  const pager = useCursorPagination(25)
+  const pager = useCursorPagination('runs', 25)
   const bot = useDeployment(valid ? id : null)
   const runs = useDeploymentRuns(valid ? id : null, { cursor: pager.cursor, limit: pager.limit })
   const accounts = useAccounts(true)

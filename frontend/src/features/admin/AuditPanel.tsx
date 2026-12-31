@@ -1,7 +1,7 @@
 /** The audit log: who did what to which record, newest first. Read-only. */
-import { useState } from 'react'
 
 import { useDebounce } from '@/lib/hooks'
+import { useKept } from '@/lib/kept'
 import { Card, DataTable, EmptyState, Input, SearchIcon, Time, useCursorPagination, type Column } from '@/ui'
 
 import { useAudit, type AuditEntry } from './api'
@@ -46,9 +46,9 @@ function Actor({ entry }: { entry: AuditEntry }) {
 }
 
 export function AuditPanel() {
-  const [text, setText] = useState('')
+  const [text, setText] = useKept('audit: action', '')
   const action = useDebounce(text.trim(), 300)
-  const pager = useCursorPagination(50)
+  const pager = useCursorPagination('audit', 50)
   const audit = useAudit({ action, cursor: pager.cursor, limit: pager.limit })
 
   const columns: Column<AuditEntry>[] = [

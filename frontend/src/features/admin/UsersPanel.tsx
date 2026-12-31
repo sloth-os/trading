@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 
 import { useDebounce, useSession } from '@/lib/hooks'
 import { counted, formatCompact } from '@/lib/format'
+import { useKept } from '@/lib/kept'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Callout, Card, CopyButton, DataTable, Dialog, EmptyState, Field, Input, SearchIcon, Time, useConfirm, useCursorPagination, useToast, type Column } from '@/ui'
 
@@ -104,9 +105,9 @@ export function UsersPanel({ defaultLimit = null }: { defaultLimit?: number | nu
   const { user: me } = useSession()
   const toast = useToast()
   const confirm = useConfirm()
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useKept('users: search', '')
   const q = useDebounce(search.trim(), 300)
-  const pager = useCursorPagination(50)
+  const pager = useCursorPagination('users', 50)
   const users = useAdminUsers({ q, cursor: pager.cursor, limit: pager.limit })
   const { update, revokeSessions, resetPassword } = useUserMutations()
   const [limitFor, setLimitFor] = useState<AdminUser | null>(null)

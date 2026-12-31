@@ -27,7 +27,7 @@ const pct = (value: number | undefined) => (typeof value === 'number' ? formatPe
 
 function RunsTab({ agent, replay }: { agent: Agent; replay: boolean }) {
   const navigate = useNavigate()
-  const pager = useCursorPagination(20)
+  const pager = useCursorPagination('runs', 20)
   const runs = useAgentRuns(agent.id, { cursor: pager.cursor, limit: pager.limit })
   const columns: Column<AgentRun>[] = [
     {
@@ -67,7 +67,7 @@ function RunsTab({ agent, replay }: { agent: Agent; replay: boolean }) {
 }
 
 function JournalTab({ agent, replay }: { agent: Agent; replay: boolean }) {
-  const pager = useCursorPagination(20)
+  const pager = useCursorPagination('journal', 20)
   const memories = useAgentMemories(agent.id, { cursor: pager.cursor, limit: pager.limit })
   const { deleteMemory } = useAgentMutations()
   const confirm = useConfirm()

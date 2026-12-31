@@ -1,7 +1,8 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect } from 'react'
 import { Link } from 'react-router'
 
 import type { Notification } from '@/lib/api/types'
+import { useKept } from '@/lib/kept'
 import { announce } from '@/lib/mutations'
 import { Badge, Button, Card, DataTable, EmptyState, InboxIcon, PageHeader, SegmentedControl, Time, useCursorPagination, useToast, type Column } from '@/ui'
 
@@ -44,8 +45,8 @@ const columns = (onFollow: (row: Notification) => void): Column<Notification>[] 
 ]
 
 export function NotificationsPage() {
-  const [filter, setFilter] = useState<Filter>('all')
-  const pager = useCursorPagination(50)
+  const [filter, setFilter] = useKept<Filter>('notifications: filter', 'all')
+  const pager = useCursorPagination('notifications', 50)
   const toast = useToast()
   const query = useNotifications({ cursor: pager.cursor, limit: pager.limit, unread: filter === 'unread' })
   const unread = useUnreadNotifications()
