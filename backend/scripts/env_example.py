@@ -108,7 +108,7 @@ GROUPS: tuple[tuple[str, tuple[Entry, ...]], ...] = (
         ),
     ),
     (
-        "Per-user limits (administrators can override them at run time)",
+        "Per-user limits (Admin > Registration and limits changes them at run time, except those of competitions and agent trials)",
         (
             Entry("max_accounts_per_user", "Trading accounts per user."),
             Entry("max_worlds_per_user", "Replay and synthetic worlds per user."),

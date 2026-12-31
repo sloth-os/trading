@@ -47,7 +47,7 @@ removed from everything the platform puts in front of a model: tool results, dat
 |---|---|---|
 | market | `search_symbols(query, limit)` | resolve names to tradable symbols |
 | market | `get_quotes(symbols[≤20])` | price, change, day range, volume, session state, data timestamp |
-| market | `get_price_history(symbol, bars, rows)` | summary statistics for the window plus the most recent OHLCV rows (daily bars) |
+| market | `get_price_history(symbol, bars, rows)` | summary statistics for the window, returns up to a year and the 52-week range, plus the most recent OHLCV rows (daily bars) |
 | market | `get_indicators(symbol, expressions[≤8])` | evaluates strategy-language expressions (e.g. `rsi(close, 14)`); latest value and last 5 values each |
 | market | `get_fundamentals(symbol)` | normalized key figures with their reporting dates |
 | market | `get_news(symbol, limit≤10)` | headlines with source, time and URL (untrusted envelope) |
@@ -58,7 +58,7 @@ removed from everything the platform puts in front of a model: tool results, dat
 | account | `get_performance()` | return, drawdown, volatility, benchmark comparison |
 | trade | `place_order(symbol, side, quantity, notional, order_type, limit_price, stop_price, trail_percent, time_in_force, rationale)` | one order; exactly one of `quantity` / `notional` |
 | trade | `preview_order(…)` | estimate an order without placing it: cost, buying power, verdict of the simulator and of the risk limits |
-| trade | `close_position(symbol, rationale)` | flatten one position |
+| trade | `close_position(symbol, rationale)` | flatten one position; the exits attached to its entry end with it, other open orders for the symbol stay (the button *Close* cancels them) |
 | trade | `cancel_order(order_id)` | cancel a working order |
 | research | `get_dsl_reference()` | the strategy-language catalogue |
 | research | `validate_strategy(spec)` | schema + expression validation with precise errors |
@@ -126,10 +126,11 @@ One structured call, plus at most two repair rounds.
 
 A job that prepares a **data pack** in code and makes one structured call.
 
-Data pack (all values as of the world clock): instrument facts; latest quote; return table (1w/1m/3m/6m/1y),
-52-week range, realized volatility, max drawdown, beta and correlation to the benchmark, average volume;
-technical snapshot (SMA 20/50/200, RSI 14, MACD, ATR %, Bollinger %B, ADX, plus trend/regime flags computed by
-rule); fundamentals when available; up to 10 recent headlines (untrusted envelope); market context.
+Data pack (all values as of the world clock): instrument facts; latest quote; return table (1w/1m/3m/6m/1y; a coin has
+seven bars a week and 365 a year, a share 5 and 252), 52-week range (only where the history goes back so far),
+realized volatility, max drawdown, beta and correlation to the benchmark, average volume; technical snapshot (SMA
+20/50/200, RSI 14, MACD, ATR %, Bollinger %B, ADX, plus trend/regime flags computed by rule); fundamentals when
+available; up to 10 recent headlines (untrusted envelope); market context.
 
 Output schema `AnalysisSignal`: `rating` (strong_buy … strong_sell), `confidence` (0–1), `horizon`, `thesis`,
 `bull_points[]`, `bear_points[]`, `key_levels {support[], resistance[]}`, `catalysts[]`, `risks[]`,

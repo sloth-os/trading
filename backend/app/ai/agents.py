@@ -35,6 +35,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.context import ORDER_TYPES, OrderTypeName, RiskLimits, ToolContext, TradePermission, build_tool_context
+from app.ai.datapack import return_windows
 from app.ai.errors import llm_app_error
 from app.ai.prompts import agent_system_prompt
 from app.ai.prompts.assistant import AGENT_FEATURE
@@ -338,13 +339,14 @@ async def _universe_rows(market: WorldMarket, symbols: Sequence[str]) -> list[di
         # the price itself and the change is taken from the bar before it.
         shift = 0 if quote is not None and last_bar is not None and quote.ts.date() > last_bar else 1
         latest = closes[-1] if shift and closes else price
+        month = 21 if series is None else return_windows(series)["1m"]
         rows.append(
             {
                 "symbol": symbol,
                 "price": round(price, 4),
                 "change_1d": _change(latest, closes, 1 + shift),
                 "change_5d": _change(latest, closes, 5 + shift),
-                "change_1m": _change(latest, closes, 21 + shift),
+                "change_1m": _change(latest, closes, month + shift),
             }
         )
     return rows

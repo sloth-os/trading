@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 import pytest
 
 from app.llm.capabilities import (
+    MAX_MODELS_KEPT,
     Capabilities,
     capabilities_for,
     default_capabilities,
+    flags_for,
     host_preset,
-    merge_learned,
     pack_layers,
+    remember,
     resolve_capabilities,
     structured_output_mode,
     unpack_layers,
     validate_flags,
+    with_user_flags,
 )
 from app.llm.types import EndpointConfig, LLMErrorKind
 from app.llm.urls import (
@@ -131,6 +137,37 @@ def test_capability_defaults_and_host_presets() -> None:
     assert structured_output_mode("anthropic", official) == "json_schema"
 
 
+def test_what_is_found_out_is_kept_for_the_model_it_was_found_out_with() -> None:
+    user = {"stream_usage": "none"}
+    kept = remember(with_user_flags(None, user), "a", learned={"strict_tools": False, "tools": False, "bogus": 1})
+    assert flags_for(kept, "a") == {"learned": {"strict_tools": False}, "user": user}  # the next call asks for tools
+    assert flags_for(kept, "b") == {"user": user}
+
+    kept = remember(kept, "a", probed={"tools": False, "tool_choice_modes": ["auto", "required"]})
+    kept = remember(kept, "b", learned={"json_schema": False})
+    assert flags_for(kept, "a")["probed"] == {"tools": False, "tool_choice_modes": ["auto", "required"]}
+    assert flags_for(kept, "b") == {"learned": {"json_schema": False}, "user": user}
+    # A check counts more than what was learned before it, and replaces the last one.
+    kept = remember(kept, "a", probed={"strict_tools": True, "tools": True})
+    assert flags_for(kept, "a") == {"probed": {"strict_tools": True, "tools": True}, "user": user}
+    kept = remember(kept, "a", learned={"strict_tools": False})
+    assert flags_for(kept, "a")["learned"] == {"strict_tools": False}
+
+    assert flags_for(with_user_flags(kept, {}), "b") == {"learned": {"json_schema": False}}
+    assert json.loads(json.dumps(kept)) == kept
+    # Before they were kept by model, nobody knows for which one they were found out.
+    assert flags_for({"probed": {"tools": False}, "learned": {"tools": False}, "user": user}, "a") == {"user": user}
+
+
+def test_of_a_limited_number_of_models_the_flags_are_kept() -> None:
+    kept: dict[str, Any] = {}
+    for number in range(3 * MAX_MODELS_KEPT):
+        kept = remember(kept, f"m{number}", learned={"streaming": False})
+        kept = remember(kept, "mine", learned={"streaming": False})
+    assert len(kept["models"]) == MAX_MODELS_KEPT
+    assert flags_for(kept, "mine") and flags_for(kept, f"m{number}") and not flags_for(kept, "m0")
+
+
 def test_capability_layers_merge_in_order_and_round_trip() -> None:
     stored = pack_layers(
         probed={"json_schema": False, "stream_usage": "implicit"},
@@ -144,10 +181,6 @@ def test_capability_layers_merge_in_order_and_round_trip() -> None:
     assert resolved.stream_usage == "none"  # user beats probed
     assert resolved.tool_choice_modes == frozenset({"auto", "required"}) and resolved.context_window == 128000
     assert Capabilities.from_dict(resolved.to_dict()) == resolved
-
-    merged = merge_learned(stored, {"strict_tools": False, "bogus": 1})
-    assert merged["learned"] == {"json_schema": True, "tool_choice_modes": ["auto", "required"], "strict_tools": False}
-    assert merged["user"] == stored["user"]
 
     # A flat dict is the user layer; unknown flags and bad values are ignored when reading.
     flat = unpack_layers({"sampling_params": False, "stream_usage": "sometimes", "nonsense": True})

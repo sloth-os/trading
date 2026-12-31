@@ -146,6 +146,8 @@ async def quick_backtest(
     if not bars:
         raise ToolFailure("No price history is available for the requested window.", code="no_market_data")
     benchmark = await market.benchmark_closes(first, last)
+    if not benchmark.is_empty and benchmark.symbol not in {item.symbol for item in actions}:
+        actions += await market.actions(benchmark.symbol, start=first, end=last, kinds=("dividend",))  # reinvested
     config = BacktestConfig(
         symbols=wanted,
         start=first,

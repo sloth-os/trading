@@ -92,7 +92,8 @@ async def test_failures_refusals_and_learned_flags_are_recorded(stack: AIStack, 
     ]
     async with stack.db.read_session() as session:
         provider = await session.get(LLMProvider, provider_id)
-    assert provider is not None and provider.capabilities == {"learned": {"streaming": False}}
+    assert provider is not None
+    assert provider.capabilities == {"models": {"model-x": {"learned": {"streaming": False}}}}
 
 
 @pytest.mark.settings(llm_default_daily_token_limit=1000)

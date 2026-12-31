@@ -165,7 +165,7 @@ apart. Your accounts, the journal of the agent and its schedule are not touched.
 2. Read what it will take before you start: the model and its provider, the number of runs, the tokens, and what is left of today's allowance when the model is shared. The tokens
    are an average once this agent has finished runs with the same model; until then they are an upper bound. A trial has at most 300 runs and 260 sessions
    unless the operator changed that, and you can have one at a time.
-3. Start. You can leave the page. Cancelling keeps the repetitions that are finished.
+3. Start. You can leave the page. Canceling keeps the repetitions that are finished.
 
 An agent that normally proposes places its orders itself in a trial, because nobody could approve them there. The same risk limits apply.
 
@@ -243,6 +243,6 @@ until you delete them.
 | The address is not allowed | a private address that the operator has not listed in `SQ_LLM_ALLOWED_PRIVATE_HOSTS`, or `http://` to a public host |
 | 401 or 403 from the endpoint | wrong key, or a key without access to the model |
 | 404 from the endpoint | wrong base URL or model id; compare the request URL shown in the form |
-| Answers in text but never uses tools | the model or the server does not support tool calling; choose **Check capabilities** in the menu of the provider, which tries it. When the model calls none, the copilot and the agents say so from then on: an answer without a look at your account and the market would be a guess |
+| Answers in text but never uses tools | the model or the server does not support tool calling; choose **Check capabilities** in the menu of the provider, which tries it with the model of the provider. When that calls none, the copilot and the agents say so from then on, until you choose another model: an answer without a look at your account and the market would be a guess |
 | The demo model answers | no provider of yours is marked as the default and there is no shared one, or the demo model is chosen in the settings of the conversation |
 | The agent never trades | it may be on *propose* (look at **AI → Trade proposals**), out of schedule, or it decided so: the run shows its reasons |

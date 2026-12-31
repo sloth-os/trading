@@ -14,6 +14,10 @@ allows. Flags come from four sources, merged in this order (later wins)::
 ``{"probed": {...}, "learned": {...}, "user": {...}}`` (:func:`pack_layers`); a flat ``{flag: value}`` dict
 is accepted as well and treated as the ``user`` layer. Unknown flags and invalid values are ignored when
 reading, so stored data from another version can never break a request.
+
+A provider has one endpoint and many models. It keeps ``{"user": {...}, "models": {"model-x": {"probed": {...},
+"learned": {...}}}}``: what the user set holds for all of them, the rest for the model it was found out with
+(:func:`flags_for`, :func:`remember`).
 """
 
 from __future__ import annotations
@@ -34,15 +38,20 @@ __all__ = [
     "capabilities_for",
     "clean_flags",
     "default_capabilities",
+    "flags_for",
     "host_preset",
-    "merge_learned",
     "pack_layers",
+    "remember",
     "resolve_capabilities",
     "structured_output_mode",
     "supports_server_fallbacks",
     "unpack_layers",
     "validate_flags",
+    "with_user_flags",
 ]
+
+#: Of so many models a provider keeps what was found out: with a shared one every user may name others.
+MAX_MODELS_KEPT = 50
 
 PROVENANCES = ("preset", "probed", "learned", "user")
 STORED_LAYERS = PROVENANCES[1:]
@@ -357,11 +366,48 @@ def pack_layers(
     return out
 
 
-def merge_learned(stored: Mapping[str, Any] | None, learned: Mapping[str, Any]) -> dict[str, Any]:
-    """``stored`` with newly learned flags merged into its ``learned`` layer (for persisting)."""
-    layers = unpack_layers(stored)
-    layers["learned"] = {**layers["learned"], **clean_flags(learned)}
-    return pack_layers(**layers)
+def _models(kept: Mapping[str, Any] | None) -> dict[str, Any]:
+    models = (kept or {}).get("models")
+    return dict(models) if isinstance(models, Mapping) else {}
+
+
+def _keep(user: Mapping[str, Any], models: Mapping[str, Any]) -> dict[str, Any]:
+    newest = dict(list(models.items())[-MAX_MODELS_KEPT:])
+    return {**pack_layers(user=user), **({"models": newest} if newest else {})}
+
+
+def flags_for(kept: Mapping[str, Any] | None, model: str) -> dict[str, Any]:
+    """What ``EndpointConfig.capabilities`` holds for calls to ``model``, out of all that a provider keeps."""
+    found = _models(kept).get(model)
+    layers = unpack_layers(found if isinstance(found, Mapping) else None)
+    return pack_layers(probed=layers["probed"], learned=layers["learned"], user=unpack_layers(kept)["user"])
+
+
+def remember(
+    kept: Mapping[str, Any] | None,
+    model: str,
+    *,
+    learned: Mapping[str, Any] | None = None,
+    probed: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """``kept`` with what a call to ``model`` has taught, or a check of it has shown. A check replaces the one before,
+    and counts more than what was learned until then. That a call with tools was refused is not kept: there is nothing
+    to do without them but to ask again, which costs nothing and works once the endpoint has learned it."""
+    layers = unpack_layers(flags_for(kept, model))
+    if probed is not None:
+        layers["probed"] = clean_flags(probed)
+        layers["learned"] = {name: value for name, value in layers["learned"].items() if name not in layers["probed"]}
+    layers["learned"].update((name, value) for name, value in clean_flags(learned or {}).items() if name != "tools")
+    models = _models(kept)
+    models.pop(model, None)
+    if flags := pack_layers(probed=layers["probed"], learned=layers["learned"]):
+        models[model] = flags
+    return _keep(layers["user"], models)
+
+
+def with_user_flags(kept: Mapping[str, Any] | None, user: Mapping[str, Any]) -> dict[str, Any]:
+    """``kept`` with other overrides of the user."""
+    return _keep(user, _models(kept))
 
 
 def resolve_capabilities(

@@ -125,10 +125,12 @@ usually touch:
 | `SQ_WORKER_PROCESSES` | CPUs − 1 | concurrent CPU jobs |
 | `SQ_WALK_FORWARD_MAX_RUNS` | `5000` | most backtests (windows × parameter sets) of one walk-forward analysis |
 
-Administrators change the registration mode, the demo model, the starting cash and the limits per user while the server runs (Admin →
-Registration and limits). Such a value is stored in `app_settings` and wins over the variable, also after a restart with another
-configuration: `app.identity.runtime_settings` lays it over the settings. Choosing the value of the configuration removes it. The server
-writes one line into its log at the start, `settings changed by an administrator win over the configuration: …`, with the names and values.
+Administrators change the registration mode, the demo model, the starting cash and the limits per user, except those
+of competitions and agent trials, while the server runs (Admin → Registration and limits). Such a value is stored in
+`app_settings` and wins over the variable, also after a restart with another configuration:
+`app.identity.runtime_settings` lays it over the settings. Choosing the value of the configuration removes it. The
+server writes one line into its log at the start,
+`settings changed by an administrator win over the configuration: …`, with the names and values.
 
 ## 3. Data, migrations, backups
 

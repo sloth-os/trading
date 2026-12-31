@@ -190,6 +190,11 @@ class ProviderCreate:
         return f"ProviderCreate(name={self.name!r}, protocol={self.protocol!r}, base_url={self.base_url!r})"
 
 
+def _user_flags_only(kept: Mapping[str, Any]) -> dict[str, Any]:
+    """The rest was found out about the models of another address."""
+    return caps.with_user_flags(None, caps.unpack_layers(kept)["user"])
+
+
 def _endpoint_key(row: LLMProvider, model: str) -> str:
     """Identifies who wrote a model turn, so that provider-native payloads go back only there: the row, the
     model and the address, because a row can be pointed at another host."""
@@ -397,7 +402,9 @@ class ProviderService:
     def _view(self, row: LLMProvider, *, redact: bool = False) -> ProviderView:
         demo = row.protocol == PROTOCOL_DEMO
         layers = caps.unpack_layers(row.capabilities)
-        effective = caps.resolve_capabilities(row.protocol, row.base_url, row.default_model, row.capabilities)
+        effective = caps.resolve_capabilities(
+            row.protocol, row.base_url, row.default_model, caps.flags_for(row.capabilities, row.default_model)
+        )
         return ProviderView(
             id=row.id,
             name=row.name,
@@ -557,7 +564,7 @@ class ProviderService:
 
     async def update(self, owner_id: int | None, provider_id: int, changes: ProviderUpdate) -> ProviderView:
         """Change a provider. Pointing it at another host removes the stored key unless the same
-        request supplies a new one; learned and probed capability flags are forgotten with it."""
+        request supplies a new one; learned and probed capability flags are forgotten with the address."""
         async with self._db.write_session() as session:
             row = await self._load(session, owner_id, provider_id)
             if row.protocol == PROTOCOL_DEMO:
@@ -590,8 +597,7 @@ class ProviderService:
                     if not host_changed and row.api_key_enc and new_key is None:
                         old_key = self._open(row)
                     row.base_url = base_url
-                    layers = caps.unpack_layers(row.capabilities)
-                    row.capabilities = caps.pack_layers(user=layers["user"])
+                    row.capabilities = _user_flags_only(row.capabilities)
                     row.models = []
                     row.last_test_at, row.last_test_ok, row.last_error = None, None, ""
                     if host_changed:
@@ -615,10 +621,7 @@ class ProviderService:
             if changes.params is not None:
                 row.params = _clean_params(changes.params)
             if changes.capabilities is not None:
-                layers = caps.unpack_layers(row.capabilities)
-                row.capabilities = caps.pack_layers(
-                    probed=layers["probed"], learned=layers["learned"], user=_clean_user_flags(changes.capabilities)
-                )
+                row.capabilities = caps.with_user_flags(row.capabilities, _clean_user_flags(changes.capabilities))
             if changes.enabled is not None:
                 row.enabled = changes.enabled
             if changes.shared is not None:
@@ -680,7 +683,7 @@ class ProviderService:
             model=chosen,
             key=_endpoint_key(row, chosen),
             name=row.name,
-            capabilities=dict(row.capabilities),
+            capabilities=caps.flags_for(row.capabilities, chosen),
             params=dict(row.params),
         )
 
@@ -774,15 +777,16 @@ class ProviderService:
                 )
         return row, False
 
-    async def record_learned(self, provider_id: int | None, learned: Mapping[str, Any]) -> None:
-        """Persist capability flags a client learned from provider errors (no-op when nothing is new)."""
-        if provider_id is None or not learned:
+    async def record_learned(self, provider: ResolvedProvider, learned: Mapping[str, Any]) -> None:
+        """Persist the capability flags that a client learned from the errors of one model (no-op when nothing is
+        new, or the provider has another address by now)."""
+        if provider.provider_id is None or not learned:
             return
         async with self._db.write_session() as session:
-            row = await session.get(LLMProvider, provider_id)
-            if row is None:
+            row = await session.get(LLMProvider, provider.provider_id)
+            if row is None or row.base_url != provider.endpoint.base_url:
                 return
-            merged = caps.merge_learned(row.capabilities, learned)
+            merged = caps.remember(row.capabilities, provider.model, learned=learned)
             if merged != row.capabilities:
                 row.capabilities = merged
 
@@ -838,7 +842,7 @@ class ProviderService:
             elif row.protocol != settings.system_llm_protocol or row.base_url != base_url:
                 row.protocol = settings.system_llm_protocol
                 row.base_url = base_url
-                row.capabilities = caps.pack_layers(user=caps.unpack_layers(row.capabilities)["user"])
+                row.capabilities = _user_flags_only(row.capabilities)
                 row.models = []
             self._set_default_model(row, settings.system_llm_model)
             if api_key:
@@ -908,8 +912,8 @@ class ProviderService:
                 stored.last_test_at = self._clock()
                 stored.last_test_ok = report.ok
                 stored.last_error = "" if report.ok else report.message
-                if report.learned:
-                    stored.capabilities = caps.merge_learned(stored.capabilities, report.learned)
+                if report.learned and stored.base_url == endpoint.base_url:
+                    stored.capabilities = caps.remember(stored.capabilities, endpoint.model, learned=report.learned)
         await self._record_report(actor_id, endpoint, provider_id, report)
         return ProbeOutcome(
             report=report, base_url=row.base_url, request_url=effective_request_url(row.protocol, row.base_url)
@@ -989,7 +993,7 @@ class ProviderService:
             model=row.default_model,
             key=f"p{row.id}:{row.default_model}",
             name=row.name,
-            capabilities=dict(row.capabilities),
+            capabilities=caps.flags_for(row.capabilities, row.default_model),
             params=dict(row.params),
         )
         try:
@@ -1004,8 +1008,8 @@ class ProviderService:
         return listed
 
     async def probe_capabilities(self, actor_id: int, owner_id: int | None, provider_id: int) -> ProbeReport:
-        """Run the capability probe (a handful of small requests) and store its flags as the ``probed``
-        layer of the provider."""
+        """Run the capability probe (a handful of small requests) with the provider's own model and keep its flags
+        for that model."""
         async with self._db.read_session() as session:
             row = await self._load(session, owner_id, provider_id)
         endpoint = self._endpoint(row)
@@ -1015,10 +1019,7 @@ class ProviderService:
         if row.protocol != PROTOCOL_DEMO:
             async with self._db.write_session() as session:
                 stored = await session.get(LLMProvider, provider_id)
-                if stored is not None:
-                    layers = caps.unpack_layers(stored.capabilities)
-                    stored.capabilities = caps.pack_layers(
-                        probed=report.flags, learned=layers["learned"], user=layers["user"]
-                    )
+                if stored is not None and stored.base_url == endpoint.base_url:
+                    stored.capabilities = caps.remember(stored.capabilities, endpoint.model, probed=report.flags)
         await self._record_test(actor_id, endpoint, provider_id, report.usage)
         return report

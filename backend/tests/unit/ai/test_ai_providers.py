@@ -114,7 +114,8 @@ async def test_a_ciphertext_moved_to_another_row_is_useless(
 
 async def test_changing_the_host_clears_the_key_and_a_path_change_keeps_it(stack: AIStack, alice: int) -> None:
     provider_id = await stack.add_provider(alice)
-    await stack.providers.record_learned(provider_id, {"streaming": False})
+    await stack.providers.record_learned(await stack.providers.resolve(alice), {"streaming": False})
+    assert (await _row(stack.db, provider_id)).capabilities
     same_host = await stack.providers.update(
         alice, provider_id, ProviderUpdate(base_url="https://llm.example.com/api/v2")
     )
@@ -292,7 +293,7 @@ async def test_connection_test_is_recorded_metered_and_redacted(
     assert good.report.ok and not bad.report.ok and bad.report.error_kind == "auth" and bad.report.hint
     row = await _row(stack.db, provider_id)
     assert row.last_test_ok is False and row.last_error
-    assert row.capabilities.get("learned") == {"streaming": False}
+    assert row.capabilities == {"models": {"model-x": {"learned": {"streaming": False}}}}
     for text in (bad.report.message, row.last_error, caplog.text):
         assert API_KEY not in text
     usage = await stack.usage_rows()

@@ -82,10 +82,15 @@ model and server version, so the layer treats nearly every parameter as optional
    a token limit, `stream`. Optional parameters (`tools`, `tool_choice`, `response_format` / `output_config`,
    `reasoning_effort`, `temperature`, `stream_options`, strict tool schemas …) are sent only when a capability
    flag says so.
-2. **Capability flags** per endpoint and model with provenance `preset < probed < learned < user`: host presets
-   for well-known providers, an optional capability probe, flags learned from errors, user overrides.
-3. **Graceful degradation**: on a 400/404/422 that names a parameter we sent, retry once without (or with a
-   rewritten form of) exactly that parameter, remember it, at most two such retries per call.
+2. **Capability flags** per endpoint and model with provenance `preset < probed < learned < user`: host presets for
+   well-known providers, an optional capability probe, flags learned from errors, user overrides. A provider has many
+   models: what a probe or an error has shown is kept for the model it was shown with, so that a choice of one user
+   does not change the calls of others who share the provider. Only the user's overrides hold for all of them. A new
+   probe counts more than what was learned before it; a new base URL starts afresh.
+3. **Graceful degradation**: on a 400/404/422 that names a parameter we sent, retry once without (or with a rewritten
+   form of) exactly that parameter, remember it, at most two such retries per call. There is nothing to retry without
+   tools: the call fails with a sentence that says so, and the next one asks again, because the endpoint may have
+   learned it.
 4. **Tolerant parsing** of what comes back: errors inside HTTP 200, `content` as string / list / null, reasoning
    in `reasoning_content`, `reasoning` or leading `<think>` tags, tool arguments as string or object, missing
    ids, missing or odd finish reasons, usage in any of four places, non-SSE bodies, truncated streams.

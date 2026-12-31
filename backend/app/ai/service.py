@@ -292,7 +292,7 @@ class LLMService:
         finally:
             if call.provider.metered:
                 self.meter.note_recorded(call.user_id, sum(result.usage.total for result in ledger.results))
-        await self.providers.record_learned(call.provider.provider_id, client.learned_capabilities())
+        await self.providers.record_learned(call.provider, client.learned_capabilities())
 
     # ------------------------------------------------------------------ flows
 

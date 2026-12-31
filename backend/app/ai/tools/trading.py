@@ -313,7 +313,7 @@ async def cancel_order(ctx: ToolContext, args: CancelOrderArgs) -> dict[str, Any
             "result": "proposal_created",
             "proposal_id": proposal_id,
             "account_id": account_id,
-            "note": "Nothing was cancelled. The proposal waits for the user's approval.",
+            "note": "Nothing was canceled. The proposal waits for the user's approval.",
         }
     order = await ctx.simulator.orders.cancel(ctx.user_id, account_id, args.order_id)
     return {"result": "order_cancelled", "account_id": account_id, "order": order_row(order)}
@@ -339,7 +339,8 @@ TRADE_TOOLS: Final[tuple[ToolDef, ...]] = (
     ),
     ToolDef(
         "close_position",
-        "Flatten the whole position in one symbol with a market order (or propose it).",
+        "Flatten the whole position in one symbol with a market order (or propose it). The exits attached to its "
+        "entry end with it; other open orders for the symbol stay until they are canceled.",
         ClosePositionArgs,
         close_position,
         "trade",

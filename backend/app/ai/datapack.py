@@ -9,27 +9,35 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from typing import Any, Final
 
 import numpy as np
 
 from app.marketdata.types import BarData, FloatArray, epoch_to_date
 from app.quant.expr import EvalContext, ExprError, evaluate, parse_expression
+from app.quant.metrics import periods_per_year
 
 __all__ = [
-    "RETURN_WINDOWS",
     "TECHNICAL_EXPRESSIONS",
+    "YEAR_OF_BARS",
     "evaluate_expressions",
     "price_summary",
     "recent_rows",
     "relative_strength",
+    "return_windows",
     "rounded",
     "technical_snapshot",
 ]
 
-TRADING_DAYS: Final = 252
-#: Look-back windows of the return table, in daily bars.
-RETURN_WINDOWS: Final[Mapping[str, int]] = {"1w": 5, "1m": 21, "3m": 63, "6m": 126, "1y": 252}
+#: Look-back windows of the return table, in daily bars, by the number of these a year.
+_RETURN_WINDOWS: Final[Mapping[int, Mapping[str, int]]] = {
+    252: {"1w": 5, "1m": 21, "3m": 63, "6m": 126, "1y": 252},
+    365: {"1w": 7, "1m": 30, "3m": 91, "6m": 182, "1y": 365},
+}
+_YEAR: Final = timedelta(weeks=52)
+#: So many of the newest daily bars are enough for the figures of a year, also where every day has one.
+YEAR_OF_BARS: Final = 370
 
 #: The technical snapshot: label -> strategy-language expression.
 TECHNICAL_EXPRESSIONS: Final[Mapping[str, str]] = {
@@ -77,38 +85,48 @@ def _max_drawdown(close: FloatArray) -> float | None:
     return float(np.min(drawdown))
 
 
-def price_summary(bars: BarData) -> dict[str, Any]:
-    """Summary statistics of a daily series: range, change, return table, volatility, drawdown, volume."""
+def return_windows(bars: BarData) -> Mapping[str, int]:
+    """How many bars go back a week, a month, ... : a coin has seven a week, a share five."""
+    return _RETURN_WINDOWS[periods_per_year(bars.ts)]
+
+
+def price_summary(bars: BarData, history: BarData | None = None) -> dict[str, Any]:
+    """Summary statistics of a daily series: range, change, return table, volatility, drawdown, volume.
+
+    ``bars`` may be a window of a few weeks. The returns and the 52-week range come from ``history`` then, a longer
+    series with the same last bar. The range is ``None`` when that does not go back a year.
+    """
     if bars.is_empty:
         return {"bars": 0}
-    close = bars.close
-    last = float(close[-1])
-    returns = _returns(close)
+    longer = bars if history is None else history
+    last, past = float(bars.close[-1]), longer.close
+    returns = _returns(bars.close)
     table = {
-        label: rounded(last / float(close[-1 - window]) - 1.0)
-        if len(close) > window and close[-1 - window] > 0
-        else None
-        for label, window in RETURN_WINDOWS.items()
+        label: rounded(last / float(past[-1 - window]) - 1.0) if len(past) > window and past[-1 - window] > 0 else None
+        for label, window in return_windows(longer).items()
     }
-    year = bars.tail(TRADING_DAYS)
-    high_52w, low_52w = float(np.max(year.high)), float(np.min(year.low))
-    volatility = float(np.std(returns[-63:], ddof=1)) * math.sqrt(TRADING_DAYS) if len(returns) >= 20 else None
     first, final = bars.first_date, bars.last_date
+    high_52w = low_52w = 0.0
+    if final is not None and longer.first_date is not None and longer.first_date <= final - _YEAR + timedelta(days=7):
+        year = longer.window(start=final - _YEAR)
+        high_52w, low_52w = float(np.max(year.high)), float(np.min(year.low))
+    annual = math.sqrt(periods_per_year(longer.ts))
+    volatility = float(np.std(returns[-63:], ddof=1)) * annual if len(returns) >= 20 else None
     return {
         "bars": len(bars),
         "first_date": first.isoformat() if first else None,
         "last_date": final.isoformat() if final else None,
         "last_close": rounded(last),
-        "window_change_pct": rounded(last / float(close[0]) - 1.0) if close[0] > 0 else None,
+        "window_change_pct": rounded(last / float(bars.close[0]) - 1.0) if bars.close[0] > 0 else None,
         "window_high": rounded(np.max(bars.high)),
         "window_low": rounded(np.min(bars.low)),
         "returns": table,
-        "high_52w": rounded(high_52w),
-        "low_52w": rounded(low_52w),
+        "high_52w": rounded(high_52w) if high_52w > 0 else None,
+        "low_52w": rounded(low_52w) if low_52w > 0 else None,
         "pct_from_52w_high": rounded(last / high_52w - 1.0) if high_52w > 0 else None,
         "pct_above_52w_low": rounded(last / low_52w - 1.0) if low_52w > 0 else None,
         "realized_volatility_annual": rounded(volatility),
-        "max_drawdown": rounded(_max_drawdown(close)),
+        "max_drawdown": rounded(_max_drawdown(bars.close)),
         "avg_volume_20": rounded(np.mean(bars.volume[-20:]), 0),
         "up_days_pct_63": rounded(float(np.mean(returns[-63:] > 0))) if len(returns) else None,
     }
@@ -200,18 +218,19 @@ def relative_strength(bars: BarData, benchmark: BarData) -> dict[str, Any]:
     common, own_index, bench_index = np.intersect1d(bars.ts, benchmark.ts, return_indices=True)
     if len(common) < 30:
         return {"available": False}
+    windows = _RETURN_WINDOWS[per_year := periods_per_year(common)]
     own, bench = bars.close[own_index], benchmark.close[bench_index]
     with np.errstate(divide="ignore", invalid="ignore"):
         own_returns = own[1:] / own[:-1] - 1.0
         bench_returns = bench[1:] / bench[:-1] - 1.0
     valid = np.isfinite(own_returns) & np.isfinite(bench_returns)
-    own_returns, bench_returns = own_returns[valid][-TRADING_DAYS:], bench_returns[valid][-TRADING_DAYS:]
+    own_returns, bench_returns = own_returns[valid][-per_year:], bench_returns[valid][-per_year:]
     variance = float(np.var(bench_returns, ddof=1)) if len(bench_returns) > 1 else 0.0
     beta = float(np.cov(own_returns, bench_returns, ddof=1)[0, 1]) / variance if variance > 0 else None
     spread = float(np.std(own_returns)) * float(np.std(bench_returns))
     correlation = float(np.corrcoef(own_returns, bench_returns)[0, 1]) if spread > 0 else None
     excess: dict[str, float | None] = {}
-    for label, window in RETURN_WINDOWS.items():
+    for label, window in windows.items():
         if len(own) > window and own[-1 - window] > 0 and bench[-1 - window] > 0:
             excess[label] = rounded((own[-1] / own[-1 - window]) - (bench[-1] / bench[-1 - window]))
         else:

@@ -13,7 +13,7 @@ from typing import Any, Final, Literal
 from pydantic import Field
 
 from app.ai.context import ToolContext
-from app.ai.datapack import evaluate_expressions, price_summary, recent_rows, rounded
+from app.ai.datapack import YEAR_OF_BARS, evaluate_expressions, price_summary, recent_rows, rounded
 from app.ai.tools.base import UNTRUSTED_NOTICE, ToolArgs, ToolDef, ToolFailure, untrusted
 from app.workbench.screen import MAX_SYMBOLS, PRESETS, Preset, ScreenQuery, Universe
 
@@ -98,14 +98,15 @@ class GetPriceHistoryArgs(ToolArgs):
 
 
 async def get_price_history(ctx: ToolContext, args: GetPriceHistoryArgs) -> dict[str, Any]:
-    bars = await ctx.market.bars(args.symbol, limit=args.bars or 120)
+    history = await ctx.market.bars(args.symbol, limit=YEAR_OF_BARS)
+    bars = history.tail(args.bars or 120)
     if bars.is_empty:
         return {"symbol": args.symbol.upper(), "timeframe": "1d", "summary": {"bars": 0}, "recent": []}
     return {
         "symbol": bars.symbol,
         "timeframe": "1d",
         "data_source": bars.source,
-        "summary": price_summary(bars),
+        "summary": price_summary(bars, history),
         "columns": ["date", "open", "high", "low", "close", "volume"],
         "recent": recent_rows(bars, 20 if args.rows is None else args.rows),
     }
