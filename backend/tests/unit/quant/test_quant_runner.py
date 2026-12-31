@@ -205,8 +205,7 @@ def test_atr_stop_and_brackets_are_resolved_at_decision_time():
         {**spec, "risk": {"trailing_stop_pct": 0.1, "take_profit_pct": 2.0}, "sizing": {"value": 0.1}}
     )
     (intent,) = wide.decide(wide.prepare({"AAA": ohlc("AAA", rows)}), 2, CASH, {}).intents
-    # A target of +200 % cannot be a fraction of the fill price for the engine: it becomes a price.
-    assert intent.bracket == Bracket(take_profit_price=300.0, trailing_pct=0.1)
+    assert intent.bracket == Bracket(take_profit_pct=2.0, trailing_pct=0.1)
 
 
 def test_exit_rule_time_stop_and_same_bar_conflicts():
@@ -419,7 +418,7 @@ def test_to_order_request_maps_quantities_and_brackets():
         "AAA",
         "buy",
         notional=1234.567,
-        bracket=Bracket(stop_loss_pct=0.0812345678, take_profit_price=300.0),
+        bracket=Bracket(stop_loss_pct=0.0812345678, take_profit_pct=2.5),
         tag="entry_long",
     )
     request = to_order_request(entry, instrument, whole, source="bot", source_ref="deployment:7")
@@ -430,7 +429,7 @@ def test_to_order_request_maps_quantities_and_brackets():
         Decimal("1234.57"),
         None,
     )
-    assert (request.stop_loss.pct, request.take_profit.price) == (Decimal("0.081235"), Decimal("300.0000"))
+    assert (request.stop_loss.pct, request.take_profit.pct) == (Decimal("0.081235"), Decimal("2.5"))
     assert (request.source, request.source_ref, request.meta, request.note) == (
         "bot",
         "deployment:7",

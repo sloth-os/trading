@@ -219,9 +219,9 @@ for each bar date t:
   because the sale pays for them: a rotation decided on a Friday takes place on Monday. A holding whose own bar is
   missing on a rebalance date (a halt) keeps its place until the next one, and the others share the rest of the
   equity. Holding periods count the symbol’s own bars.
-* **Inside a bar** market orders fill first, at the open; stop, limit and bracket levels are reached afterwards.
-  An exit decided at the close of *t* is therefore filled at the open of *t+1* even when that bar later touches the
-  position’s take-profit.
+* **Inside a bar** market orders fill first, at the open, then the stops, limits and bracket legs which the opening
+  price has reached already; the other levels are reached afterwards, stops before limits. An exit decided at the close
+  of *t* is therefore filled at the open of *t+1* even when that bar later touches the position’s take-profit.
 * **Financing** (margin interest, borrow fees) is charged for the nights a position is held, from the bar on which
   it was marked to the next one.
 * **Settings** are checked like those of an account: a run with rules no account could have is refused.

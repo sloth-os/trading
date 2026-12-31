@@ -36,6 +36,9 @@ from app.engine.types import (
     Valuation,
 )
 
+#: How far above its price the target of a purchase may lie (1,000 %).
+MAX_TARGET = Decimal("10")
+
 _CENT0 = Decimal("0.00")
 _ONE = Decimal("1")
 _PRICE_BUFFER = Decimal("1.02")  # head-room for orders without a limit price
@@ -278,14 +281,15 @@ def _shape_error(req: OrderRequest, quantum: Decimal) -> RejectReason | None:
             return RejectReason.INVALID_ORDER
         if req.stop_loss is not None and req.trailing_stop is not None:
             return RejectReason.INVALID_ORDER
-        for leg in (req.stop_loss, req.take_profit):
+        for leg, furthest in ((req.stop_loss, None), (req.take_profit, MAX_TARGET if req.side is Side.BUY else None)):
             if leg is None:
                 continue
             if (leg.price is None) == (leg.pct is None):
                 return RejectReason.INVALID_PRICE
             if leg.price is not None and leg.price <= 0:
                 return RejectReason.INVALID_PRICE
-            if leg.pct is not None and not (ZERO < leg.pct < _ONE):
+            # A price can rise by more than 100 %, but it cannot fall that far.
+            if leg.pct is not None and not (ZERO < leg.pct < _ONE or (furthest and _ONE <= leg.pct <= furthest)):
                 return RejectReason.INVALID_PRICE
         if req.trailing_stop is not None:
             t = req.trailing_stop
@@ -832,15 +836,27 @@ def _order_sort_key(order: Order) -> tuple[int, int]:
     return (0 if order.side is Side.SELL else 1, order.id)
 
 
-def _bar_sort_key(state: AccountState, order: Order) -> tuple[int, int, int]:
-    """Sells and buy-to-covers before the other buys, because they free the funds. On each side market orders
-    come first: they trade at the open, before any level a resting order (a bracket leg of the same position,
-    for example) can reach inside the bar."""
+def _turn(order: Order, match: Match) -> int:
+    """When inside a bar an order has its turn. The open comes first: market orders, then what the opening price
+    has reached already (a gap). Nobody can tell from a bar which of the other levels was reached first: stops
+    go before limits, which is the worse outcome."""
+    if order.type is OrderType.MARKET:
+        return 0
+    if match.at_open:
+        return 1
+    stop = order.type in (OrderType.STOP, OrderType.TRAILING_STOP) or (
+        order.type is OrderType.STOP_LIMIT and not order.triggered
+    )
+    return 2 if stop else 3
+
+
+def _bar_sort_key(state: AccountState, order: Order, match: Match) -> tuple[int, int, int]:
+    """Sells and buy-to-covers before the other buys, because they free the funds; on each side as the bar goes."""
     side, number = _order_sort_key(order)
     pos = state.positions.get(order.symbol)
     if pos is not None and pos.qty < 0:
         side = 0
-    return (side, 0 if order.type is OrderType.MARKET else 1, number)
+    return (side, _turn(order, match), number)
 
 
 def process_bar(
@@ -859,55 +875,69 @@ def process_bar(
     after ``open_ts`` are not eligible for this bar, and those whose time was over by then expire.
     """
     expire_orders(state, open_ts, effects)
-    todo = sorted(
-        (o for o in state.orders.values() if o.is_working and o.symbol in bars and o.submitted_ts < open_ts),
-        key=lambda order: _bar_sort_key(state, order),
-    )
-    for order in todo:
-        if not order.is_working:  # cancelled as a side effect of an earlier fill in this bar
-            continue
-        _match_on_bar(state, instruments, order, bars[order.symbol], marks, open_ts, close_ts, effects, None, True)
+    todo = [
+        (order, _match_on_bar(state, instruments[order.symbol], order, bars[order.symbol]))
+        for order in state.orders.values()
+        if order.is_working and order.symbol in bars and order.submitted_ts < open_ts
+    ]
+    todo.sort(key=lambda item: _bar_sort_key(state, *item))
+    for order, match in todo:
+        if order.is_working:  # not cancelled as a side effect of an earlier fill in this bar
+            _trade_on_bar(state, instruments, order, match, bars[order.symbol], marks, open_ts, close_ts, effects)
     settle_negative_cash(state, close_ts, effects)
 
 
 def _match_on_bar(
     state: AccountState,
+    instrument: InstrumentInfo,
+    order: Order,
+    bar: Bar,
+    entry_price: Decimal | None = None,
+    favorable_ok: bool = True,
+) -> Match:
+    return match_bar(
+        order,
+        bar,
+        slippage_bps=instrument.slippage_bps(state.settings),
+        limit_fill=state.settings.limit_fill,
+        entry_price=entry_price,
+        favorable_ok=favorable_ok,
+    )
+
+
+def _trade_on_bar(
+    state: AccountState,
     instruments: Mapping[str, InstrumentInfo],
     order: Order,
+    match: Match,
     bar: Bar,
     marks: Mapping[str, Decimal],
     open_ts: datetime,
     close_ts: datetime,
     effects: Effects,
-    entry_price: Decimal | None,
-    favorable_ok: bool,
 ) -> None:
+    """Do what ``match`` says about ``order``; ``open_ts`` is the time of a fill at the open."""
     instrument = instruments[order.symbol]
-    settings = state.settings
-    match = match_bar(
-        order,
-        bar,
-        slippage_bps=instrument.slippage_bps(settings),
-        limit_fill=settings.limit_fill,
-        entry_price=entry_price,
-        favorable_ok=favorable_ok,
-    )
     _apply_non_fill(order, match, close_ts, effects)
     if match.cancel:
         _cancel(state, order, close_ts, effects, match.reason or "not_marketable")
         return
     if match.fill_price is None:
         return
-    ts = open_ts if (match.at_open and entry_price is None) else close_ts
+    ts = open_ts if match.at_open else close_ts
     fill = _execute(state, order, instrument, match, ts, bar.ts, marks, effects, volume=bar.volume)
     if fill is None or order.is_open:
         return
     # Bracket legs released by this fill see the rest of the bar (see the same-bar child rule).
-    legs = [c for c in _children(state, order) if c.is_working]
-    legs.sort(key=lambda c: 0 if c.type in (OrderType.STOP, OrderType.TRAILING_STOP) else 1)  # stop-loss first
-    for leg in legs:
+    legs = [
+        (leg, _match_on_bar(state, instrument, leg, bar, entry_price=fill.price, favorable_ok=match.at_open))
+        for leg in _children(state, order)
+        if leg.is_working
+    ]
+    legs.sort(key=lambda item: (_turn(*item), item[0].id))
+    for leg, reached in legs:
         if leg.is_working:
-            _match_on_bar(state, instruments, leg, bar, marks, close_ts, close_ts, effects, fill.price, match.at_open)
+            _trade_on_bar(state, instruments, leg, reached, bar, marks, close_ts, close_ts, effects)
 
 
 def end_of_bar(state: AccountState, ts: datetime, effects: Effects, *, closed: Collection[str] = ()) -> None:

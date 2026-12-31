@@ -74,6 +74,80 @@ def test_a_leg_never_fills_outside_the_bar_that_completes_its_parent() -> None:
     assert state.positions["AAA"].qty == D(10)
 
 
+@pytest.mark.parametrize(
+    ("prices", "expected"),
+    [
+        ((125, 130, 85, 88), 125),  # the open is beyond the target already: that came first
+        ((85, 130, 80, 88), 85),  # the open is beyond the stop
+        ((100, 130, 85, 88), 90),  # both inside the bar: the stop
+        ((100, 130, 95, 99), 120),
+    ],
+)
+@pytest.mark.parametrize("target_first", [False, True])
+@pytest.mark.parametrize("trailing", [False, True])
+def test_two_exits_that_one_bar_reaches(
+    prices: tuple[float, float, float, float], expected: int, target_first: bool, trailing: bool
+) -> None:
+    """Also when they are not the legs of one bracket, whichever was given first."""
+    state = account()
+    hold(state, "AAA", "10", "1000.00")
+    exits = [
+        OrderRequest("AAA", Side.SELL, OrderType.TRAILING_STOP, qty=D(10), trail_amount=D(10))
+        if trailing
+        else OrderRequest("AAA", Side.SELL, OrderType.STOP, qty=D(10), stop_price=D(90)),
+        OrderRequest("AAA", Side.SELL, OrderType.LIMIT, qty=D(10), limit_price=D(120)),
+    ]
+    for request in reversed(exits) if target_first else exits:
+        request.reduce_only, request.tif = True, TimeInForce.GTC
+        assert submit(state, request).status is OrderStatus.NEW
+    effects = step(state, 1, AAA=bar(1, *prices))
+    assert [fill.price for fill in effects.fills] == [expected] and state.positions == {}
+    assert not state.working_orders()
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "target", "prices", "expected"),
+    [
+        (Side.BUY, 90, 110, (115, 116, 85, 86), [115, 115]),  # the entry fills beyond the target: sold at once
+        (Side.BUY, 90, 110, (105, 116, 85, 86), [105, 90]),
+        (Side.SELL, 110, 90, (85, 116, 84, 115), [85, 85]),
+        (Side.SELL, 110, 90, (95, 116, 84, 115), [95, 110]),
+    ],
+)
+def test_the_legs_of_an_entry_that_one_bar_reaches(
+    side: Side, stop: int, target: int, prices: tuple[float, float, float, float], expected: list[int]
+) -> None:
+    state = account(kind="margin", allow_short=True)
+    legs = {"stop_loss": BracketLeg(price=D(stop)), "take_profit": BracketLeg(price=D(target))}
+    assert submit(state, OrderRequest("AAA", side, qty=D(10), **legs)).status is OrderStatus.NEW
+    effects = step(state, 1, AAA=bar(1, *prices))
+    assert [fill.price for fill in effects.fills] == expected and state.positions == {}
+
+
+def test_a_target_may_lie_more_than_100_percent_above_a_purchase() -> None:
+    state = account()
+    legs = {"stop_loss": BracketLeg(pct=D("0.5")), "take_profit": BracketLeg(pct=D(2))}
+    entry = submit(state, OrderRequest("AAA", Side.BUY, qty=D(10), **legs))
+    step(state, 1, AAA=bar(1, 110, 112, 108, 110))  # measured from the price it was bought at
+    assert [(order.stop_price, order.limit_price) for order in state.working_orders()] == [
+        (D(55), None),
+        (None, D(330)),
+    ]
+    assert step(state, 2, AAA=bar(2, 300, 340, 290, 335)).fills[0].price == D(330)
+
+    for name, side, pct, accepted in (
+        ("take_profit", Side.BUY, "10", True),
+        ("take_profit", Side.BUY, "10.01", False),
+        ("take_profit", Side.SELL, "1", False),  # no price falls below zero
+        ("stop_loss", Side.BUY, "1", False),
+        ("stop_loss", Side.SELL, "1", False),
+    ):
+        fresh = account(kind="margin", allow_short=True)
+        order = submit(fresh, OrderRequest("AAA", side, qty=D(1), **{name: BracketLeg(pct=D(pct))}))
+        assert (order.status is OrderStatus.NEW) is accepted, (name, side, pct, order.reject_reason)
+    assert entry.status is OrderStatus.FILLED
+
+
 def test_a_stop_loss_guards_an_entry_that_was_cut_to_the_affordable_quantity() -> None:
     state = account("1000.00", allow_fractional=False)
     order = submit(state, OrderRequest("AAA", Side.BUY, qty=D(9), stop_loss=BracketLeg(price=D(95))))

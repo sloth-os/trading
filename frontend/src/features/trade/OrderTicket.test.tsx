@@ -30,7 +30,11 @@ describe('ticket rules', () => {
     expect(validateTicket({ ...base, qty: '0' }).qty).toMatch(/greater than zero/)
     expect(validateTicket({ ...base, bracket: true }).bracket).toMatch(/take-profit or a stop-loss/)
     // The server takes no exit that is 100% or more away; a price has no such limit.
-    expect(validateTicket({ ...base, bracket: true, takeProfit: '150', takeProfitMode: 'pct' }).takeProfit).toMatch(/below 100/)
+    const target = { ...base, bracket: true, takeProfitMode: 'pct' } as const
+    expect(validateTicket({ ...target, takeProfit: '1000' })).toEqual({})
+    expect(validateTicket({ ...target, takeProfit: '1000.1' }).takeProfit).toMatch(/at most 1,000/)
+    expect(validateTicket({ ...target, side: 'sell', takeProfit: '100' }).takeProfit).toMatch(/below 100/)
+    expect(validateTicket({ ...target, side: 'sell', takeProfit: '99.9' })).toEqual({})
     expect(validateTicket({ ...base, bracket: true, takeProfit: '150', takeProfitMode: 'price' })).toEqual({})
     expect(validateTicket({ ...base, type: 'stop', stopPrice: '5', tif: 'ioc' })).toHaveProperty('tif')
   })

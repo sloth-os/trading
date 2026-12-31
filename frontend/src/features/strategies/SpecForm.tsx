@@ -429,7 +429,7 @@ function RebalanceSection({ spec, onChange, disabled }: SectionProps) {
         <SpecField path="$.rebalance.cash_buffer" label="Cash buffer">
           <NumberField percent value={rebalance.cash_buffer ?? 0.02} disabled={disabled} onChange={(value) => set('cash_buffer', value ?? undefined)} />
         </SpecField>
-        <SpecField path="$.rebalance.drift_threshold" label="Drift threshold" hint="Skip trades smaller than this weight difference.">
+        <SpecField path="$.rebalance.drift_threshold" label="Drift threshold" hint="No trades while every weight is this close to its target.">
           <NumberField percent value={rebalance.drift_threshold ?? 0} disabled={disabled} onChange={(value) => set('drift_threshold', value ?? undefined)} />
         </SpecField>
         <SpecField path="$.rebalance.fallback_symbol" label="Fallback symbol" hint="Receives any unallocated weight.">

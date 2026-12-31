@@ -77,6 +77,12 @@ function percentInRange(text: string): boolean {
   return positive(text) && dec.cmp(text.trim(), '100') < 0
 }
 
+/** What is wrong with a target in percent. A price can rise by more than 100%, but it cannot fall that far. */
+function targetError(side: OrderSide, text: string): string | undefined {
+  if (side === 'buy') return dec.cmp(text.trim(), '1000') > 0 ? 'The take-profit percentage must be at most 1,000.' : undefined
+  return percentInRange(text) ? undefined : 'The take-profit percentage of a sale must be below 100.'
+}
+
 /** `"5"` (percent) → `"0.05"` (the API's fraction), exactly. */
 export function percentToFraction(text: string): string {
   const value = dec.div(text.trim(), '100', 10)
@@ -109,7 +115,10 @@ export function validateTicket(state: TicketState): TicketErrors {
     if (!hasTakeProfit && !hasStopLoss) errors.bracket = 'Add a take-profit or a stop-loss, or turn the bracket off.'
     if (hasTakeProfit) {
       if (!positive(state.takeProfit)) errors.takeProfit = 'Enter a take-profit greater than zero.'
-      else if (state.takeProfitMode === 'pct' && !percentInRange(state.takeProfit)) errors.takeProfit = 'The take-profit percentage must be below 100. Give a price for a higher target.'
+      else if (state.takeProfitMode === 'pct') {
+        const error = targetError(state.side, state.takeProfit)
+        if (error) errors.takeProfit = error
+      }
     }
     if (hasStopLoss) {
       const isPercent = state.stopLossMode === 'pct' || state.stopLossMode === 'trail_pct'

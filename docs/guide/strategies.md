@@ -81,8 +81,9 @@ symbol that already has a position is ignored; positions are not pyramided.
 
 At the close of the first bar of each new period: keep the symbols whose `filter` is true, take the best `top_n` by
 `rank_by`, weight them, cap each at `max_weight`, leave `cash_buffer` in cash, give what is left over to
-`fallback_symbol`, and trade the differences at the next open, sells first. Differences smaller than `drift_threshold` are
-skipped.
+`fallback_symbol`, and trade the differences at the next open, sells first. While every weight is closer to its target
+than `drift_threshold`, nothing is traded at all; as soon as one is not, or a holding has lost its place, all weights
+are brought back to their targets. Differences below 0.05% of the equity are always left alone.
 
 ## Every field
 
@@ -94,7 +95,7 @@ skipped.
 | `signals` | `long_entry`, `long_exit`, `short_entry`, `short_exit` (conditions) and `rank_by` (a number). Short rules need a margin account with shorting enabled |
 | `sizing.method` | `percent_equity` (`value` = fraction of equity per position), `fixed_notional` (`value` = money), `fixed_qty` (`value` = units), `risk_based` (`risk_pct` of equity ÷ distance to the stop; needs a stop) |
 | `sizing.max_positions`, `max_position_pct` | number of positions at a time; cap of one position as a fraction of equity |
-| `risk.stop_loss_pct`, `take_profit_pct` | exits at a distance from the actual entry price; 0.05 = 5% |
+| `risk.stop_loss_pct`, `take_profit_pct` | exits at a distance from the actual entry price; 0.05 = 5%. A target may be as far as 10 (1,000%), with short rules below 1 |
 | `risk.atr_stop_multiple`, `atr_period` | a stop at a multiple of the average true range instead of a percentage |
 | `risk.trailing_stop_pct` | a stop that follows the price; it replaces a fixed stop |
 | `risk.max_holding_bars` | closes a position after this many bars |
@@ -279,7 +280,7 @@ exit reason, results per symbol and warnings. The API also returns every order a
 - *Survivorship bias.* A list of instruments you know today leaves out the ones that failed.
 - *Few trades.* A handful of trades says nothing about the next one.
 - *Daily bars.* When a stop and a target lie inside the same bar, the order of events is unknown and the stop is
-  assumed to have been hit first.
+  assumed to have been hit first. Only a bar that opens beyond the target sells there: the open is known to come first.
 
 ### Metrics
 

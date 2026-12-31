@@ -110,12 +110,10 @@ class Bracket:
 
     stop_loss_pct: float | None = None
     take_profit_pct: float | None = None
-    #: Absolute take-profit price, used when the distance is 100 % or more of the entry price.
-    take_profit_price: float | None = None
     trailing_pct: float | None = None
 
     def to_dict(self) -> dict[str, float]:
-        names = ("stop_loss_pct", "take_profit_pct", "take_profit_price", "trailing_pct")
+        names = ("stop_loss_pct", "take_profit_pct", "trailing_pct")
         return {name: getattr(self, name) for name in names if getattr(self, name) is not None}
 
 
@@ -544,16 +542,9 @@ class StrategyRunner:
         # A fixed share count stays a quantity order unless a cap or buying power reduced it.
         whole_qty = intended_qty is not None and notional >= intended_qty * price
 
-        take_pct = take_price = None
-        if risk.take_profit_pct is not None:
-            if risk.take_profit_pct < 1.0:
-                take_pct = risk.take_profit_pct
-            elif side == "buy":
-                take_price = price * (1.0 + risk.take_profit_pct)
         bracket = Bracket(
             stop_loss_pct=stop_pct if risk.trailing_stop_pct is None else None,
-            take_profit_pct=take_pct,
-            take_profit_price=take_price,
+            take_profit_pct=risk.take_profit_pct,
             trailing_pct=risk.trailing_stop_pct,
         )
         return (
@@ -969,8 +960,6 @@ def to_order_request(
             request.stop_loss = BracketLeg(pct=_fraction(bracket.stop_loss_pct))
         if bracket.take_profit_pct is not None:
             request.take_profit = BracketLeg(pct=_fraction(bracket.take_profit_pct))
-        elif bracket.take_profit_price is not None:
-            request.take_profit = BracketLeg(price=to_price(bracket.take_profit_price))
         if bracket.trailing_pct is not None:
             request.trailing_stop = TrailSpec(percent=_fraction(bracket.trailing_pct))
     return request

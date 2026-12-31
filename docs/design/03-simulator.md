@@ -155,7 +155,7 @@ bar without a time limit, because the last quote is not known to be the close. A
 | time in force | `day` (the current session, or the next one when submitted outside a session), `gtc` (expires after 90 calendar days), `ioc`, `fok` (market and limit orders only) |
 | prices | `limit_price` (limit, stop-limit), `stop_price` (stop, stop-limit), exactly one of `trail_amount` / `trail_percent` (trailing stop) |
 | flags | `reduce_only` (may only shrink an existing position; quantity is clipped at fill time) |
-| links | `parent_order_id` + `oco_group`: bracket children (take-profit limit and stop-loss) wait in status `held` until the parent fills; siblings in one OCO group cancel each other |
+| links | `parent_order_id` + `oco_group`: bracket children (take-profit limit and stop-loss) wait in status `held` until the parent fills; siblings in one OCO group cancel each other. A distance (`pct`) counts from the fill price of the parent: below 1, or up to 10 for the target of a purchase |
 | idempotency | optional `client_order_id`, unique per account; a repeated submission returns the original order |
 | provenance | `source` (`user`, `copilot`, `agent`, `bot`, `api`, `system`), `source_ref`, free-text `note` (agents store their rationale here) |
 
@@ -265,9 +265,12 @@ Further bar rules:
   accounts, available in backtest settings.
 * **Bracket children on the entry bar.** A stop-loss child may trigger on the bar in which its parent filled
   when that bar’s adverse extreme reaches the stop. A take-profit child may fill on the entry bar only when the
-  parent filled at the open. If both would fill on one bar, the stop-loss wins.
-* **Order of processing inside a bar**: corporate actions → sells and buy-to-covers → buys → children activated
-  by this bar’s fills.
+  parent filled at the open.
+* **Order of processing inside a bar**: corporate actions → sells and buy-to-covers → buys; children activated by a
+  fill follow it at once. On each side the open comes first: market orders, then whatever the opening price has
+  reached already (gap rule). After that stops go before limits, whichever was given first: when both a stop and a
+  target lie inside the bar, the stop wins. The legs of an entry that fills beyond its target follow the same rule:
+  they sell at once.
 * A missing bar (halted or not yet listed instrument) or a bar without valid positive prices matches nothing;
   `day` orders still expire. Volume only matters when the account enables the participation cap.
 

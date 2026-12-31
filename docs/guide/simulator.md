@@ -97,9 +97,10 @@ one of now: compare them before you send it again.
 | `gtc` | until cancelled, at most 90 days |
 | `ioc`, `fok` | the first eligible price only; `fok` fills completely or not at all |
 
-A market order can be given as an amount of money instead of a quantity. A **bracket** attaches a protective stop, a target, or
-both to an entry: they wait until the entry fills, and when one of them fills the other is cancelled. A **reduce-only** order can shrink
-a position and never open or reverse one.
+A market order can be given as an amount of money instead of a quantity. A **bracket** attaches a protective stop, a
+target, or both to an entry: they wait until the entry fills, and when one of them fills the other is cancelled. A
+percentage is measured from the price at which the entry filled; the target of a purchase can be up to 1,000% above
+it. A **reduce-only** order can shrink a position and never open or reverse one.
 
 The ticket shows a preview before you send the order: the expected price, the value, the commission and what is left of the buying power. A
 limit or stop-limit order counts at its limit, a stop order at its stop, a trailing stop at the level it has now. When the stop is
@@ -166,7 +167,7 @@ A coin that rarely changes hands fills at the bid or ask of the moment, which it
 
 A daily bar does not tell what happened first, so the doubtful cases are decided **against you**:
 
-- if a stop and a target are both inside a bar, the stop is hit;
+- if a bar reaches a stop and a target, the stop is hit, unless the bar opens beyond the target: the open comes first;
 - on the bar of the entry a stop can trigger, but a target counts only if the entry filled at the open;
 - a stop-limit order that triggers inside the bar and cannot fill at the stop waits for the next bar;
 - a trailing stop is tested before it is moved, so after a bar that rises and falls back it can fill one day late, at the next open.
