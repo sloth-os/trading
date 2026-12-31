@@ -436,8 +436,9 @@ class WireClient[A: StreamAccumulator](ABC):
     def _tools_unsupported(self) -> LLMError:
         return LLMError(
             LLMErrorKind.TOOLS_UNSUPPORTED,
-            f"{self._host or 'The endpoint'} does not accept tool definitions for this model, so features that "
-            "need tools are not available with it.",
+            f"This model does not call tools at {self._host or 'the endpoint'}, so features that need them (the "
+            "copilot, agents) are not available with it. Choose another model, or check the capabilities of the "
+            "provider again.",
         )
 
     # ------------------------------------------------------------------ the attempt loop

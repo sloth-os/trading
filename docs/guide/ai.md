@@ -224,7 +224,7 @@ Everything a feature puts into a prompt goes to the endpoint you configured, und
 | Feature | Sent |
 |---|---|
 | Copilot | your messages, the page context, and the results of the tools it uses: balances, positions, orders, strategies, market data, news |
-| Analyst | the symbol, its statistics, fundamentals and headlines, and the focus you typed |
+| Analyst | the symbol, its statistics, fundamentals and headlines, and the horizon you chose |
 | Strategy builder | your description, the current strategy and, if included, its backtest figures |
 | Agents | your instructions, a snapshot of the account, the journal, and tool results |
 
@@ -241,6 +241,6 @@ until you delete them.
 | The address is not allowed | a private address that the operator has not listed in `SQ_LLM_ALLOWED_PRIVATE_HOSTS`, or `http://` to a public host |
 | 401 or 403 from the endpoint | wrong key, or a key without access to the model |
 | 404 from the endpoint | wrong base URL or model id; compare the request URL shown in the form |
-| Answers in text but never uses tools | the model or the server does not support tool calling; choose **Check capabilities** in the menu of the provider, which tries it |
+| Answers in text but never uses tools | the model or the server does not support tool calling; choose **Check capabilities** in the menu of the provider, which tries it. When the model calls none, the copilot and the agents say so from then on: an answer without a look at your account and the market would be a guess |
 | The demo model answers | no provider of yours is marked as the default and there is no shared one, or the demo model is chosen in the settings of the conversation |
 | The agent never trades | it may be on *propose* (look at **AI → Trade proposals**), out of schedule, or it decided so: the run shows its reasons |

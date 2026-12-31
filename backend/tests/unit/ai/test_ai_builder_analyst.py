@@ -223,6 +223,12 @@ def test_signals_are_range_checked_and_bad_plans_are_dropped_not_fixed() -> None
     assert kept.key_levels.support == [95.0] and kept.key_levels.resistance == [110.0]
     assert any("far from the last price" in gap for gap in kept.data_gaps)
 
+    # A support above the price is none, unless the price has only just crossed it.
+    crossed = KeyLevels(support=[100.9, 101.1, 99.0], resistance=[99.1, 98.9, 104.0])
+    kept = review_signal(_signal(key_levels=crossed), 100.0)
+    assert (kept.key_levels.support, kept.key_levels.resistance) == ([100.9, 99.0], [99.1, 104.0])
+    assert any("wrong side" in gap for gap in kept.data_gaps)
+
     for plan in (
         TradePlan(action="buy", entry=100.0, stop=105.0, target=112.0, position_size_pct=5.0),
         TradePlan(action="sell", entry=100.0, stop=94.0, target=112.0, position_size_pct=5.0),

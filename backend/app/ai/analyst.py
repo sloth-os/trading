@@ -57,6 +57,8 @@ HORIZONS: Final[dict[str, str]] = {
 _HISTORY_BARS: Final = 520
 _MAX_HEADLINES: Final = 10
 _LEVEL_BAND: Final = (0.5, 1.5)
+#: How far the price may have crossed a level that still counts as a support or resistance.
+_LEVEL_CROSSED: Final = 0.01
 _PLAN_BAND: Final = (0.5, 2.0)
 _MAX_POSITION_PCT: Final = 25.0
 _MAX_LEVELS: Final = 6
@@ -215,9 +217,9 @@ def _plan_problem(plan: TradePlan, last: float) -> str | None:
 def review_signal(signal: AnalysisSignal, last_price: float | None) -> AnalysisSignal:
     """Range-check a signal against the last price.
 
-    Levels outside a plausible band are removed and a trade plan with prices on the wrong side, far
-    from the market or with an out-of-range size is dropped; each intervention is recorded in
-    ``data_gaps``. Nothing is corrected to a "better" number.
+    Levels outside a plausible band or on the wrong side of the price (a support above it) are removed, and a
+    trade plan with prices on the wrong side, far from the market or with an out-of-range size is dropped; each
+    intervention is recorded in ``data_gaps``. Nothing is corrected to a "better" number.
     """
     gaps = list(signal.data_gaps)
     levels = signal.key_levels
@@ -228,17 +230,25 @@ def review_signal(signal: AnalysisSignal, last_price: float | None) -> AnalysisS
             update={"key_levels": KeyLevels(support=[], resistance=[]), "plan": None, "data_gaps": gaps[:12]}
         )
     low, high = _LEVEL_BAND[0] * last_price, _LEVEL_BAND[1] * last_price
-    support = [level for level in levels.support if low <= level <= high][:_MAX_LEVELS]
-    resistance = [level for level in levels.resistance if low <= level <= high][:_MAX_LEVELS]
+    highest_support, lowest_resistance = (1 + _LEVEL_CROSSED) * last_price, (1 - _LEVEL_CROSSED) * last_price
+    support = [level for level in levels.support if low <= level <= highest_support]
+    resistance = [level for level in levels.resistance if lowest_resistance <= level <= high]
     if len(support) != len(levels.support) or len(resistance) != len(levels.resistance):
-        gaps.append("Some price levels given by the model were far from the last price and were removed.")
+        gaps.append(
+            "Some price levels given by the model were far from the last price or on the wrong side of it and were "
+            "removed."
+        )
     if plan is not None:
         problem = _plan_problem(plan, last_price)
         if problem is not None:
             gaps.append(f"The model's trade plan was dropped by the platform's checks: {problem}.")
             plan = None
     return signal.model_copy(
-        update={"key_levels": KeyLevels(support=support, resistance=resistance), "plan": plan, "data_gaps": gaps[:12]}
+        update={
+            "key_levels": KeyLevels(support=support[:_MAX_LEVELS], resistance=resistance[:_MAX_LEVELS]),
+            "plan": plan,
+            "data_gaps": gaps[:12],
+        }
     )
 
 

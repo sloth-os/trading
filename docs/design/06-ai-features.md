@@ -135,10 +135,11 @@ Output schema `AnalysisSignal`: `rating` (strong_buy … strong_sell), `confiden
 `bull_points[]`, `bear_points[]`, `key_levels {support[], resistance[]}`, `catalysts[]`, `risks[]`,
 `plan {action, entry, stop, target, position_size_pct}`, `data_gaps[]`, `report_markdown`.
 
-Post-validation (in code): levels within a plausible band around the last price, stop/target on the correct
-side of the entry, position size within bounds; violations are recorded in `data_gaps` and the plan is dropped
-rather than “fixed”. The stored data pack is shown beside the report (“Data used”), and a link opens the
-order ticket for the symbol in the world of the analysis — an analysis never places an order by itself.
+Post-validation (in code): levels within a plausible band around the last price and on their side of it (a support
+below, a resistance above), stop/target on the correct side of the entry, position size within bounds; violations are
+recorded in `data_gaps` and the plan is dropped rather than “fixed”. The stored data pack is shown beside the report
+(“Data used”), and a link opens the order ticket for the symbol in the world of the analysis — an analysis never
+places an order by itself.
 
 ### Scorecard: how the ratings turned out
 
