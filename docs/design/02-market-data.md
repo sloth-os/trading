@@ -169,7 +169,7 @@ ordinary failures.
 | Quotes of *hot* symbols (open orders or positions, visible charts) | memory, snapshot in SQL | every live tick (default 15 s) while the market is open; of more than `SQ_MARKET_MAX_HOT_SYMBOLS` (100) those whose turn it is |
 | Quotes of *warm* symbols (watchlists) | memory | about once a minute |
 | Intraday bars | memory only, 60 s for today and an hour for past days; there is no recorder that builds up an intraday history (deferred) | on request |
-| Daily bars | SQL; only the last one is renewed, together with the next | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20), up to the last session whose prices are settled; afterwards one incremental fetch from twenty minutes after each session close, repeated every 15 minutes until the new bar is published |
+| Daily bars | SQL; only the last one is renewed, together with the next or while a price does not follow from it (§5) | first use: backfill of `SQ_MARKET_BACKFILL_YEARS` (20), up to the last session whose prices are settled; afterwards one incremental fetch from twenty minutes after each session close, repeated every 15 minutes until the new bar is published |
 | Corporate actions, profile, financials, news | SQL with `fetched_at` | TTLs from minutes (news) to weeks (profile); 20 hours for corporate actions, so that every session close asks again; 15 minutes for key figures from a quote line |
 | Risk-free rate | SQL | daily, forward-filled |
 
@@ -250,6 +250,7 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   (the share need not be traded every day). Such a split, and one that is derived from prices (below), has the source
   `inferred`; no calendar can take it back, and the same split reported later under its true date is not recorded a
   second time.
+  The last stored close may be off when all before it differ by the ratio: it need not have been the final one yet.
   History that a source rewrites for a split of the running session, or up to seven days ahead of an announced one,
   is recorded under the reported ex-date. When nobody tells of a split that is still to come, the rewritten history is
   put back on the present basis, and the first price per new share tells the day.
@@ -262,16 +263,24 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   back: pages, orders and accounts stay at the close of the day before while the split history is asked, every five
   and a half minutes. Tencent notes the actions of the running session on its row, so this takes seconds. When no
   source tells of a split within 15 minutes of the opening, or of the first such price after it, not even when it is
-  asked once more at the end, a simple ratio (halves, thirds or quarters of a share at most, within 0.1 % or the
-  rounding of the prices) is recorded as one, and any other change (a spin-off) is taken for what it is. A dividend of
-  the same day counts either way, per old share or per new one. Without this check a stop order would fire, a purchase
-  limit would fill and a margin account would be liquidated at a price on another basis than the books. When the share
-  was not traded in the session before, its last bar is the close to compare with, provided that the sources of daily
-  bars have been asked since. An instrument never splits twice on one day: on the ex-date of a known split no other
-  one is derived. When the first price of a day comes without a previous close, the price itself is compared: more than
-  15 % away from the last close it waits in the same way, and after 15 minutes without word of a split it has moved.
-  A quote that follows from the last close ends the doubt, so a source that errs in the morning and again in the
-  afternoon has the whole wait before it each time.
+  asked once more at the end, a simple ratio is recorded as one, and any other change (a spin-off) is taken for what
+  it is. Simple are the ratios of most splits, whole numbers (above 20 the multiples of five) and 3 to 2, when they
+  fit within 1 %: the two closes need not come from one source, and one of them may have been corrected. Halves,
+  thirds and quarters of a share have to fit within 0.1 % or the rounding of the prices, because one of them is always
+  near. A dividend of the same day counts either way, per old share or per new one. Without this check a stop order
+  would fire, a purchase limit would fill and a margin account would be liquidated at a price on another basis than
+  the books. When the share was not traded in the session before, its last bar is the close to compare with, provided
+  that the sources of daily bars have been asked since. An instrument never splits twice on one day: on the ex-date of
+  a known split no other one is derived. When the first price of a day comes without a previous close, the price
+  itself is compared: more than 15 % away from the last close it waits in the same way, and after 15 minutes without
+  word of a split it has moved. A quote that follows from the last close ends the doubt, so a source that errs in the
+  morning and again in the afternoon has the whole wait before it each time.
+* **The stored close may be the wrong one.** Some hours after the close a source may correct its bar, and in the evening
+  it may still show the close of the day before. While a quote does not follow from the last stored close, the last
+  bars are therefore compared with their source once more. A share that has halved in a day is not taken for one that
+  was split either when only its bar is late: the last price that was given out for that day followed from the close
+  before it, and the previous close of the new day follows from that price. When a history is loaded for the first time
+  beside such a bar, it is not restated for a split.
 * **The row of the day before.** While a share has not traded yet on its ex-date, a source may go on showing the last
   price per old share as if it were of now. When the split is known and the price goes with the old shares, it is
   restated for them.
@@ -333,9 +342,10 @@ extended once is extended to all there is, so ever earlier start dates cost one 
   same world shows the same prices on every day. Bars, their basis and the splits are read in one transaction, or the
   last two from memory as long as nobody has begun to change them.
 * **History before the backfill.** A request that ends in the past, less than two years after the day the usual
-  history begins, loads the time before it: at least two years more than was asked for, and as many bars as the
-  request counts (indicators and bots look back). A second request that starts still earlier gets all there is from
-  1980 on. The dividends of these years are loaded with them; `Instrument.meta` notes from when on they are known.
+  history begins, loads the time before it: from the start it names, or without one at least two years more than was
+  asked for and as many bars as it counts (indicators and bots look back). A second request that starts still earlier
+  gets all there is from 1980 on. The dividends of these years are loaded with them; `Instrument.meta` notes from when
+  on they are known.
 * **Raw basis.** As-traded bars are divided by the ratios of all later effective splits before they are stored. They
   are refused while no source has delivered the split history, or when it was read before the close of their last
   session: the first bar after an unnoticed split would look like a crash. Dividend-adjusted series are never used

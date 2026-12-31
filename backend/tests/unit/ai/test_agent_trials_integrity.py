@@ -102,7 +102,7 @@ async def test_a_trial_up_to_the_last_session(t: TrialEnv, minutes: int) -> None
     if minutes < 20:
         with pytest.raises(ValidationFailed) as refused:
             await t.trials.create(t.alice, agent.id, wanted)
-        assert "2024-06-10, the last completed session" in str(refused.value) and t.factory.runs == 0
+        assert "Jun 10, 2024, the last completed session" in str(refused.value) and t.factory.runs == 0
     else:
         trial = await t.finished(await t.trials.create(t.alice, agent.id, wanted))
         assert (trial.row.status, trial.row.end_ts.date()) == ("done", today)

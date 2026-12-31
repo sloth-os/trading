@@ -132,10 +132,10 @@ def _held_before(symbol: str, held: Decimal, executions: Executions) -> tuple[De
     for fill in reversed([fill for fill in executions.fills if fill.symbol == symbol]):
         while splits and splits[-1].ts > fill.ts:
             mark = splits.pop()
-            held, tolerance = held / mark.ratio, (tolerance + mark.quantum) / mark.ratio
+            held, tolerance = (held + mark.beyond) / mark.ratio, (tolerance + mark.quantum) / mark.ratio
         held -= _signed(fill)
     for mark in reversed(splits):
-        held, tolerance = held / mark.ratio, (tolerance + mark.quantum) / mark.ratio
+        held, tolerance = (held + mark.beyond) / mark.ratio, (tolerance + mark.quantum) / mark.ratio
     return held, tolerance
 
 
@@ -148,7 +148,7 @@ def _without_head(symbol: str, before: Decimal, executions: Executions) -> list[
     for fill in (fill for fill in executions.fills if fill.symbol == symbol):
         while held and splits and splits[0].ts <= fill.ts:
             mark = splits.pop(0)
-            held, tolerance = held * mark.ratio, tolerance * mark.ratio + mark.quantum
+            held, tolerance = held * mark.ratio - mark.beyond, tolerance * mark.ratio + mark.quantum
         if not held:
             kept.append(fill)
             continue

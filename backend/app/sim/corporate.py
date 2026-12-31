@@ -23,11 +23,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import day_start, ensure_utc
 from app.core.errors import AppError
-from app.core.money import D, floor_to, to_text
+from app.core.money import D, floor_to, money, to_text
 from app.db.models.sim import CashTransaction, Fill
 from app.engine import book
 from app.engine.costs import to_price
-from app.engine.types import AccountState, CashEntry, Effects, Position
+from app.engine.types import AccountState, CashEntry, Effects, Position, Side
 from app.marketdata.api import MarketData, TradingCalendar
 from app.marketdata.types import ActionData, InstrumentRef
 from app.sim.mapping import LOWEST_PRICE, LoadedAccount, paid_ahead, with_paid_ahead
@@ -69,9 +69,11 @@ _ZERO_CASH = Decimal("0.00")
 #: Memo of the marker row; :func:`split_marks` reads the figures back.
 _SPLIT_MEMO: Final = "split of {symbol}: {ratio} new shares per old share, in units of {quantum}"
 _SPLIT_FRACTION: Final = ", {fraction} of a new share settled for {cash} at the price of {priced}"
+_SPLIT_BEYOND: Final = ", {beyond} new shares closed beyond the position settled for {cash}"
 _SPLIT_FIGURES: Final = re.compile(
     r": (\S+) new shares per old share, in units of ([^\s,]+)"
-    r"(?:, (\S+) of a new share settled for (\S+)(?: at the price of (\S+))?)?$"
+    r"(?:, (\S+) of a new share settled for (\S+)(?: at the price of ([^\s,]+))?)?"
+    r"(?:, (\S+) new shares closed beyond the position settled for (\S+))?$"
 )
 
 
@@ -222,10 +224,11 @@ def _mark_of(ref_id: str, ts: datetime, memo: str) -> SplitMark | None:
     figures = _SPLIT_FIGURES.search(memo)
     if figures is None:
         return None
-    *numbers, priced = figures.groups()
+    *numbers, priced, beyond, returned = figures.groups()
     ratio, quantum, fraction, cash = (D(number or 0) for number in numbers)
     made = None if priced is None else date.fromisoformat(priced)
-    return SplitMark(ref_id.rpartition(":")[0], ensure_utc(ts), ratio, quantum, fraction, cash, made)
+    symbol, ts = ref_id.rpartition(":")[0], ensure_utc(ts)
+    return SplitMark(symbol, ts, ratio, quantum, fraction, cash, made, D(beyond or 0), D(returned or 0))
 
 
 async def split_into_cash(
@@ -281,7 +284,7 @@ async def held_before(
     ex_date: date | None = None,
 ) -> Decimal:
     """The signed quantity the account held just before ``moment``, in shares of the present basis: the position
-    without the later fills, and with the fractions of a share that later splits have turned into cash.
+    without the later fills, and with what later splits have turned into cash.
     ``ex_date``: that of a dividend the quantity is entitled to. A fraction that was settled at a price from before that
     day has got the dividend with it.
     ``in_effect`` are splits that the account may have no row of (:func:`with_unrecorded`)."""
@@ -289,8 +292,10 @@ async def held_before(
 
     def settled(mark: SplitMark) -> Decimal:
         if ex_date is not None and mark.priced is not None:
-            return mark.fraction if mark.priced >= ex_date else Decimal(0)
-        return mark.fraction if mark.ts > moment else Decimal(0)
+            contained = mark.priced < ex_date
+        else:
+            contained = mark.ts <= moment
+        return mark.beyond if contained else mark.beyond + mark.fraction
 
     fills = await session.execute(
         select(Fill.ts, Fill.side, Fill.qty).where(
@@ -421,6 +426,29 @@ async def _dividends_of(session: AsyncSession, account_id: int, symbol: str) -> 
     ]
 
 
+async def _closed_since(
+    session: AsyncSession, account_id: int, symbol: str, side: Side, since: datetime
+) -> tuple[Decimal | None, Decimal]:
+    """The average price at which the account traded ``symbol`` on this side, and the debt that it was relieved of."""
+    fills = await session.execute(
+        select(Fill.qty, Fill.notional).where(
+            Fill.account_id == account_id, Fill.symbol == symbol, Fill.side == side.value, Fill.ts >= since
+        )
+    )
+    qty = notional = Decimal(0)
+    for traded, value in fills:
+        qty, notional = qty + traded, notional + value
+    debts = await session.scalars(
+        select(CashTransaction.amount).where(
+            CashTransaction.account_id == account_id,
+            CashTransaction.kind == "adjustment",
+            CashTransaction.memo.in_((book.WRITTEN_OFF, book.WRITE_OFF_REVERSED)),
+            CashTransaction.ts >= since,
+        )
+    )
+    return (notional / qty if qty else None), sum(debts, _ZERO_CASH)
+
+
 async def apply_split(
     session: AsyncSession,
     loaded: LoadedAccount,
@@ -473,6 +501,11 @@ async def apply_split(
         # It contains the dividends since its day. Those that are on the balance already have been paid.
         contained = [item.amount for item in paid if item.ex_date > priced]
         price = max(price - sum(contained, sum(rests.values(), _ZERO_CASH)) / after, LOWEST_PRICE)
+    beyond = book.closed_beyond(held + traded, traded, ratio)
+    closed_at, written_off = None, _ZERO_CASH
+    if beyond:
+        side = Side.SELL if held > 0 else Side.BUY
+        closed_at, written_off = await _closed_since(session, loaded.account.id, symbol, side, new_basis)
     fraction, cash = book.apply_split(
         state,
         instrument,
@@ -483,6 +516,8 @@ async def apply_split(
         effective=new_basis,
         ordered_before=ordered_before,
         settled_qty=traded,
+        closed_at=closed_at,
+        written_off=written_off,
     )
     noted = paid_ahead(loaded.account.settings)
     if symbol in noted and after:
@@ -495,6 +530,8 @@ async def apply_split(
     memo = _SPLIT_MEMO.format(symbol=symbol, ratio=to_text(ratio), quantum=to_text(quantum))
     if fraction:
         memo += _SPLIT_FRACTION.format(fraction=to_text(fraction), cash=to_text(cash), priced=priced.isoformat())
+    if beyond and closed_at is not None:
+        memo += _SPLIT_BEYOND.format(beyond=to_text(beyond), cash=to_text(money(beyond * closed_at)))
     effects.cash.append(
         CashEntry(
             new_basis,

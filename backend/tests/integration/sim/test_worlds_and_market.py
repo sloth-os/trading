@@ -216,7 +216,7 @@ async def test_run_to_a_day_plays_no_session_after_it(h: Harness) -> None:
     for passed in (sunday, friday, D0):
         with pytest.raises(ValidationFailed) as refused:
             await ran_to(passed)
-        assert refused.value.code == "invalid_date" and str(monday) in refused.value.message
+        assert refused.value.code == "invalid_date" and "Jun 10, 2024" in refused.value.message
     assert (await h.sim.worlds.view(h.alice, world.id)).status == "paused"
     assert await ran_to(monday) == (monday, "paused")
 

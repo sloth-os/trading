@@ -286,6 +286,21 @@ def test_a_split_that_leaves_a_fraction_does_not_hide_a_round_trip() -> None:
     assert len(closed_trips(whole_trips(Executions(fills, [split], complete=False), {}))) == 1
 
 
+@pytest.mark.parametrize("complete", [True, False])
+def test_shares_sold_that_a_split_had_taken_away_before_are_no_short_sale(complete: bool) -> None:
+    """20 bought, 1 for 10 of which nobody knew, 20 sold: 18 of them were none, and their price was taken back."""
+    split = SplitMark("AAA", days_ago(100 - 2), D("0.1"), D("0.000001"), beyond=D(-18), returned=D(-16200))
+    fills = [
+        fill("buy", "20", "90", 1),
+        fill("sell", "20", "900", 3, pnl="16200"),
+        fill("buy", "3", "900", 4),
+        fill("sell", "3", "900", 5),
+    ]
+    trips = whole_trips(Executions(fills, [split], complete=complete), {})
+    assert closed_trips(trips) == [("AAA", "long", D(2)), ("AAA", "long", D(3))] and len(trips) == 2
+    assert trips[0].realized_pnl == 0
+
+
 @pytest.mark.parametrize("seed", range(20))
 def test_a_cut_history_gives_the_round_trips_that_the_whole_one_gives_from_there_on(seed: int) -> None:
     rng = random.Random(seed)

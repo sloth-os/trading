@@ -421,6 +421,24 @@ def test_prices_below_a_dollar_have_four_decimals_and_give_the_exact_ratio(
     assert (check.verdict, check.ratio) == ("split", pytest.approx(ratio, rel=1e-12))
 
 
+@pytest.mark.parametrize("ratio", [10.0, 1.5, 0.1])
+@pytest.mark.parametrize("off", [0.93, 0.996, 1.004, 1.07])
+def test_a_rewritten_history_tells_of_a_split_although_the_last_close_was_not_final(ratio: float, off: float) -> None:
+    days = get_calendar("XNYS").sessions_between(date(2026, 12, 1), date(2026, 12, 14))[:10]
+    prices = [100.0 + n for n in range(10)]
+
+    def series(values: list[float]) -> BarData:
+        rows = [(date_to_epoch(day), *[round(price, 2)] * 4, 1.0) for day, price in zip(days, values, strict=True)]
+        return BarData.from_rows("X", rows)
+
+    fresh = series([price / ratio for price in prices])
+    check = compare_overlap(series([*prices[:-1], prices[-1] * off]), fresh)
+    assert (check.verdict, check.ratio, check.ex_date) == ("split", pytest.approx(ratio, rel=1e-3), None)
+    # One in the middle that is off, or two at the end, are another history.
+    assert compare_overlap(series([*prices[:4], prices[4] * off, *prices[5:]]), fresh).verdict == "mismatch"
+    assert compare_overlap(series([*prices[:-2], prices[-2] * off, prices[-1] * off]), fresh).verdict == "mismatch"
+
+
 def test_a_correction_of_a_penny_stock_is_not_a_split() -> None:
     days = get_calendar("XNYS").sessions_between(date(2026, 12, 1), date(2026, 12, 14))[:10]
     wrong = [0.0512, 0.0498, 0.0534, 0.0511, 0.0472, 0.0509, 0.0533, 0.0481, 0.0522, 0.0497]

@@ -16,7 +16,7 @@ from app.db.base import Base
 from app.db.session import Database
 from app.marketdata.providers.base import Capability, UnavailableError
 from app.marketdata.service import MarketDataService, simple_split
-from app.marketdata.types import ActionData, InstrumentRef, QuoteData
+from app.marketdata.types import ActionData, BarData, InstrumentRef, QuoteData, date_to_epoch
 
 from .fakes import FakeClock, TradedProvider, price_on, wait_until
 
@@ -109,6 +109,17 @@ def test_a_split_has_a_simple_ratio() -> None:
     assert simple_split(0.0123, 1.235) == 1 / 100
     for before, after in ((100.0, 81.3), (100.0, 95.24), (100.0, 57.0), (100.0, 100.0), (0.0, 1.0), (-1.0, 1.0)):
         assert simple_split(before, after) is None, (before, after)
+
+
+@pytest.mark.parametrize("off", [0.995, 1.002, 1.009])
+def test_the_ratios_of_most_splits_are_recognized_although_a_close_was_corrected(off: float) -> None:
+    usual = [1.5, 2.0, 3.0, 4.0, 7.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 100.0, 200.0]
+    for ratio in [*usual, *(1 / ratio for ratio in usual)]:
+        assert simple_split(100.0 * off, 100.0 / ratio) == pytest.approx(ratio), ratio
+    # The others lie so close together that something nearly always fits: they have to be exact.
+    for ratio in (4 / 3, 1.75, 2.5, 5 / 3, 8 / 3, 6.25, 1.15):
+        assert simple_split(100.0 * off, 100.0 / ratio) is None, ratio
+    assert simple_split(98.5, 50.0) is None
 
 
 @pytest.mark.parametrize("ratio", [10.0, 1.5, 0.04])
@@ -466,6 +477,40 @@ async def test_any_other_change_is_taken_for_what_it_is_after_a_while(desk: Desk
     assert await shown(restarted) is None
     clock.advance(16 * 60)
     assert await over(restarted, clock) is not None
+
+
+@pytest.mark.parametrize("move", [0.5, 2.0])
+@pytest.mark.parametrize("adjusted", [False, True], ids=["as traded", "adjusted for splits"])
+async def test_the_first_history_beside_a_bar_that_is_not_final_is_stored_as_it_is(
+    desk: Desk, clock: FakeClock, move: float, adjusted: bool
+) -> None:
+    """The share halves or doubles on Friday, and in the evening its bar still shows Thursday's close."""
+    desk.source.closes_after = timedelta(minutes=20)  # type: ignore[misc]
+    if adjusted:
+        desk.source.rewrites_history(EVENING)
+    service = desk.service()
+    desk.source.quote_overrides["AAPL"] = {"price": THURSDAY * move, "prev_close": THURSDAY}
+    assert await shown(service) is not None
+    bars = desk.source.daily_bars
+
+    async def daily_bars(*args: Any, **kwargs: Any) -> BarData:
+        found = await bars(*args, **kwargs)
+        for column in (found.open, found.high, found.low, found.close):
+            column[found.ts == date_to_epoch(FRIDAY)] = THURSDAY if clock() < OPENING else THURSDAY * move
+        return found
+
+    desk.source.daily_bars = daily_bars  # type: ignore[method-assign]
+    closes = (await service.bars("AAPL", limit=3)).close
+    assert closes == pytest.approx([price_on(date(2026, 12, 16)), THURSDAY, THURSDAY])
+    clock.set(OPENING + timedelta(minutes=1))
+    desk.source.quote_overrides["AAPL"] = {"price": THURSDAY * move * 1.01, "prev_close": THURSDAY * move}
+    for minutes in (1, 6, 17, 40):
+        clock.set(OPENING + timedelta(minutes=minutes))
+        quote = await shown(service)
+        assert quote is not None and quote.price == pytest.approx(THURSDAY * move * 1.01), minutes
+        await wait_until(lambda: not service._tasks)
+    assert not desk.heard and await service.actions("AAPL", kinds=("split",)) == []
+    assert (await service.bars("AAPL", limit=2)).close == pytest.approx([THURSDAY, THURSDAY * move])
 
 
 async def test_the_end_of_the_wait_is_not_missed(desk: Desk, clock: FakeClock) -> None:

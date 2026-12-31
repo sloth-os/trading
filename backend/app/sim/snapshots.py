@@ -500,6 +500,10 @@ class SplitMark:
     cash: Decimal = _ZERO
     #: The day of the price that it was settled at, which contains the dividends of later ex-dates.
     priced: date | None = None
+    #: Signed new shares that were closed beyond the position before anybody knew of the split, and the cash that was
+    #: posted for them. They were settled at the price they were closed at, as if nothing had been.
+    beyond: Decimal = _ZERO
+    returned: Decimal = _ZERO
 
 
 def round_trips(fills: Sequence[FillLike], splits: Sequence[SplitMark] = ()) -> list[RoundTrip]:
@@ -521,7 +525,8 @@ def round_trips(fills: Sequence[FillLike], splits: Sequence[SplitMark] = ()) -> 
                 continue
             trip.opened_qty *= split.ratio
             trip.closed_qty *= split.ratio
-            trip.position = floor_to(trip.position * split.ratio, split.quantum)
+            trip.position = floor_to(trip.position * split.ratio, split.quantum) + abs(split.beyond)
+            trip.realized += split.returned
             if trip.position == 0:
                 done.append(trip.finish(split.ts))
                 del open_trips[split.symbol]

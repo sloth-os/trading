@@ -433,16 +433,18 @@ continuous across splits and dividends appear as explicit cash events.
   world's settings and are confirmed before they are booked: one that was put off is dropped, one whose ratio has
   changed is booked with the new ratio (`02-market-data.md` §5). A split noticed late adjusts only shares bought and
   orders accepted before *x*. That holds also when they were all sold since: the shares the split added come back,
-  their cost having been charged to that sale. Orders accepted on *x* before the split was known count as orders for
-  old shares, too, as long as there was no price of that day: whoever gave them could see only the old one
-  (`ordered_before` of the engine). Stored bars are refreshed with the new adjustment. A quote whose price was made
-  before *x* (the previous close, until the first trade) is restated for valuation wherever the books already carry
-  the split. While the split cannot be booked on an account, its orders on the symbol are not matched, no order on it
-  is accepted or changed (`split_pending`; canceling is possible), and the account is not valued by the live cycle.
-  The same holds for all accounts in the seconds between the first price on the new basis (or the start of a server
-  that was off then) and the pass of the live cycle that books an announced split (`WorldView.due`): prices count per
-  old share until then, at payments too. An order or payment that has read its prices before the split is booked on
-  the account, and comes after it, reads them again (`access.mutation`).
+  their cost having been charged to that sale. Before a reverse split was known more may have been closed than there
+  was, at a price per new share: what was got or paid for that is taken back at the average price of these trades,
+  together with a debt that was written off because of it, and no position is left. Orders accepted on *x* before the
+  split was known count as orders for old shares, too, as long as there was no price of that day: whoever gave them
+  could see only the old one (`ordered_before` of the engine). Stored bars are refreshed with the new adjustment. A
+  quote whose price was made before *x* (the previous close, until the first trade) is restated for valuation wherever
+  the books already carry the split. While the split cannot be booked on an account, its orders on the symbol are not
+  matched, no order on it is accepted or changed (`split_pending`; canceling is possible), and the account is not
+  valued by the live cycle. The same holds for all accounts in the seconds between the first price on the new basis
+  (or the start of a server that was off then) and the pass of the live cycle that books an announced split
+  (`WorldView.due`): prices count per old share until then, at payments too. An order or payment that has read its
+  prices before the split is booked on the account, and comes after it, reads them again (`access.mutation`).
 * **The books hear of a split before they see its first price.** When a day begins in New York the live cycle looks up the stored splits of the last ten
   days that are not on all books (`MarketData.splits_between`): one may have become known after the last close, or concern a share that nobody held then
   and somebody has ordered since. After a start the simulator does so before the server answers its first request. A split that comes to light on *x* itself,

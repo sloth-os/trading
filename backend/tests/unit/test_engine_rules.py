@@ -322,10 +322,37 @@ def test_an_order_that_was_given_for_new_shares_is_not_split_again() -> None:
     assert [(order.qty, order.stop_price) for order in (before, after)] == [(D(10), D(40)), (D(5), D(80))]
 
 
-def test_a_reverse_split_noticed_after_a_complete_sale_leaves_nothing_to_adjust() -> None:
-    state = account()
-    book.apply_split(state, AAA, D("0.1"), day(3), Effects(), D(50), effective=day(1), settled_qty=D(-10))
-    assert state.positions == {} and state.realized_pnl == 0
+@pytest.mark.parametrize(("held", "traded"), [(10, -10), (10, -9), (10, -4), (10, -12), (-10, 10), (-10, 9), (-10, 12)])
+def test_nobody_gains_by_a_reverse_split_that_is_noticed_late(held: int, traded: int) -> None:
+    """Ten shares of 50 became one of 500, and until somebody tells of it they seem to be worth 5,000. What was closed
+    beyond the one new share is taken back at the price of these trades."""
+    marks = {"AAA": D(500)}
+    state = account("50000.00", kind="margin", allow_short=True)
+    hold(state, "AAA", str(held), str(abs(held) * 50))
+    submit(state, OrderRequest("AAA", Side.BUY if traded > 0 else Side.SELL, qty=D(abs(traded))), ref="500", AAA="500")
+    step(state, 2, marks=marks, AAA=bar(2, 500, 500, 500, 500))
+    quantities = {"effective": day(1), "settled_qty": D(traded)}
+    book.apply_split(state, AAA, D("0.1"), day(3), Effects(), D(500), closed_at=D(500), **quantities)
+    left = state.positions["AAA"].qty if state.positions else 0
+    assert left == (D(held) / 10 + traded if held * (held + traded) < 0 else 0)  # nobody is left with a short sale
+    value = book.valuation(state, marks)
+    assert value.equity == 50000 + held * 50
+    assert state.realized_pnl + value.unrealized_pnl == 0
+
+
+def test_a_debt_that_a_late_reverse_split_has_caused_is_not_forgiven_twice() -> None:
+    """A short sale of 1,000 was bought back for 10,000, which ruined the account."""
+    marks = {"AAA": D(1000)}
+    state = account("5000.00", kind="margin", allow_short=True)
+    submit(state, OrderRequest("AAA", Side.SELL, qty=D(10)), AAA="100")
+    step(state, 1, marks={"AAA": D(100)}, AAA=bar(1, 100, 100, 100, 100))
+    submit(state, OrderRequest("AAA", Side.BUY, qty=D(10)), ref="1000", n=1, AAA="1000")
+    effects = step(state, 2, marks=marks, AAA=bar(2, 1000, 1000, 1000, 1000))
+    debt = next(entry.amount for entry in effects.cash if entry.memo == book.WRITTEN_OFF)
+    assert (debt, state.cash) == (4000, 0)
+    late = {"effective": day(1), "settled_qty": D(10), "closed_at": D(1000)}
+    book.apply_split(state, AAA, D("0.1"), day(3), Effects(), D(1000), written_off=debt, **late)
+    assert state.cash == 5000 and not state.positions
 
 
 # ---------------------------------------------------------------------- the liquidity guard

@@ -38,6 +38,9 @@ from app.engine.types import (
 
 #: How far above its price the target of a purchase may lie (1,000 %).
 MAX_TARGET = Decimal("10")
+#: Memo of the ledger row with which an account without positions is relieved of its debt.
+WRITTEN_OFF = "negative balance written off"
+WRITE_OFF_REVERSED = "written off for shares that a split had taken away before"
 
 _CENT0 = Decimal("0.00")
 _ONE = Decimal("1")
@@ -1056,6 +1059,15 @@ def apply_dividend(
     return amount
 
 
+def closed_beyond(held: Decimal, settled_qty: Decimal, ratio: Decimal) -> Decimal:
+    """The signed quantity with which a position has been closed beyond what it was, because nobody knew of a reverse
+    split: ``held`` is the present one and ``settled_qty`` what was traded since the split took effect. Zero when the
+    present position follows from them."""
+    before = held - settled_qty
+    exact = mul(before, ratio) + settled_qty
+    return exact if exact * before < 0 and exact * held <= 0 else ZERO
+
+
 def apply_split(
     state: AccountState,
     instrument: InstrumentInfo,
@@ -1067,13 +1079,17 @@ def apply_split(
     effective: datetime | None = None,
     ordered_before: datetime | None = None,
     settled_qty: Decimal = ZERO,
+    closed_at: Decimal | None = None,
+    written_off: Decimal = ZERO,
 ) -> tuple[Decimal, Decimal]:
     """Adjust a position and its open orders for a split (``ratio`` = new shares per old share).
 
     ``effective`` is the instant from which the instrument trades on the new basis. With ``ordered_before`` an order
     accepted later is left alone. ``settled_qty`` is the signed quantity traded since ``effective``: it is on the new
     basis already, and only what was held before is multiplied, also when the position has been closed or reversed
-    meanwhile.
+    meanwhile. When it was closed with more shares than it had on that basis (:func:`closed_beyond`), what it got or paid
+    for them is taken back at ``closed_at``, their average price, together with the debt that was ``written_off``
+    because of them.
 
     Returns the signed fraction of a new share that the account could not keep and the cash posted for it.
     """
@@ -1086,6 +1102,7 @@ def apply_split(
     held = pos.qty if pos is not None else ZERO
     before = held - settled_qty
     exact = mul(before, ratio) + settled_qty
+    beyond = closed_beyond(held, settled_qty, ratio)
     if before != 0 and pos is None and exact * before > 0:
         # Sold as if it were everything; the shares that are left have borne their cost in that sale already.
         pos = state.positions[symbol] = Position(symbol, ZERO, _CENT0, _CENT0, effective or ts)
@@ -1123,6 +1140,13 @@ def apply_split(
         if pos.qty == 0:
             del state.positions[symbol]
         effects.touched_symbols.add(symbol)
+    if beyond and closed_at is not None:
+        value = money(mul(beyond, closed_at))
+        state.realized_pnl += value
+        memo = "shares closed that a split had taken away before"
+        _post_cash(state, effects, ts, "adjustment", value, "instrument", symbol, memo)
+        if (owed := min(written_off, value)) > 0:
+            _post_cash(state, effects, ts, "adjustment", -owed, memo=WRITE_OFF_REVERSED)
     exhausted: list[Order] = []  # orders for less than one new share
     for order in state.orders.values():
         if order.symbol != symbol or not order.is_open:
@@ -1188,7 +1212,7 @@ def settle_negative_cash(state: AccountState, ts: datetime, effects: Effects) ->
     if state.positions or state.cash >= 0:
         return
     deficit = -state.cash
-    _post_cash(state, effects, ts, "adjustment", deficit, memo="negative balance written off")
+    _post_cash(state, effects, ts, "adjustment", deficit, memo=WRITTEN_OFF)
     state.blown_up_count += 1
     effects.notices.append(
         ("blown_up", f"The account lost more than its equity; a deficit of {deficit} was written off.")
