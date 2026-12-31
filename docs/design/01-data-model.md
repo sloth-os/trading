@@ -149,7 +149,10 @@ missing row and a foreign row are indistinguishable (`404`).
 * **Per-account serialization.** Every mutation of an account’s cash, positions or orders happens inside
   `account_guard(account_id)`: an in-process `asyncio.Lock` plus one short write transaction that re-reads the
   account row and bumps `accounts.version`.
-* **No I/O inside transactions.** Market data and LLM calls complete *before* a write transaction opens.
+* **No I/O inside transactions.** Market data and LLM calls complete *before* a write transaction opens, and no lock
+  is waited for inside one. A write transaction has begun when its block does, not with its first statement: whatever
+  the block reads from memory or from the clock is later than everything that is stored, and nothing is written in
+  between.
 * **SQLite.** WAL journal, `synchronous=NORMAL`, `foreign_keys=ON`, `busy_timeout`; write transactions start
   with `BEGIN IMMEDIATE`; read-only requests use deferred transactions on a separate session factory so
   readers never block behind the writer. The driver (`app/db/sqlite.py`) sends a statement, its rows and the beginning

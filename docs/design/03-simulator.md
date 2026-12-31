@@ -416,11 +416,12 @@ continuous across splits and dividends appear as explicit cash events.
   amount is per share of the ex-date: when a split takes effect on the same day, the shares held before count after
   the split. A dividend that the books have paid on the old number of shares, because its split (of the same day or of
   one before) was not known yet, is made right when the split is booked: `ledger` in the note of the split names the
-  newest row of the ledger when it was told, and a second `dividend` row on the difference follows. A fraction of a
-  share that a split turns into cash gets each dividend once, too. The price at which it is settled contains all
-  dividends since the day of that price: what has been booked of them is deducted, and none is paid on the fraction
-  later. The ledger row of the split names that day. A dividend that is put off or given up before its ex-date is
-  never paid (`02-market-data.md` §5).
+  newest row of the ledger when it was told, and a second `dividend` row on the difference follows. When a split is
+  told while the accounts are being closed one after the other, the pass stops: the accounts that are left are closed
+  by the next tick, which knows the split. A fraction of a share that a split turns into cash gets each dividend once,
+  too. The price at which it is settled contains all dividends since the day of that price: what has been booked of
+  them is deducted, and none is paid on the fraction later. The ledger row of the split names that day. A dividend
+  that is put off or given up before its ex-date is never paid (`02-market-data.md` §5).
 * **Split, ex-date *x*** — relevant in the live world only, because backtests use split-adjusted history and a replay
   world keeps the prices it was created with (§1): when trading on *x* begins (its pre-market, or its open where there
   is none; never earlier, because quotes are on the old basis until then), position quantities are multiplied by the

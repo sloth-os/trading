@@ -13,7 +13,8 @@ PostgreSQL
     statement to its last (``REPEATABLE READ``), like the snapshot of SQLite. The server may be away for a while
     (``app.db.postgres``): a unit of work then ends in a :class:`DatabaseUnavailable`.
 
-Rule for callers: a write transaction must be short and must not await network or LLM calls.
+Rule for callers: a write transaction must be short and must not await network or LLM calls, nor a lock: whoever
+holds that may be waiting to write.
 """
 
 from __future__ import annotations
@@ -175,9 +176,11 @@ class Database:
 
     @contextlib.asynccontextmanager
     async def write_session(self) -> AsyncIterator[AsyncSession]:
-        """A transaction that commits on normal exit and rolls back on error."""
+        """A transaction that commits on normal exit and rolls back on error. It has begun when the block does: nobody
+        else writes until its end, so what the block reads from memory or from a clock is later than all that is stored."""
         with _waiting_has_an_end():
             async with self._write_factory() as session, session.begin():
+                await session.connection()
                 yield session
 
     @contextlib.asynccontextmanager
